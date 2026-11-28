@@ -563,6 +563,29 @@ describe("ConversationStatusPanel", () => {
     expect(indexes).toEqual([...indexes].sort((left, right) => left - right));
   });
 
+  // 后台子代理停滞指示（#31）：内核无进展提醒已送达、此后没有新进展的条目带停滞标签；
+  // 未停滞的条目不带标记也不渲染指示，停止入口复用既有取消按钮（不新加）。
+  it("marks only the stalled background subagent item", async () => {
+    const html = await renderStatusPanel({
+      summaryPanelVariantOverride: "panel",
+      onCancelBackgroundWork: vi.fn(),
+      backgroundWorks: [
+        backgroundWork({ stalled: true, childSessionId: "child-session" }),
+        backgroundWork({ workId: "work-2", title: "还在跑的任务", childSessionId: "child-2" }),
+      ],
+      runningSubagents: [
+        runningSubagent(),
+        runningSubagent({ childSessionId: "child-2", title: "还在跑的任务" }),
+      ],
+    });
+    expect(html).toContain('data-work-stalled="true"');
+    expect(html).toContain('data-testid="background-work-stalled"');
+    expect(html).toContain("chat.statusPanel.backgroundWork.stalled");
+    expect(html.match(/data-work-stalled/g)?.length).toBe(1);
+    expect(html.match(/background-work-stalled/g)?.length).toBe(1);
+    expect(html).toContain("chat.statusPanel.runningStop");
+  });
+
   it("renders the mini shell with one-line git summary", async () => {
     const html = await renderStatusPanel({
       summaryPanelVariantOverride: "mini",

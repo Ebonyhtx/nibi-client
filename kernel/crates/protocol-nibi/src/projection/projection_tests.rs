@@ -1566,6 +1566,77 @@ fn a_subagent_spawn_and_done_become_a_paired_row() {
     assert!(done[0]["row"]["endedAt"].is_u64());
 }
 
+/// 后台工作卡的停滞指示（#31）：agents 查询面的 `SubagentEntry.stalled` 同步到 subagent 行，
+/// 行变化时发 `backgroundWorks` 整键；快照按行上的标记输出（未停滞不写键）。
+#[test]
+fn the_background_stall_indicator_follows_the_query_side_entries() {
+    let mut feed = Feed::new();
+    feed.apply(KernelEvent::TurnStarted {
+        execution_kind: None,
+        input_source: None,
+        origin_meta: None,
+        workflow_launch: None,
+        turn: TurnId::new("turn_1"),
+        command: Some(CommandId::new("c1")),
+    });
+    feed.apply(KernelEvent::ToolStarted {
+        tool_use: ToolUseId::new("tool_1"),
+        name: "Agent".to_owned(),
+        input: json!({"description": "Run explore"}),
+    });
+    feed.apply(subagent_event(SubagentPhase::Spawned, "tool_1", "running"));
+
+    let entry = |stalled: bool| nibi_kernel_api::panels::SubagentEntry {
+        agent: AgentId::new("agent_1"),
+        child: SessionId::new("child_1"),
+        agent_type: "Explore".to_owned(),
+        description: "Run explore".to_owned(),
+        status: nibi_kernel_api::panels::SubagentStatus::Running,
+        background: true,
+        waiting: false,
+        elapsed_ms: 900_000,
+        ended_ago_ms: None,
+        version: 1,
+        owner: None,
+        activity: None,
+        stalled,
+        parked: false,
+        machine: None,
+    };
+
+    // 无进展提醒已送达：行带上标记，`backgroundWorks` 条目输出 stalled。
+    let delta = feed
+        .projection
+        .set_background_stalls(&[entry(true)])
+        .expect("stall delta");
+    assert_eq!(delta["patch"]["backgroundWorks"][0]["stalled"], json!(true));
+    assert_eq!(
+        feed.projection.snapshot(0, "epoch")["backgroundWorks"][0]["stalled"],
+        json!(true)
+    );
+
+    // 事实没变：不再发帧。
+    assert!(feed
+        .projection
+        .set_background_stalls(&[entry(true)])
+        .is_none());
+
+    // 有新进展（等值判定失效）：标记从行上收掉，快照不再写键。
+    let cleared = feed
+        .projection
+        .set_background_stalls(&[entry(false)])
+        .expect("clear delta");
+    assert!(cleared["patch"]["backgroundWorks"][0]
+        .get("stalled")
+        .is_none());
+    assert!(feed
+        .projection
+        .set_background_stalls(&[entry(false)])
+        .is_none());
+    let snapshot = feed.projection.snapshot(0, "epoch");
+    assert!(snapshot["backgroundWorks"][0].get("stalled").is_none());
+}
+
 #[test]
 fn a_resumed_subagent_spawn_keeps_the_original_anchor() {
     let mut feed = Feed::new();

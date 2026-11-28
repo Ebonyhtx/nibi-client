@@ -41,6 +41,7 @@ fn entry(id: &str, status: SubagentStatus, ended_ago_ms: Option<u64>) -> Subagen
         activity: None,
         parked: false,
         machine: None,
+        stalled: false,
     }
 }
 

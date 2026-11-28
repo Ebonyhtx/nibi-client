@@ -65,6 +65,7 @@ fn entry(status: SubagentStatus, activity: Option<SubagentActivity>) -> Subagent
         activity,
         parked: false,
         machine: None,
+        stalled: false,
     }
 }
 

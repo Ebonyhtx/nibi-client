@@ -5586,6 +5586,8 @@ const zhCN: Record<string, string> = {
   "chat.statusPanel.runningAgentsValue": "{count} 运行",
   "chat.statusPanel.runningAgentsValuePlural": "{count} 运行",
   "chat.statusPanel.runningStop": "停止",
+  // 后台子代理长时间无进展（内核无进展提醒已送达、此后没有新进展）：运行卡的停滞指示。
+  "chat.statusPanel.backgroundWork.stalled": "长时间无进展",
   "chat.toolbar.connection.switchFailed": "切换连接失败，请重新选择后重试。",
   "chat.toolbar.combined.provider": "供应商",
   "chat.toolbar.combined.models": "模型",

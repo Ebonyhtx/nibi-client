@@ -1486,6 +1486,7 @@ const ruRU: Record<string, string> = {
   "chat.statusPanel.runningStatusValue": "В фоне: {count}",
   "chat.statusPanel.runningStatusValuePlural": "В фоне: {count}",
   "chat.statusPanel.runningStop": "Остановить",
+  "chat.statusPanel.backgroundWork.stalled": "Давно нет прогресса",
   "chat.statusPanel.sessionPlans": "Планы",
   "chat.statusPanel.terminals": "Терминалы",
   "chat.statusPanel.todo": "Прогресс",

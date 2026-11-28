@@ -168,6 +168,7 @@ fn entry() -> SubagentEntry {
         activity: None,
         parked: false,
         machine: None,
+        stalled: false,
     }
 }
 

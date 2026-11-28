@@ -30,6 +30,7 @@ import {
   EllipsisIcon,
   FileDiffIcon,
   GoalIcon,
+  HourglassIcon,
   ListChecksIcon,
   Maximize2Icon,
   Minimize2Icon,
@@ -1001,6 +1002,7 @@ function RunningStatusItem({
       data-background-task-kind={work.kind}
       data-work-id={work.workId}
       data-work-status={work.status}
+      data-work-stalled={work.stalled === true ? "true" : undefined}
       className="group relative flex min-w-0 items-start gap-2 rounded-lg px-2 py-2 hover:bg-[var(--color-hover)]"
     >
       {onOpenBackgroundBash ? (
@@ -1024,6 +1026,17 @@ function RunningStatusItem({
               intl.formatMessage,
             )}
           </span>
+          {/* 停滞指示（内核无进展提醒已送达、此后没有新进展）：与既有通知行同一枚沙漏视觉语言，
+              只描述事实不引导停止；要停用既有取消入口，不另加第二套停止语义。 */}
+          {work.stalled === true ? (
+            <span
+              data-testid="background-work-stalled"
+              className="flex min-w-0 items-center gap-1 text-[var(--color-foreground-subtle)]"
+            >
+              <HourglassIcon className="size-3.5 shrink-0" aria-hidden />
+              {intl.formatMessage({ id: "chat.statusPanel.backgroundWork.stalled" })}
+            </span>
+          ) : null}
           {work.cancellable !== false ? (
             <RunningWorkCancelButton workId={work.workId} onCancel={onCancelBackgroundWork} />
           ) : null}
@@ -1512,6 +1525,7 @@ function SubagentStatusSection({
               data-child-session-id={subagent.childSessionId}
               data-work-id={subagent.controlWorkId}
               data-work-status="running"
+              data-work-stalled={subagent.stalled === true ? "true" : undefined}
               className={cn(
                 "group relative flex min-w-0 items-start gap-2 rounded-lg px-2 py-2 hover:bg-[var(--color-hover)]",
                 canOpenSubagentSession && "cursor-pointer",
@@ -1552,6 +1566,17 @@ function SubagentStatusSection({
                       intl.formatMessage,
                     )}
                   </span>
+                  {/* 停滞指示（内核无进展提醒已送达、此后没有新进展）：与既有通知行同一枚沙漏
+                      视觉语言，只描述事实不引导停止；停止走既有取消入口，不另加第二套语义。 */}
+                  {subagent.stalled === true ? (
+                    <span
+                      data-testid="background-work-stalled"
+                      className="flex min-w-0 items-center gap-1 text-[var(--color-foreground-subtle)]"
+                    >
+                      <HourglassIcon className="size-3.5 shrink-0" aria-hidden />
+                      {intl.formatMessage({ id: "chat.statusPanel.backgroundWork.stalled" })}
+                    </span>
+                  ) : null}
                   {subagent.controlWorkId && subagent.cancellable !== false ? (
                     <RunningWorkCancelButton
                       workId={subagent.controlWorkId}

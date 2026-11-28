@@ -1377,7 +1377,7 @@ impl Projection {
                 let child = row["childSessionId"]
                     .as_str()
                     .filter(|value| !value.is_empty())?;
-                Some(json!({
+                let mut work = json!({
                     "workId": work,
                     "kind": "subagent",
                     "title": row["summaryText"].as_str().unwrap_or_default(),
@@ -1385,9 +1385,54 @@ impl Projection {
                     "startedAt": row["startedAt"],
                     "anchorRowId": row["rowId"],
                     "childSessionId": child,
-                }))
+                });
+                // 停滞指示（`stalled` 是 optional）：没有标记时不写键（optional 纪律，不是 nullable）。
+                // 行是 serde_json::Map：读缺失键必须走 get，Index 会 panic。
+                if row.get("stalled").and_then(Value::as_bool) == Some(true) {
+                    work["stalled"] = json!(true);
+                }
+                Some(work)
             })
             .collect()
+    }
+
+    /// 后台工作卡的停滞指示（V4 `backgroundWorks[].stalled`）：把 agents 查询面
+    /// （`SessionHandle::subagents()`）的停滞事实同步到 subagent 行上——无进展提醒已送达且此后
+    /// 没有新进展（stall.rs）。与 `subagents` 键同一个事实源、同一条刷新链（`watch_subagents`）；
+    /// 行有变化时返回 `backgroundWorks` 整键，快照与本函数都直接读行上的标记。
+    pub fn set_background_stalls(
+        &mut self,
+        entries: &[nibi_kernel_api::panels::SubagentEntry],
+    ) -> Option<Value> {
+        let stalled_by_work: HashMap<&str, bool> = entries
+            .iter()
+            .map(|entry| (entry.agent.as_str(), entry.stalled))
+            .collect();
+        let mut changed = false;
+        for row in &mut self.rows {
+            if row["kind"] != "subagent" || row["backgrounded"] != true {
+                continue;
+            }
+            let Some(work) = row["workId"].as_str() else {
+                continue;
+            };
+            // 行没有对应条目（终态后的迟到刷新）时按未停滞收掉标记。
+            match stalled_by_work.get(work).copied().unwrap_or(false) {
+                true if row.get("stalled").and_then(Value::as_bool) == Some(true) => {}
+                true => {
+                    row.insert("stalled".into(), json!(true));
+                    changed = true;
+                }
+                false if row.get("stalled").is_none() => {}
+                false => {
+                    row.remove("stalled");
+                    changed = true;
+                }
+            }
+        }
+        changed.then(|| {
+            json!({"op": "state.updated", "patch": {"backgroundWorks": self.background_works()}})
+        })
     }
 
     /// 某个工具调用在投影里的工具名（冷恢复重建卡片载荷时用）；没有这一行时为 None。

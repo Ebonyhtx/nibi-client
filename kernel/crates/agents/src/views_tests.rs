@@ -93,6 +93,48 @@ fn times_follow_the_state_and_restart_resets_the_clock() {
     assert_eq!(entry.ended_ago_ms, None);
 }
 
+/// 停滞指示进后台工作卡（#31）：无进展提醒送达（deliver_stall 记下送达时的进展基准）后条目带
+/// `stalled`；有新进展（基准前进）或不是在跑的后台子代理时按等值判定失效。
+#[test]
+fn the_stall_indicator_lasts_until_progress_moves() {
+    let clock = Arc::new(Dial::default());
+    let live = Live::new(clock.clone());
+    clock.0.store(1_000, Ordering::SeqCst);
+    live.insert(running("agent_a", "sess_root"));
+    let agent = AgentId::new("agent_a");
+    assert!(!entries(&live, &SessionId::new("sess_root"))[0].stalled);
+
+    // deliver_stall 的写入（routing.rs）：在 Live 的同一把锁里核对后记下进展基准。
+    live.with(|agents| {
+        let entry = agents.get_mut(&agent).expect("entry");
+        let progress = entry.progress_ms();
+        entry.shown.stall_notified_progress = Some(progress);
+    });
+    assert!(entries(&live, &SessionId::new("sess_root"))[0].stalled);
+
+    // 有新进展：等值判定失效，指示自动收掉，不需要清理写入。
+    clock.0.store(2_000, Ordering::SeqCst);
+    live.note_event(
+        &agent,
+        &nibi_kernel_api::orchestration::QueryEvent::ToolStarted {
+            tool_use: nibi_kernel_api::ids::ToolUseId::new("tool_1"),
+            name: "Bash".to_owned(),
+            input: json!({"command": "ls"}),
+        },
+    );
+    assert!(!entries(&live, &SessionId::new("sess_root"))[0].stalled);
+
+    // 再次送达后结束：非在跑的条目不再停滞。
+    live.with(|agents| {
+        let entry = agents.get_mut(&agent).expect("entry");
+        let progress = entry.progress_ms();
+        entry.shown.stall_notified_progress = Some(progress);
+    });
+    assert!(entries(&live, &SessionId::new("sess_root"))[0].stalled);
+    live.finish(&agent, Ending::Completed);
+    assert!(!entries(&live, &SessionId::new("sess_root"))[0].stalled);
+}
+
 /// 修复线 F30（tui-panels.md §1.1）：停放的条目带 `parked`、状态仍是 completed，owner 原样给出；真的结束了的没有。
 #[test]
 fn parked_agents_are_marked_in_the_snapshot() {

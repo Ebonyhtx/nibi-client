@@ -5965,6 +5965,9 @@ const enUS: Record<string, string> = {
   "chat.statusPanel.runningAgentsValue": "{count} running",
   "chat.statusPanel.runningAgentsValuePlural": "{count} running",
   "chat.statusPanel.runningStop": "Stop",
+  // Background subagent with no progress for a long while (the kernel stall reminder has fired and
+  // no new progress arrived since): the running card stall indicator.
+  "chat.statusPanel.backgroundWork.stalled": "No recent progress",
   "chat.toolbar.connection.switchFailed": "Could not switch connection. Select again to retry.",
   "chat.toolbar.combined.provider": "Provider",
   "chat.toolbar.combined.models": "Models",

@@ -17,6 +17,7 @@ fn subagent_entries_round_trip() {
         version: 3,
         owner: None,
         activity: None,
+        stalled: false,
         parked: false,
         machine: None,
     };
@@ -105,6 +106,7 @@ fn tasks_snapshots_round_trip() {
             version: 0,
             owner: None,
             activity: None,
+        stalled: false,
             parked: false,
             machine: None,
         }],

@@ -45,6 +45,10 @@ pub struct SubagentEntry {
     /// 正在做什么（只在跑的子代理有；只在内存，不持久化，docs/specs/rust-cli/stall-visibility.md §4.3）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<SubagentActivity>,
+    /// 后台无进展提醒已送达、且此后没有新进展（stall.rs）：运行卡的停滞指示。旧序列化载荷
+    /// 没有这个字段时按 false 读（`serde(default)`）。
+    #[serde(default)]
+    pub stalled: bool,
     /// 停放（跑完了但还有在跑的后台子代理，keepalive，agents.md §5.1）；`status` 仍是 `Completed`。
     /// 列表据此区分停放与真的结束了（修复线 F30，tui-panels.md §1.2：停放的不驱逐、照常当父代理）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

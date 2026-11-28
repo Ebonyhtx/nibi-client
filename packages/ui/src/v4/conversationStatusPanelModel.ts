@@ -49,6 +49,8 @@ export interface ConversationStatusPanelSessionPlansModel {
 export interface ConversationStatusPanelRunningSubagent extends RunningSubagentSummary {
   controlWorkId?: string;
   cancellable?: boolean;
+  /** 后台子代理停滞（内核无进展提醒已送达、此后没有新进展）：由联接的 controlWork 投影。 */
+  stalled?: boolean;
 }
 
 /**
@@ -383,6 +385,7 @@ export function buildConversationStatusPanelModel(
       ...subagent,
       controlWorkId: controlWork.workId,
       cancellable: controlWork.cancellable !== false,
+      stalled: controlWork.stalled === true ? true : undefined,
     };
   });
   const projectedChildSessionIds = new Set(
@@ -402,6 +405,7 @@ export function buildConversationStatusPanelModel(
       status: controlWork.blocked ? "blocked" : "running",
       startedAt: controlWork.startedAt,
       cancellable: controlWork.cancellable !== false,
+      stalled: controlWork.stalled === true ? true : undefined,
     });
   }
 

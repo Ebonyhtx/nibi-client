@@ -189,6 +189,7 @@ fn running(child: &str, agent: &str, started_ago_ms: u64) -> SubagentEntry {
         activity: Some(SubagentActivity::Tool {
             name: "Read".to_owned(),
         }),
+        stalled: false,
         parked: false,
         machine: None,
     }
@@ -208,6 +209,7 @@ fn ended(child: &str, agent: &str, status: SubagentStatus, ended_ago_ms: u64) ->
         version: 3,
         owner: None,
         activity: None,
+        stalled: false,
         parked: false,
         machine: None,
     }

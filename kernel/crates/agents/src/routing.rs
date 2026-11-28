@@ -140,6 +140,11 @@ pub(crate) fn deliver_stall(core: &Core, reminder: &StallReminder) -> Option<Wak
         if !current {
             return None;
         }
+        // 停滞指示进后台工作卡（V4 `backgroundWorks[].stalled`）：记下送达时的进展基准。
+        // 之后有新进展或续跑（新的执行基准）时 `LiveAgent::stalled()` 的等值判定自动失效。
+        if let Some(entry) = agents.get_mut(&reminder.agent) {
+            entry.shown.stall_notified_progress = Some(entry.progress_ms());
+        }
         let notice = Notice {
             from: reminder.agent.clone(),
             // 非终态：主代理看到的是状态报告，不是子代理结束（`BackgroundWork` 也不改完成状态）。

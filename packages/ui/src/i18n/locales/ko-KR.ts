@@ -1453,6 +1453,7 @@ const koKR: Record<string, string> = {
   "chat.statusPanel.runningStatusValue": "백그라운드 {count}개",
   "chat.statusPanel.runningStatusValuePlural": "백그라운드 {count}개",
   "chat.statusPanel.runningStop": "중지",
+  "chat.statusPanel.backgroundWork.stalled": "오랫동안 진행 없음",
   "chat.statusPanel.sessionPlans": "계획",
   "chat.statusPanel.terminals": "터미널",
   "chat.statusPanel.todo": "진행 상황",

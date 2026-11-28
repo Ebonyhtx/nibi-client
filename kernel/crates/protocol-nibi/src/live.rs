@@ -733,15 +733,23 @@ impl Live {
     }
 
     /// 刷新快照的 `subagents` 键（`SessionHandle::subagents()` 的结果）。语义没变时不发帧。
+    /// 同一份条目还喂后台工作卡的停滞指示（`backgroundWorks[].stalled`，行有变化才发帧）。
     /// 在会话的泵任务里调用，与事件帧同序。
     pub async fn publish_subagents(&self, entries: &[nibi_kernel_api::panels::SubagentEntry]) {
         let now = self.context.now();
         let outgoing = {
             let mut state = self.state();
-            let Some(delta) = state.projection.set_subagents(entries, now) else {
+            let mut deltas = Vec::new();
+            if let Some(delta) = state.projection.set_subagents(entries, now) {
+                deltas.push(delta);
+            }
+            if let Some(delta) = state.projection.set_background_stalls(entries) {
+                deltas.push(delta);
+            }
+            if deltas.is_empty() {
                 return;
-            };
-            state.log.record(vec![delta]);
+            }
+            state.log.record(deltas);
             self.collect(&mut state)
         };
         self.write(outgoing).await;

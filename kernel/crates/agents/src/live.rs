@@ -102,6 +102,10 @@ pub(crate) struct Shown {
     pub(crate) doing: Option<(Doing, u64)>,
     /// 进展时刻与在途工具（后台无进展提醒，stall.rs）：由子循环事件折进来，离开运行时清掉。
     pub(crate) activity: Option<Activity>,
+    /// 最近一次无进展提醒送达时的进展基准（stall.rs 的 `StallStamp.last_progress_ms`）：停滞指示
+    /// （views::entry 的 `stalled`）按它与当前 `progress_ms()` 的等值判定——有新进展或续跑
+    /// （新的执行基准）后指示自动失效，不需要清理写入。
+    pub(crate) stall_notified_progress: Option<u64>,
     /// 这次运行的代号（SendMessage 续跑换新）：提醒并入前据此判断是否过时。
     pub(crate) run_epoch: u64,
     /// 最近一个完成的子代理请求的输出速度（修复线 F112，tui-panels.md §1.7：查看它时 footer 的 TPS）：只在内存里，
@@ -144,6 +148,15 @@ impl LiveAgent {
             .activity
             .as_ref()
             .is_some_and(Activity::waiting_permission)
+    }
+
+    /// 无进展提醒已送达且此后没有新进展（views::entry 的 `stalled`，后台工作卡的停滞指示）。
+    /// 与 `StallStamp::matches` 同一判据的查询面投影：条目自己就是 parent/epoch 的事实源，
+    /// 这里只剩「在跑的后台子代理 + 送达时的进展基准没有前进」两条。
+    pub(crate) fn stalled(&self) -> bool {
+        matches!(self.state, AgentState::Running { .. })
+            && self.background
+            && self.shown.stall_notified_progress == Some(self.progress_ms())
     }
 }
 

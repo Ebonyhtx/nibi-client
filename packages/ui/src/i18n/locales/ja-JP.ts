@@ -1494,6 +1494,7 @@ const jaJP: Record<string, string> = {
   "chat.statusPanel.runningStatusValue": "バックグラウンドで {count} 件",
   "chat.statusPanel.runningStatusValuePlural": "バックグラウンドで {count} 件",
   "chat.statusPanel.runningStop": "停止",
+  "chat.statusPanel.backgroundWork.stalled": "長時間進捗なし",
   "chat.statusPanel.sessionPlans": "プラン",
   "chat.statusPanel.terminals": "ターミナル",
   "chat.statusPanel.todo": "進捗",

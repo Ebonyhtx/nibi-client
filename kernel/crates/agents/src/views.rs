@@ -50,6 +50,8 @@ fn entry(agent: &LiveAgent, now: u64) -> SubagentEntry {
         version: shown.version,
         owner: agent.owner.clone(),
         activity,
+        // 后台工作卡的停滞指示（#31）：无进展提醒已送达且此后没有新进展（live.rs 的 `stalled`）。
+        stalled: agent.stalled(),
         parked: matches!(agent.state, AgentState::Parked(_)),
         // 子代理的缺省机器（远端执行 R4，remote-exec.md §21.6）。
         machine: agent.machine.clone(),
