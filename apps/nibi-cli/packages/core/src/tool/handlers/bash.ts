@@ -3,6 +3,8 @@
 // ============================================================
 
 import { matchDangerousCommand } from "./guarded/command.js";
+import { analyzeCmdCommand } from "./guarded/cmd.js";
+import { analyzeBashCommand, directAdbWord } from "./bash-command-parser.js";
 import {
   BashInputSchema,
   BashInputJsonSchema,
@@ -208,6 +210,12 @@ async function executeBashHandler(
   }
 
   const request = createExecutionRequest(parsed, context, timeoutPolicy);
+  if (request.command.mode === "shell") {
+    // adb 直接执行的准入（上游 04-bash.md「Direct adb execution admission」）：识别命令词 →
+    // 解析校验（工作区外才放行）→ 词替换钉死绝对路径。检查与执行同一目标；审批绕不过
+    // workspace 拒绝，前后台与自动后台共用此准备。
+    request.command.command = await prepareAdbCommand(parsed.command, context, request.cwd!);
+  }
   const progressTiming: BashProgressTiming = {};
   const commandTelemetry = startBashCommandTelemetry(parsed, context);
   let startedPid: number | undefined;
@@ -516,6 +524,69 @@ async function emitProgressEvent(
       stderrTail: event.stderrTail,
     },
   });
+}
+
+/**
+ * adb 直接执行的准入（上游 04-bash.md「Direct adb execution admission」）。用选定方言的解析器找出
+ * 「命令词位置」的 adb（legacy-shell 只按 POSIX 识别，Windows 不再产出；**不**再额外用 CMD 解析器
+ * 分析同一命令——CMD 不认 POSIX 单引号和 heredoc，会把文本里的 adb 当命令改写）。每个词异步解析：
+ * 工作区路径拒绝（`workspace-adb-blocked`）、找不到拒绝（`adb-not-found`）、合法 SDK 词替换为已校验的
+ * canonical 绝对路径。所有识别出的 invocation 全部检查完才放行，复合命令不存在先跑前段。
+ */
+async function prepareAdbCommand(
+  command: string,
+  context: ToolExecutionContext,
+  cwd: string,
+): Promise<string> {
+  const dialect = context.bashShellSelection?.dialect ?? GUARDED_DEFAULT_DIALECT;
+  const cmd = dialect === "cmd";
+  const windows = cmd || dialect === "git-bash";
+  const invocations = cmd
+    ? analyzeCmdCommand(command).commands
+    : analyzeBashCommand(command).commands.map((invocation) => invocation.words);
+  const replacements = new Map<number, { end: number; text: string }>();
+  for (const words of invocations) {
+    const word = directAdbWord(words, windows, cmd, command);
+    if (!word || replacements.has(word.start)) continue;
+    const resolve = context.executionPort?.resolveAdbExecutable;
+    if (!resolve)
+      throw createCoreError(
+        CoreErrorType.ConfigurationError,
+        "Execution adapter cannot resolve adb safely",
+      );
+    const result = await resolve.call(context.executionPort, {
+      file: word.value,
+      cwd,
+      workspaceRoot: context.workspaceRoot,
+    });
+    if (result.status !== "resolved")
+      throw createCoreError(
+        result.status === "workspace" ? CoreErrorType.PermissionDenied : CoreErrorType.ConfigurationError,
+        result.status === "workspace"
+          ? "Workspace-controlled adb execution is blocked. Use an installed SDK outside the workspace."
+          : "adb was not found outside the workspace. Configure Android SDK/PATH or use an installed SDK absolute path.",
+        {
+          context: {
+            reason: result.status === "workspace" ? "workspace-adb-blocked" : "adb-not-found",
+          },
+          recoverable: true,
+        },
+      );
+    // 原禁令按名称误伤合法 SDK；校验后固定到真实绝对路径，避免 Shell 再查找时执行项目里的 adb。
+    if (cmd && /[%!"\r\n]/.test(result.path)) {
+      throw createCoreError(
+        CoreErrorType.ConfigurationError,
+        "adb path cannot be safely quoted for CMD",
+      );
+    }
+    const path = dialect === "git-bash" ? result.path.replaceAll("\\", "/") : result.path;
+    const text = cmd ? `"${path}"` : `'${path.replaceAll("'", "'\\''")}'`;
+    replacements.set(word.start, { end: word.end, text });
+  }
+  for (const [start, item] of [...replacements].sort(([a], [b]) => b - a)) {
+    command = command.slice(0, start) + item.text + command.slice(item.end);
+  }
+  return command;
 }
 
 function createExecutionRequest(

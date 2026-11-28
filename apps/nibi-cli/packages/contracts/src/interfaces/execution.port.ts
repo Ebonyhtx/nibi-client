@@ -285,5 +285,17 @@ export interface ExecutionPort {
   /** 只读已登记的后台 Bash，固定读取文件尾部 8 KiB。 */
   readBackgroundBashOutput?(taskId: string, sessionId: string): Promise<BackgroundBashOutputResult>;
   cancelBackgroundTask?(taskId: string): Promise<BackgroundExecutionSnapshot | undefined>;
+  /** Bash adb 直接执行的准入解析：只解析和校验，不启动子进程；返回可直接执行的工作区外 canonical 绝对路径。 */
+  resolveAdbExecutable?(request: AdbExecutableRequest): Promise<AdbExecutableResolution>;
   close?(): Promise<void>;
 }
+
+export interface AdbExecutableRequest {
+  file: string;
+  cwd: string;
+  workspaceRoot: string;
+}
+
+export type AdbExecutableResolution =
+  | { status: "resolved"; path: string }
+  | { status: "workspace" | "missing" };
