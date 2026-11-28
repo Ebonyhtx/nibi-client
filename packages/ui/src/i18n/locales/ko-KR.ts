@@ -10,6 +10,7 @@ const koKR: Record<string, string> = {
   "appError.details": "컴포넌트 스택 보기",
   "appError.hint": "조사에 도움이 되도록 진단 정보가 기록되었습니다.",
   "appError.reload": "앱 다시 로드",
+  "appError.restart": "앱 다시 시작",
   "appError.retry": "다시 시도",
   "appError.sectionDescription":
     "오류가 이 섹션에만 국한되어 있어 앱의 나머지 부분은 계속 실행됩니다. 먼저 이 섹션을 다시 시도하고, 문제가 계속되면 앱을 새로고침하세요.",

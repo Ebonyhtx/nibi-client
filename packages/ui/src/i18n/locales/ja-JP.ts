@@ -10,6 +10,7 @@ const jaJP: Record<string, string> = {
   "appError.details": "コンポーネントスタックを表示",
   "appError.hint": "調査のため診断情報を記録しました。",
   "appError.reload": "アプリを再読み込み",
+  "appError.restart": "アプリを再起動",
   "appError.retry": "再試行",
   "appError.sectionDescription":
     "エラーはこのセクション内に限定されているため、アプリの他の部分は引き続き動作します。まずこのセクションを再試行し、問題が続く場合はアプリを再読み込みしてください。",

@@ -151,7 +151,10 @@ import {
 import { createWebRemoteControlFeatureGate } from "./webRemoteControlFeatureGate.js";
 import { reconnectWebRemoteControlWorkspaceInRenderer } from "./webRemoteControlRendererReconnect.js";
 import { sendWebRemoteControlStatusChangedToWindow } from "./webRemoteControlStatusEvents.js";
-import { executeDesktopCommand } from "./desktopCommandHandlers.js";
+import {
+  executeDesktopCommand,
+  registerMainWindowCrashRecovery,
+} from "./desktopCommandHandlers.js";
 import { clampDesktopZoomLevel, resolveDesktopZoomLevelFromFactor } from "./desktopZoom.js";
 import {
   getDesktopMenuLabel as getDesktopMenuLabelByLocale,
@@ -2152,6 +2155,17 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
     },
   });
   registerStabilityMainWindow(win);
+  // 只为主业务窗口提供应用级崩溃恢复；网页 guest、资源管理器等辅助窗口仍由各自 owner 处理。
+  registerMainWindowCrashRecovery({
+    window: win,
+    getLocale: () => currentApplicationLocale,
+    isQuitting: () =>
+      forceQuitRef.current ||
+      explicitQuitRef.current ||
+      hasPreparedAppQuit ||
+      appQuitPreparationInFlight !== null,
+    logger,
+  });
   return win;
 }
 

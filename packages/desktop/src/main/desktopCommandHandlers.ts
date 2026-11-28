@@ -79,6 +79,139 @@ function showMessageBoxWithOptionalParent(
     ? dialog.showMessageBox(parentWindow, options)
     : dialog.showMessageBox(options);
 }
+
+// 崩溃恢复重启去重：一次事故只允许一次紧急重启、一个恢复弹窗。
+let crashRestartRequested = false;
+let crashRecoveryDialogOpen = false;
+
+// 弹窗文案是主进程模块内常量：崩溃后 renderer 可能已无法完成 i18n 初始化，
+// 原生弹窗只能由 Main 按当前界面语言自行解析。
+const CRASH_RECOVERY_MESSAGES: Record<
+  Locale,
+  { message: string; detail: string; restart: string; later: string }
+> = {
+  "zh-CN": {
+    message: "应用界面已崩溃",
+    detail: "可以重启 NIBI 继续使用。所有应用窗口将关闭，未保存的内容可能丢失。",
+    restart: "重启应用",
+    later: "稍后",
+  },
+  "en-US": {
+    message: "The app interface has crashed",
+    detail:
+      "You can restart NIBI to continue. All app windows will close, and unsaved content may be lost.",
+    restart: "Restart app",
+    later: "Later",
+  },
+  "ja-JP": {
+    message: "アプリの画面がクラッシュしました",
+    detail:
+      "NIBI を再起動して続きを利用できます。すべてのアプリ ウィンドウが閉じられ、保存されていない内容は失われる可能性があります。",
+    restart: "アプリを再起動",
+    later: "後で",
+  },
+  "ko-KR": {
+    message: "앱 화면이 중단되었습니다",
+    detail:
+      "NIBI를 다시 시작하여 계속 사용할 수 있습니다. 모든 앱 창이 닫히며 저장하지 않은 내용은 손실될 수 있습니다.",
+    restart: "앱 다시 시작",
+    later: "나중에",
+  },
+  "ru-RU": {
+    message: "Интерфейс приложения аварийно завершился",
+    detail:
+      "Можно перезапустить NIBI, чтобы продолжить работу. Все окна приложения будут закрыты, несохранённое содержимое может быть потеряно.",
+    restart: "Перезапустить приложение",
+    later: "Позже",
+  },
+};
+
+/**
+ * 崩溃后的紧急重启：一次 `app.relaunch()` + `app.exit(0)`。
+ * 崩溃后 renderer 或 Host 可能无法完成退出屏障；用户选择紧急重启时直接退出，
+ * 不再走普通 quit 的确认和清理等待，否则重启按钮仍可能卡住。
+ */
+export function restartAppAfterCrash(logger: { info: (...args: unknown[]) => void }) {
+  if (crashRestartRequested) return;
+  crashRestartRequested = true;
+  try {
+    logger.info("[crash-recovery] restarting application");
+    app.relaunch();
+    app.exit(0);
+  } catch (error) {
+    crashRestartRequested = false;
+    throw error;
+  }
+}
+
+/**
+ * renderer 崩溃后的原生恢复弹窗（Main 是重启动作与原生弹窗的唯一 owner）。
+ * 四重 guard 防叠加：弹窗已打开 / 已请求重启 / 窗口已销毁 / 应用退出中；
+ * 响应到达时还要复查 `webContents.isCrashed()`——弹窗等待期间用户可能已关窗、
+ * 刷新或退出，旧响应不能再重启一个已恢复的实例。
+ */
+export async function showRendererCrashDialog(options: {
+  window: BrowserWindow;
+  locale: Locale;
+  isQuitting: () => boolean;
+  logger: { info: (...args: unknown[]) => void; error: (...args: unknown[]) => void };
+}): Promise<void> {
+  const { window: win, logger } = options;
+  if (crashRecoveryDialogOpen || crashRestartRequested || win.isDestroyed() || options.isQuitting())
+    return;
+  crashRecoveryDialogOpen = true;
+  try {
+    const messages = CRASH_RECOVERY_MESSAGES[options.locale];
+    if (win.isMinimized()) win.restore();
+    win.show();
+    const result = await dialog.showMessageBox(win, {
+      type: "error",
+      title: "NIBI",
+      message: messages.message,
+      detail: messages.detail,
+      buttons: [messages.restart, messages.later],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (
+      result.response === 0 &&
+      !win.isDestroyed() &&
+      win.webContents.isCrashed() &&
+      !options.isQuitting()
+    ) {
+      restartAppAfterCrash(logger);
+    }
+  } catch (error) {
+    logger.error("[crash-recovery] recovery dialog failed:", error);
+  } finally {
+    crashRecoveryDialogOpen = false;
+  }
+}
+
+/**
+ * 主业务窗口的崩溃判定接线（网页 guest / 辅助窗口不注册）。
+ * 判定阈值不可变：clean-exit 一律忽略；killed 仅在 exitCode === 0 时忽略。
+ * Electron 在部分平台把 forcefullyCrashRenderer 报成 killed + 非零退出码，
+ * 不能把所有 killed 当作正常退出，否则真实 renderer 崩溃仍没有重启入口。
+ */
+export function registerMainWindowCrashRecovery(options: {
+  window: BrowserWindow;
+  getLocale: () => Locale;
+  isQuitting: () => boolean;
+  logger: { info: (...args: unknown[]) => void; error: (...args: unknown[]) => void };
+}): void {
+  options.window.webContents.on("render-process-gone", (_event, details) => {
+    if (details.reason === "clean-exit" || (details.reason === "killed" && details.exitCode === 0))
+      return;
+    void showRendererCrashDialog({
+      window: options.window,
+      locale: options.getLocale(),
+      isQuitting: options.isQuitting,
+      logger: options.logger,
+    });
+  });
+}
 async function clearAllDataAndRelaunch(options: {
   credentialsDir: string;
   logger: {
@@ -619,6 +752,9 @@ export async function executeDesktopCommand(options: {
       return;
     case DesktopCommandIds.RelaunchApp:
       await options.onRelaunchApp();
+      return;
+    case DesktopCommandIds.RestartAfterCrash:
+      restartAppAfterCrash(options.logger);
       return;
     case DesktopCommandIds.OpenFeedback:
       await openFeedback(options.logger, targetWindow, options.fetchHelpConfig);

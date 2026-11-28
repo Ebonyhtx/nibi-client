@@ -21,6 +21,8 @@ interface AppErrorBoundaryProps {
    * Desktop 等宿主可传入此回调，将 React 错误边界捕获的异常转发到监控 SDK。
    */
   onCaughtReactError?: (error: Error, errorInfo: ErrorInfo) => void;
+  /** 宿主注入紧急重启能力；根边界位于 Provider 外，不能依赖故障子树。未注入的宿主（web/手机）不显示重启按钮。 */
+  onRestart?: () => Promise<unknown>;
 }
 
 interface AppErrorBoundaryState {
@@ -102,6 +104,7 @@ function ErrorFallback({
   componentStack,
   onReset,
   onReload,
+  onRestart,
   isDesktop,
   isMacDesktop,
   isWindowsDesktop,
@@ -110,6 +113,7 @@ function ErrorFallback({
   componentStack: string;
   onReset: () => void;
   onReload: () => void;
+  onRestart?: () => void;
   isDesktop?: boolean;
   isMacDesktop?: boolean;
   isWindowsDesktop?: boolean;
@@ -154,6 +158,12 @@ function ErrorFallback({
               <RefreshCw />
               {formatBoundaryMessage("appError.reload")}
             </Button>
+            {onRestart ? (
+              <Button type="button" variant="outline" onClick={onRestart} data-testid="app-error-restart">
+                <RefreshCw />
+                {formatBoundaryMessage("appError.restart")}
+              </Button>
+            ) : null}
           </div>
 
           <p className="mt-4 text-ui-base leading-5 text-on-surface-muted">
@@ -342,6 +352,12 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     }
   };
 
+  private handleRestart = () => {
+    void this.props.onRestart?.().catch((error: unknown) => {
+      logger.error("[AppErrorBoundary] restart failed:", error);
+    });
+  };
+
   override render() {
     if (!this.state.error) {
       return this.props.children;
@@ -353,6 +369,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
         componentStack={this.state.componentStack}
         onReset={this.handleReset}
         onReload={this.handleReload}
+        onRestart={this.props.onRestart ? this.handleRestart : undefined}
         isDesktop={this.props.isDesktop}
         isMacDesktop={this.props.isMacDesktop}
         isWindowsDesktop={this.props.isWindowsDesktop}
