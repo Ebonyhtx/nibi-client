@@ -62,7 +62,7 @@ const POSIX_BASH_PATH =
     ? undefined
     : findExecutable(["bash", "/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash"]);
 const WINDOWS_GIT_BASH_PATH =
-  process.platform === "win32" ? resolveWindowsGitBashShell(process.env) : undefined;
+  process.platform === "win32" ? await resolveWindowsGitBashShell(process.env) : undefined;
 
 function findExecutable(candidates: Array<string | undefined>): string | undefined {
   return candidates.find((candidate) => candidate !== undefined && commandExists(candidate));
@@ -2657,8 +2657,8 @@ describe("NodeExecutionAdapter", () => {
     expect(decodeExecutionOutputBuffer(utf8, "gb18030")).toBe("草稿");
   });
 
-  it.skipIf(!POSIX_BASH_PATH)("can rewrite posix-bash commands without -l", () => {
-    const command = resolveExecutionCommand(
+  it.skipIf(!POSIX_BASH_PATH)("can rewrite posix-bash commands without -l", async () => {
+    const command = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "echo before",
@@ -2685,8 +2685,8 @@ describe("NodeExecutionAdapter", () => {
     expect(rewritten.args).toEqual(["-c", "echo after"]);
   });
 
-  it("resolves Windows .cmd argv commands through cmd.exe", () => {
-    const resolved = resolveExecutionCommand(
+  it("resolves Windows .cmd argv commands through cmd.exe", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "argv",
         file: "pnpm",
@@ -2712,8 +2712,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("quotes Windows .cmd argv arguments without requiring git-bash", () => {
-    const resolved = resolveExecutionCommand(
+  it("quotes Windows .cmd argv arguments without requiring git-bash", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "argv",
         file: "pnpm",
@@ -2744,8 +2744,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("keeps Windows .exe argv commands shell-free after PATH resolution", () => {
-    const resolved = resolveExecutionCommand(
+  it("keeps Windows .exe argv commands shell-free after PATH resolution", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "argv",
         file: "tool",
@@ -2769,8 +2769,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("uses ComSpec as the default Windows shell", () => {
-    const resolved = resolveExecutionCommand(
+  it("uses ComSpec as the default Windows shell", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "dir",
@@ -2791,8 +2791,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("keeps generic Windows shell commands on the legacy shell path", () => {
-    const resolved = resolveExecutionCommand(
+  it("keeps generic Windows shell commands on the legacy shell path", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "dir",
@@ -2824,8 +2824,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("keeps generic POSIX shell commands on the legacy Node shell path", () => {
-    const resolved = resolveExecutionCommand(
+  it("keeps generic POSIX shell commands on the legacy Node shell path", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "echo ok",
@@ -2850,8 +2850,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("uses a valid user-configured Windows Git Bash override before auto detection", () => {
-    const resolved = resolveExecutionCommand(
+  it("uses a valid user-configured Windows Git Bash override before auto detection", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "printf 'ok\\n'",
@@ -2884,8 +2884,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("falls back to auto detection when the user-configured shell no longer exists", () => {
-    const resolved = resolveExecutionCommand(
+  it("falls back to auto detection when the user-configured shell no longer exists", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "printf 'ok\\n'",
@@ -2915,8 +2915,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("resolves Windows Git Bash from the default Program Files path for posix-bash", () => {
-    const resolved = resolveExecutionCommand(
+  it("resolves Windows Git Bash from the default Program Files path for posix-bash", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "printf 'ok\\n'",
@@ -2940,8 +2940,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("resolves Windows Git Bash from git.exe on PATH", () => {
-    const resolved = resolveExecutionCommand(
+  it("resolves Windows Git Bash from git.exe on PATH", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "printf 'ok\\n'",
@@ -2966,8 +2966,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("uses a valid user-configured Windows cmd override before auto detection", () => {
-    const resolved = resolveExecutionCommand(
+  it("uses a valid user-configured Windows cmd override before auto detection", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "dir",
@@ -3000,8 +3000,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("uses the cmd.exe fallback override before auto Git Bash detection", () => {
-    const resolved = resolveExecutionCommand(
+  it("uses the cmd.exe fallback override before auto Git Bash detection", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "dir",
@@ -3031,8 +3031,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("falls back to ComSpec when Windows Git Bash cannot be resolved", () => {
-    const resolved = resolveExecutionCommand(
+  it("falls back to ComSpec when Windows Git Bash cannot be resolved", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "dir",
@@ -3057,9 +3057,9 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("keeps CMD parentheses and metacharacters unchanged in the Bash fallback", () => {
+  it("keeps CMD parentheses and metacharacters unchanged in the Bash fallback", async () => {
     const command = "if exist input.txt (echo yes) else (echo no) & echo done";
-    const resolved = resolveExecutionCommand(
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command,
@@ -3095,8 +3095,8 @@ describe("NodeExecutionAdapter", () => {
 
   it.skipIf(process.platform === "win32")(
     "resolves posix-bash shell commands through bash without Node shell wrapping",
-    () => {
-      const resolved = resolveExecutionCommand(
+    async () => {
+      const resolved = await resolveExecutionCommand(
         {
           mode: "shell",
           command: "echo ok",
@@ -3128,8 +3128,8 @@ describe("NodeExecutionAdapter", () => {
 
   it.skipIf(process.platform === "win32")(
     "prefers zsh for posix-bash shell commands when the user shell is not bash",
-    () => {
-      const resolution = resolveEffectiveBashShellSelection({
+    async () => {
+      const resolution = await resolveEffectiveBashShellSelection({
         env: {
           PATH: "/zsh/bin:/bash/bin",
           SHELL: "/bin/fish",
@@ -3137,7 +3137,7 @@ describe("NodeExecutionAdapter", () => {
         exists: (path) => path === "/zsh/bin/zsh" || path === "/bash/bin/bash",
         platform: "darwin",
       });
-      const resolved = resolveExecutionCommand(
+      const resolved = await resolveExecutionCommand(
         {
           mode: "shell",
           command: "echo ok",
@@ -3171,8 +3171,8 @@ describe("NodeExecutionAdapter", () => {
 
   it.skipIf(process.platform === "win32")(
     "falls back to fixed POSIX shell directories for posix-bash commands",
-    () => {
-      const resolved = resolveExecutionCommand(
+    async () => {
+      const resolved = await resolveExecutionCommand(
         {
           mode: "shell",
           command: "echo ok",
@@ -3198,8 +3198,8 @@ describe("NodeExecutionAdapter", () => {
 
   it.skipIf(process.platform === "win32")(
     "uses the provided auto-detected shell snapshot instead of re-detecting POSIX shells",
-    () => {
-      const resolved = resolveExecutionCommand(
+    async () => {
+      const resolved = await resolveExecutionCommand(
         {
           mode: "shell",
           command: "echo ok",
@@ -3233,8 +3233,8 @@ describe("NodeExecutionAdapter", () => {
 
   it.skipIf(process.platform === "win32")(
     "falls back to the legacy shell command when posix-bash cannot resolve bash or zsh",
-    () => {
-      const resolution = resolveEffectiveBashShellSelection({
+    async () => {
+      const resolution = await resolveEffectiveBashShellSelection({
         env: {
           PATH: "/no-shells",
           SHELL: "/bin/fish",
@@ -3242,7 +3242,7 @@ describe("NodeExecutionAdapter", () => {
         exists: () => false,
         platform: "linux",
       });
-      const resolved = resolveExecutionCommand(
+      const resolved = await resolveExecutionCommand(
         {
           mode: "shell",
           command: "echo ok",
@@ -3275,8 +3275,8 @@ describe("NodeExecutionAdapter", () => {
 
   it.skipIf(process.platform === "win32")(
     "preserves a legacy shell snapshot instead of re-detecting POSIX shells",
-    () => {
-      const resolved = resolveExecutionCommand(
+    async () => {
+      const resolved = await resolveExecutionCommand(
         {
           mode: "shell",
           command: "echo ok",
@@ -3306,8 +3306,8 @@ describe("NodeExecutionAdapter", () => {
     },
   );
 
-  it("describes auto-detected Windows Git Bash as the effective Bash shell", () => {
-    const resolution = resolveEffectiveBashShellSelection({
+  it("describes auto-detected Windows Git Bash as the effective Bash shell", async () => {
+    const resolution = await resolveEffectiveBashShellSelection({
       env: {
         PATH: "",
       },
@@ -3328,8 +3328,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("uses the provided auto-detected Windows Git Bash snapshot instead of re-detecting", () => {
-    const resolved = resolveExecutionCommand(
+  it("uses the provided auto-detected Windows Git Bash snapshot instead of re-detecting", async () => {
+    const resolved = await resolveExecutionCommand(
       {
         mode: "shell",
         command: "pwd",
@@ -3359,8 +3359,8 @@ describe("NodeExecutionAdapter", () => {
     });
   });
 
-  it("keeps explicit Windows CMD selection ahead of auto-detected Git Bash", () => {
-    const resolution = resolveEffectiveBashShellSelection({
+  it("keeps explicit Windows CMD selection ahead of auto-detected Git Bash", async () => {
+    const resolution = await resolveEffectiveBashShellSelection({
       env: {
         PATH: "",
       },

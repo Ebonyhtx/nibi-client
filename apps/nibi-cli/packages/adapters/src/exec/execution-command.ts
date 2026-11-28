@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { extname } from "node:path";
 import { sanitizeNibiRuntimeEnvInPlace } from "@nibi/shared";
+import type { WindowsGitBashDiscoveryOptions } from "@nibi/shared/node";
 import { applyNetworkEgressEnv, type NetworkEgressEnvPolicy } from "../network/subprocess-env.js";
 import {
   resolveEffectiveBashShellSelection,
@@ -68,16 +69,17 @@ export function buildExecutionEnv(
   return env;
 }
 
-export function resolveExecutionCommand(
+export async function resolveExecutionCommand(
   command: ExecutionCommand,
   options: {
     cwd?: string;
     env?: NodeJS.ProcessEnv;
     exists?: (path: string) => boolean;
+    gitBashDiscovery?: Omit<WindowsGitBashDiscoveryOptions, "env" | "platform" | "isExecutable">;
     platform?: NodeJS.Platform;
     resolvedShell?: ResolvedSpawnCommand;
   } = {},
-): ResolvedSpawnCommand {
+): Promise<ResolvedSpawnCommand> {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
 
@@ -87,9 +89,10 @@ export function resolveExecutionCommand(
     }
 
     if (command.shellProfile === "posix-bash") {
-      const resolution = resolveEffectiveBashShellSelection({
+      const resolution = await resolveEffectiveBashShellSelection({
         env,
         exists: options.exists,
+        gitBashDiscovery: options.gitBashDiscovery,
         override: command.shellOverride,
         platform,
       });
