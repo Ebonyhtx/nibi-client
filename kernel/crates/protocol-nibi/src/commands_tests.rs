@@ -675,6 +675,26 @@ fn send_text_turn_facts_only_include_this_turn() {
     assert!(super::turn_facts(&json!({"text": "hi"})).is_none());
 }
 
+/// turn 级名单的解析（NIBI #21）：精确工具名原样保留（含 `mcp__` 前缀名），去重去空；
+/// 没带或全是空项时 None（不发空命令）。
+#[test]
+fn send_text_tool_disallowlist_is_parsed_deduped_and_optional() {
+    let tools = super::turn_tool_disallowlist(&json!({
+        "text": "hi",
+        "toolDisallowlist": ["CronCreate", "mcp__srv__secretTool", "CronCreate", " ", ""],
+    }))
+    .unwrap();
+    assert_eq!(tools, ["CronCreate", "mcp__srv__secretTool"]);
+    for payload in [
+        json!({"text": "hi"}),
+        json!({"text": "hi", "toolDisallowlist": []}),
+        json!({"text": "hi", "toolDisallowlist": [" ", ""]}),
+        json!({"text": "hi", "toolDisallowlist": "CronCreate"}),
+    ] {
+        assert!(super::turn_tool_disallowlist(&payload).is_none(), "{payload}");
+    }
+}
+
 // ── 受管 worktree 的会话 cwd 校验（createSession.cwd / forkAssistant.targetCwd）──
 
 fn worktree_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {

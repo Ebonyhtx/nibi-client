@@ -25,6 +25,9 @@ pub struct RecordingSink {
     intents: Mutex<Vec<(OperationId, String)>>,
     events: Mutex<Vec<QueryEvent>>,
     steering: Mutex<Vec<String>>,
+    /// 这一轮的工具禁用名单（turn 级 toolDisallowlist）：`turn_tool_disallowlist` 的现值，
+    /// 测试用它模拟会话 actor 的名单。
+    disallowlist: Mutex<Vec<String>>,
     /// `commit_metered` 的计量，按提交顺序，带同批消息的 id（usage.md §2.5）。
     metered: Mutex<Vec<(Option<crate::ids::MessageId>, crate::metering::Metered)>>,
 }
@@ -33,6 +36,11 @@ impl RecordingSink {
     /// 下一次 `take_steering` 取走的插话。
     pub fn steer(&self, text: &str) {
         lock(&self.steering).push(text.to_owned());
+    }
+
+    /// 整份替换这一轮的工具禁用名单（NIBI #21）：下一次 `turn_tool_disallowlist` 读到它。
+    pub fn disallow_tools(&self, tools: &[&str]) {
+        *lock(&self.disallowlist) = tools.iter().map(|tool| (*tool).to_owned()).collect();
     }
 
     pub fn messages(&self) -> Vec<Message> {
@@ -109,6 +117,10 @@ impl RunSink for RecordingSink {
     async fn emit(&self, event: QueryEvent) -> bool {
         lock(&self.events).push(event);
         true
+    }
+
+    async fn turn_tool_disallowlist(&self) -> Vec<String> {
+        lock(&self.disallowlist).clone()
     }
 }
 

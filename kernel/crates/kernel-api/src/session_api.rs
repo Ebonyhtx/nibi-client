@@ -92,6 +92,14 @@ pub enum Command {
         command: CommandId,
         facts: crate::automation::TurnFacts,
     },
+    /// 这一轮的工具禁用名单（NIBI #21，`sendText.toolDisallowlist`，turn 级）：协议层在 `Submit`
+    /// 之前发；会话 actor 只在开这一轮时取走（并入的插话把它自己的名单并进正在跑的同一轮），
+    /// 不写会话级配置。名单按工具名精确匹配（含 `mcp__` 前缀名），主循环的快照过滤与派发复查
+    /// 都读它。没有名单的输入不发这条。
+    SetTurnToolDisallowlist {
+        command: CommandId,
+        tools: Vec<String>,
+    },
     /// 受管 worktree 的创建结果（NIBI `createSession.worktreeCreation`）：协议层在建会话之后、首条
     /// 输入之前发；会话 actor 只在首轮持久化时取走，写成 timeline part 并发 [`KernelEvent::WorktreeCreated`]。
     /// 重复发送保持第一次的事实。

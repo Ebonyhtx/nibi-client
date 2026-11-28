@@ -116,6 +116,8 @@ impl Actor {
             prompt: None,
             command: None,
             turn_facts: Default::default(),
+            // 压缩是维护回合，不来自 sendText，没有轮级名单。
+            tool_disallowlist: Vec::new(),
         });
         Ok(())
     }

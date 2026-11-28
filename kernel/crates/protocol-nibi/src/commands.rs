@@ -1024,6 +1024,19 @@ fn turn_facts(payload: &Value) -> Option<nibi_kernel_api::automation::TurnFacts>
     })
 }
 
+/// `sendText` 的 turn 级工具禁用名单（NIBI #21）：精确工具名（含 `mcp__` 前缀名），大小写敏感。
+/// 去重、去空（schema 只保证非空字符串，不保证 trim 后非空）；空名单返回 None（不发空命令）。
+fn turn_tool_disallowlist(payload: &Value) -> Option<Vec<String>> {
+    let names = payload.get("toolDisallowlist")?.as_array()?;
+    let mut unique = std::collections::BTreeSet::new();
+    for name in names {
+        if let Some(name) = name.as_str().map(str::trim).filter(|name| !name.is_empty()) {
+            unique.insert(name.to_owned());
+        }
+    }
+    (!unique.is_empty()).then(|| unique.into_iter().collect())
+}
+
 async fn send_text(
     server: &Server,
     handle: &dyn SessionHandle,
@@ -1042,6 +1055,21 @@ async fn send_text(
             Command::SetTurnFacts {
                 command: CommandId::new(command),
                 facts,
+            },
+        )
+        .await;
+    }
+    // turn 级工具禁用名单（NIBI #21，`toolDisallowlist`）：与轮次事实同一个生命周期。Host 一直在
+    // sendText 里带它（automation 轮强制去掉 Cron 三件套、cron task 会话的后续输入保持工具面隔离、
+    // workflow actor 的轮级工具面），内核此前收到后直接丢弃——模型仍看得到名单里的工具，猜名调用
+    // 也照常执行。开这一轮之前交给 actor，主循环按它过滤快照、派发处按 no_such_tool 复查。
+    if let Some(tools) = turn_tool_disallowlist(payload) {
+        send(
+            handle,
+            &format!("{command}:turn-tools"),
+            Command::SetTurnToolDisallowlist {
+                command: CommandId::new(command),
+                tools,
             },
         )
         .await;

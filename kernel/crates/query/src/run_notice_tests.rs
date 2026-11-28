@@ -89,6 +89,7 @@ async fn notices_join_the_run_after_the_steering_input() {
         sink,
         parts: parts(model.clone(), Vec::new()),
         exhausted: Default::default(),
+        tool_disallowlist: Default::default(),
     });
     assert_eq!(
         super::run(scope, first).await.unwrap(),

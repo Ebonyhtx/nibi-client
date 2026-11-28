@@ -166,6 +166,7 @@ async fn run(goal: Option<&str>, verdicts: Vec<StopVerdict>, agent: Option<Agent
         sink: sink.clone(),
         parts,
         exhausted: Default::default(),
+        tool_disallowlist: Default::default(),
     });
     let stop = crate::run::run(scope, request).await.unwrap();
     let asked = std::mem::take(&mut *evaluator.asked.lock().unwrap());

@@ -162,6 +162,10 @@ pub(crate) struct Running {
     pub(crate) command: Option<CommandId>,
     /// 这一轮输入携带的固定事实（`sendText` 的 automationId / botDeliveryTarget）。
     pub(crate) turn_facts: nibi_kernel_api::automation::TurnFacts,
+    /// 这一轮的工具禁用名单（turn 级 toolDisallowlist，NIBI #21）：开这一轮的输入带的名单，并入的
+    /// 插话把它自己的名单并进来（只增不减）。主循环经 sink 读现值；回合结束随 Running 一起丢弃，
+    /// 会话级不存。
+    pub(crate) tool_disallowlist: Vec<String>,
 }
 
 enum Next {
@@ -283,6 +287,9 @@ pub(crate) struct Actor {
     /// 已经收到、还没开回合的轮次事实（[`Command::SetTurnFacts`]，键是输入的命令 id）。排队输入
     /// 升格为回合时才取走；不写会话级配置（绑定会话里的用户轮仍然可以改任务）。
     pub(crate) pending_turn_facts: HashMap<CommandId, nibi_kernel_api::automation::TurnFacts>,
+    /// 已经收到、还没开回合的工具禁用名单（[`Command::SetTurnToolDisallowlist`]，键是输入的命令
+    /// id）。与轮次事实同一个生命周期：开这一轮时取走，被丢弃的输入也在这里清掉，会话级不存。
+    pub(crate) pending_turn_disallowlist: HashMap<CommandId, Vec<String>>,
     seen: HashSet<CommandId>,
     /// 草稿（NIBI legacy `session/create` 的 `persistence: "deferred"`）：还没有会话行。期间的提交只改
     /// 内存；第一条用户输入（[`opens_turn`]）提交时 [`Self::promote`] 写会话行与初始事实，之后照常落库。
@@ -411,6 +418,7 @@ impl Actor {
             pending_worktree_creation: None,
             pending_intents: HashMap::new(),
             pending_turn_facts: HashMap::new(),
+            pending_turn_disallowlist: HashMap::new(),
             seen: HashSet::new(),
             draft,
             pending_project_mode: std::sync::Mutex::new(None),
@@ -901,6 +909,11 @@ impl Actor {
             Command::SetTurnFacts { command, facts } => {
                 // 与意图一样只在输入的命令上；开这一轮时取走，排队输入等升格时再取。
                 self.pending_turn_facts.insert(command, facts);
+                accepted()
+            }
+            Command::SetTurnToolDisallowlist { command, tools } => {
+                // 与轮次事实同一个生命周期：开这一轮时取走。同一命令重发（客户端重试）时整份覆盖。
+                self.pending_turn_disallowlist.insert(command, tools);
                 accepted()
             }
             Command::SetWorktreeCreation { creation } => {

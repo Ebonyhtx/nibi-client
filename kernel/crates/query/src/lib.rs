@@ -118,6 +118,10 @@ pub(crate) struct RunScope {
     pub(crate) parts: QueryParts,
     /// 本次运行里等满过预算的 MCP 服务器（直接调用连接中服务器的工具，ext.md §3.8）。
     pub(crate) exhausted: mcp_wait::Exhausted,
+    /// 这一轮的工具禁用名单（NIBI #21，turn 级 toolDisallowlist）：owner 是会话 actor，并入的
+    /// 插话会把它自己的名单并进当前轮，所以主循环每一步从 sink 取现值写进这里；派发处（流的
+    /// tool_use 回调）是同步代码，从这里读。按工具名精确匹配，大小写敏感。
+    pub(crate) tool_disallowlist: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl RunScope {
@@ -147,6 +151,27 @@ impl RunScope {
             .current_workspace()
             .await
             .unwrap_or_else(|| self.workspace.clone())
+    }
+
+    /// 取这一轮名单的现值（NIBI #21）：主循环每一步（StepTools::refresh）与并入插话后调用，
+    /// 把会话 actor 的现值整份换进来。输出端没有名单时清空（子代理、压缩与测试替身）。
+    pub(crate) async fn refresh_tool_disallowlist(&self) {
+        let tools = self.sink.turn_tool_disallowlist().await;
+        let mut list = match self.tool_disallowlist.lock() {
+            Ok(list) => list,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        list.clear();
+        list.extend(tools);
+    }
+
+    /// 这个工具名是否在这一轮的禁用名单里（精确匹配，大小写敏感）。
+    pub(crate) fn tool_disallowed(&self, name: &str) -> bool {
+        match self.tool_disallowlist.lock() {
+            Ok(list) => list.contains(name),
+            // 名单只含 String，锁中毒时退回「不禁用」：漏禁是策略回退，误禁会挡住整轮工作。
+            Err(_) => false,
+        }
     }
 }
 
@@ -206,6 +231,8 @@ impl QueryRunner for QueryLoop {
             sink,
             parts,
             exhausted: Default::default(),
+            // 名单的初值由主循环第一次刷新从 sink 取（owner 是会话 actor，开轮时已放好）。
+            tool_disallowlist: Default::default(),
         });
         run::run(scope, request).await
     }

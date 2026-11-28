@@ -244,6 +244,11 @@ impl Actor {
         });
         let turn = self.deps.ids.turn();
         let turn_facts = self.pending_turn_facts.remove(&command).unwrap_or_default();
+        // 这一轮的工具禁用名单（NIBI #21）：与轮次事实同一个生命周期，开这一轮时取走。
+        let tool_disallowlist = self
+            .pending_turn_disallowlist
+            .remove(&command)
+            .unwrap_or_default();
         self.log.append(KernelEvent::TurnStarted {
             turn: turn.clone(),
             command: Some(command.clone()),
@@ -380,6 +385,7 @@ impl Actor {
             prompt: Some(prompt),
             command: Some(command),
             turn_facts,
+            tool_disallowlist,
         });
     }
 

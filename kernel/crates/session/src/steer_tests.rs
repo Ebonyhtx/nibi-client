@@ -223,3 +223,56 @@ mod user_prompt_submit {
         );
     }
 }
+
+mod turn_tool_disallowlist {
+    //! turn 级 toolDisallowlist（NIBI #21）：并入的插话把它自己的名单并进正在跑的同一轮，对
+    //! 剩余的模型轮立即生效；开轮名单与排队升格的用例在 queue_tests.rs。
+
+    use std::sync::Arc;
+
+    use nibi_kernel_api::model::ModelRequest;
+    use nibi_kernel_api::testing::{FakeTool, NoHooks};
+    use nibi_kernel_api::tool::Tool;
+
+    use super::*;
+
+    fn names(request: &ModelRequest) -> Vec<String> {
+        request.tools.iter().map(|tool| tool.name.clone()).collect()
+    }
+
+    fn disallow(id: &str, command: &str, tools: &[&str]) -> CommandEnvelope {
+        CommandEnvelope {
+            id: CommandId::new(id),
+            command: Command::SetTurnToolDisallowlist {
+                command: CommandId::new(command),
+                tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn an_absorbed_steer_extends_the_running_turns_disallowlist() {
+        let scope = TaskScope::root("test", |_| {});
+        let tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(AskingTool) as Arc<dyn Tool>,
+            Arc::new(FakeTool::new("Echo", true, "echo")),
+            Arc::new(FakeTool::new("Secret", true, "secret")),
+        ];
+        let (_store, model, session) =
+            asking_session_with_tools(&scope, Arc::new(NoHooks), tools).await;
+        let mut events = session.subscribe(Some(0));
+        session.send(submit("c1", "ask me")).await;
+        let interaction = asked(&mut events).await;
+        // 开轮没有名单：第一次请求看得到 Secret。
+        assert!(names(&model.requests()[0]).contains(&"Secret".to_owned()));
+        // 插话带着名单；它必须先于回答落进 actor（并入发生在工具结束后的边界）。
+        session.send(steer("c2", "also b")).await;
+        session.send(disallow("c4", "c2", &["Secret"])).await;
+        session.send(answer("c3", interaction)).await;
+        until_finished(&mut events, 1).await;
+        // 并入之后，同一轮的下一次请求立刻看不到 Secret，其余工具照常。
+        let requests = model.requests();
+        assert!(!names(&requests[1]).contains(&"Secret".to_owned()));
+        assert!(names(&requests[1]).contains(&"Echo".to_owned()));
+    }
+}

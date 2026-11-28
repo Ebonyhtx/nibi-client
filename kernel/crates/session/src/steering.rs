@@ -107,8 +107,19 @@ impl Actor {
                 continue;
             }
             match fate {
-                Fate::Absorbed => self.remove_input(&command),
+                Fate::Absorbed => {
+                    // 并入的插话把它自己的名单并进正在跑的同一轮（turn 级 toolDisallowlist，
+                    // NIBI #21）：只增不减，对当前轮剩余部分立即生效；插件话升格成独立回合时
+                    // 才有自己的名单。没有名单的插话不动当前轮。
+                    let tools = self.pending_turn_disallowlist.remove(&command);
+                    if let (Some(running), Some(tools)) = (self.running.as_mut(), tools) {
+                        running.tool_disallowlist.extend(tools);
+                    }
+                    self.remove_input(&command);
+                }
                 Fate::Dropped(notice) => {
+                    // UPS 阻塞丢弃的输入不会升格成回合：它的名单一并清掉，不在映射里滞留。
+                    self.pending_turn_disallowlist.remove(&command);
                     self.remove_input(&command);
                     // 只供显示，排在本次工具边界的 queued_command 之前（先给出 notices）。
                     if let Some(text) = notice {

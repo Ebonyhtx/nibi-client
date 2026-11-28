@@ -104,6 +104,11 @@ pub(crate) enum SinkRequest {
     TurnFacts {
         reply: oneshot::Sender<nibi_kernel_api::automation::TurnFacts>,
     },
+    /// 主循环读这一轮的工具禁用名单（turn 级 toolDisallowlist，NIBI #21）：并入的插话会把它的
+    /// 名单并进当前轮，所以每一步都读 actor 的现值，不用开轮时的快照。
+    TurnToolDisallowlist {
+        reply: oneshot::Sender<Vec<String>>,
+    },
     /// fork 子代理读已提交的对话（修复线 L-A，agents.md §8.1.2）。
     Conversation {
         reply: oneshot::Sender<Vec<Message>>,
@@ -531,6 +536,17 @@ impl RunSink for ActorSink {
         let (reply, answer) = oneshot::channel();
         self.sender.send(SinkRequest::Goal { reply }).await.ok()?;
         answer.await.ok().flatten()
+    }
+
+    /// 这一轮名单的 owner 是会话 actor 的当前回合（NIBI #21）：每步读现值，并入的插话会往当前轮
+    /// 并名单；没有回合或回合已收尾时为空。
+    async fn turn_tool_disallowlist(&self) -> Vec<String> {
+        let (reply, answer) = oneshot::channel();
+        self.sender
+            .send(SinkRequest::TurnToolDisallowlist { reply })
+            .await
+            .ok();
+        answer.await.unwrap_or_default()
     }
 
     /// R09：会话钉住的模型可见输入（每一步读一次；与模式、工作区同一个快照）。

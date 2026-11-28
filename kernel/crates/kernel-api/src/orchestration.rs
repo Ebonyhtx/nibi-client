@@ -274,6 +274,14 @@ pub trait RunSink: Interactions {
     async fn session_prompt(&self) -> Option<Arc<crate::session_prompt::SessionPrompt>> {
         None
     }
+
+    /// 这一轮的工具禁用名单（NIBI #21，turn 级 toolDisallowlist）：主循环每一步与并入插话后读一次——
+    /// 并入的插话会把它的名单并进正在跑的同一轮，所以与模式、工作区一样按 owner（会话 actor）的现值
+    /// 读。命中的工具不进模型请求的工具清单，派发处再按 no_such_tool 同款结果复查，绝不执行。缺省空：
+    /// 子代理、压缩与没有会话 owner 的输出端没有名单。
+    async fn turn_tool_disallowlist(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[async_trait]

@@ -280,6 +280,8 @@ impl Actor {
             prompt: users.last().map(|message| message.id().clone()),
             command: None,
             turn_facts: Default::default(),
+            // 通知/定时任务开的合成回合不来自 sendText，没有轮级名单。
+            tool_disallowlist: Vec::new(),
         });
         Ok(())
     }
@@ -392,6 +394,15 @@ impl Actor {
                     self.running
                         .as_ref()
                         .map(|running| running.turn_facts.clone())
+                        .unwrap_or_default(),
+                );
+            }
+            SinkRequest::TurnToolDisallowlist { reply } => {
+                // 每步读现值：并入的插话会往当前轮并名单（steering.rs），开轮时的快照会落后。
+                let _ = reply.send(
+                    self.running
+                        .as_ref()
+                        .map(|running| running.tool_disallowlist.clone())
                         .unwrap_or_default(),
                 );
             }

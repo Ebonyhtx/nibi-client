@@ -391,3 +391,62 @@ async fn auto_drain_skips_a_locked_queue_head_until_released() {
     )));
     assert!(view_queue(&session).await.is_empty());
 }
+
+mod turn_tool_disallowlist {
+    //! turn 级 toolDisallowlist（NIBI #21）：开轮的输入带名单，该轮的模型请求看不到它；排队输入
+    //! 升格成下一轮时带它自己的名单——turn 边界各管各的，会话级不存。并入插话的用例在 steer_tests.rs。
+
+    use std::sync::Arc;
+
+    use nibi_kernel_api::model::ModelRequest;
+    use nibi_kernel_api::testing::{FakeTool, NoHooks};
+    use nibi_kernel_api::tool::Tool;
+
+    use super::tests::{AskingTool, asking_session_with_tools, until_finished};
+    use super::*;
+
+    fn names(request: &ModelRequest) -> Vec<String> {
+        request.tools.iter().map(|tool| tool.name.clone()).collect()
+    }
+
+    fn disallow(id: &str, command: &str, tools: &[&str]) -> CommandEnvelope {
+        CommandEnvelope {
+            id: CommandId::new(id),
+            command: Command::SetTurnToolDisallowlist {
+                command: CommandId::new(command),
+                tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turn_hides_its_own_tools_and_a_promoted_input_gets_its_own() {
+        let scope = TaskScope::root("test", |_| {});
+        let tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(AskingTool) as Arc<dyn Tool>,
+            Arc::new(FakeTool::new("Echo", true, "echo")),
+            Arc::new(FakeTool::new("Secret", true, "secret")),
+        ];
+        let (_store, model, session) =
+            asking_session_with_tools(&scope, Arc::new(NoHooks), tools).await;
+        let mut events = session.subscribe(Some(0));
+        // 协议层在 Submit 之前发 SetTurnToolDisallowlist；actor 在开这一轮时取走。
+        session.send(disallow("c0", "c1", &["Secret"])).await;
+        session.send(submit("c1", "ask me")).await;
+        let interaction = asked(&mut events).await;
+        assert!(names(&model.requests()[0]).contains(&"Echo".to_owned()));
+        assert!(!names(&model.requests()[0]).contains(&"Secret".to_owned()));
+        // 排队输入自己带名单：升格后管它自己的轮。
+        session.send(disallow("c4", "c2", &["Echo"])).await;
+        session.send(submit("c2", "next")).await;
+        session.send(answer("c3", interaction)).await;
+        until_finished(&mut events, 2).await;
+        let requests = model.requests();
+        assert_eq!(requests.len(), 3);
+        // 第一轮的第二次请求仍然没有 Secret（整轮一致）。
+        assert!(!names(&requests[1]).contains(&"Secret".to_owned()));
+        // 下一轮换成它自己的名单：Echo 消失，Secret 回来（会话级不存）。
+        assert!(names(&requests[2]).contains(&"Secret".to_owned()));
+        assert!(!names(&requests[2]).contains(&"Echo".to_owned()));
+    }
+}

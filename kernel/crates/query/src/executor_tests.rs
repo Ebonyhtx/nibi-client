@@ -5,7 +5,7 @@ use nibi_kernel_api::abort::{Abort, AbortReason};
 use nibi_kernel_api::message::{ContentBlock, Message, StopReason, Usage};
 use nibi_kernel_api::model::{ModelError, ModelEvent};
 use nibi_kernel_api::orchestration::QueryStop;
-use nibi_kernel_api::testing::{FakeTool, ScriptedModel, text_response};
+use nibi_kernel_api::testing::{FakeTool, ScriptedModel, text_response, tool_use_response};
 use nibi_kernel_api::tool::Tool;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -172,4 +172,37 @@ async fn a_user_interrupt_rejects_running_tools_and_appends_the_interruption() {
             text: "[Request interrupted by user for tool use]".to_owned()
         }]
     );
+}
+
+/// turn 级名单的派发复查（NIBI #21）：快照过滤让名单里的工具一般不进请求，但模型仍可能猜名
+/// 调用；命中即按 no_such_tool 同款文本回错误结果，绝不执行——与 miss 同类，不是权限拒绝。
+#[tokio::test]
+async fn a_turn_disallowlist_rejects_the_tool_at_dispatch_without_executing() {
+    let model = Arc::new(ScriptedModel::new(vec![
+        tool_use_response("toolu_1", "Secret", &json!({})),
+        text_response(&["done"]),
+    ]));
+    let request = request("go");
+    let (scope, sink) = scope(
+        parts(
+            model,
+            vec![
+                Arc::new(FakeTool::new("Echo", true, "echo")) as Arc<dyn Tool>,
+                Arc::new(FakeTool::new("Secret", true, "secret side effect")),
+            ],
+        ),
+        &request,
+        Abort::new(),
+    );
+    sink.disallow_tools(&["Secret"]);
+    assert_eq!(
+        crate::run::run(scope, request).await.unwrap(),
+        QueryStop::Completed
+    );
+    let results = results(&sink.messages());
+    let call = results.iter().find(|(id, _, _)| id == "toolu_1").unwrap();
+    assert!(call.1.contains("No such tool available: Secret"), "{call:?}");
+    assert!(call.2, "the rejection is an error result");
+    // 绝不执行：FakeTool 的输出没有出现。
+    assert!(!call.1.contains("secret side effect"), "{call:?}");
 }

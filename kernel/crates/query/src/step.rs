@@ -27,8 +27,11 @@ pub(crate) struct StepTools {
 impl StepTools {
     /// 取快照并过滤：启用的工具；去掉当前模型的生效配置不支持的 WebSearch（要 `supportsNativeWebSearch`，修复线
     /// F23，tools-more.md §5；模型端口答不出能力时不去掉）；工具里有 ToolSearch 时去掉 WaitForMcpServers（tools-more.md
-    /// §3.3 第 4 条：乐观判断，`ENABLE_TOOL_SEARCH` 为关时 ToolSearch 不启用、不在快照里，工作线 F89）。
+    /// §3.3 第 4 条：乐观判断，`ENABLE_TOOL_SEARCH` 为关时 ToolSearch 不启用、不在快照里，工作线 F89）；
+    /// 这一轮禁用名单（turn 级 toolDisallowlist，NIBI #21）里的工具一并去掉——名单的 owner 是会话
+    /// actor，并入的插话会把它自己的名单并进当前轮，所以每次刷新都先取现值再过滤。
     pub(crate) async fn refresh(scope: &RunScope, selection: &ModelSelection) -> Self {
+        scope.refresh_tool_disallowlist().await;
         let capabilities = scope.parts.model.capabilities(selection).await;
         let web_search = capabilities
             .as_ref()
@@ -37,7 +40,11 @@ impl StepTools {
         let mut tools: Vec<Arc<dyn Tool>> = snapshot
             .tools
             .into_iter()
-            .filter(|tool| tool.is_enabled() && (web_search || !tool.needs_native_web_search()))
+            .filter(|tool| {
+                tool.is_enabled()
+                    && (web_search || !tool.needs_native_web_search())
+                    && !scope.tool_disallowed(tool.name())
+            })
             .collect();
         // 修改（工作线 F89）：不再看模型（F84 时禁用表里的模型不开）；`auto` 而这一步没到门槛时也去掉（乐观判断，tools-more.md §3.2.1）。
         if tools.iter().any(|tool| tool.name() == TOOL_SEARCH) {
@@ -47,6 +54,15 @@ impl StepTools {
             tools,
             mcp: snapshot.mcp,
         }
+    }
+
+    /// 按这一轮名单的现值重筛当步快照（NIBI #21）：工具边界的并入发生在刷新之后（run.rs 的顺序是
+    /// 先刷新、再 absorb_steering），并入把插话的名单并进了当前轮时，这一次请求的工具清单也要
+    /// 立即跟上，而不是等下一个工具批。
+    pub(crate) async fn retain_allowed(&mut self, scope: &RunScope) {
+        scope.refresh_tool_disallowlist().await;
+        self.tools
+            .retain(|tool| !scope.tool_disallowed(tool.name()));
     }
 
     pub(crate) fn names(&self) -> Vec<String> {

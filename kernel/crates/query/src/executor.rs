@@ -118,9 +118,19 @@ impl ToolBatch {
     }
 
     pub(crate) fn add(&mut self, id: ToolUseId, name: String, input: Value, assistant: MessageId) {
-        let tool = self.scope.parts.tools.find_for(&self.scope.session, &name);
-        // 找不到、它的服务器在首次连接时排成不可并发的调用，执行时再等。
-        let waits_for_mcp = tool.is_none() && mcp_wait::connecting(&self.scope, &name);
+        // 这一轮禁用名单的派发复查（turn 级 toolDisallowlist，NIBI #21）：快照过滤让名单里的工具
+        // 一般不进请求，但模型仍可能猜名调用——工具清单只过滤当步，历史里见过的名字模型记得住。
+        // 命中即按 no_such_tool 同款文本回错误结果（带相近名建议），绝不执行：这不是权限拒绝
+        // （判决链/Ask 那层的事），而是把名单里的工具对模型装作不存在。
+        let disallowed = self.scope.tool_disallowed(&name);
+        let tool = if disallowed {
+            None
+        } else {
+            self.scope.parts.tools.find_for(&self.scope.session, &name)
+        };
+        // 找不到、它的服务器在首次连接时排成不可并发的调用，执行时再等。名单命中的调用不等待：
+        // 等到了也不能执行。
+        let waits_for_mcp = !disallowed && tool.is_none() && mcp_wait::connecting(&self.scope, &name);
         let (safe, status) = match &tool {
             Some(tool) => (tool.is_concurrency_safe(&input), Status::Queued),
             None if waits_for_mcp => (false, Status::Queued),

@@ -160,6 +160,8 @@ impl Actor {
             prompt: Some(prompt),
             command: Some(command),
             turn_facts: Default::default(),
+            // bash 模式的回合不来自 sendText，没有轮级名单。
+            tool_disallowlist: Vec::new(),
         });
     }
 }

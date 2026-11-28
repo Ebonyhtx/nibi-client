@@ -118,6 +118,33 @@ fn mcp_registry() -> Arc<McpRegistry> {
     registry_of(&["Echo", "ToolSearch", "WaitForMcpServers"])
 }
 
+/// turn 级名单的快照过滤（NIBI #21）：会话 actor 在开轮时放好的名单，第一次刷新就生效——模型
+/// 请求的工具清单里看不到它（配对的派发复查在 executor_tests.rs）。
+#[tokio::test]
+async fn a_turn_disallowlist_hides_its_tools_from_the_snapshot() {
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&["done"])]));
+    let request = request("go");
+    let (scope, sink) = scope(
+        parts(
+            model.clone(),
+            vec![
+                Arc::new(FakeTool::new("Echo", true, "echo")) as Arc<dyn Tool>,
+                Arc::new(FakeTool::new("CronCreate", true, "cron")),
+            ],
+        ),
+        &request,
+        Abort::new(),
+    );
+    sink.disallow_tools(&["CronCreate"]);
+    crate::run::run(scope, request).await.unwrap();
+    let names: Vec<String> = model.requests()[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.clone())
+        .collect();
+    assert_eq!(names, ["Echo"]);
+}
+
 /// ToolSearch 被 deny 规则去掉时的工具快照（tools-more.md §3.2.1：这时 ToolSearch 不开）。
 fn mcp_registry_without_search() -> Arc<McpRegistry> {
     registry_of(&["Echo", "WaitForMcpServers"])

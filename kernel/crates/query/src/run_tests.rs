@@ -83,6 +83,7 @@ pub(crate) fn scope(
         sink: sink.clone(),
         parts,
         exhausted: Default::default(),
+        tool_disallowlist: Default::default(),
     });
     (scope, sink)
 }

@@ -16,6 +16,7 @@ use nibi_kernel_api::testing::{
     NoTools, ScriptedModel, SequentialIds, UnusedEnvironment, local_services, machine, selection,
     text_response,
 };
+use nibi_kernel_api::tool::Tool;
 use nibi_kernel_query::{QueryLoop, QueryParts};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -234,6 +235,15 @@ async fn asking_session_with(
     scope: &TaskScope,
     hooks: Arc<dyn nibi_kernel_api::hooks::HookRunner>,
 ) -> (Arc<MemoryStore>, Arc<ScriptedModel>, Session) {
+    asking_session_with_tools(scope, hooks, vec![Arc::new(AskingTool) as Arc<dyn Tool>]).await
+}
+
+/// 同 [`asking_session_with`]，工具表换成给定的清单（turn 级名单的可见性断言，steer_tests.rs）。
+pub(crate) async fn asking_session_with_tools(
+    scope: &TaskScope,
+    hooks: Arc<dyn nibi_kernel_api::hooks::HookRunner>,
+    tools: Vec<Arc<dyn Tool>>,
+) -> (Arc<MemoryStore>, Arc<ScriptedModel>, Session) {
     let store = Arc::new(MemoryStore::default());
     store.create(meta()).await.unwrap();
     let ids = Arc::new(SequentialIds::default());
@@ -244,14 +254,13 @@ async fn asking_session_with(
             &serde_json::json!({"question": "which?"}),
         ),
         text_response(&["thanks"]),
+        text_response(&["bye"]),
     ]));
     let env = Arc::new(UnusedEnvironment);
     let runner = Arc::new(QueryLoop::new(QueryParts {
         model: model.clone(),
         context: Arc::new(FixedContext(Vec::new())),
-        tools: Arc::new(nibi_kernel_api::testing::ListTools(vec![Arc::new(
-            AskingTool,
-        )])),
+        tools: Arc::new(nibi_kernel_api::testing::ListTools(tools)),
         executor: Arc::new(nibi_kernel_api::testing::DirectExecutor),
         compactor: Arc::new(NeverCompact),
         hooks: Arc::new(NoHooks),
