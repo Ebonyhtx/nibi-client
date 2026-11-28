@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { INibiTaskService } from "@nibi/services";
+import type { INibiTaskService, IWindowControllerService } from "@nibi/services";
 import {
   collectArchivedTaskDeletion,
+  controllerArchivedTaskDeletionService,
   deleteArchivedTaskSelection,
   type ArchivedTaskDeletionWorkspace,
 } from "@/lib/archivedTaskDeletion.js";
@@ -101,5 +102,98 @@ describe("归档任务批量删除", () => {
       failed: 0,
     });
     expect(empty.service!.deleteArchivedTasks).not.toHaveBeenCalled();
+  });
+});
+
+describe("Controller 归档批删适配", () => {
+  function controllerDouble() {
+    return {
+      listTaskList: vi.fn(async () => ({
+        items: [{ taskId: "task-0" }, { taskId: "task-1" }],
+        total: 2,
+        hasMore: false,
+      })),
+      deleteArchivedTasks: vi.fn(async ({ taskIds }: { taskIds: string[] }) => ({
+        deletedTaskIds: taskIds,
+        skippedTaskIds: [],
+        failedTaskIds: [],
+      })),
+    };
+  }
+
+  it("读取走 Controller 投影且不带 limit，删除按地址路由并返回三分类结果", async () => {
+    const controller = controllerDouble();
+    const service = controllerArchivedTaskDeletionService({
+      controller: controller as unknown as IWindowControllerService,
+      workspacePath: "/repo",
+    });
+    const tasks = await service.listArchivedTasks({ workspacePath: "/repo" });
+    expect(tasks.map((task) => task.taskId)).toEqual(["task-0", "task-1"]);
+    expect(controller.listTaskList).toHaveBeenCalledExactlyOnceWith({
+      kind: "archived",
+      workspaceScopes: [{ workspacePath: "/repo" }],
+      sortBy: "updated",
+    });
+    const result = await service.deleteArchivedTasks({
+      workspacePath: "/repo",
+      taskIds: ["task-0", "task-1"],
+    });
+    expect(result).toEqual({
+      deletedTaskIds: ["task-0", "task-1"],
+      skippedTaskIds: [],
+      failedTaskIds: [],
+    });
+    expect(controller.deleteArchivedTasks).toHaveBeenCalledExactlyOnceWith({
+      address: { workspacePath: "/repo", workspaceIdentity: undefined, taskId: "task-0" },
+      taskIds: ["task-0", "task-1"],
+    });
+  });
+
+  it("远端 workspace 携带 identity 与 sourceServerId，remoteSessionId 在每次删除时重新解析", async () => {
+    const controller = controllerDouble();
+    const identity = "remote:server:r:/repo";
+    const service = controllerArchivedTaskDeletionService({
+      controller: controller as unknown as IWindowControllerService,
+      workspacePath: "/repo",
+      workspaceIdentity: identity,
+      resolveRemoteSessionId: vi
+        .fn<(ctx: unknown) => string | null>()
+        .mockReturnValueOnce("session-1")
+        .mockReturnValueOnce("session-2"),
+    });
+    await service.deleteArchivedTasks({ workspacePath: "/repo", workspaceIdentity: identity, taskIds: ["a"] });
+    await service.deleteArchivedTasks({ workspacePath: "/repo", workspaceIdentity: identity, taskIds: ["b"] });
+    expect(controller.deleteArchivedTasks).toHaveBeenNthCalledWith(1, {
+      address: {
+        workspacePath: "/repo",
+        workspaceIdentity: identity,
+        taskId: "a",
+        remoteSessionId: "session-1",
+        sourceServerId: "r",
+      },
+      taskIds: ["a"],
+    });
+    expect(controller.deleteArchivedTasks).toHaveBeenNthCalledWith(2, {
+      address: {
+        workspacePath: "/repo",
+        workspaceIdentity: identity,
+        taskId: "b",
+        remoteSessionId: "session-2",
+        sourceServerId: "r",
+      },
+      taskIds: ["b"],
+    });
+  });
+
+  it("空批次不调用 Controller", async () => {
+    const controller = controllerDouble();
+    const service = controllerArchivedTaskDeletionService({
+      controller: controller as unknown as IWindowControllerService,
+      workspacePath: "/repo",
+    });
+    expect(
+      await service.deleteArchivedTasks({ workspacePath: "/repo", taskIds: [] }),
+    ).toEqual({ deletedTaskIds: [], skippedTaskIds: [], failedTaskIds: [] });
+    expect(controller.deleteArchivedTasks).not.toHaveBeenCalled();
   });
 });

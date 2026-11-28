@@ -1,4 +1,6 @@
-import type { INibiTaskService } from "@nibi/services";
+import { parseRemoteWorkspaceIdentity } from "@nibi/shared";
+import type { WindowHostTaskAddress } from "@nibi/shared/nibi-protocol-v4";
+import type { INibiTaskService, IWindowControllerService } from "@nibi/services";
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
 import { logger } from "@/logger.js";
 
@@ -13,6 +15,58 @@ export interface ArchivedTaskDeletionWorkspace {
   workspaceIdentity?: string;
   label: string;
   service?: Pick<INibiTaskService, "listArchivedTasks" | "deleteArchivedTasks">;
+}
+
+/**
+ * 归档页的跨 workspace 批删经窗口 Controller 路由：同一 identity 的本机与远端 owner
+ * 都由它寻址，基础 nibiTaskService 只覆盖本机 shard，不能读远端 tasks-index。
+ * 返回的工作区绑定服务忽略请求参数，始终路由到构造时给定的 workspace。
+ */
+export function controllerArchivedTaskDeletionService(params: {
+  controller: IWindowControllerService;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  /** 每次删除调用时重新解析；确认期间远端重连后批次仍路由到当前 source。 */
+  resolveRemoteSessionId?: () => string | null | undefined;
+}): Pick<INibiTaskService, "listArchivedTasks" | "deleteArchivedTasks"> {
+  const address = (taskId: string): WindowHostTaskAddress => {
+    const identity = parseRemoteWorkspaceIdentity(params.workspaceIdentity ?? "");
+    const remoteSessionId = params.resolveRemoteSessionId?.() ?? null;
+    return {
+      workspacePath: params.workspacePath,
+      workspaceIdentity: params.workspaceIdentity,
+      taskId,
+      ...(remoteSessionId ? { remoteSessionId } : {}),
+      ...(identity?.kind === "server" ? { sourceServerId: identity.sourceServerId } : {}),
+    };
+  };
+  return {
+    // 不带 limit：返回该 workspace 的完整归档集合，不受 UI 折叠或过滤影响。
+    async listArchivedTasks() {
+      const result = await params.controller.listTaskList({
+        kind: "archived",
+        workspaceScopes: [
+          {
+            workspacePath: params.workspacePath,
+            ...(params.workspaceIdentity
+              ? { workspaceIdentity: params.workspaceIdentity }
+              : {}),
+          },
+        ],
+        sortBy: "updated",
+      });
+      return result.items;
+    },
+    async deleteArchivedTasks({ taskIds }) {
+      if (taskIds.length === 0) {
+        return { deletedTaskIds: [], skippedTaskIds: [], failedTaskIds: [] };
+      }
+      return params.controller.deleteArchivedTasks({
+        address: address(taskIds[0]!),
+        taskIds,
+      });
+    },
+  };
 }
 
 export async function collectArchivedTaskDeletion(workspaces: ArchivedTaskDeletionWorkspace[]) {

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
   NibiArchivedTaskDeletionPreview,
   ProjectTask,
@@ -10,7 +10,12 @@ import {
   previewProjectTaskDeletion,
 } from "@/project-sidebar/task-mutation.js";
 import { archiveTaskKey } from "@/project-sidebar/archive-view.js";
+import { remoteHostLabel } from "@/project-sidebar/RemoteHostSection.js";
 import { findArchiveTaskRowRect, playNibiFeatherFallFromRect } from "@/lib/nibiFeatherFall.js";
+import {
+  controllerArchivedTaskDeletionService,
+  type ArchivedTaskDeletionWorkspace,
+} from "@/lib/archivedTaskDeletion.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { resolveRemoteWorkspaceSessionIdForTarget } from "@/hooks/useResolvedRemoteWorkspaceSessionId.js";
 import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
@@ -73,6 +78,42 @@ export function useArchiveManagement() {
   const locked = useRef(false);
   const latest = useRef(directory);
   latest.current = directory;
+
+  // 归档列表覆盖的 workspace 集合（按 identity 去重）：批次删除以它为请求边界。
+  // Controller 统一路由本机与远端 source；无 Controller 的嵌入式装配只让本机 workspace
+  // 回退基础服务，远端保持无服务并在确认时如实列为不可访问。
+  const deletionWorkspaces = useMemo(() => {
+    const unique = new Map<string, ArchivedTaskDeletionWorkspace>();
+    for (const task of directory.tree.tasks) {
+      if (!task.archived) continue;
+      const identity = task.workspaceIdentity?.trim() || undefined;
+      const key = identity || task.workspacePath;
+      if (unique.has(key)) continue;
+      const host = directory.directory.hosts.find((h) => h.id === task.hostId);
+      const hostLabel = host ? remoteHostLabel(host) : undefined;
+      unique.set(key, {
+        workspacePath: task.workspacePath,
+        ...(identity ? { workspaceIdentity: identity } : {}),
+        label: hostLabel ? `${hostLabel} · ${task.workspacePath}` : task.workspacePath,
+        service: controller
+          ? controllerArchivedTaskDeletionService({
+              controller,
+              workspacePath: task.workspacePath,
+              workspaceIdentity: identity,
+              resolveRemoteSessionId: () =>
+                resolveRemoteWorkspaceSessionIdForTarget({
+                  workspacePath: task.workspacePath,
+                  workspaceIdentity: task.workspaceIdentity,
+                  state: useRemoteWorkspaceSessionStore.getState(),
+                }),
+            })
+          : identity
+            ? undefined
+            : service,
+      });
+    }
+    return [...unique.values()];
+  }, [directory.tree.tasks, directory.directory.hosts, controller, service]);
 
   const msg = (id: string, values?: Record<string, string | number>) =>
     intl.formatMessage({ id: `archives.${id}` }, values);
@@ -280,6 +321,7 @@ export function useArchiveManagement() {
     busy,
     result,
     resumable,
+    deletionWorkspaces,
     resume: () => {
       if (resumable.length === 0) return;
       void run(resumable, "delete");

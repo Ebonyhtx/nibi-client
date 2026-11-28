@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ProjectTask, ProjectTree } from "@/project-sidebar/contract.js";
 import { buildArchiveGroups, archiveTaskKey } from "@/project-sidebar/archive-view.js";
 import { mutateProjectTask } from "@/project-sidebar/task-mutation.js";
 import { useArchiveManagement } from "@/project-sidebar/useArchiveManagement.js";
+import { ArchiveManagement } from "@/project-sidebar/ArchiveManagement.js";
 
 const mocks = vi.hoisted(() => ({
   directory: {} as any,
@@ -15,9 +17,15 @@ const mocks = vi.hoisted(() => ({
   removeTaskState: vi.fn(),
   findArchiveRow: vi.fn(),
   playFeather: vi.fn(),
+  listTaskList: vi.fn(),
+  deleteArchivedTasks: vi.fn(),
 }));
 vi.mock("@/project-sidebar/ProjectDirectoryProvider.js", () => ({
+  ProjectDirectoryProvider: ({ children }: { children: ReactNode }) => children,
   useProjectDirectory: () => mocks.directory,
+}));
+vi.mock("@/ControlHintTooltip.js", () => ({
+  ControlHintTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@/hooks/useWorkspaceServices.js", () => ({
   useBaseWorkspaceServices: () => ({ windowControllerService: mocks, nibiTaskService: {} }),
@@ -316,4 +324,92 @@ it("unarchive 仍走原有归档写入且不需要永久删除确认", async () 
     mutation: { kind: "archive", archived: false },
   });
   expect(result.current.result).toEqual({ succeeded: 1, failed: 0, skipped: 0, incomplete: 0 });
+});
+
+function setupDirectory() {
+  mocks.directory = {
+    tree: tree(),
+    directory: { hosts: [], entries: [] },
+    availability: new Map(),
+    refresh: vi.fn(async () => {}),
+    error: null,
+    loading: false,
+  };
+  return mocks.directory;
+}
+
+it("ArchiveManagement 工具栏挂载更多菜单：触发按钮落在筛选行，批次按 workspace 身份各路由一次", async () => {
+  setupDirectory();
+  // collect 必须重读 Controller 权威投影：本地 workspace 里“树还没有”的 fresh 也进批次。
+  mocks.listTaskList.mockImplementation((query: any) => {
+    const identity = query.workspaceScopes[0]?.workspaceIdentity;
+    const items = identity
+      ? [{ taskId: "alpha" }]
+      : [{ taskId: "alpha" }, { taskId: "beta" }, { taskId: "orphan" }, { taskId: "old" }, { taskId: "fresh" }];
+    return Promise.resolve({ items, total: items.length, hasMore: false });
+  });
+  mocks.deleteArchivedTasks.mockImplementation(async ({ taskIds }: any) => ({
+    deletedTaskIds: taskIds,
+    skippedTaskIds: [],
+    failedTaskIds: [],
+  }));
+  mocks.confirm.mockResolvedValue(true);
+  const { container } = render(createElement(ArchiveManagement));
+
+  // 触发按钮经 portal 落在 archive-filters 行内，与页面红色「删除全部」并存且互不相邻。
+  expect(
+    container.querySelector(
+      '[data-testid="archive-filters"] [data-testid="archived-tasks-actions"]',
+    ),
+  ).not.toBeNull();
+  expect(container.querySelector('[data-testid="archive-delete-all"]')).not.toBeNull();
+
+  fireEvent.keyDown(screen.getByTestId("archived-tasks-actions"), { key: "ArrowDown" });
+  expect(await screen.findByTestId("delete-all-archived-tasks")).toBeTruthy();
+  // 菜单数量按页面树（5 条）展示；确认标题按 collect 到的权威数量（含 fresh 共 6 条）。
+  expect(screen.getByText('taskList.archivedTaskCount:{"count":5}')).toBeTruthy();
+  fireEvent.click(screen.getByTestId("delete-all-archived-tasks"));
+
+  await waitFor(() => expect(mocks.deleteArchivedTasks).toHaveBeenCalledTimes(2));
+  // 同路径不同 identity 各发一次批次 RPC：本机地址不带远端字段，远端地址带 sourceServerId。
+  expect(mocks.deleteArchivedTasks).toHaveBeenCalledWith({
+    address: { workspacePath: "/same", workspaceIdentity: undefined, taskId: "alpha" },
+    taskIds: ["alpha", "beta", "orphan", "old", "fresh"],
+  });
+  expect(mocks.deleteArchivedTasks).toHaveBeenCalledWith({
+    address: {
+      workspacePath: "/same",
+      workspaceIdentity: "remote:server:r:/same",
+      taskId: "alpha",
+      sourceServerId: "r",
+    },
+    taskIds: ["alpha"],
+  });
+  expect(mocks.removeTaskState).toHaveBeenCalledTimes(6);
+  expect(mocks.directory.refresh).toHaveBeenCalledOnce();
+  expect(mocks.confirm).toHaveBeenCalledWith(
+    expect.objectContaining({
+      title: 'taskList.deleteAllArchivedTitle:{"count":6}',
+      confirmVariant: "destructive",
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toContain("deleteAllArchivedResult"),
+  );
+});
+
+it("空归档时更多菜单入口禁用", () => {
+  mocks.directory = {
+    tree: { projects: [], tasks: [task("active", { archived: false })] },
+    directory: { hosts: [], entries: [] },
+    availability: new Map(),
+    refresh: vi.fn(async () => {}),
+    error: null,
+    loading: false,
+  };
+  const { container } = render(createElement(ArchiveManagement));
+  expect(screen.getByTestId("archived-tasks-actions").hasAttribute("disabled")).toBe(true);
+  expect(
+    container.querySelector('[data-testid="archive-delete-all"]')!.hasAttribute("disabled"),
+  ).toBe(true);
 });

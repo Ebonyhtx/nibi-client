@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/select.js";
 import { SettingsSearchInput } from "@/settings/SettingsSearchInput.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
+import { useNibiSessionStore } from "@/store/nibiSessionStore.js";
+import { DeleteAllArchivedTasksButton } from "@/DeleteAllArchivedTasksButton.js";
 import {
   buildArchiveGroups,
   buildArchiveProjectOptions,
@@ -33,10 +35,13 @@ function ArchiveManagementContent() {
   const { intl } = useNibiIntl();
   const msg = (id: string) => intl.formatMessage({ id: `archives.${id}` });
   const state = useArchiveManagement();
+  const removeTaskState = useNibiSessionStore((s) => s.removeTaskState);
   const sortId = useId();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ArchiveSort>("updated");
   const [project, setProject] = useState("all");
+  // 更多菜单的触发经 portal 移入筛选行；查询/确认/删除状态仍随归档页存活。
+  const [moreActionsContainer, setMoreActionsContainer] = useState<HTMLElement | null>(null);
   const allGroups = useMemo(() => buildArchiveGroups(state.tree), [state.tree]);
   const projectOptions = useMemo(() => buildArchiveProjectOptions(state.tree), [state.tree]);
   const groups = useMemo(
@@ -44,6 +49,11 @@ function ArchiveManagementContent() {
     [state.tree, query, sort, project],
   );
   const rows = useMemo(() => groups.flatMap((g) => g.tasks), [groups]);
+  // 菜单数量与空态禁用按整页归档集合计，不随搜索或项目过滤收窄；批次删除自己也以全量为准。
+  const archivedCount = useMemo(
+    () => state.tree.tasks.reduce((count, task) => (task.archived ? count + 1 : count), 0),
+    [state.tree.tasks],
+  );
   const name = (group: ArchiveGroup) => {
     const title = group.project?.name ?? msg(group.projectId ? "removedProject" : "unclassified");
     const source = state.directory.hosts.find((h) => h.id === group.hostId);
@@ -106,31 +116,50 @@ function ArchiveManagementContent() {
             </SelectContent>
           </Select>
         </div>
-        <Select value={project} onValueChange={setProject}>
-          <SelectTrigger
-            data-testid="archive-project-filter"
-            size="lg"
-            className="h-9 w-full min-w-0"
-            aria-label={msg("projectLabel")}
-          >
-            <SelectValue placeholder={msg("allProjects")} />
-          </SelectTrigger>
-          <SelectContent className="max-w-[var(--radix-select-trigger-width)]">
-            <SelectItem value="all" data-testid="archive-project-all">
-              {msg("allProjects")}
-            </SelectItem>
-            {projectOptions.map((group) => (
-              <SelectItem
-                key={group.key}
-                value={group.key}
-                data-testid={`archive-project-option-${group.projectId ?? "unclassified"}`}
-              >
-                <span className="truncate">{name(group)}</span>
+        <div className="flex min-w-0 items-center gap-2">
+          <Select value={project} onValueChange={setProject}>
+            <SelectTrigger
+              data-testid="archive-project-filter"
+              size="lg"
+              className="h-9 min-w-0 flex-1"
+              aria-label={msg("projectLabel")}
+            >
+              <SelectValue placeholder={msg("allProjects")} />
+            </SelectTrigger>
+            <SelectContent className="max-w-[var(--radix-select-trigger-width)]">
+              <SelectItem value="all" data-testid="archive-project-all">
+                {msg("allProjects")}
               </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+              {projectOptions.map((group) => (
+                <SelectItem
+                  key={group.key}
+                  value={group.key}
+                  data-testid={`archive-project-option-${group.projectId ?? "unclassified"}`}
+                >
+                  <span className="truncate">{name(group)}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {/* 归档更多菜单触发按钮的落位：筛选行末尾，中性图标不与头部红色删除全部相邻。 */}
+          <span
+            ref={setMoreActionsContainer}
+            className="flex shrink-0 items-center"
+            data-testid="archive-more-actions"
+          />
+        </div>
       </div>
+      {/* 结果消息在筛选行下方整行展示，不挤压选择框；空态时只渲染 portal 中的触发按钮。 */}
+      <DeleteAllArchivedTasksButton
+        workspaces={state.deletionWorkspaces}
+        count={archivedCount}
+        disabled={state.busy || Boolean(state.error) || archivedCount === 0}
+        actionsContainer={moreActionsContainer}
+        onDeleted={(target) =>
+          removeTaskState(target.workspacePath, target.taskId, target.workspaceIdentity)
+        }
+        onRefresh={state.refresh}
+      />
       {state.error ? (
         <div
           role="alert"
