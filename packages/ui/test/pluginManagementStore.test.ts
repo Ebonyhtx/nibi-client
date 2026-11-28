@@ -195,6 +195,39 @@ describe("pluginManagementStore", () => {
     expect(usePluginManagementStore.getState().configScope).toBe("workspace");
   });
 
+  it("clears the cached projection and reloads when only the configuration scope changes", async () => {
+    const pluginService = createPluginServiceMock({
+      listPlugins: vi.fn(async (params) => ({
+        plugins: [
+          makePlugin({ name: params.configScope === "user" ? "user-view" : "workspace-view" }),
+        ],
+        diagnostics: [],
+      })),
+    });
+
+    await usePluginManagementStore.getState().initialize({
+      workspacePath: "/workspace/app",
+      configScope: "user",
+      pluginService,
+    });
+    expect(usePluginManagementStore.getState().plugins[0]?.name).toBe("user-view");
+
+    // configScope 是 store 缓存键的一部分：市场固定 User 层后切到管理视图的 Workspace
+    // 层必须整帧清空重载，否则旧层的插件投影会先渲染再被刷新覆盖（开关弹回）。
+    await usePluginManagementStore.getState().initialize({
+      workspacePath: "/workspace/app",
+      configScope: "workspace",
+      pluginService,
+    });
+
+    expect(usePluginManagementStore.getState().configScope).toBe("workspace");
+    expect(usePluginManagementStore.getState().plugins[0]?.name).toBe("workspace-view");
+    expect(pluginService.listPlugins).toHaveBeenLastCalledWith({
+      workspacePath: "/workspace/app",
+      configScope: "workspace",
+    });
+  });
+
   it("does not join User and Workspace loads for the same workspace identity", async () => {
     const pending = new Map<string, () => void>();
     const listPlugins = vi.fn(
