@@ -12,6 +12,7 @@ use nibi_kernel_api::testing::{ScriptedModel, text_response, tool_use_response};
 use serde_json::json;
 
 use super::tests::{parts, request, scope};
+use super::QueryError;
 
 type Response = Vec<Result<ModelEvent, ModelError>>;
 
@@ -388,4 +389,109 @@ async fn a_full_context_window_is_resumed() {
     assert_eq!(stop, QueryStop::Completed);
     assert_eq!(requests.len(), 2);
     assert_eq!(meta_sources(&messages), ["max_output_tokens_recovery"]);
+}
+
+/// 带签名的 thinking + tool_use 响应：签名块随工具轮进历史，续轮请求会带上它。
+fn signed_tool_use_response() -> Response {
+    vec![
+        Ok(ModelEvent::MessageStart {
+            id: "msg_api".to_owned(),
+            model: "scripted".to_owned(),
+            usage: nibi_kernel_api::message::Usage::default(),
+        }),
+        Ok(ModelEvent::BlockStart {
+            index: 0,
+            block: ContentBlock::Thinking {
+                thinking: String::new(),
+                signature: Some("sig_1".to_owned()),
+            },
+        }),
+        Ok(ModelEvent::BlockDelta {
+            index: 0,
+            delta: BlockDelta::Thinking("hmm".to_owned()),
+        }),
+        Ok(ModelEvent::BlockStop { index: 0 }),
+        Ok(ModelEvent::BlockStart {
+            index: 1,
+            block: ContentBlock::ToolUse {
+                id: nibi_kernel_api::ids::ToolUseId::new("toolu_1"),
+                name: "Read".to_owned(),
+                input: serde_json::Value::Object(serde_json::Map::new()),
+            },
+        }),
+        Ok(ModelEvent::BlockDelta {
+            index: 1,
+            delta: BlockDelta::InputJson("{}".to_owned()),
+        }),
+        Ok(ModelEvent::BlockStop { index: 1 }),
+        Ok(ModelEvent::MessageDelta {
+            stop_reason: Some(StopReason::ToolUse),
+            usage: nibi_kernel_api::message::Usage::default(),
+        }),
+        Ok(ModelEvent::MessageStop),
+    ]
+}
+
+#[tokio::test]
+async fn a_thinking_signature_rejection_strips_signed_reasoning_and_records_the_reset() {
+    let rejected = vec![Err(ModelError::ThinkingSignatureRejected {
+        message: "Invalid `signature` in `thinking` block … bound to a different conversation"
+            .to_owned(),
+    })];
+    let (stop, messages, requests) = run(
+        vec![
+            signed_tool_use_response(),
+            rejected,
+            text_response(&["done"]),
+        ],
+        QuerySource::MainThread,
+    )
+    .await;
+    assert_eq!(stop, QueryStop::Completed);
+    assert_eq!(requests.len(), 3);
+    // 修复产出一条 system 标记（冷恢复据它重剥）。
+    let resets = messages
+        .iter()
+        .filter(|message| {
+            matches!(
+                message,
+                Message::System(nibi_kernel_api::message::SystemMessage::SignedReasoningReset { .. })
+            )
+        })
+        .count();
+    assert_eq!(resets, 1);
+    assert!(matches!(messages.last(), Some(Message::Assistant(_))));
+    // 修复那次的重发请求里不再有已签名 thinking。
+    let replay = &requests[2];
+    assert!(
+        replay.messages.iter().all(|message| {
+            match message.content.last() {
+                Some(last) => match &last.block {
+                    ContentBlock::Thinking { signature, .. } => signature.is_none(),
+                    _ => true,
+                },
+                None => true,
+            }
+        }),
+        "replayed request must not carry signed thinking"
+    );
+}
+
+#[tokio::test]
+async fn a_signature_rejection_without_signed_history_ends_the_turn_with_the_error() {
+    // 历史里没有可剥的签名块：修复无从谈起，照原错误结束（不空转重发）。
+    let model = Arc::new(ScriptedModel::new(vec![vec![Err(
+        ModelError::ThinkingSignatureRejected {
+            message: "signature in thinking block is invalid".to_owned(),
+        },
+    )]]));
+    let mut request = request("go");
+    request.source = QuerySource::MainThread;
+    let (scope, _sink) = scope(parts(model.clone(), Vec::new()), &request, Abort::new());
+    let error = super::run(scope, request).await.unwrap_err();
+    let QueryError::Model(ModelError::ThinkingSignatureRejected { message }) = error else {
+        panic!("expected a thinking signature rejection: {error:?}");
+    };
+    assert!(message.contains("signature in thinking block"), "{message}");
+    assert_eq!(model.requests().len(), 1);
 }

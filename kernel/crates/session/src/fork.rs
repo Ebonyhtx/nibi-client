@@ -60,6 +60,10 @@ pub(crate) fn copy(messages: &[Message], ids: &dyn Ids) -> Vec<Message> {
                     }
                 }
                 Message::System(SystemMessage::Interrupted { id }) => *id = mapped(id),
+                Message::System(SystemMessage::SignedReasoningReset { id, after }) => {
+                    *id = mapped(id);
+                    *after = mapped(after);
+                }
             }
             message
         })

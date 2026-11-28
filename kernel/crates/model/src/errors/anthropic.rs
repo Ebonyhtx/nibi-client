@@ -79,6 +79,14 @@ fn classify(status: u16, api: &ApiError, raw: &str, retry_after_ms: Option<u64>)
             ModelError::PromptTooLong { message },
         );
     }
+    // Anthropic thinking 签名校验拒绝：只匹配已确认的窄化文案，避免把其他 invalid_request 误当成
+    // 可修改历史并重试。provider 没有为该 400 提供独立错误码。
+    if status == 400 && is_thinking_signature_rejection(&message) {
+        return Verdict::new(
+            Class::InvalidRequest,
+            ModelError::ThinkingSignatureRejected { message },
+        );
+    }
     if is_overloaded(status, api, raw) {
         return Verdict::new(Class::Overloaded, ModelError::Overloaded { message });
     }
@@ -87,6 +95,29 @@ fn classify(status: u16, api: &ApiError, raw: &str, retry_after_ms: Option<u64>)
         retry_after_ms,
     };
     by_status(status, &api.codes(), raw, shape)
+}
+
+/// thinking 签名校验拒绝的窄化文案匹配（与上游 `isThinkingSignatureRejection` 同表）。
+/// 反引号版原文与去反引号文本都检查：网关转发的原文是
+/// "Invalid `signature` in `thinking` block … bound to a different conversation"，
+/// 反引号把 "invalid signature" 隔开，只查去引号文本认不出原文里的 `` `thinking` `` 写法。
+fn is_thinking_signature_rejection(message: &str) -> bool {
+    let message = message.to_lowercase();
+    let plain = message.replace('`', "");
+    if plain.contains("signature in thinking block") {
+        return true;
+    }
+    if message.contains("bound to a different conversation")
+        || message.contains("not created in this conversation")
+    {
+        return true;
+    }
+    let names_thinking_block = plain.contains("thinking block")
+        || message.contains("`thinking`")
+        || message.contains("redacted_thinking");
+    let names_signature_failure =
+        plain.contains("cannot be modified") || plain.contains("invalid signature");
+    names_thinking_block && names_signature_failure
 }
 
 /// Anthropic 错误类型对应的 HTTP 状态（API 文档的错误表）；未知类型按 500。别家的限流、过载、配额码也认（通用词表）。

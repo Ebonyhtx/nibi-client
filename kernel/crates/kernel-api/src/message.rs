@@ -335,6 +335,15 @@ pub enum SystemMessage {
     Interrupted {
         id: MessageId,
     },
+    /// Anthropic thinking 签名校验拒绝后的修复重试（docs/specs：上游 reasoning-signature-repair/01）：
+    /// 这个标记之前的全部已签名/redacted 推理块已被服务端判为失效。剥块在内存历史里直接生效，
+    /// 标记本身落库（session_entry），冷恢复装配时按 `after` 锚点插回原位并剥掉标记之前的签名块，
+    /// 重启后的请求不再发被拒的块。
+    SignedReasoningReset {
+        id: MessageId,
+        /// 插回原位的锚点：紧挨在这条消息之后。冷读取按它定位，时间戳同毫秒也能排对。
+        after: MessageId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -354,6 +363,7 @@ impl Message {
             Self::Attachment(message) => &message.id,
             Self::System(SystemMessage::CompactBoundary(boundary)) => &boundary.id,
             Self::System(SystemMessage::Interrupted { id }) => id,
+            Self::System(SystemMessage::SignedReasoningReset { id, .. }) => id,
         }
     }
 }

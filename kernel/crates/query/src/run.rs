@@ -11,7 +11,8 @@ use nibi_kernel_api::abort::AbortReason;
 use nibi_kernel_api::compaction::context_tokens;
 use nibi_kernel_api::history;
 use nibi_kernel_api::message::{
-    AssistantMessage, AttachmentMessage, ContentBlock, Message, UserMessage, UserOrigin,
+    AssistantMessage, AttachmentMessage, ContentBlock, Message, SystemMessage, UserMessage,
+    UserOrigin,
 };
 use nibi_kernel_api::metering::{Metered, ModelCall};
 use nibi_kernel_api::model::{
@@ -326,6 +327,8 @@ pub(crate) async fn run(
     let mut responses: usize = 0;
     let mut turn_count: u32 = 1;
     let mut guards = Guards::default();
+    // thinking 签名校验拒绝的修复重试（signed_reasoning_reset.md）：每个逻辑请求一次。
+    let mut signature_repair_attempted = false;
     // Stop hook 的状态（是否在 Stop hook 之后、连续阻塞的次数）。
     let mut stop_hook_active = false;
     let mut stop_blocks: u32 = 0;
@@ -510,6 +513,37 @@ pub(crate) async fn run(
                 }
                 return Err(QueryError::Model(ModelError::PromptTooLong { message }));
             }
+            // Anthropic thinking 签名校验拒绝（provider-errors.md，上游 reasoning-signature-repair/01）：
+            // 签名只对生成它的对话与上下文有效，历史里的已签名块下一个请求还会被拒。剥掉全部
+            // 已签名/redacted 推理块重发一次（每个逻辑请求一次）；剥除同时给历史记
+            // `SignedReasoningReset` 标记（落库 session_entry，冷恢复按它重剥），被拒的块
+            // 不会再回到任何请求里。失败不占普通重试预算——它不是 provider 故障，是历史形状。
+            Err(QueryError::Model(ModelError::ThinkingSignatureRejected { message })) => {
+                let repaired =
+                    !signature_repair_attempted && history::strip_signed_reasoning(&mut history);
+                if !repaired {
+                    return Err(QueryError::Model(
+                        ModelError::ThinkingSignatureRejected { message },
+                    ));
+                }
+                signature_repair_attempted = true;
+                // 锚点 = 剥块后历史的末条（标记紧挨它之后插回）。剥块成功意味着历史里有过
+                // 已签名块，所以末条一定存在。
+                let id = scope.parts.ids.message();
+                let after = history
+                    .last()
+                    .map(|message| message.id().clone())
+                    .expect("strip removed signed reasoning, so history is not empty");
+                scope
+                    .sink
+                    .commit_message(Message::System(SystemMessage::SignedReasoningReset {
+                        id: id.clone(),
+                        after: after.clone(),
+                    }))
+                    .await?;
+                history.push(Message::System(SystemMessage::SignedReasoningReset { id, after }));
+                continue;
+            }
             other => other?,
         };
         responses += 1;
@@ -527,6 +561,10 @@ pub(crate) async fn run(
                 // 当步的 attachment 照常产生，再提交 `max_turns_reached`。
                 if over_max_turns(max_turns, turn_count).is_none() {
                     absorb_steering(&scope, &mut history).await?;
+                    // 并入把插话自己的名单并进了当前轮（turn 级 toolDisallowlist，NIBI #21）：
+                    // 上面的快照在 absorb 之前刷新，这里按现值重筛，否则刚被禁用的工具还会
+                    // 出现在紧接着的这次请求里。
+                    step.retain_allowed(&scope).await;
                 }
                 let turn = (&selection, &source);
                 let point = (TurnPoint::ToolRound, &step);

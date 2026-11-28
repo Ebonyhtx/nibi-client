@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension};
 use nibi_kernel_api::env::{EnvPath, WorkspaceRef};
 use nibi_kernel_api::ids::{EnvironmentId, MessageId, SessionId, TraceId, TurnId};
+use nibi_kernel_api::message::{Message, SystemMessage};
 use nibi_kernel_api::model::{ModelConnection, ModelSelection};
 use nibi_kernel_api::permission::ExecutionState;
 use nibi_kernel_api::store::{
@@ -38,6 +39,9 @@ pub fn load(
     let active = active_messages(&records, &branch, true);
     // 压缩点之前的历史只供显示（工作线 F102，compact.md §5.1）；模型侧的历史仍是 `active`，单独转换，结果不变。
     let earlier = earlier_messages(&records, &branch, &active);
+    // 签名修复标记（signed_reasoning_reset）：按 `after` 锚点插回活动历史，再把标记之前的
+    // 已签名/redacted 推理块剥掉（kernel-api/history.rs）——重启后的请求不再发被拒的块。
+    let resets = crate::compaction::signed_reasoning_reset_entries(conn, session.as_str())?;
     let model = state::selection(conn, session.as_str())
         .storage()?
         .as_ref()
@@ -84,7 +88,7 @@ pub fn load(
         }
     }
     let loaded = LoadedSession {
-        messages: crate::hydrate::hydrate(&active),
+        messages: hydrate_with_resets(crate::hydrate::hydrate(&active), &resets),
         earlier: crate::hydrate::hydrate(&earlier),
         // 工作流控制轮（NIBI 中枢启动/设置轮，launch.md）：earlier 与活动段都算，显示顺序在前。
         launches: launch_turns(&earlier)
@@ -127,6 +131,31 @@ pub fn load(
         },
     };
     Ok((loaded, crate::rewind::active_checkpoints(conn, session)?))
+}
+
+/// 冷历史组装（签名修复标记，kernel-api/history.rs）：标记条目按 `after` 锚点插回原位
+/// （锚点不在历史里时按时间序落到末尾——剥块按「最后一个标记之前」判定，位置略偏只会多剥，
+/// 不会把修复后新生的签名块发出去），随后剥掉标记之前的已签名/redacted 推理块。
+fn hydrate_with_resets(
+    mut messages: Vec<Message>,
+    resets: &[crate::compaction::SignedReasoningResetEntry],
+) -> Vec<Message> {
+    if resets.is_empty() {
+        return messages;
+    }
+    for reset in resets {
+        let entry = Message::System(SystemMessage::SignedReasoningReset {
+            id: reset.id.clone(),
+            after: reset.after.clone(),
+        });
+        let position = messages
+            .iter()
+            .position(|message| message.id() == &reset.after)
+            .map_or(messages.len(), |index| index + 1);
+        messages.insert(position, entry);
+    }
+    nibi_kernel_api::history::apply_signed_reasoning_resets(&mut messages);
+    messages
 }
 
 /// 会话里每条消息的持久时间：旧协议快照的 `info.time.created/completed` 用它。

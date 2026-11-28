@@ -27,6 +27,8 @@ use crate::{OrStorage, state, storage};
 
 /// entry 种类（不带 `nibi-kernel/` 前缀的部分）。
 const BOUNDARY_ENTRY: &str = "nibi-kernel/compact_boundary";
+/// 签名修复标记（`System(CompactBoundary)` 同款 entry 通道；Node 忽略未知 kind）。
+const SIGNED_REASONING_RESET_ENTRY: &str = "nibi-kernel/signed_reasoning_reset";
 
 /// `compaction` part 的 `metadata.rustCli` 里记压缩前已加载的工具的键（compact.md §3.5）。
 const DISCOVERED_KEY: &str = "preCompactDiscoveredTools";
@@ -63,6 +65,51 @@ pub fn append_boundary(ctx: &Commit<'_>, boundary: &CompactBoundary) -> Result<(
         false,
     );
     save_entry(ctx, &entry)
+}
+
+/// 签名修复标记：`after` 是插回原位的锚点（冷读取紧挨它之后插回）。
+pub fn append_signed_reasoning_reset(
+    ctx: &Commit<'_>,
+    id: &MessageId,
+    after: &MessageId,
+) -> Result<(), StoreError> {
+    let entry = records::entry(
+        format!(
+            "{session}:{SIGNED_REASONING_RESET_ENTRY}:{id}",
+            session = ctx.session,
+            id = id.as_str()
+        ),
+        ctx.session,
+        SIGNED_REASONING_RESET_ENTRY,
+        ctx.now,
+        json!({ "id": id.as_str(), "after": after.as_str() }),
+        false,
+    );
+    save_entry(ctx, &entry)
+}
+
+/// 冷读取：会话的签名修复标记（按落库顺序）。
+pub fn signed_reasoning_reset_entries(
+    conn: &rusqlite::Connection,
+    session: &str,
+) -> Result<Vec<SignedReasoningResetEntry>, StoreError> {
+    let entries = crate::repo::entries::list(conn, session, Some(SIGNED_REASONING_RESET_ENTRY))
+        .storage()?;
+    Ok(entries
+        .iter()
+        .filter_map(|entry| {
+            Some(SignedReasoningResetEntry {
+                id: MessageId::new(entry.data.get("id")?.as_str()?),
+                after: MessageId::new(entry.data.get("after")?.as_str()?),
+            })
+        })
+        .collect())
+}
+
+/// 冷读取还原的签名修复标记（`after` 是插回锚点）。
+pub struct SignedReasoningResetEntry {
+    pub id: MessageId,
+    pub after: MessageId,
 }
 
 /// 同一事务里先到的边界（摘要 ID 对得上的最后一个）。

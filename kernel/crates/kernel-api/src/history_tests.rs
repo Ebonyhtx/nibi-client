@@ -118,3 +118,147 @@ fn cold_loaded_shape_is_unchanged() {
     ];
     assert_eq!(ids(&active(&history)), ["b", "s", "a2", "r2"]);
 }
+
+fn thinking(id: &str, text: &str, signature: Option<&str>) -> Message {
+    Message::Assistant(AssistantMessage {
+        id: MessageId::new(id),
+        content: vec![
+            ContentBlock::Thinking {
+                thinking: text.to_owned(),
+                signature: signature.map(str::to_owned),
+            },
+            ContentBlock::Text {
+                text: "answer".to_owned(),
+            },
+        ],
+        model: "m".to_owned(),
+        stop_reason: None,
+        usage: None,
+    })
+}
+
+fn reset(id: &str, after: &str) -> Message {
+    Message::System(SystemMessage::SignedReasoningReset {
+        id: MessageId::new(id),
+        after: MessageId::new(after),
+    })
+}
+
+#[test]
+fn strip_removes_signed_and_redacted_blocks_only() {
+    let mut history = vec![
+        user("u1", UserOrigin::Human),
+        Message::Assistant(AssistantMessage {
+            id: MessageId::new("a1"),
+            content: vec![
+                ContentBlock::Thinking {
+                    thinking: "signed".to_owned(),
+                    signature: Some("sig".to_owned()),
+                },
+                ContentBlock::RedactedThinking {
+                    data: "redacted".to_owned(),
+                },
+                ContentBlock::Thinking {
+                    thinking: "unsigned".to_owned(),
+                    signature: None,
+                },
+                ContentBlock::Text {
+                    text: "answer".to_owned(),
+                },
+            ],
+            model: "m".to_owned(),
+            stop_reason: None,
+            usage: None,
+        }),
+    ];
+    assert!(super::strip_signed_reasoning(&mut history));
+    let Message::Assistant(assistant) = &history[1] else {
+        panic!("assistant expected");
+    };
+    assert_eq!(
+        assistant.content,
+        vec![
+            ContentBlock::Thinking {
+                thinking: "unsigned".to_owned(),
+                signature: None,
+            },
+            ContentBlock::Text {
+                text: "answer".to_owned(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn strip_keeps_unsigned_history_unchanged() {
+    let mut history = vec![user("u1", UserOrigin::Human), thinking("a1", "thinking", None)];
+    assert!(!super::strip_signed_reasoning(&mut history));
+}
+
+#[test]
+fn strip_replaces_reasoning_only_assistant_with_placeholder() {
+    let mut history = vec![
+        user("u1", UserOrigin::Human),
+        Message::Assistant(AssistantMessage {
+            id: MessageId::new("a1"),
+            content: vec![ContentBlock::Thinking {
+                thinking: "signed".to_owned(),
+                signature: Some("sig".to_owned()),
+            }],
+            model: "m".to_owned(),
+            stop_reason: None,
+            usage: None,
+        }),
+    ];
+    assert!(super::strip_signed_reasoning(&mut history));
+    let Message::Assistant(assistant) = &history[1] else {
+        panic!("assistant expected");
+    };
+    assert_eq!(
+        assistant.content,
+        vec![ContentBlock::Text {
+            text: "[Thinking removed]".to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn resets_strip_only_blocks_before_the_last_marker() {
+    let mut history = vec![
+        user("u1", UserOrigin::Human),
+        thinking("a1", "old", Some("sig_1")),
+        reset("r1", "a1"),
+        user("u2", UserOrigin::Human),
+        thinking("a2", "fresh", Some("sig_2")),
+    ];
+    super::apply_signed_reasoning_resets(&mut history);
+    let contents: Vec<&Vec<ContentBlock>> = history[1..4]
+        .iter()
+        .filter_map(|message| match message {
+            Message::Assistant(assistant) => Some(&assistant.content),
+            _ => None,
+        })
+        .collect();
+    // 标记之前的签名块剥掉（正文保留）；标记之后的签名块是修复后生成的，必须保留。
+    assert_eq!(
+        contents[0],
+        &vec![ContentBlock::Text {
+            text: "answer".to_owned(),
+        }]
+    );
+    let Message::Assistant(fresh) = &history[4] else {
+        panic!("assistant expected");
+    };
+    assert_eq!(
+        fresh.content,
+        vec![
+            ContentBlock::Thinking {
+                thinking: "fresh".to_owned(),
+                signature: Some("sig_2".to_owned()),
+            },
+            ContentBlock::Text {
+                text: "answer".to_owned(),
+            },
+        ]
+    );
+}

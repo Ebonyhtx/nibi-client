@@ -411,3 +411,74 @@ async fn the_session_row_carries_the_version_given_by_the_entry() {
         ]
     );
 }
+
+#[tokio::test]
+async fn signed_reasoning_reset_survives_cold_load_and_strips_marked_prefix() {
+    let t = TestStore::new();
+    started(&t, "sess_1").await;
+    let signed = |id: &str, signature: &str| {
+        assistant(
+            id,
+            vec![
+                ContentBlock::Thinking {
+                    thinking: "hmm".into(),
+                    signature: Some(signature.into()),
+                },
+                text("answer"),
+            ],
+            None,
+        )
+    };
+    t.store
+        .commit(
+            &sid("sess_1"),
+            batch(None, vec![user("msg_ru_u1", "Hello"), signed("msg_rv_a1", "sig_1")]),
+        )
+        .await
+        .unwrap();
+    // 修复：剥块在内存历史里生效；标记紧挨最后一条消息之后落库。
+    t.store
+        .commit(
+            &sid("sess_1"),
+            batch(
+                None,
+                vec![Fact::MessageAppended {
+                    message: Message::System(SystemMessage::SignedReasoningReset {
+                        id: MessageId::new("msg_rv_r1"),
+                        after: MessageId::new("msg_rv_a1"),
+                    }),
+                }],
+            ),
+        )
+        .await
+        .unwrap();
+    // 修复之后生成的签名块必须保留。
+    t.store
+        .commit(&sid("sess_1"), batch(None, vec![signed("msg_rv_a2", "sig_2")]))
+        .await
+        .unwrap();
+
+    let loaded = t.store.load(&sid("sess_1")).await.unwrap();
+    let kinds: Vec<String> = loaded
+        .messages
+        .iter()
+        .map(|message| match message {
+            Message::System(SystemMessage::SignedReasoningReset { .. }) => {
+                "reset".to_owned()
+            }
+            Message::Assistant(a) => format!("assistant:{}", a.content.len()),
+            _ => message.id().as_str().to_owned(),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "msg_ru_u1".to_owned(),
+            // 标记插回在 a1 之后；a1 的签名块被剥掉（剩正文一个文本块）。
+            "assistant:1".to_owned(),
+            "reset".to_owned(),
+            // 修复之后生成的签名块保留（thinking + text）。
+            "assistant:2".to_owned(),
+        ]
+    );
+}

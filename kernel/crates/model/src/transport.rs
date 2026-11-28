@@ -728,6 +728,7 @@ fn failure_reason(error: &ModelError) -> &'static str {
         ModelError::RateLimited { .. } => "rate_limited",
         ModelError::Overloaded { .. } => "provider_overloaded",
         ModelError::PromptTooLong { .. } => "context_exceeded",
+        ModelError::ThinkingSignatureRejected { .. } => "invalid_request",
         ModelError::Authentication { .. } => "auth_failed",
         ModelError::InvalidRequest { .. } => "invalid_request",
         ModelError::Network { .. } => "network_error",

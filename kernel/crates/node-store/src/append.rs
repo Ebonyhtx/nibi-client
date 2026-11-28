@@ -44,6 +44,10 @@ pub fn append(ctx: &Commit<'_>, message: &Message) -> Result<(), StoreError> {
         Message::System(SystemMessage::CompactBoundary(boundary)) => {
             crate::compaction::append_boundary(ctx, boundary)
         }
+        // 签名修复标记：不是发给模型的消息，只进 session_entry（signed_reasoning_reset.md）。
+        Message::System(SystemMessage::SignedReasoningReset { id, after }) => {
+            crate::compaction::append_signed_reasoning_reset(ctx, id, after)
+        }
         Message::System(SystemMessage::Interrupted { .. }) => Err(unsupported("system message")),
     }
 }

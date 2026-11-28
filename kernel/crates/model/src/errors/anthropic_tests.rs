@@ -417,3 +417,44 @@ fn unnamed_error_frames_are_errors() {
     assert!(frame(r#"{"type":"content_block_delta","index":0}"#).is_none());
     assert!(frame(r#"{"error":null,"type":"ping"}"#).is_none());
 }
+
+#[test]
+fn thinking_signature_rejection_is_recognized_from_narrowed_wording() {
+    // 确认的三类文案（Anthropic 官方 5.1+ 行为 + 网关转发原文）都要认出，其余 invalid_request 不认。
+    for message in [
+        "Invalid `signature` in `thinking` block … bound to a different conversation",
+        "Messages: thinking block was not created in this conversation",
+        "signature in thinking block is invalid",
+        "thinking block cannot be modified",
+        "redacted_thinking has an invalid signature",
+    ] {
+        let verdict = failure(400, &[], &api_error("invalid_request_error", message));
+        assert!(
+            matches!(
+                verdict.error,
+                ModelError::ThinkingSignatureRejected { .. }
+            ),
+            "expected signature rejection for {message}"
+        );
+        assert_eq!(verdict.class, Class::InvalidRequest);
+    }
+}
+
+#[test]
+fn unrelated_400s_are_not_signature_rejections() {
+    for (status, message) in [
+        (500, "signature in thinking block is invalid"),
+        (400, "Encrypted content is not supported with this model."),
+        (400, "prompt is too long"),
+        (400, "messages: text content blocks must be non-empty"),
+    ] {
+        let verdict = failure(status, &[], &api_error("invalid_request_error", message));
+        assert!(
+            !matches!(
+                verdict.error,
+                ModelError::ThinkingSignatureRejected { .. }
+            ),
+            "unexpected signature rejection for {message} ({status})"
+        );
+    }
+}

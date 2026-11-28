@@ -339,6 +339,11 @@ pub enum ModelError {
     Overloaded { message: String },
     #[error("prompt too long: {message}")]
     PromptTooLong { message: String },
+    /// Anthropic thinking 签名校验拒绝（400；签名绑定生成它的对话与上下文）：主循环剥掉历史里全部
+    /// 已签名/redacted 的推理块重发一次，并给会话记 signed_reasoning_reset 标记，之后的请求不再发
+    /// 被拒的块（上游 reasoning-signature-repair/01：块放回后，它缺席期间生成的 thinking 也会失效）。
+    #[error("thinking signature rejected: {message}")]
+    ThinkingSignatureRejected { message: String },
     #[error("authentication failed: {message}")]
     Authentication { message: String },
     #[error("invalid request: {message}")]
@@ -386,6 +391,7 @@ impl ModelError {
             Self::RateLimited { message, .. }
             | Self::Overloaded { message }
             | Self::PromptTooLong { message }
+            | Self::ThinkingSignatureRejected { message }
             | Self::Authentication { message }
             | Self::InvalidRequest { message }
             | Self::Network { message }
