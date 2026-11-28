@@ -176,11 +176,11 @@ const WorkflowRunDirectoryContents = memo(function WorkflowRunDirectoryContents(
     limit: WORKFLOW_RUN_DIRECTORY_LIMIT,
     refreshKey: workflowRunDirectoryRefreshKey(projection.snapshot?.workflowRuns?.runs),
   });
-  const directory = useMemo(() => buildWorkflowRunDirectory(summaries), [summaries]);
+  const directory = useMemo(() => buildWorkflowRunDirectory(summaries ?? null), [summaries]);
   const handleOpen = (row: WorkflowRunDirectoryRow) => {
     onOpenWorkflowRun(buildWorkflowRunDirectoryOpenRequest(tab, row));
   };
-  // 三种「屏幕上没有行」必须可分辨：列不出来（摘要缺席）／一条都没有／只是某一段空。
+  // 三种「屏幕上没有行」必须可分辨：还在查（undefined）／列不出来（摘要缺席 null）／一条都没有／只是某一段空。
   const isUnavailable = summaries === null;
   const isEmpty = !isUnavailable && directory.running.length + directory.ended.length === 0;
 
@@ -192,7 +192,15 @@ const WorkflowRunDirectoryContents = memo(function WorkflowRunDirectoryContents(
         </h2>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-        {isUnavailable ? (
+        {summaries === undefined ? (
+          <p
+            data-testid="workflow-run-directory-loading"
+            role="status"
+            className="px-3 py-3 text-ui-base text-foreground-subtlest"
+          >
+            {intl.formatMessage({ id: "common.loading" })}
+          </p>
+        ) : isUnavailable ? (
           // 不是报错语气：拿不到名单最常见的原因是这条对话所在的运行时不提供枚举面。
           <p
             data-testid="workflow-run-directory-unavailable"
