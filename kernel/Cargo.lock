@@ -1864,6 +1864,7 @@ dependencies = [
  "nibi-kernel-base",
  "nibi-kernel-platform",
  "nibi-kernel-prompts",
+ "regex",
  "regress",
  "serde_json",
  "sha2",
