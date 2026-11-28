@@ -2,6 +2,7 @@
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <string>
 #include <vector>
@@ -22,6 +23,37 @@ namespace {
 constexpr ULONGLONG kGraceMs = 1800;
 constexpr ULONGLONG kStartupMs = 10000;
 
+// Exit diagnostic emitted once to stderr when the helper leaves. It carries only
+// safe identity fields and the first termination decision; no command text or
+// arbitrary bodies. Stage names are stable snake_case identifiers consumed by
+// the Host's stderr diagnostics pipeline.
+struct ExitDiagnostic {
+  bool enabled = false, running = false, rootExited = false, forced = false, jobEmpty = false;
+  DWORD hostPid = 0, runtimePid = 0, win32Error = 0;
+  const char* reason = "none";
+  const char* stage = "none";
+  void failure(const char* value, DWORD code = GetLastError()) {
+    if (std::strcmp(stage, "none") == 0) {
+      stage = value;
+      win32Error = code;
+    }
+  }
+  ~ExitDiagnostic() {
+    if (!enabled) return;
+    // Pipe teardown and process exit may interleave; only the first decision and
+    // safe fields are emitted, never commands or arbitrary content.
+    std::fprintf(
+        stderr,
+        "[nibi-runtime-host:exit] "
+        "{\"hostPid\":%lu,\"helperPid\":%lu,\"runtimePid\":%lu,\"reason\":\"%s\",\"stage\":"
+        "\"%s\",\"win32Error\":%lu,\"running\":%s,\"rootExited\":%s,\"forced\":%s,\"jobEmpty\":%s}"
+        "\n",
+        hostPid, GetCurrentProcessId(), runtimePid, reason, stage, win32Error,
+        running ? "true" : "false", rootExited ? "true" : "false", forced ? "true" : "false",
+        jobEmpty ? "true" : "false");
+  }
+} diagnostic;
+
 struct Handle {
   HANDLE value = nullptr;
   ~Handle() {
@@ -32,8 +64,11 @@ struct Handle {
 bool send(HANDLE pipe, const std::string& message) {
   const auto frame = message + "\n";
   DWORD count = 0;
-  return WriteFile(pipe, frame.data(), static_cast<DWORD>(frame.size()), &count, nullptr) &&
-         count == frame.size();
+  const BOOL written =
+      WriteFile(pipe, frame.data(), static_cast<DWORD>(frame.size()), &count, nullptr);
+  if (!written || count != frame.size())
+    diagnostic.failure("control_write", written ? ERROR_WRITE_FAULT : GetLastError());
+  return written && count == frame.size();
 }
 
 // Quote one argument for CreateProcessW using the documented backslash rules.
@@ -55,7 +90,8 @@ std::wstring quote(const std::wstring& arg) {
 }
 
 int fail(const char* stage) {
-  std::fprintf(stderr, "[nibi-runtime-host] %s failed (%lu)\n", stage, GetLastError());
+  diagnostic.enabled = true;
+  diagnostic.failure(stage);
   return 1;
 }
 
@@ -63,11 +99,12 @@ int checkEmpty(const wchar_t* name) {
   Handle previous{OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, name)};
   // The kernel destroys the Job after the last handle closes and all members
   // exit; ERROR_FILE_NOT_FOUND therefore proves the original Job is gone.
-  if (!previous.value) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : fail("open previous Job");
+  if (!previous.value)
+    return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : fail("open_previous_job");
   JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
   if (!QueryInformationJobObject(previous.value, JobObjectBasicAccountingInformation, &accounting,
                                  sizeof(accounting), nullptr))
-    return fail("previous Job membership");
+    return fail("previous_job_membership");
   return accounting.ActiveProcesses == 0 ? 0 : 2;
 }
 }  // namespace
@@ -79,25 +116,26 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (argc == 3 && std::wstring(argv[1]) == L"--check-empty") return checkEmpty(argv[2]);
   if (argc < 5) return fail("arguments");
-
+  diagnostic.enabled = true;
   const DWORD parentPid = wcstoul(argv[2], nullptr, 10);
+  diagnostic.hostPid = parentPid;
   Handle parent{OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parentPid)};
-  if (!parent.value) return fail("parent handle");
+  if (!parent.value) return fail("parent_handle");
   Handle control{CreateFileW(argv[1], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0,
                              nullptr)};
-  if (control.value == INVALID_HANDLE_VALUE) return fail("control pipe");
+  if (control.value == INVALID_HANDLE_VALUE) return fail("control_pipe");
   ULONG serverPid = 0;
   if (!GetNamedPipeServerProcessId(control.value, &serverPid) || serverPid != parentPid ||
       WaitForSingleObject(parent.value, 0) != WAIT_TIMEOUT)
-    return fail("control owner");
+    return fail("control_owner");
 
   Handle job{CreateJobObjectW(nullptr, argv[3])};
-  if (!job.value || GetLastError() == ERROR_ALREADY_EXISTS) return fail("create unique Job");
+  if (!job.value || GetLastError() == ERROR_ALREADY_EXISTS) return fail("create_job");
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   if (!SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits,
                                sizeof(limits)))
-    return fail("configure Job");
+    return fail("configure_job");
 
   // Passing the Job through the creation attribute list closes the spawn/assign
   // race: the CLI is born inside the Job even if this helper dies immediately.
@@ -109,23 +147,25 @@ int wmain(int argc, wchar_t** argv) {
   for (int i = 0; i < 3; ++i) {
     if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(ids[i]), GetCurrentProcess(),
                          &copies[i]->value, 0, TRUE, DUPLICATE_SAME_ACCESS))
-      return fail("stdio handles");
+      return fail("stdio_handles");
     inherited[i] = copies[i]->value;
   }
   SIZE_T size = 0;
   InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
   std::vector<unsigned char> storage(size);
   auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-  if (!InitializeProcThreadAttributeList(attributes, 2, 0, &size)) return fail("handle list");
+  if (!InitializeProcThreadAttributeList(attributes, 2, 0, &size)) return fail("handle_list");
   if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
                                  sizeof(inherited), nullptr, nullptr)) {
+    diagnostic.failure("inherit_list");
     DeleteProcThreadAttributeList(attributes);
-    return fail("inherit list");
+    return fail("inherit_list");
   }
   if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job.value,
                                  sizeof(job.value), nullptr, nullptr)) {
+    diagnostic.failure("job_attribute");
     DeleteProcThreadAttributeList(attributes);
-    return fail("creation Job attribute");
+    return fail("job_attribute");
   }
   STARTUPINFOEXW si{};
   si.StartupInfo.cb = sizeof(si);
@@ -148,30 +188,38 @@ int wmain(int argc, wchar_t** argv) {
   DeleteProcThreadAttributeList(attributes);
   if (!created) {
     SetLastError(createError);
-    return fail("create suspended CLI");
+    return fail("create_cli");
   }
   Handle root{pi.hProcess}, primaryThread{pi.hThread};
+  diagnostic.runtimePid = pi.dwProcessId;
   BOOL assigned = FALSE;
   if (!IsProcessInJob(root.value, job.value, &assigned) || !assigned) {
+    diagnostic.failure("verify_job");
     TerminateProcess(root.value, 1);
-    return fail("verify creation Job ownership");
+    return fail("verify_job");
   }
 
   bool start = false, close = false, lost = false;
   std::string controlLine;
-  bool running = false, rootExited = false, forced = false;
+  bool& running = diagnostic.running;
+  bool& rootExited = diagnostic.rootExited;
+  bool& forced = diagnostic.forced;
   ULONGLONG closeAt = 0;
   const ULONGLONG startupDeadline = GetTickCount64() + kStartupMs;
   if (!send(control.value, "ready " + std::to_string(pi.dwProcessId))) lost = true;
   int result = 0;
   for (;;) {
     DWORD available = 0;
-    if (!lost && !PeekNamedPipe(control.value, nullptr, 0, nullptr, &available, nullptr))
+    if (!lost && !PeekNamedPipe(control.value, nullptr, 0, nullptr, &available, nullptr)) {
+      diagnostic.failure("control_peek");
       lost = true;
+    }
     while (!lost && available-- > 0) {
       char c = 0;
       DWORD count = 0;
-      if (!ReadFile(control.value, &c, 1, &count, nullptr) || count != 1) {
+      const BOOL read = ReadFile(control.value, &c, 1, &count, nullptr);
+      if (!read || count != 1) {
+        diagnostic.failure("control_read", read ? ERROR_BROKEN_PIPE : GetLastError());
         lost = true;
         break;
       }
@@ -180,12 +228,15 @@ int wmain(int argc, wchar_t** argv) {
           start = true;
         else if (controlLine == "close")
           close = true;
-        else
+        else {
+          diagnostic.failure("control_frame", ERROR_INVALID_DATA);
           lost = true;
+        }
         controlLine.clear();
       } else if (controlLine.size() < 32) {
         controlLine += c;
       } else {
+        diagnostic.failure("control_frame", ERROR_INVALID_DATA);
         lost = true;
       }
     }
@@ -193,7 +244,7 @@ int wmain(int argc, wchar_t** argv) {
     const bool abandoned = lost || WaitForSingleObject(parent.value, 0) == WAIT_OBJECT_0;
     if (!running && start && !close && !abandoned) {
       if (ResumeThread(primaryThread.value) == static_cast<DWORD>(-1)) {
-        result = fail("resume CLI");
+        result = fail("resume_cli");
         break;
       }
       running = true;
@@ -203,7 +254,7 @@ int wmain(int argc, wchar_t** argv) {
       rootExited = true;
       DWORD code = 0;
       if (!GetExitCodeProcess(root.value, &code)) {
-        result = fail("root exit status");
+        result = fail("root_exit_status");
         break;
       }
       if (!lost && !send(control.value, "root " + std::to_string(code))) lost = true;
@@ -215,8 +266,13 @@ int wmain(int argc, wchar_t** argv) {
         abandoned || rootExited || (!running && (close || now >= startupDeadline)) ||
         (closeAt != 0 && now - closeAt >= kGraceMs);
     if (mustTerminate && !forced) {
+      // Pin the first termination decision; later root/pipe events must not overwrite it.
+      diagnostic.reason = abandoned ? (lost ? "control_lost" : "parent_exited")
+                                    : rootExited ? "root_exited"
+                        : !running ? (close ? "start_cancelled" : "start_timeout")
+                                   : "close_grace_elapsed";
       if (!TerminateJobObject(job.value, 1)) {
-        result = fail("terminate Job");
+        result = fail("terminate_job");
         break;
       }
       forced = true;
@@ -225,10 +281,11 @@ int wmain(int argc, wchar_t** argv) {
       JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
       if (!QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation, &accounting,
                                      sizeof(accounting), nullptr)) {
-        result = fail("query Job membership");
+        result = fail("query_job");
         break;
       }
       if (accounting.ActiveProcesses == 0) {
+        diagnostic.jobEmpty = true;
         if (!lost) send(control.value, "empty");
         break;
       }
