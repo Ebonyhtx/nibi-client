@@ -375,3 +375,38 @@ async fn a_result_the_store_supplied_in_memory_is_never_stored() {
         )
     );
 }
+
+/// 有本地工具已提交时，冷恢复后发给模型的请求与中断前 live 会发的一致（上游 issue
+/// stream-recovery-provider-round/01 钉的回归）。上游的 bug 形态是「冷恢复比 live 多回放一轮服务端
+/// 工具」——内核没有 server round 概念（存储即本地权威，`store:false` 服务端无状态可回放），该
+/// bug 类结构性不存在；这里钉住等价不变式：已提交的工具结果按原样出现一次（不多不少），未提交的
+/// 调用补中断结果，冷恢复与 live 恢复共用同一条 settle 路径。
+#[tokio::test]
+async fn cold_resume_replays_committed_tools_exactly_like_live() {
+    let history = vec![
+        human("msg_u1", "Go"),
+        assistant("msg_a1", vec![text("Reading."), call("t1")]),
+        // t1 的结果已提交（进程被杀前落库）。
+        result("msg_r1", "msg_a1", "t1"),
+        // a2 的 t2 没有结果：settle 补中断结果。
+        assistant("msg_a2", vec![text("Again."), call("t2")]),
+    ];
+    let (built, model) = resumed(history).await;
+    continue_with(&built, "c1", "Continue.").await;
+    let request = &model.requests()[0];
+    assert_eq!(
+        shape(&request.messages),
+        vec![
+            (ApiRole::User, s(&["Go"])),
+            (ApiRole::Assistant, s(&["Reading.", "use:t1"])),
+            (ApiRole::User, s(&["res:t1:done"])),
+            (
+                ApiRole::Assistant,
+                s(&["Again.", "use:t2"])
+            ),
+            (ApiRole::User, vec![format!("res:t2:{INTERRUPTED}:err")]),
+            (ApiRole::Assistant, s(&["No response requested."])),
+            (ApiRole::User, s(&["Continue."])),
+        ]
+    );
+}
