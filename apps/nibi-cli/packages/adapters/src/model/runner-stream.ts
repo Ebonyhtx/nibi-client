@@ -60,6 +60,7 @@ import { createRequestVerificationEmptyStreamError } from "./request-security-ed
 import {
   calculateRetryDelay,
   logRetryDelayDecision,
+  retryDelayWithAdmissionCooldown,
   sleep,
   TerminalStreamChunkError,
   toAdapterError,
@@ -584,6 +585,7 @@ export async function* runStreamText(input: {
               completedAt,
               errorPhase: "stream",
               logger: input.logger,
+              modelRequestAdmission: input.request.modelRequestAdmission,
               requestHeaders,
               requestStatusSink: input.request.statusSink,
               responseHeaders,
@@ -825,8 +827,16 @@ export async function* runStreamText(input: {
         });
       }
 
-      const delayMs = calculateRetryDelay(input.retry, retryBudgetAttempt, failure.retryAfterMs);
+      // 普通重试取 max(本地退避, 准入端口的剩余冷却)。
+      const { admissionCooldownMs, backoffMs, delayMs } = retryDelayWithAdmissionCooldown({
+        admission: input.request.modelRequestAdmission,
+        backoffMs: calculateRetryDelay(input.retry, retryBudgetAttempt, failure.retryAfterMs),
+        jitter: input.retry.jitter,
+        statusContext,
+      });
       logRetryDelayDecision({
+        admissionCooldownMs,
+        backoffMs,
         attempt,
         canRetry: failureDecision.canRetry,
         delayMs,
@@ -1308,12 +1318,20 @@ async function handleStreamErrorEvent(
     });
   }
 
-  const delayMs = calculateRetryDelay(
-    input.input.retry,
-    input.retryBudgetAttempt,
-    failure.retryAfterMs,
-  );
+  // 普通重试取 max(本地退避, 准入端口的剩余冷却)。BigModel 的 1302 常以 SSE error chunk 到达，走的就是这里。
+  const { admissionCooldownMs, backoffMs, delayMs } = retryDelayWithAdmissionCooldown({
+    admission: input.input.request.modelRequestAdmission,
+    backoffMs: calculateRetryDelay(
+      input.input.retry,
+      input.retryBudgetAttempt,
+      failure.retryAfterMs,
+    ),
+    jitter: input.input.retry.jitter,
+    statusContext,
+  });
   logRetryDelayDecision({
+    admissionCooldownMs,
+    backoffMs,
     attempt: input.attempt,
     canRetry: failureDecision.canRetry,
     delayMs,

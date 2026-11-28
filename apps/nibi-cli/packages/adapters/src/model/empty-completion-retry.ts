@@ -1,7 +1,12 @@
 import { ModelErrorCode, ModelFailureReason, ModelRetryReason } from "@nibi/contracts";
-import type { Logger, ModelStatusSink } from "@nibi/contracts";
+import type { Logger, ModelRequestAdmission, ModelStatusSink } from "@nibi/contracts";
 import type { ClassifiedModelFailure } from "./failure-classifier.js";
-import { calculateRetryDelay, logRetryDelayDecision, sleep } from "./runner-retry.js";
+import {
+  calculateRetryDelay,
+  logRetryDelayDecision,
+  retryDelayWithAdmissionCooldown,
+  sleep,
+} from "./runner-retry.js";
 import { publishModelStatus, type ModelStatusContext } from "./runner-status.js";
 import type { ResolvedAiSdkModelRetryOptions } from "./retry-policy.js";
 
@@ -38,6 +43,7 @@ export async function scheduleEmptyCompletionRetry(input: {
   completedAt: number;
   errorPhase: "response" | "stream";
   logger?: Logger;
+  modelRequestAdmission?: ModelRequestAdmission;
   requestHeaders: Record<string, string>;
   requestStatusSink?: ModelStatusSink;
   responseHeaders: Record<string, string>;
@@ -76,8 +82,17 @@ export async function scheduleEmptyCompletionRetry(input: {
     },
   );
 
-  const delayMs = calculateRetryDelay(input.retry, input.retryBudgetAttempt);
+  // 与其他普通重试同一条规则：等待取 max(本地退避, 准入端口的剩余冷却)，冷却拉长等待时加正向抖动。
+  // 只有主代理的 observer 报冷却；子 agent / workflow 的端口读到 0，等待仍是本地退避。
+  const { admissionCooldownMs, backoffMs, delayMs } = retryDelayWithAdmissionCooldown({
+    admission: input.modelRequestAdmission,
+    backoffMs: calculateRetryDelay(input.retry, input.retryBudgetAttempt),
+    jitter: input.retry.jitter,
+    statusContext: input.statusContext,
+  });
   logRetryDelayDecision({
+    admissionCooldownMs,
+    backoffMs,
     attempt: input.attempt,
     canRetry: true,
     delayMs,

@@ -1,14 +1,22 @@
 import { APICallError, RetryError } from "ai";
-import { describe, expect, it } from "vitest";
-import { ModelErrorCode, ModelFailureReason, ModelRetryReason } from "@nibi/contracts";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ModelErrorCode,
+  ModelFailureReason,
+  ModelRetryReason,
+  type ModelRequestAdmission,
+} from "@nibi/contracts";
 import { classifyModelFailure } from "../src/model/failure-classifier.js";
 import type { ResolvedAiSdkModelRetryOptions } from "../src/model/retry-policy.js";
 import { AiSdkModelAdapterError } from "../src/model/errors.js";
 import {
+  applyAdmissionRetryCooldown,
   calculateRetryDelay,
+  retryDelayWithAdmissionCooldown,
   TerminalStreamChunkError,
   toAdapterError,
 } from "../src/model/runner-retry.js";
+import { readAdmissionRetryCooldownMs } from "../src/model/request-admission.js";
 
 describe("TerminalStreamChunkError", () => {
   it.each([true, false])("保留底层原因与原文案（存在 cause：%s）", (withCause) => {
@@ -42,6 +50,96 @@ describe("calculateRetryDelay", () => {
 
   it("falls back to local backoff when retry-after is above five minutes", () => {
     expect(calculateRetryDelay(retry, 1, 300_001)).toBe(2_000);
+  });
+
+  // 修复原因：同一批被限流的请求拿到同一个 retry-after，不加抖动会在同一毫秒一起醒来再撞限流。
+  it("jitters retry-after hints upwards only, by at most 20% capped at five seconds", () => {
+    const jittered = { ...retry, jitter: true };
+    const random = vi.spyOn(Math, "random");
+    try {
+      random.mockReturnValue(0);
+      expect(calculateRetryDelay(jittered, 1, 10_000)).toBe(10_000);
+      random.mockReturnValue(0.999_999);
+      expect(calculateRetryDelay(jittered, 1, 10_000)).toBe(12_000);
+      expect(calculateRetryDelay(jittered, 1, 60_000)).toBe(65_000);
+      expect(calculateRetryDelay(jittered, 1, 0)).toBe(0);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("keeps retry-after exact when jitter is disabled", () => {
+    expect(calculateRetryDelay(retry, 1, 41_000)).toBe(41_000);
+  });
+});
+
+describe("admission retry cooldown", () => {
+  const statusContext = {
+    maxAttempts: 3,
+    providerId: "builtin:zai-coding-plan",
+    modelId: "glm-5",
+    modelCall: {} as never,
+    providerKind: "openai-compatible",
+    requestId: "request-1",
+    traceId: "trace-1" as never,
+    transport: "sse" as const,
+  };
+  const model = { providerId: statusContext.providerId, modelId: statusContext.modelId };
+  const admission = (cooldownMs: number | undefined): ModelRequestAdmission => ({
+    acquire: async () => {
+      throw new Error("not expected in this test");
+    },
+    ...(cooldownMs === undefined ? {} : { retryCooldownMs: () => cooldownMs }),
+  });
+
+  it("extends the local backoff up to the reported cooldown, capped at five minutes", () => {
+    expect(applyAdmissionRetryCooldown(2_000, 30_000)).toBe(30_000);
+    expect(applyAdmissionRetryCooldown(60_000, 30_000)).toBe(60_000);
+    expect(applyAdmissionRetryCooldown(2_000, 10 * 60_000)).toBe(300_000);
+    expect(applyAdmissionRetryCooldown(2_000, 0)).toBe(2_000);
+  });
+
+  it("ignores missing, non-positive, or non-finite cooldowns", () => {
+    expect(readAdmissionRetryCooldownMs(undefined, model)).toBe(0);
+    expect(readAdmissionRetryCooldownMs(admission(undefined), model)).toBe(0);
+    expect(readAdmissionRetryCooldownMs(admission(0), model)).toBe(0);
+    expect(readAdmissionRetryCooldownMs(admission(-1), model)).toBe(0);
+    expect(readAdmissionRetryCooldownMs(admission(Number.NaN), model)).toBe(0);
+    expect(readAdmissionRetryCooldownMs(admission(1_500), model)).toBe(1_500);
+  });
+
+  it("jitters the wait upwards only when the cooldown extended it", () => {
+    const random = vi.spyOn(Math, "random");
+    try {
+      random.mockReturnValue(0.999_999);
+      const extended = retryDelayWithAdmissionCooldown({
+        admission: admission(40_000),
+        backoffMs: 2_000,
+        jitter: true,
+        statusContext,
+      });
+      expect(extended).toMatchObject({ admissionCooldownMs: 40_000, backoffMs: 2_000 });
+      // 40s 的抖动档是 min(40s×20%, 5s)=5s；总等待仍封顶 5 分钟。
+      expect(extended.delayMs).toBe(45_000);
+
+      const unchanged = retryDelayWithAdmissionCooldown({
+        admission: admission(0),
+        backoffMs: 2_000,
+        jitter: true,
+        statusContext,
+      });
+      expect(unchanged.delayMs).toBe(2_000);
+
+      const noJitter = retryDelayWithAdmissionCooldown({
+        admission: admission(40_000),
+        backoffMs: 2_000,
+        jitter: false,
+        statusContext,
+      });
+      expect(noJitter.delayMs).toBe(40_000);
+    } finally {
+      random.mockRestore();
+    }
   });
 });
 
