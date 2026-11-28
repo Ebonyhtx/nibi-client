@@ -175,6 +175,8 @@ impl Transcript {
             }
             // 中断由回合行显示。
             Message::System(SystemMessage::Interrupted { .. }) => {}
+            // 签名修复标记不是会话内容：TUI 不渲染。
+            Message::System(SystemMessage::SignedReasoningReset { .. }) => {}
         }
     }
 

@@ -269,6 +269,10 @@ fn message_text(message: &Message) -> String {
             nibi_kernel_api::message::SystemMessage::Interrupted { .. } => {
                 "[interrupted]".to_owned()
             }
+            // 签名修复标记不是会话内容：session control 的文本投影只占位。
+            nibi_kernel_api::message::SystemMessage::SignedReasoningReset { .. } => {
+                "[signed reasoning reset]".to_owned()
+            }
         }),
         Message::Attachment(attachment) => parts.push(attachment.text.clone()),
     }
