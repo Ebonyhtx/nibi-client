@@ -238,6 +238,7 @@ export function App({
     handleOpenDeveloperTools,
     handleOpenFileManager,
     handleNavigateFileManager,
+    handleCodeViewerFocusRequestApplied,
     handleOpenPluginMarket,
     handleOpenTerminalTab,
     handleOpenSubagentSession,
@@ -1324,6 +1325,7 @@ export function App({
           handleOpenDeveloperTools={handleOpenDeveloperTools}
           handleOpenFileManager={handleOpenFileManager}
           handleNavigateFileManager={handleNavigateFileManager}
+          handleCodeViewerFocusRequestApplied={handleCodeViewerFocusRequestApplied}
           handleOpenPluginMarket={handleOpenPluginMarket}
           handleOpenTerminalTab={handleOpenTerminalTabIfWritable}
           handleToggleGit={handleToggleGitIfWritable}

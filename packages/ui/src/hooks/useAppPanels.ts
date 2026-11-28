@@ -58,6 +58,7 @@ import {
   getVisibleSidePaneTabs,
   sidePaneOwnerKey,
   markBrowserUseSidePaneTabOperation,
+  markCodeViewerFocusRequestApplied,
   reorderSidePaneTab,
   resolveSidePaneScopeState,
   restoreSidePaneTab,
@@ -429,6 +430,16 @@ export function useAppPanels(options: {
   const handleNavigateFileManager = useCallback(
     (tabId: string, source: CodeViewerSource) => {
       commitSidePaneState((current) => navigateFileManagerSidePane(current, tabId, source));
+    },
+    [commitSidePaneState],
+  );
+
+  // 文件链接定位执行后由预览回报，记到对应 tab 上；重新挂载、内容刷新不再重复定位。
+  const handleCodeViewerFocusRequestApplied = useCallback(
+    (tabId: string, requestId: string) => {
+      const current = latestSidePaneMemoryRef.current.sidePaneState;
+      if (markCodeViewerFocusRequestApplied(current, tabId, requestId) === current) return;
+      commitSidePaneState((state) => markCodeViewerFocusRequestApplied(state, tabId, requestId));
     },
     [commitSidePaneState],
   );
@@ -1660,6 +1671,7 @@ export function useAppPanels(options: {
     setBrowserNavigationRequest,
     handleOpenFileManager,
     handleNavigateFileManager,
+    handleCodeViewerFocusRequestApplied,
     // 回调
     handleOpenCodeViewer,
     handleOpenCodeViewers,

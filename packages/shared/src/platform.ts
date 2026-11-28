@@ -892,8 +892,8 @@ export interface IPlatformService {
   /** 在系统文件管理器中打开指定路径 */
   openInFileManager(path: string): Promise<{ success: boolean; error?: string }>;
 
-  /** 使用系统默认应用打开本地文件；普通 Web 平台返回 unsupported。 */
-  openExternalFile?(path: string): Promise<{ success: boolean; error?: string }>;
+  /** 使用系统默认应用打开本地文件；普通 Web 平台返回 unsupported。可执行类文件被用户取消打开时返回 cancelled: true，不算失败。 */
+  openExternalFile?(path: string): Promise<{ success: boolean; error?: string; cancelled?: boolean }>;
 
   /** 打开 Nibi Computer Use 的完整权限引导。Desktop only。 */
   openCuaPermissionOnboarding?(

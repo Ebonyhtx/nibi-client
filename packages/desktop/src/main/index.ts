@@ -246,6 +246,7 @@ import {
   saveCliMcpToUserDirectory,
 } from "./mcpUserDirectory/index.js";
 import { registerRemoteIpcHandlers } from "./desktopMainIpcRemote.js";
+import { createExecutableFileOpenConfirmer } from "./executableOpenGuard.js";
 import {
   configureDesktopStabilityTelemetry,
   getStabilityLifecycleScene,
@@ -2606,9 +2607,15 @@ app.whenReady().then(async () => {
     logger,
   });
 
+  // 确认框在 Main 内只建一个实例，统一文案语言来源；向下传给所有「交给系统打开」的入口。
+  const confirmExecutableFileOpen = createExecutableFileOpenConfirmer(
+    () => currentApplicationLocale,
+  );
+
   registerRemoteIpcHandlers({
     logger,
     appTelemetryRuntime,
+    confirmExecutableFileOpen,
     onOAuthCallbackHandledSideEffect: () => {
       void armsUserIdentitySync.refresh();
     },

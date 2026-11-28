@@ -104,6 +104,7 @@ function createOptions(overrides?: Partial<RemoteIpcOptions>): RemoteIpcOptions 
     listAvailableWSLDistros: vi.fn(async () => []),
     listAvailableDockerContainers: vi.fn(async () => []),
     listSSHConfigAliases: vi.fn(async () => []),
+    confirmExecutableFileOpen: vi.fn(async () => true),
     ...overrides,
   };
 }

@@ -339,6 +339,8 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   handleOpenDeveloperTools: () => void;
   handleOpenFileManager: (target?: FileManagerTarget) => void;
   handleNavigateFileManager: (tabId: string, source: CodeViewerSource) => void;
+  /** 文件链接定位执行后的回报入口；把请求 id 记到对应 code-viewer tab 的内存状态上。 */
+  handleCodeViewerFocusRequestApplied: (tabId: string, requestId: string) => void;
   handleOpenPluginMarket: () => void;
   handleOpenTerminalTab: () => void;
   handleToggleGit: () => void;

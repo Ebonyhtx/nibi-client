@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { NibiIntlProvider } from "@/i18n/IntlProvider.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
-import { PreviewPaneContent } from "@/previewPaneContent.js";
+import { PreviewPaneContent, resolveFileLinkFocusedRanges } from "@/previewPaneContent.js";
 
 vi.mock("@pierre/diffs/react", () => ({
   File: ({
@@ -12,12 +12,14 @@ vi.mock("@pierre/diffs/react", () => ({
     lineAnnotations,
     renderAnnotation,
     selectedLines,
+    options,
   }: {
     className?: string;
     file?: { contents?: string };
     lineAnnotations?: unknown[];
     renderAnnotation?: (annotation: unknown) => unknown;
     selectedLines?: { start: number; end: number } | null;
+    options?: { unsafeCSS?: string };
   }) =>
     createElement(
       "diffs-container",
@@ -25,6 +27,7 @@ vi.mock("@pierre/diffs/react", () => ({
         class: className,
         "data-code": file?.contents,
         "data-selected-lines": selectedLines ? `${selectedLines.start}-${selectedLines.end}` : "",
+        "data-unsafe-css": options?.unsafeCSS ?? "",
       },
       lineAnnotations?.map((annotation, index) =>
         createElement("div", { key: index }, renderAnnotation?.(annotation)),
@@ -229,5 +232,180 @@ describe("PreviewPaneContent text files", () => {
     expect(html).toContain("This target moved.");
     expect(html).toContain("The target line does not exist");
     expect(html).toContain('data-selected-lines=""');
+  });
+});
+
+describe("PreviewPaneContent file link line focus", () => {
+  const FORTY_LINES = Array.from({ length: 40 }, (_line, index) => `line ${index + 1}`).join("\n");
+
+  it("highlights the first range via selectedLines and the rest via unsafeCSS", () => {
+    const html = renderFileContent({
+      source: {
+        type: "file",
+        title: "app.ts",
+        path: "/workspace/app.ts",
+        lineRanges: [
+          { startLine: 5, endLine: 7 },
+          { startLine: 20, endLine: 22 },
+        ],
+        focusRequestId: "focus-1",
+      },
+      filePreview: {
+        path: "/workspace/app.ts",
+        content: FORTY_LINES,
+        offset: 0,
+        bytesRead: FORTY_LINES.length,
+        totalBytes: FORTY_LINES.length,
+        truncated: false,
+        isBinary: false,
+      },
+    });
+
+    // 首段走原生选中样式；第二段经 unsafeCSS 注入（renderToStaticMarkup 会把属性里的引号转义）。
+    expect(html).toContain('data-selected-lines="5-7"');
+    expect(html).toContain("data-unsafe-css=");
+    expect(html).toMatch(/\[data-line=&quot;20&quot;\]/);
+    expect(html).toMatch(/\[data-line=&quot;22&quot;\]/);
+  });
+
+  it("truncates ranges to the actual file line count and drops fully invalid segments", () => {
+    const html = renderFileContent({
+      source: {
+        type: "file",
+        title: "app.ts",
+        path: "/workspace/app.ts",
+        // 第 2 段整体越界丢弃；第 1 段结束行截到文件最后一行（40）。
+        lineRanges: [
+          { startLine: 35, endLine: 90 },
+          { startLine: 41, endLine: 60 },
+        ],
+        focusRequestId: "focus-2",
+      },
+      filePreview: {
+        path: "/workspace/app.ts",
+        content: FORTY_LINES,
+        offset: 0,
+        bytesRead: FORTY_LINES.length,
+        totalBytes: FORTY_LINES.length,
+        truncated: false,
+        isBinary: false,
+      },
+    });
+
+    expect(html).toContain('data-selected-lines="35-40"');
+    expect(html).not.toMatch(/\[data-line=&quot;41&quot;\]/);
+  });
+
+  it("keeps highlight ranges without a scroll request when the request was already applied", () => {
+    const html = renderFileContent({
+      source: {
+        type: "file",
+        title: "app.ts",
+        path: "/workspace/app.ts",
+        lineRanges: [{ startLine: 5, endLine: 6 }],
+        focusRequestId: "focus-3",
+      },
+      appliedFocusRequestId: "focus-3",
+      filePreview: {
+        path: "/workspace/app.ts",
+        content: FORTY_LINES,
+        offset: 0,
+        bytesRead: FORTY_LINES.length,
+        totalBytes: FORTY_LINES.length,
+        truncated: false,
+        isBinary: false,
+      },
+    });
+
+    // 已执行过的请求不再触发定位（static markup 里 effects 不跑，这里断言高亮链路仍在）。
+    expect(html).toContain('data-selected-lines="5-6"');
+  });
+
+  it("keeps all-invalid ranges without highlight and without errors", () => {
+    const html = renderFileContent({
+      source: {
+        type: "file",
+        title: "app.ts",
+        path: "/workspace/app.ts",
+        lineRanges: [{ startLine: 999, endLine: 1200 }],
+        focusRequestId: "focus-4",
+      },
+      filePreview: {
+        path: "/workspace/app.ts",
+        content: FORTY_LINES,
+        offset: 0,
+        bytesRead: FORTY_LINES.length,
+        totalBytes: FORTY_LINES.length,
+        truncated: false,
+        isBinary: false,
+      },
+    });
+
+    expect(html).toContain('data-selected-lines=""');
+    expect(html).toContain("line 1");
+  });
+
+  it("does not execute file link focus in markdown preview mode", () => {
+    const html = renderFileContent({
+      source: {
+        type: "file",
+        title: "README.md",
+        path: "/workspace/README.md",
+        lineRanges: [{ startLine: 2, endLine: 3 }],
+        focusRequestId: "focus-5",
+      },
+      markdownViewMode: "preview",
+      filePreview: {
+        path: "/workspace/README.md",
+        content: "# Heading\ntext",
+        offset: 0,
+        bytesRead: 14,
+        totalBytes: 14,
+        truncated: false,
+        isBinary: false,
+      },
+    });
+
+    // Markdown/SVG 预览模式保持未执行；code 模式才交给 CodeContent。
+    expect(html).not.toContain("<diffs-container");
+    expect(html).toContain("data-markdown-preview");
+    expect(html).toContain("Heading");
+  });
+});
+
+describe("resolveFileLinkFocusedRanges", () => {
+  it("truncates the end line to the last real line, not counting a trailing newline", () => {
+    // 150 行内容 + 末尾换行：split 出 151 个元素，最后一个是空串，不应当作第 151 行。
+    const content = `${Array.from({ length: 150 }, () => "x").join("\n")}\n`;
+    expect(resolveFileLinkFocusedRanges([{ startLine: 140, endLine: 999 }], content)).toEqual([
+      { startLine: 140, endLine: 150 },
+    ]);
+  });
+
+  it("drops segments whose start line is beyond the file and keeps ordered valid ones", () => {
+    const content = "a\nb\nc";
+    expect(
+      resolveFileLinkFocusedRanges(
+        [
+          { startLine: 2, endLine: 9 },
+          { startLine: 4, endLine: 8 },
+        ],
+        content,
+      ),
+    ).toEqual([{ startLine: 2, endLine: 3 }]);
+  });
+
+  it("returns null when nothing survives and for missing input", () => {
+    expect(resolveFileLinkFocusedRanges(undefined, "a")).toBeNull();
+    expect(resolveFileLinkFocusedRanges([], "a")).toBeNull();
+    expect(resolveFileLinkFocusedRanges([{ startLine: 9, endLine: 10 }], "a\nb")).toBeNull();
+  });
+
+  it("does not swap a reversed range; validation already normalized it upstream", () => {
+    // 起始行 35 在 40 行文件内、结束行 30 小于起始行：resolve 只按行数截断，不交换。
+    const content = Array.from({ length: 40 }, (_line, index) => `line ${index + 1}`).join("\n");
+    expect(resolveFileLinkFocusedRanges([{ startLine: 35, endLine: 30 }], content)).toEqual([
+      { startLine: 35, endLine: 30 },
+    ]);
   });
 });
