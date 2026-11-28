@@ -18,6 +18,8 @@ async-trait.workspace = true
 futures-util.workspace = true
 # matcher 是 JS RegExp 语法（`new RegExp(matcher)`），与 platform 一样用 ECMAScript 语义。
 regress.workspace = true
+# 提示里命令的脱敏（display.rs）：七条掩码规则按 Node 版逐条移植。
+regex.workspace = true
 # 信任 digest 的 JSON 文本按 JS 规则生成（config.md §4.1）。
 nibi-kernel-base.workspace = true
 nibi-kernel-api.workspace = true

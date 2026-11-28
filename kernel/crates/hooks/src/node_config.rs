@@ -66,13 +66,16 @@ impl NodeHook {
     }
 
     /// 结果与提示里显示的命令（Node `formatCommand` / `displayCommandAtGrant`）。
+    /// 显示面前先脱敏（display.rs）：URL userinfo、Authorization、令牌键值与裸旗标一律盖住；
+    /// 执行仍走 `to_command` 的原文，不受影响。
     pub fn display(&self) -> String {
-        match &self.kind {
+        let raw = match &self.kind {
             NodeHookKind::Process { args } if !args.is_empty() => {
                 format!("{} {}", self.command, args.join(" "))
             }
             NodeHookKind::Process { .. } | NodeHookKind::Command { .. } => self.command.clone(),
-        }
+        };
+        crate::display::sanitize_hook_display_text(&raw)
     }
 
     /// 转成 hooks crate 的 command hook；超时总是显式给出（秒）。

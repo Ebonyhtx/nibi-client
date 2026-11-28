@@ -26,6 +26,7 @@
 
 mod command;
 pub mod config;
+mod display;
 mod effective;
 mod elicitation;
 mod fold;
