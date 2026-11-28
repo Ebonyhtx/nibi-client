@@ -374,6 +374,7 @@ function GitStatusSection({
   onOpenGitReview,
   onRefreshGit,
   separated,
+  sessionId,
   workspaceIdentity,
   workspacePath,
   useVerticalFloatingPanels,
@@ -385,6 +386,8 @@ function GitStatusSection({
   onOpenGitReview?: (sourceId?: GitChangeSourceId) => void;
   onRefreshGit?: () => void;
   separated: boolean;
+  /** 分支弹窗按会话隔离（上游 scopeKey 的 session 维度）；草稿等无会话面不传。 */
+  sessionId?: string;
   workspaceIdentity?: string;
   workspacePath: string;
   useVerticalFloatingPanels: boolean;
@@ -442,6 +445,7 @@ function GitStatusSection({
         </button>
         <GitBranchSwitcher
           workspacePath={workspacePath}
+          scopeKey={sessionId}
           gitSummary={gitSummary}
           dirtyFileCount={git.dirtyFileCount}
           onRefreshGit={onRefreshGit}
@@ -2114,6 +2118,7 @@ function ConversationStatusPanelImpl({
                 gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
                 workspacePath={workspacePath}
                 workspaceIdentity={workspaceIdentity}
+                sessionId={parentSessionId}
                 activeTaskChangeSummary={activeTaskChangeSummary}
                 onRefreshGit={onRefreshGit}
                 onOpenGitReview={onOpenGitReview}
