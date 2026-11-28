@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::adb_admission;
 use crate::bash_output::{self as output, INLINE_LIMIT};
 pub use crate::bash_timeouts::BashTimeouts;
 use crate::common::{Definition, definition, env_failure, text};
@@ -371,23 +372,38 @@ impl Tool for BashTool {
     async fn validate_input(
         &self,
         input: &Value,
-        _context: &ToolUseContext,
+        context: &ToolUseContext,
     ) -> nibi_kernel_api::tool::Validation {
         use nibi_kernel_api::tool::Validation;
-        if !self.monitor || input.get("run_in_background").and_then(Value::as_bool) == Some(true) {
-            return Validation::Ok;
-        }
         let command = input
             .get("command")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        match crate::bash_sleep::blocked(command) {
-            Some(what) => Validation::Invalid {
+        let background = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
+        // P1 #23：adb 准入的拒绝判定放在权限判决之前——allow 审批不能放行工作区 adb；前后台同检
+        // （后台命令同样走这里）。远端机器的 adb 在远端解析（内核进程读不到远端的 SDK / PATH），
+        // 不在这个边界里。
+        if context.machine.is_local() {
+            let cwd = invocation_cwd(context, background).await;
+            let facts = adb_facts(context, &cwd);
+            if let Some(message) = adb_admission::admit(command, &facts).await.decided().err() {
+                return Validation::Invalid {
+                    message,
+                    error_code: None,
+                };
+            }
+        }
+        // Monitor：前台的长 sleep 拦下（shell-permissions.md §1）。
+        if self.monitor
+            && !background
+            && let Some(what) = crate::bash_sleep::blocked(command)
+        {
+            return Validation::Invalid {
                 message: nibi_kernel_prompts::monitor::bash_blocked(&what),
                 error_code: Some(10),
-            },
-            None => Validation::Ok,
+            };
         }
+        Validation::Ok
     }
 
     async fn call(
@@ -474,20 +490,29 @@ impl BashTool {
         // tools-files.md §3.3）、结束后不保留。
         // 修复线 F68（审计 T3）：主线程的后台命令也这样。以前后台命令用会话范围，结束时把 cwd 写回会话；后台命令
         // 什么时候结束不确定，会话的当前目录会在之后任意两个工具调用之间跳走（竞态）。
-        let (cwd, cwd_scope) = if context.agent.is_some() || background {
-            let current = env_shell::current_dir(
-                context.machine.shell().as_ref(),
-                workspace,
-                &context.session,
-            )
-            .await;
-            (current, CwdScope::Pinned)
+        // P1 #23：起命令之前重跑 adb 准入。validate_input 的拒绝在权限之前挡住了模型的调用；
+        // 这里对 PreToolUse hook 改过的输入与 bash 模式（`!命令`）同样生效，并把解析出的 adb 词
+        // 钉死为校验过的 canonical 绝对路径——检查与执行同一目标（cwd 用 [`invocation_cwd`]
+        // 的同一公式，与 `StartCommand` 的同一值）。
+        let cwd = invocation_cwd(&context, background).await;
+        let cwd_scope = if context.agent.is_some() || background {
+            CwdScope::Pinned
         } else {
-            let roots = vec![workspace.root.clone()];
-            (workspace.root.clone(), CwdScope::Session { roots })
+            CwdScope::Session {
+                roots: vec![workspace.root.clone()],
+            }
+        };
+        let command = if context.machine.is_local() {
+            let facts = adb_facts(&context, &cwd);
+            adb_admission::admit(&input.command, &facts)
+                .await
+                .decided()
+                .map_err(|message| ToolError::Failed { message })?
+        } else {
+            input.command.clone()
         };
         let start = StartCommand {
-            command: input.command.clone(),
+            command,
             cwd: cwd.clone(),
             timeout_ms: start_timeout,
             task: task.clone(),
@@ -590,6 +615,32 @@ impl BashTool {
         } else {
             text
         }))
+    }
+}
+
+/// 会话当前的命令起始目录（P1 #23 的 adb 准入与 [`BashTool::run`] 共用同一公式）：子代理与后台
+/// 命令在 shell 的当前目录启动（[`env_shell::current_dir`]，答不出时是工作区根），其余在工作区根。
+async fn invocation_cwd(context: &ToolUseContext, background: bool) -> EnvPath {
+    if context.agent.is_some() || background {
+        env_shell::current_dir(
+            context.machine.shell().as_ref(),
+            &context.workspace,
+            &context.session,
+        )
+        .await
+    } else {
+        context.workspace.root.clone()
+    }
+}
+
+/// adb 准入的判定事实（P1 #23）。cwd 由调用方给——与 `StartCommand` 的同一值（检查与执行同一目标）。
+fn adb_facts(context: &ToolUseContext, cwd: &EnvPath) -> adb_admission::Facts {
+    adb_admission::Facts {
+        cwd: cwd.as_str().to_owned(),
+        workspace_root: context.workspace.root.as_str().to_owned(),
+        // home 只在 POSIX 缺省 SDK 位置与 `~` 展开用；其余变量由准入内部读（[`adb_admission::process_env`]）。
+        home: adb_admission::process_env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }),
+        style: nibi_kernel_api::env_files::PathStyle::infer(context.workspace.root.as_str()),
     }
 }
 

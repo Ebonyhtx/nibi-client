@@ -14,6 +14,8 @@ mod ask_user_question;
 mod asking;
 mod app_control;
 mod base64;
+/// 内核 Bash 工具的 adb 直接执行准入（P1 #23）：工作区外的 adb 才放行，命令词钉死为绝对路径。
+mod adb_admission;
 mod bash;
 mod bash_mode;
 pub mod bash_output;

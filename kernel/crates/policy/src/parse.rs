@@ -115,6 +115,17 @@ pub struct Substitution {
 pub struct WordText {
     pub text: String,
     pub structured: bool,
+    /// 词在原文里的范围（字节偏移，`start..end`；P1 #23 的 adb 词替换按它切原文）。
+    /// 解析器补出来的词（管道的 `time` 关键字）没有原文位置，取 0..0；替换只认 `end > start` 的词。
+    pub start: usize,
+    pub end: usize,
+}
+
+impl WordText {
+    /// 词有原文位置（不是解析器补出来的哨兵词）。
+    pub fn has_span(&self) -> bool {
+        self.end > self.start
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

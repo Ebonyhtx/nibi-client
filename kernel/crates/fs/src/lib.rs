@@ -133,6 +133,34 @@ pub async fn exists(path: &Path) -> bool {
     tokio::fs::metadata(path).await.is_ok()
 }
 
+/// 路径存在并且是普通文件（跟随符号链接）；读不到或不是文件时按 false（P1 #23 的 adb 准入
+/// 用它探测 PATH / SDK 里的候选）。
+pub async fn is_file(path: &Path) -> bool {
+    tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|metadata| metadata.is_file())
+}
+
+/// 解开符号链接的 canonical 绝对路径；读不到（路径不存在、悬空链接）时为 None。
+/// Windows 的 canonicalize 带 `\\?\` 前缀，`PathStyle` 的运算不认它，这里剥掉
+/// （与 cli 的 project_scope 同一修法）。
+pub async fn canonicalize(path: &Path) -> Option<PathBuf> {
+    tokio::fs::canonicalize(path)
+        .await
+        .ok()
+        .map(|canonical| {
+            let canonical = canonical.to_string_lossy();
+            let stripped = if let Some(rest) = canonical.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{rest}")
+            } else if let Some(rest) = canonical.strip_prefix(r"\\?\") {
+                rest.to_owned()
+            } else {
+                canonical.into_owned()
+            };
+            PathBuf::from(stripped)
+        })
+}
+
 /// 用 `bytes` 原子地替换 `path`，见模块文档。
 pub async fn atomic_write(path: &Path, bytes: &[u8], options: WriteOptions) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| {

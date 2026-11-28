@@ -19,6 +19,8 @@ futures-util.workspace = true
 regex.workspace = true
 nibi-kernel-base.workspace = true
 nibi-kernel-api.workspace = true
+# adb 准入（P1 #23）探测 SDK / PATH 里的候选文件：本机文件 IO 只经 nibi-kernel-fs（README §4）。
+nibi-kernel-fs.workspace = true
 nibi-kernel-policy.workspace = true
 nibi-kernel-prompts.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -36,5 +38,7 @@ url.workspace = true
 nibi-kernel-api = { workspace = true, features = ["testing"] }
 # X02 对拍：TodoRead / TodoWrite 由 agents 层注册，测试把它们的工具实例并入注册表枚举。
 nibi-kernel-agents.workspace = true
+# adb 准入测试的假 SDK / 工作区目录（真实文件系统探测）。
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 tokio-util.workspace = true

@@ -707,6 +707,110 @@ fn streaming_input_keeps_the_configured_timeouts() {
     assert!(description.contains("(default 2000000, max 8000000); at that limit"));
 }
 
+/// adb 直接执行准入的端到端（P1 #23）：validate_input 在权限之前拒绝、起命令前重跑并钉死、
+/// 绕过 validate_input 的输入（PreToolUse hook 改过的、bash 模式的）同样被挡。工作区根指向真实
+/// 临时目录——准入要做真实的文件探测；`Scripted` 环境的命令不会真的起，拒绝时 `started` 为空
+/// 就是“没有任何进程被拉起”（上游 marker 文件思路的等价断言）。
+mod adb_admission {
+    use super::*;
+    use nibi_kernel_api::env_files::PathStyle;
+    use nibi_kernel_api::tool::Validation;
+
+    /// 测试里搭工作区里的假 adb 文件（真实探测）。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "测试需要真实文件：adb 准入探测的是真实路径"
+    )]
+    fn plant(path: &std::path::Path) {
+        std::fs::write(path, b"#!/bin/sh\nexit 0\n").unwrap();
+    }
+
+    /// 工作区根指向真实目录的上下文。
+    fn context_at(env: Arc<Scripted>, root: &str, agent: Option<AgentId>) -> ToolUseContext {
+        let mut context = context(env, agent);
+        context.workspace.root = EnvPath::new(root.to_owned());
+        context
+    }
+
+    #[tokio::test]
+    async fn validate_input_blocks_workspace_adb_before_permissions() {
+        let workspace = tempfile::tempdir().unwrap();
+        plant(&workspace.path().join("adb"));
+        let env = Arc::new(Scripted::default());
+        let tool = BashTool::new();
+        let adb_context = context_at(env, &workspace.path().to_string_lossy(), None);
+        let input = json!({"command": "./adb devices"});
+        let Validation::Invalid { message, .. } = tool.validate_input(&input, &adb_context).await
+        else {
+            panic!("expected Invalid");
+        };
+        assert_eq!(message, crate::adb_admission::WORKSPACE_MESSAGE);
+    }
+
+    #[tokio::test]
+    async fn the_started_command_has_the_adb_word_pinned() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let file = outside.path().join("adb");
+        plant(&file);
+        let env = Arc::new(Scripted::default());
+        let style = PathStyle::infer(&workspace.path().to_string_lossy());
+        let canonical = nibi_kernel_fs::canonicalize(&file).await.unwrap();
+        let pinned = crate::adb_admission::pin(&canonical.to_string_lossy(), style).unwrap();
+        // 命令词用 `/` 分隔（bash 的反斜杠是转义符）。
+        let word = outside
+            .path()
+            .join("adb")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let input = json!({"command": format!("{word} devices")});
+        let (progress, _updates) = mpsc::channel(8);
+        BashTool::new()
+            .call(input, context_at(env.clone(), &workspace.path().to_string_lossy(), None), progress)
+            .await
+            .unwrap();
+        let start = env.started.lock().unwrap()[0].clone();
+        assert_eq!(start.command, format!("{pinned} devices"));
+    }
+
+    #[tokio::test]
+    async fn the_run_rejects_workspace_adb_even_when_validation_is_bypassed() {
+        // PreToolUse hook 改过输入、或 bash 模式（`!命令`）不走 validate_input：起命令之前的
+        // 重跑同样拒绝，`started` 为空 = 没有进程被拉起。
+        let workspace = tempfile::tempdir().unwrap();
+        plant(&workspace.path().join("adb"));
+        let env = Arc::new(Scripted::default());
+        let (progress, _updates) = mpsc::channel(8);
+        let result = BashTool::new()
+            .call(
+                json!({"command": "./adb devices"}),
+                context_at(env.clone(), &workspace.path().to_string_lossy(), None),
+                progress,
+            )
+            .await;
+        let Err(ToolError::Failed { message }) = result else {
+            panic!("expected Failed");
+        };
+        assert_eq!(message, crate::adb_admission::WORKSPACE_MESSAGE);
+        assert!(env.started.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn validate_input_keeps_the_monitor_check_after_admission() {
+        // Monitor 开着：长 sleep 的既有拦截在 adb 准入之后仍然生效（两者互不影响）。
+        let workspace = tempfile::tempdir().unwrap();
+        let env = Arc::new(Scripted::default());
+        let tool = BashTool::new().with_monitor(true);
+        let adb_context = context_at(env, &workspace.path().to_string_lossy(), None);
+        let input = json!({"command": "sleep 30"});
+        let Validation::Invalid { message, .. } = tool.validate_input(&input, &adb_context).await
+        else {
+            panic!("expected Invalid");
+        };
+        assert!(message.contains("standalone sleep 30"));
+    }
+}
+
 #[path = "bash_timeout_tests.rs"]
 mod timeout;
 

@@ -61,7 +61,7 @@ use nibi_kernel_api::session_api::DynamicWorkflowGate;
 use nibi_kernel_api::tool::{Tool, ToolUseContext};
 use serde_json::Value;
 
-pub use parse::{Analysis, Invocation, analyze, is_permission_safe};
+pub use parse::{Analysis, Invocation, SubstitutionKind, analyze, is_permission_safe};
 pub use suggest::suggestion as bash_suggestion;
 pub use suggest_seed::{rule_label as bash_rule_label, rule_seed as bash_rule_seed};
 

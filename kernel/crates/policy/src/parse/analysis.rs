@@ -64,11 +64,14 @@ pub(crate) fn collect(source: &[u8], script: Script) -> Analysis {
             };
             let mut invocation = collector.simple_command(&command.node, op, &script.redirects);
             if command.timed {
+                // 解析器补的 `time` 关键字没有原文位置（哨兵 0..0）；词替换只认 `end > start` 的词。
                 invocation.words.insert(
                     0,
                     crate::parse::WordText {
                         text: "time".to_owned(),
                         structured: false,
+                        start: 0,
+                        end: 0,
                     },
                 );
             }
@@ -171,6 +174,9 @@ impl Collector<'_> {
             .map(|(word, resolved)| crate::parse::WordText {
                 text: lossy(slice(self.source, word.pos, word.end)),
                 structured: resolved.structured,
+                // 词在原文里的范围（P1 #23 的 adb 词替换按它切原文）。
+                start: word.pos,
+                end: word.end,
             })
             .collect();
         let command_text = lossy(slice(self.source, node.pos, node.end));
