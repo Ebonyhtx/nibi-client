@@ -608,9 +608,9 @@ async function discoverInputAttachments(options: {
                   ...(turnOrdinal === undefined ? {} : { turnOrdinal }),
                   ...(row.productTurnId ? { productTurnId: row.productTurnId } : {}),
                   artifactDisplayName: attachment.fileName,
-                  artifactType: allowed.type,
-                  extension,
-                  mimeType,
+                  artifactType: allowed.artifactType,
+                  extension: allowed.extension,
+                  mimeType: allowed.mimeType,
                   limit: options.capabilities.max_artifact_bytes,
                 },
               ],
@@ -624,9 +624,9 @@ async function discoverInputAttachments(options: {
           ...(turnOrdinal === undefined ? {} : { turnOrdinal }),
           ...(row.productTurnId ? { productTurnId: row.productTurnId } : {}),
           artifactDisplayName: attachment.fileName,
-          artifactType: allowed.type,
-          extension,
-          mimeType,
+          artifactType: allowed.artifactType,
+          extension: allowed.extension,
+          mimeType: allowed.mimeType,
           availability:
             faultCode === NIBI_ATTACHMENT_FAULT_CODES.shareStatNotFound ||
             faultCode === NIBI_ATTACHMENT_FAULT_CODES.statNotFile ||
