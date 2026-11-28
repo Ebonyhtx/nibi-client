@@ -68,3 +68,32 @@ export function resolveModelDisplayName(
 
   return decodeCustomModelValue(value)?.modelName ?? null;
 }
+
+/**
+ * 模型菜单搜索过滤：只匹配显示名，大小写不敏感、trim 后子串匹配；query 为空白时原样返回。
+ * ComposerModelMenu 与 ModelConfigSelect 两个菜单面共用，保证过滤语义只有一份。
+ */
+export function filterModelSelectItems<T extends { name: string }>(
+  items: readonly T[],
+  query: string,
+): readonly T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return items;
+  return items.filter((item) => item.name.toLowerCase().includes(needle));
+}
+
+/**
+ * 按搜索词过滤模型分组：逐组过滤 items，过滤后没有任何项的整组隐藏；
+ * 分组标签与徽标不参与匹配。query 为空白时原样返回，不复制分组。
+ */
+export function filterModelSelectGroups(
+  groups: readonly ModelSelectGroup[],
+  query: string,
+): readonly ModelSelectGroup[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return groups;
+  return groups.flatMap((group) => {
+    const items = group.items.filter((item) => item.name.toLowerCase().includes(needle));
+    return items.length > 0 ? [{ ...group, items }] : [];
+  });
+}

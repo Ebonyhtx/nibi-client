@@ -7,9 +7,13 @@ import { ComposerEffortHeading } from "@/chat-input-toolbar/ComposerEffortHeadin
 import { ComposerProviderMenu } from "@/chat-input-toolbar/ComposerProviderMenu.js";
 import {
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu.js";
+import { Button } from "@/components/ui/button.js";
+import { Input } from "@/components/ui/input.js";
+import { CircleXIcon, SearchIcon } from "lucide-react";
+import { useNibiIntl } from "@/i18n/IntlProvider.js";
+import { filterModelSelectItems } from "@/lib/modelSelectionGroups.js";
 import "@/chat-input-toolbar/thinking-feather-rail.css";
 import { ThinkingFeatherRail } from "@/chat-input-toolbar/ThinkingFeatherRail.js";
 
@@ -79,12 +83,13 @@ export function ComposerModelMenu({
   groups: readonly ModelSelectGroup[];
   normalizedValue: string;
   options: ComposerModelOptions;
-  renderItems: (items: ModelSelectGroup["items"]) => ReactNode;
+  renderItems: (items: readonly ModelSelectGroup["items"][number][]) => ReactNode;
   renderConnection: (group: ModelSelectGroup) => ReactNode;
   providerFooter?: ReactNode;
   isItemLocked: (value: string) => boolean;
   onSelectModel: (value: string) => void;
 }) {
+  const { intl } = useNibiIntl();
   // 无可用模型的分组仍可浏览配置；实际选择始终由 Composer owner 回传。
   const [browse, setBrowse] = useState<{ key: string; selection: string } | null>(null);
   const menuGroups: readonly ComposerPlanGroup[] = options.providerMenu?.groups ?? groups;
@@ -97,6 +102,13 @@ export function ComposerModelMenu({
       : undefined) ??
     selected ??
     menuGroups[0];
+  // 搜索词按分组记忆：切到别的供应商/分组立即清空，避免旧过滤词把新分组显成空列表。
+  const [search, setSearch] = useState({ groupKey: group?.key, query: "" });
+  if (search.groupKey !== group?.key) setSearch({ groupKey: group?.key, query: "" });
+  const query = search.groupKey === group?.key ? search.query : "";
+  const filteredItems = group ? filterModelSelectItems(group.items, query) : [];
+  const modelListRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const currentGroupSelected = group?.key === selected?.key && Boolean(selected);
   const currentIndex = options.levels.findIndex((level) => level.value === options.value);
   const { label } = getComposerThoughtDisplay(options);
@@ -138,6 +150,8 @@ export function ComposerModelMenu({
         label={options.providerLabel}
         providerFooter={providerFooter}
         onSelect={(candidate) => {
+          // 供应商切换必清空搜索；新分组从无过滤的完整列表开始浏览。
+          setSearch({ groupKey: candidate.key, query: "" });
           if (options.providerMenu) {
             options.providerMenu.onSelect(candidate as ComposerPlanGroup);
             return;
@@ -152,16 +166,89 @@ export function ComposerModelMenu({
         }}
       >
         <DropdownMenuSeparator className="bg-border/50" />
-        <DropdownMenuLabel className="text-ui-sm text-foreground-subtle">
-          {options.modelsLabel}
-        </DropdownMenuLabel>
+        {/* 搜索行沿用 Effort 滑杆的 DropdownMenuItem 手法：菜单键盘导航可达，onSelect 不关菜单，
+            聚焦即移交给输入框。NIBI 的合并菜单仍是 Radix DropdownMenu（上游已改 Popover），
+            输入框必须在字符键上 stopPropagation，否则 Menu content 的 typeahead 会抢走焦点。 */}
+        <DropdownMenuItem
+          className="block px-2 py-1 focus:bg-transparent"
+          onSelect={(event) => event.preventDefault()}
+          onFocus={(event) => {
+            if (event.target === event.currentTarget) searchRef.current?.focus();
+          }}
+        >
+          <div className="flex items-center gap-2 py-0.5">
+            <span
+              data-composer-model-heading
+              className="shrink-0 text-ui-sm font-normal text-foreground-subtle"
+            >
+              {options.modelsLabel}
+            </span>
+            <div className="relative min-w-0 flex-1">
+              <SearchIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-foreground-subtlest"
+              />
+              <Input
+                size="sm"
+                ref={searchRef}
+                // 原生 search 在聚焦且有文字时绘制蓝色清除按钮；用统一的主题控件承载清除操作。
+                type="text"
+                role="searchbox"
+                value={query}
+                data-testid="composer-model-search"
+                aria-label={intl.formatMessage({ id: "chat.toolbar.model.searchPlaceholder" })}
+                placeholder={intl.formatMessage({ id: "chat.toolbar.model.searchPlaceholder" })}
+                className="rounded-full border-transparent bg-transparent pl-7 pr-7 text-ui-sm hover:border-border focus-visible:border-border focus-visible:bg-transparent"
+                onChange={(event) =>
+                  setSearch({ groupKey: group?.key, query: event.target.value })
+                }
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") event.stopPropagation();
+                  if (event.key === "ArrowDown" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    // 上游合并菜单是 listbox（role=option）；NIBI 的模型项仍是 Radix
+                    // menuitemradio。两个角色都接受，谁先出现聚焦谁，跳过锁定/禁用项。
+                    modelListRef.current
+                      ?.querySelector<HTMLElement>(
+                        '[role="option"]:not([aria-disabled="true"]),[role="menuitemradio"]:not([aria-disabled="true"])',
+                      )
+                      ?.focus();
+                  }
+                }}
+              />
+              {query ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  data-testid="composer-model-search-clear"
+                  aria-label={intl.formatMessage({ id: "chat.toolbar.model.clearSearch" })}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full text-foreground-subtlest hover:bg-transparent hover:text-foreground-subtle focus-visible:border-border"
+                  onClick={() => {
+                    setSearch({ groupKey: group?.key, query: "" });
+                    searchRef.current?.focus();
+                  }}
+                >
+                  <CircleXIcon aria-hidden="true" className="size-3.5 fill-current stroke-menu" />
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </DropdownMenuItem>
         {group ? renderConnection(group) : null}
         <ScrollFadeViewport
+          ref={modelListRef}
           className="max-h-60 flex-initial"
           inert={options.providerMenu?.pending || undefined}
           data-composer-model-list
         >
-          {group ? renderItems(group.items) : null}
+          {filteredItems.length > 0 ? (
+            renderItems(filteredItems)
+          ) : (
+            <div role="status" className="px-2 py-3 text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "chat.toolbar.model.empty" })}
+            </div>
+          )}
         </ScrollFadeViewport>
         {showEffort ? (
           <>

@@ -39,6 +39,13 @@ vi.mock("@/ControlHintTooltip.js", () => ({
     createElement("span", null, children),
 }));
 
+// 搜索行文案走 useNibiIntl；本文件用最小 DOM 假实现，不挂真实 Provider，直接给出 id 兜底。
+vi.mock("@/i18n/IntlProvider.js", () => ({
+  useNibiIntl: () => ({
+    intl: { formatMessage: ({ id }: { id: string }) => id },
+  }),
+}));
+
 vi.mock("@/chat-input-toolbar/RollingToolbarLabel.js", () => ({
   RollingToolbarLabel: ({ label }: { label: string }) => createElement("span", null, label),
 }));
@@ -347,7 +354,8 @@ describe("ModelConfigSelect render stability", () => {
       );
     });
 
-    expect(dropdownItemCalls).toEqual([
+    // 搜索行也是 DropdownMenuItem（无 data-model-footer-action）；这里只断言底部动作。
+    expect(dropdownItemCalls.filter((call) => "data-model-footer-action" in call)).toEqual([
       expect.objectContaining({
         "data-model-footer-action": "inherit",
         "data-model-footer-action-selected": "true",

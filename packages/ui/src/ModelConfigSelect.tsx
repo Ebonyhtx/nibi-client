@@ -30,13 +30,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select.js";
+import { Input } from "@/components/ui/input.js";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip.js";
-import { AlertCircle, CheckIcon, ChevronDownIcon, LoaderIcon, PackageIcon } from "lucide-react";
+import { AlertCircle, CheckIcon, ChevronDownIcon, CircleXIcon, LoaderIcon, PackageIcon, SearchIcon } from "lucide-react";
 import {
   TID_CHAT_MODEL_SELECT_GROUP,
   TID_CHAT_MODEL_SELECT_ITEM,
@@ -49,6 +50,11 @@ import {
 } from "@/lib/pickerFocus.js";
 import { ComposerTriggerTransition } from "@/chat-input-toolbar/ComposerTriggerTransition.js";
 import { RollingToolbarLabel } from "@/chat-input-toolbar/RollingToolbarLabel.js";
+import { useNibiIntl } from "@/i18n/IntlProvider.js";
+import {
+  filterModelSelectGroups,
+  filterModelSelectItems,
+} from "@/lib/modelSelectionGroups.js";
 import {
   ComposerModelMenu,
   ComposerThoughtIndicator,
@@ -240,6 +246,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   leadingItems,
   triggerBadge,
 }: ModelConfigSelectProps) {
+  const { intl } = useNibiIntl();
   const presentation = useRef({ composerOptions, modelGroups, normalizedValue, triggerLabel });
   if (
     composerOptions?.providerMenu?.pending &&
@@ -263,6 +270,10 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   } else presentation.current = { composerOptions, modelGroups, normalizedValue, triggerLabel };
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
+  // 非 Composer 菜单（普通模型选择入口）的搜索词；合并入口的搜索由 ComposerModelMenu 自持。
+  const [modelSearchQuery, setModelSearchQuery] = useState("");
+  const modelSearchRef = useRef<HTMLInputElement>(null);
+  const modelMenuContentRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [expandedWidth, setExpandedWidth] = useState<number | null>(null);
   const hasSelectedModel = Boolean(normalizedValue.trim());
@@ -295,7 +306,11 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
       // 打开前测量真实按钮，不能在替换文案后反过来测量占位内容。
       if (nextOpen && composerOptions && buttonRef.current)
         setExpandedWidth(buttonRef.current.getBoundingClientRect().width);
-      else if (!nextOpen) setExpandedWidth(null);
+      else if (!nextOpen) {
+        setExpandedWidth(null);
+        // 关闭即清空搜索：下次打开按完整列表浏览，与合并入口「切分组即清空」同一语义。
+        setModelSearchQuery("");
+      }
       if (controlledOpen === undefined) {
         setUncontrolledOpen(nextOpen);
       }
@@ -518,6 +533,71 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     [onConnectionValueChange],
   );
 
+  // 非 Composer 菜单的搜索行：与 ComposerModelMenu 同一套过滤助手、testid 与键盘行为。
+  // 搜索词按当前打开态记忆，关闭菜单即清空（handlePopoverOpenChange）。
+  const renderModelMenuSearch = () => (
+    <DropdownMenuItem
+      className="block px-2 py-1 focus:bg-transparent"
+      onSelect={(event) => event.preventDefault()}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) modelSearchRef.current?.focus();
+      }}
+    >
+      <div className="relative min-w-0 flex-1">
+        <SearchIcon
+          aria-hidden="true"
+          className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-foreground-subtlest"
+        />
+        <Input
+          size="sm"
+          ref={modelSearchRef}
+          type="text"
+          role="searchbox"
+          value={modelSearchQuery}
+          data-testid="composer-model-search"
+          aria-label={intl.formatMessage({ id: "chat.toolbar.model.searchPlaceholder" })}
+          placeholder={intl.formatMessage({ id: "chat.toolbar.model.searchPlaceholder" })}
+          className="rounded-full border-transparent bg-transparent pl-7 pr-7 text-ui-sm hover:border-border focus-visible:border-border focus-visible:bg-transparent"
+          onChange={(event) => setModelSearchQuery(event.target.value)}
+          onKeyDown={(event) => {
+            // 字符键必须 stopPropagation：Radix Menu content 的 typeahead 会按输入内容抢焦点。
+            if (event.key !== "Escape") event.stopPropagation();
+            if (event.key === "ArrowDown" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              // 上游 listbox 用 role=option；NIBI 模型项仍是 Radix menuitemradio，两者都接受。
+              modelMenuContentRef.current
+                ?.querySelector<HTMLElement>(
+                  '[role="option"]:not([aria-disabled="true"]),[role="menuitemradio"]:not([aria-disabled="true"])',
+                )
+                ?.focus();
+            }
+          }}
+        />
+        {modelSearchQuery ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-testid="composer-model-search-clear"
+            aria-label={intl.formatMessage({ id: "chat.toolbar.model.clearSearch" })}
+            className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full text-foreground-subtlest hover:bg-transparent hover:text-foreground-subtle focus-visible:border-border"
+            onClick={() => {
+              setModelSearchQuery("");
+              modelSearchRef.current?.focus();
+            }}
+          >
+            <CircleXIcon aria-hidden="true" className="size-3.5 fill-current stroke-menu" />
+          </Button>
+        ) : null}
+      </div>
+    </DropdownMenuItem>
+  );
+  const renderModelMenuEmptyStatus = () => (
+    <div role="status" className="px-2 py-3 text-ui-sm text-foreground-subtle">
+      {intl.formatMessage({ id: "chat.toolbar.model.empty" })}
+    </div>
+  );
+
   const renderedFooterActions = useMemo<ModelSelectFooterAction[]>(() => {
     const actions = [...footerActions];
     if (!composerOptions && showManageModelsAction && manageModelsLabel) {
@@ -667,6 +747,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
       ) : null}
       {open ? (
         <DropdownMenuContent
+          ref={modelMenuContentRef}
           className={cn(
             composerOptions
               ? // 外层滚动会带走供应商和 Effort；只让 Models 列表收缩，且排除窗口拖拽命中。
@@ -729,66 +810,84 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
               }
             />
           ) : hasSelectableModel && shouldShowProviderLevel ? (
-            modelGroups.map((group, index) => {
-              const groupSeparator = shouldRenderModelGroupSeparator(
-                modelGroups[index - 1],
-                group,
-              ) ? (
-                <DropdownMenuSeparator />
-              ) : null;
-              if (group.directItems) {
-                return (
-                  <Fragment key={group.key}>
-                    {groupSeparator}
-                    <div>
-                      <DropdownMenuLabel
-                        className="flex min-h-8 items-center px-2 py-1"
-                        data-testid={testId(TID_CHAT_MODEL_SELECT_GROUP, group.key)}
-                        data-model-provider-key={group.key}
-                      >
-                        {renderGroupLabel(group)}
-                      </DropdownMenuLabel>
-                      {renderProviderConnectionHeader(group)}
-                      <DropdownMenuRadioGroup value={normalizedValue}>
-                        {group.items.map((item) => renderModelItem(item))}
-                      </DropdownMenuRadioGroup>
-                    </div>
-                  </Fragment>
-                );
-              }
+            <>
+              {renderModelMenuSearch()}
+              {(() => {
+                const searchableGroups = filterModelSelectGroups(modelGroups, modelSearchQuery);
+                if (searchableGroups.length === 0) return renderModelMenuEmptyStatus();
+                return searchableGroups.map((group, index) => {
+                  const groupSeparator = shouldRenderModelGroupSeparator(
+                    searchableGroups[index - 1],
+                    group,
+                  ) ? (
+                    <DropdownMenuSeparator />
+                  ) : null;
+                  if (group.directItems) {
+                    return (
+                      <Fragment key={group.key}>
+                        {groupSeparator}
+                        <div>
+                          <DropdownMenuLabel
+                            className="flex min-h-8 items-center px-2 py-1"
+                            data-testid={testId(TID_CHAT_MODEL_SELECT_GROUP, group.key)}
+                            data-model-provider-key={group.key}
+                          >
+                            {renderGroupLabel(group)}
+                          </DropdownMenuLabel>
+                          {renderProviderConnectionHeader(group)}
+                          <DropdownMenuRadioGroup value={normalizedValue}>
+                            {group.items.map((item) => renderModelItem(item))}
+                          </DropdownMenuRadioGroup>
+                        </div>
+                      </Fragment>
+                    );
+                  }
 
-              const groupSelected = isModelSelectGroupSelected(group, normalizedValue);
-              return (
-                <Fragment key={group.key}>
-                  {groupSeparator}
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger
-                      className="min-h-8"
-                      data-testid={testId(TID_CHAT_MODEL_SELECT_GROUP, group.key)}
-                      data-model-provider-key={group.key}
-                      data-model-provider-selected={groupSelected ? "true" : undefined}
-                    >
-                      {renderGroupLabel(group)}
-                      {groupSelected ? (
-                        <CheckIcon className="size-4 text-foreground-subtle" />
-                      ) : null}
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent
-                      className={cn(
-                        "max-h-72 overflow-y-auto",
-                        // 固定宽度会提前截断模型名；按内容扩展，并让可用空间优先于最小宽度。
-                        providerSubmenuClassName ??
-                          "w-max min-w-[min(12rem,var(--radix-dropdown-menu-content-available-width))] max-w-(--radix-dropdown-menu-content-available-width)",
-                      )}
-                    >
-                      {renderModelItems(group.items)}
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                </Fragment>
-              );
-            })
+                  const groupSelected = isModelSelectGroupSelected(group, normalizedValue);
+                  return (
+                    <Fragment key={group.key}>
+                      {groupSeparator}
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger
+                          className="min-h-8"
+                          data-testid={testId(TID_CHAT_MODEL_SELECT_GROUP, group.key)}
+                          data-model-provider-key={group.key}
+                          data-model-provider-selected={groupSelected ? "true" : undefined}
+                        >
+                          {renderGroupLabel(group)}
+                          {groupSelected ? (
+                            <CheckIcon className="size-4 text-foreground-subtle" />
+                          ) : null}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent
+                          className={cn(
+                            "max-h-72 overflow-y-auto",
+                            // 固定宽度会提前截断模型名；按内容扩展，并让可用空间优先于最小宽度。
+                            providerSubmenuClassName ??
+                              "w-max min-w-[min(12rem,var(--radix-dropdown-menu-content-available-width))] max-w-(--radix-dropdown-menu-content-available-width)",
+                          )}
+                        >
+                          {renderModelItems(group.items)}
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    </Fragment>
+                  );
+                });
+              })()}
+            </>
           ) : hasSelectableModel ? (
-            renderModelItems(modelGroups[0]?.items ?? [])
+            <>
+              {renderModelMenuSearch()}
+              {(() => {
+                const searchableItems = filterModelSelectItems(
+                  modelGroups[0]?.items ?? [],
+                  modelSearchQuery,
+                );
+                return searchableItems.length > 0
+                  ? renderModelItems(searchableItems)
+                  : renderModelMenuEmptyStatus();
+              })()}
+            </>
           ) : null}
           {renderedFooterActions.length > 0 ? (
             <div className="sticky bottom-0 z-10 bg-menu after:absolute after:left-0 after:top-full after:h-1 after:w-full after:bg-menu after:content-['']">

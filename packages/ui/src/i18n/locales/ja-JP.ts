@@ -2376,6 +2376,7 @@ const jaJP: Record<string, string> = {
   "chat.toolbar.model.manageModels": "モデルを管理",
   "chat.toolbar.model.remoteWaiting": "リモートのモデルを待っています",
   "chat.toolbar.model.searchPlaceholder": "モデルを検索...",
+  "chat.toolbar.model.clearSearch": "検索をクリア",
   "chat.toolbar.model.targetMissing": "モデルの対象がありません",
   "chat.toolbar.modelSwitch.lockedByRunningTask":
     "タスクを実行中です。モデルプロバイダーを切り替える前にタスクを完了してください。",

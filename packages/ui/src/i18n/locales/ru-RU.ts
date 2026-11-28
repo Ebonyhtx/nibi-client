@@ -2363,6 +2363,7 @@ const ruRU: Record<string, string> = {
   "chat.toolbar.model.manageModels": "Управление моделями",
   "chat.toolbar.model.remoteWaiting": "Ожидание удалённых моделей",
   "chat.toolbar.model.searchPlaceholder": "Поиск моделей...",
+  "chat.toolbar.model.clearSearch": "Очистить поиск",
   "chat.toolbar.model.targetMissing": "Нет целевой модели",
   "chat.toolbar.modelSwitch.lockedByRunningTask":
     "Выполняется задача. Завершите её, прежде чем переключать провайдера моделей.",

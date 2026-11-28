@@ -5598,6 +5598,7 @@ const zhCN: Record<string, string> = {
   "chat.agentSwitch.failed": "切换 Agent 失败",
   "chat.toolbar.model.manageModels": "管理模型",
   "chat.toolbar.model.searchPlaceholder": "搜索模型...",
+  "chat.toolbar.model.clearSearch": "清除搜索",
   "chat.toolbar.model.empty": "未找到匹配模型",
   "chat.toolbar.modelSwitch.stage.settingModel": "正在切换模型...",
   "chat.toolbar.modelSwitch.stage.fallbackConfigOption": "正在回退配置接口...",

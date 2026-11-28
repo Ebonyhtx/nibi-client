@@ -2322,6 +2322,7 @@ const koKR: Record<string, string> = {
   "chat.toolbar.model.manageModels": "모델 관리",
   "chat.toolbar.model.remoteWaiting": "원격 모델 대기 중",
   "chat.toolbar.model.searchPlaceholder": "모델 검색...",
+  "chat.toolbar.model.clearSearch": "검색 지우기",
   "chat.toolbar.model.targetMissing": "모델 대상 없음",
   "chat.toolbar.modelSwitch.lockedByRunningTask":
     "작업이 실행 중입니다. 모델 공급자를 전환하기 전에 작업을 완료하세요.",

@@ -5978,6 +5978,7 @@ const enUS: Record<string, string> = {
   "chat.agentSwitch.failed": "Could not switch agent",
   "chat.toolbar.model.manageModels": "Manage models",
   "chat.toolbar.model.searchPlaceholder": "Search models...",
+  "chat.toolbar.model.clearSearch": "Clear search",
   "chat.toolbar.model.empty": "No models found",
   "chat.toolbar.modelSwitch.stage.settingModel": "Switching model...",
   "chat.toolbar.modelSwitch.stage.fallbackConfigOption": "Falling back to config option API...",
