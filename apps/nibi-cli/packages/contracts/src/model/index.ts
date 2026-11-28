@@ -434,6 +434,11 @@ export interface ModelInputMessage {
   isError?: boolean;
   providerId?: ModelProviderId;
   modelId?: ModelId;
+  /**
+   * 这条 assistant 由一次签名修复后成功的请求产出：它之前的已签名/redacted reasoning
+   * （OpenAI Responses 为加密推理）已被服务端判为失效，之后的请求投影一律不再发送。
+   */
+  signedReasoningReset?: boolean;
 }
 
 export function modelMessageContentToText(content: ModelMessageContent): string {
@@ -739,6 +744,8 @@ export interface ModelTextResult {
   toolResults?: ModelToolResult[];
   sources?: ModelSource[];
   providerMetadata?: Record<string, unknown>;
+  /** 本次结果来自签名修复后的重试：调用方要在产出的 assistant 上记 signedReasoningReset。 */
+  signedReasoningReset?: boolean;
 }
 
 export type ModelStreamEvent =
@@ -831,6 +838,8 @@ export type ModelStreamEvent =
       finishReason: string;
       providerMetadata?: Record<string, unknown>;
       usage: ModelUsage;
+      /** 同 ModelTextResult.signedReasoningReset。 */
+      signedReasoningReset?: boolean;
     }
   | {
       type: "error";
@@ -985,6 +994,7 @@ export const modelInputMessageJsonSchema = {
     isError: { type: "boolean" },
     providerId: { type: "string", minLength: 1 },
     modelId: { type: "string", minLength: 1 },
+    signedReasoningReset: { type: "boolean" },
   },
 } satisfies JsonSchema;
 

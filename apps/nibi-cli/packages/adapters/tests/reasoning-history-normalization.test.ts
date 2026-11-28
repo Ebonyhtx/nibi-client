@@ -1,9 +1,14 @@
+import { APICallError } from "ai";
 import { describe, expect, it } from "vitest";
 import type { ModelInputMessage } from "@nibi/contracts";
+import { ProviderBusinessError } from "../src/model/model-execution.js";
 import {
+  isOpenAiEncryptedReasoningRejection,
   isThinkingSignatureRejection,
+  normalizeOpenAiReasoningHistory,
   normalizeReasoningHistory,
   removeRejectedReasoning,
+  repairReasoningHistoryAfterRejection,
 } from "../src/model/reasoning-history-normalization.js";
 
 describe("reasoning history normalization", () => {
@@ -410,4 +415,223 @@ function reasoning(
 
 function apiError(message: string, statusCode: number): Error & { statusCode: number } {
   return Object.assign(new Error(message), { statusCode });
+}
+
+const BAD_REQUEST = 400;
+const INVALID_ENCRYPTED_CONTENT_CODE = "invalid_encrypted_content";
+
+describe("repair marker projection", () => {
+  it("keeps reasoning removed by a successful repair out of later requests", () => {
+    const target = modelIdentity("provider-a/model-a");
+    const beforeRepair: ModelInputMessage[] = [
+      { role: "user", content: "first" },
+      assistantWithReasoning(
+        [
+          reasoning("signed", { signature: "sig_1" }),
+          reasoning("unsigned"),
+          { type: "text", text: " " },
+        ],
+        target,
+      ),
+      { role: "user", content: "second" },
+      {
+        role: "assistant",
+        content: [reasoning("redacted", { redactedData: "redacted_1" })],
+        toolCalls: [{ id: "call_1", name: "Read", input: { file_path: "README.md" } }],
+        ...target,
+      },
+      { role: "user", content: "read", toolCallId: "call_1", toolName: "Read" },
+    ];
+    const repairedRetry = removeRejectedReasoning(normalizeReasoningHistory(beforeRepair, target));
+    const marked: ModelInputMessage = {
+      ...assistantWithReasoning(
+        [reasoning("after repair", { signature: "sig_2" }), { type: "text", text: "done" }],
+        target,
+      ),
+      signedReasoningReset: true,
+    };
+    const later: ModelInputMessage[] = [
+      ...beforeRepair,
+      marked,
+      { role: "user", content: "third" },
+      assistantWithReasoning(
+        [reasoning("later", { signature: "sig_3" }), { type: "text", text: "ok" }],
+        target,
+      ),
+      { role: "user", content: "fourth" },
+    ];
+    const snapshot = structuredClone(later);
+
+    const projected = normalizeReasoningHistory(later, target);
+
+    // 标记之前的前缀必须和修复那次重发的前缀逐字节相同，后续请求才不会再被拒，缓存也能接上。
+    expect(JSON.stringify(projected.slice(0, beforeRepair.length))).toBe(
+      JSON.stringify(repairedRetry),
+    );
+    expect(projected[1]!.content).toEqual([
+      reasoning("unsigned"),
+      { type: "text", text: "[Thinking removed]" },
+    ]);
+    expect(projected.slice(beforeRepair.length)).toEqual(later.slice(beforeRepair.length));
+    expect(later).toEqual(snapshot);
+  });
+
+  it("uses the last repair marker and leaves history without a marker unchanged", () => {
+    const target = modelIdentity("provider-a/model-a");
+    const signedAnswer = (text: string, signature: string) =>
+      assistantWithReasoning(
+        [reasoning(text, { signature }), { type: "text", text: text + " answer" }],
+        target,
+      );
+    const unmarked: ModelInputMessage[] = [
+      { role: "user", content: "first" },
+      signedAnswer("one", "sig_1"),
+      { role: "user", content: "second" },
+    ];
+    expect(normalizeReasoningHistory(unmarked, target)).toBe(unmarked);
+
+    const messages: ModelInputMessage[] = [
+      ...unmarked,
+      { ...signedAnswer("two", "sig_2"), signedReasoningReset: true },
+      { role: "user", content: "third" },
+      { ...signedAnswer("three", "sig_3"), signedReasoningReset: true },
+      { role: "user", content: "fourth" },
+    ];
+
+    const projected = normalizeReasoningHistory(messages, target);
+
+    expect(projected[1]!.content).toEqual([{ type: "text", text: "one answer" }]);
+    expect(projected[3]!.content).toEqual([{ type: "text", text: "two answer" }]);
+    expect(projected[5]).toBe(messages[5]);
+  });
+});
+
+describe("thinking signature rejection message variants", () => {
+  it.each([
+    "Invalid `signature` in `thinking` block … bound to a different conversation",
+    "thinking block was not created in this conversation",
+  ])("accepts the gateway wording: %s", (message) => {
+    expect(isThinkingSignatureRejection(apiError(message, 400))).toBe(true);
+  });
+});
+
+describe("OpenAI Responses encrypted reasoning", () => {
+  it.each([
+    [
+      "ProviderBusinessError 的 providerCode",
+      businessError(BAD_REQUEST, INVALID_ENCRYPTED_CONTENT_CODE, "Bad Request"),
+    ],
+    [
+      "未归一的错误体 code",
+      apiCallError(BAD_REQUEST, "Bad Request", { code: INVALID_ENCRYPTED_CONTENT_CODE }),
+    ],
+    [
+      "没有 code 的校验失败文案",
+      apiCallError(BAD_REQUEST, "The encrypted content for item rs_1 could not be verified."),
+    ],
+    [
+      "没有 code 的过期文案",
+      apiCallError(BAD_REQUEST, "reasoning `encrypted_content` has expired"),
+    ],
+  ])("识别 %s", (_name, error) => {
+    expect(isOpenAiEncryptedReasoningRejection(error)).toBe(true);
+  });
+
+  it.each([
+    [
+      "非推理模型不支持密文",
+      apiCallError(BAD_REQUEST, "Encrypted content is not supported with this model."),
+    ],
+    ["非 400 状态", businessError(500, INVALID_ENCRYPTED_CONTENT_CODE)],
+    ["其他 400", businessError(BAD_REQUEST, "invalid_value", "Invalid value for 'input'.")],
+  ])("不把 %s 当成密文被拒", (_name, error) => {
+    expect(isOpenAiEncryptedReasoningRejection(error)).toBe(false);
+  });
+
+  it("只有 openai 类型执行密文修复", () => {
+    const messages = encryptedHistory();
+    const error = businessError(BAD_REQUEST, INVALID_ENCRYPTED_CONTENT_CODE);
+
+    expect(repairReasoningHistoryAfterRejection(messages, error, "anthropic")).toBe(undefined);
+    expect(repairReasoningHistoryAfterRejection(messages, error, "openai-compatible")).toBe(
+      undefined,
+    );
+    expect(repairReasoningHistoryAfterRejection(messages, error, "openai")).toEqual([
+      messages[0],
+      { ...messages[1], content: [{ type: "text", text: "done" }] },
+    ]);
+  });
+
+  it("normalizeOpenAiReasoningHistory 删跨模型密文、保留同模型", () => {
+    const target = modelIdentity("provider-a/model-a");
+    const sameModel = encryptedHistory();
+    const crossModel: ModelInputMessage[] = [
+      { role: "user", content: "hi" },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "reasoning",
+            text: "elsewhere",
+            providerOptions: { openai: { itemId: "rs_9", reasoningEncryptedContent: "enc" } },
+          },
+          { type: "text", text: "from another model" },
+        ],
+        ...modelIdentity("provider-b/model-b"),
+      },
+    ];
+    const combined = [...crossModel, ...sameModel];
+    const projected = normalizeOpenAiReasoningHistory(combined, target);
+    expect(projected[1]!.content).toEqual([{ type: "text", text: "from another model" }]);
+    expect(projected[3]!.content).toEqual(sameModel[1]!.content);
+  });
+});
+
+function businessError(
+  status: number,
+  providerCode: string,
+  message = "The encrypted content for item rs_1 could not be verified.",
+): ProviderBusinessError {
+  return new ProviderBusinessError({
+    providerCode,
+    providerId: "fixture",
+    providerKind: "openai",
+    providerMessage: message,
+    responseStatus: status,
+  } as never);
+}
+
+function apiCallError(
+  status: number,
+  message: string,
+  error: { code?: string } = {},
+): APICallError {
+  const body = {
+    error: { message, type: "invalid_request_error", param: null, code: null, ...error },
+  };
+  return new APICallError({
+    data: body,
+    message,
+    requestBodyValues: {},
+    responseBody: JSON.stringify(body),
+    statusCode: status,
+    url: "https://gateway.example.com/v1/responses",
+  });
+}
+
+function encryptedHistory(): ModelInputMessage[] {
+  return [
+    { role: "user", content: "hi" },
+    {
+      role: "assistant",
+      content: [
+        {
+          type: "reasoning",
+          text: "thought",
+          providerOptions: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc" } },
+        },
+        { type: "text", text: "done" },
+      ],
+    },
+  ];
 }

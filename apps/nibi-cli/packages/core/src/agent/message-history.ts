@@ -53,6 +53,8 @@ export interface ModelInputMessage {
   isError?: boolean;
   providerId?: Model["providerId"];
   modelId?: Model["modelId"];
+  /** 签名修复后成功的请求产出的 assistant；它之前的已签名 reasoning 不再回放。 */
+  signedReasoningReset?: boolean;
 }
 
 export type RuntimeMessageSource =
@@ -132,6 +134,7 @@ export interface MessageHistory {
     reasoning?: ReasoningContentInput[],
     model?: Pick<Model, "providerId" | "modelId">,
     tokens?: TokenUsageInfo,
+    options?: { signedReasoningReset?: boolean },
   ): void;
 
   // Add tool result
@@ -219,6 +222,7 @@ export class MessageHistoryImpl implements MessageHistory {
     reasoning?: ReasoningContentInput[],
     model?: Pick<Model, "providerId" | "modelId">,
     tokens?: TokenUsageInfo,
+    options?: { signedReasoningReset?: boolean },
   ): void {
     const reasoningBlocks = reasoning?.map((block) => cloneReasoningBlock(block)) ?? [];
     this.entries.push({
@@ -238,6 +242,8 @@ export class MessageHistoryImpl implements MessageHistory {
           ...(tc.modelCallWrapper ? { modelCallWrapper: tc.modelCallWrapper } : {}),
         })),
         ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
+        // 冷恢复：签名修复后成功的那一步（AssistantMessageInfo.metadata），与 live 提交一致。
+        ...(options?.signedReasoningReset ? { signedReasoningReset: true } : {}),
       },
       ...(tokens ? { tokens: cloneTokenUsageInfo(tokens) } : {}),
     });
@@ -562,7 +568,26 @@ export function cloneModelInputMessage(message: ModelInputMessage): ModelInputMe
   if (message.isError !== undefined) next.isError = message.isError;
   if (message.providerId) next.providerId = message.providerId;
   if (message.modelId) next.modelId = message.modelId;
+  if (message.signedReasoningReset) next.signedReasoningReset = true;
   return next;
+}
+
+/**
+ * 一次模型请求可能产出多条 entry（服务端工具轮次 + 最后一轮），只在第一条 assistant 上记标记：
+ * 标记之前的签名 reasoning 不再回放，这次请求自己产出的 reasoning 都在标记之后，必须保留，
+ * 否则保留的 thinking 中间出现缺口，后面的块同样失效。
+ */
+export function withSignedReasoningReset(
+  entries: readonly RuntimeMessageEntry[],
+): RuntimeMessageEntry[] {
+  const index = entries.findIndex(
+    (entry) => !isRuntimeAttachmentEntry(entry) && entry.message.role === "assistant",
+  );
+  const marked = [...entries];
+  const entry = marked[index];
+  if (!entry || isRuntimeAttachmentEntry(entry)) return marked;
+  marked[index] = { ...entry, message: { ...entry.message, signedReasoningReset: true } };
+  return marked;
 }
 
 function cloneReasoningBlock(block: ReasoningContentInput): ReasoningContentInput {

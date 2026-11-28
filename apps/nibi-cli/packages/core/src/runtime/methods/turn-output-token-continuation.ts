@@ -6,6 +6,7 @@ import {
   createRuntimeAssistantEntry,
   createRuntimeUserEntry,
   type RuntimeMessageEntry,
+  withSignedReasoningReset,
 } from "../../agent/message-history.js";
 import type { RegularTurnLoopState, TurnRequestState } from "./turn-loop-state.js";
 
@@ -118,7 +119,7 @@ export function commitAssistantToTurnRequest(
   // provider result metadata 可能报告别的模型；assistant 归因必须使用
   // Turn 已绑定的 Model，避免恢复链重新引入旧的 provider-owned 模型身份。
   const modelRef = { providerId: state.model.providerId, modelId: state.model.modelId };
-  commitTurnRequestEntries(runtime, state.turnRequestState, [
+  const entries = [
     createRuntimeAssistantEntry(
       state.modelResponse,
       toolCalls,
@@ -126,8 +127,18 @@ export function commitAssistantToTurnRequest(
       modelRef,
       toTokenUsageInfo(result.usage),
     ),
-  ]);
+  ];
+  // 签名修复后成功的请求：在这一步产出的第一条 assistant 上记标记（见 withSignedReasoningReset）。
+  commitTurnRequestEntries(runtime, state.turnRequestState, markRepairedStep(entries, result));
   return true;
+}
+
+/** 签名修复后成功的请求：在这一步产出的第一条 assistant 上记标记（见 withSignedReasoningReset）。 */
+export function markRepairedStep(
+  entries: readonly RuntimeMessageEntry[],
+  result: Pick<RuntimeModelTextResult, "signedReasoningReset">,
+): RuntimeMessageEntry[] {
+  return result.signedReasoningReset ? withSignedReasoningReset(entries) : [...entries];
 }
 
 export function hasAssistantReasoningContent(

@@ -159,6 +159,7 @@ export async function runModelTextRequest(
   let finishReason = "unknown";
   let usage: ModelUsage = {};
   let providerMetadata: Record<string, unknown> | undefined;
+  let signedReasoningReset = false;
   const reasoning: ModelReasoningContentBlock[] = [];
   const reasoningById = new Map<string, ModelReasoningContentBlock>();
   const toolCalls: ModelToolCall[] = [];
@@ -426,6 +427,7 @@ export async function runModelTextRequest(
           finishReason = event.finishReason;
           usage = event.usage;
           providerMetadata = event.providerMetadata;
+          signedReasoningReset = event.signedReasoningReset === true;
           await flushAllToolInputDeltas();
           await enqueueStreamingEventAndDrain({
             assistantMessageId: options.assistantMessageId,
@@ -516,5 +518,6 @@ export async function runModelTextRequest(
     text,
     toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
     usage,
+    ...(signedReasoningReset ? { signedReasoningReset } : {}),
   };
 }

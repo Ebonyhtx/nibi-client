@@ -180,6 +180,10 @@ export async function hydrateMessageHistoryFromSession(input: {
         ? { modelId: message.info.modelId, providerId: message.info.providerId }
         : undefined,
       message.info.tokens,
+      // 签名修复后成功的那一步：标记回到这条消息拆出的 assistant，与 live 提交时一致。
+      (message.info.metadata as Record<string, unknown> | undefined)?.signedReasoningReset === true
+        ? { signedReasoningReset: true }
+        : undefined,
     );
     appliedMessageCount++;
 

@@ -431,6 +431,7 @@ export interface AgentRuntimeTurnMethods {
           error?: { name: string; data?: Record<string, unknown> };
           finish?: string;
           tokens?: unknown;
+          signedReasoningReset?: boolean;
         }
       | undefined,
     traceContext: TraceContext,
