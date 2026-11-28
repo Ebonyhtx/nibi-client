@@ -22,6 +22,7 @@ import type {
   PluginPermissionProfile,
   PluginRuntimeDeclaration,
   PluginTrustLevel,
+  PluginUserConfigOption,
 } from "@nibi/contracts";
 import {
   NIBI_INLINE_PLUGIN_MARKETPLACE,
@@ -145,6 +146,70 @@ function inferRootManifestAdapter(
 /** 兼容旧调用点：只返回摊平后的清单，不关心生态归属。 */
 export function readNativePluginManifest(path: string): Record<string, unknown> {
   return readPluginManifestDocument(path, "native").manifest;
+}
+
+// ── 清单身份与字段校验（单点契约） ─────────────────────────────────────────
+
+export const DEFAULT_PLUGIN_VERSION = "0.0.0";
+export const PLUGIN_MANIFEST_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+
+/**
+ * 启动发现与市场安装共用的清单身份/字段校验入口。`readPluginManifestDocument`
+ * 只负责文件读取与生态探测，这里在其产出之上统一裁决：
+ * 名字必须合法（trim 后匹配 {@link PLUGIN_MANIFEST_NAME_PATTERN}）、version 缺省补
+ * `"0.0.0"`、userConfig 剥离扩展字段。同一份 manifest 在任何读取点得到同一取舍。
+ */
+export function parsePluginManifest(parsed: unknown): PluginManifest {
+  if (!isRecord(parsed)) throw new Error("Manifest must be a JSON object");
+  const name = pluginManifestName(parsed);
+  if (name === undefined) {
+    const raw = typeof parsed.name === "string" ? parsed.name.trim() : "";
+    throw new Error(`Invalid plugin name: ${raw}`);
+  }
+  return {
+    ...parsed,
+    name,
+    version: typeof parsed.version === "string" ? parsed.version : DEFAULT_PLUGIN_VERSION,
+    ...(parsed.userConfig !== undefined
+      ? { userConfig: stripPluginUserConfig(parsed.userConfig) }
+      : {}),
+  } as PluginManifest;
+}
+
+/** manifest 中合法的插件名；不合法时返回 undefined。诊断在解析失败时仍靠它标出插件。 */
+export function pluginManifestName(parsed: unknown): string | undefined {
+  if (!isRecord(parsed)) return undefined;
+  const name = typeof parsed.name === "string" ? parsed.name.trim() : "";
+  return PLUGIN_MANIFEST_NAME_PATTERN.test(name) ? name : undefined;
+}
+
+/**
+ * NIBI 没有为 userConfig option 建运行时 schema（contracts 里是纯 interface），
+ * 这里按 interface 的已知字段做 strip 等价物：外来扩展字段不能穿透到内部协议，
+ * `sensitive` 这类门禁关键字段必须保留。字段值类型不在这里裁——消费点
+ * （mcp.ts 选项解析、市场校验）各自有运行时守卫。
+ */
+const PLUGIN_USER_CONFIG_OPTION_FIELDS = [
+  "default",
+  "description",
+  "required",
+  "sensitive",
+  "title",
+  "type",
+] as const satisfies ReadonlyArray<keyof PluginUserConfigOption>;
+
+function stripPluginUserConfig(value: unknown): Record<string, PluginUserConfigOption> {
+  if (!isRecord(value)) throw new Error("Plugin userConfig must be an object");
+  const options: Record<string, PluginUserConfigOption> = {};
+  for (const [key, option] of Object.entries(value)) {
+    if (!isRecord(option)) throw new Error(`Plugin userConfig option must be an object: ${key}`);
+    const stripped: PluginUserConfigOption = {};
+    for (const field of PLUGIN_USER_CONFIG_OPTION_FIELDS) {
+      if (option[field] !== undefined) stripped[field] = option[field] as never;
+    }
+    options[key] = stripped;
+  }
+  return options;
 }
 
 export function resolveInside(rootPath: string, rawPath: string): string | null {

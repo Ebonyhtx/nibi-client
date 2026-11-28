@@ -44,8 +44,10 @@ import {
   isNotFoundError,
   isRecord,
   parsePathList,
+  parsePluginManifest,
   pluginConsentCovers,
   pluginGrantsCover,
+  pluginManifestName,
   readPluginConsents,
   readPluginGrants,
   readPluginManifestDocument,
@@ -58,7 +60,7 @@ import {
   sensitivePluginCapabilityGrants,
   throwIfAborted,
 } from "./helpers.js";
-import type { DetectedPluginManifest } from "./helpers.js";
+import type { DetectedPluginManifest, ParsedPluginManifestDocument } from "./helpers.js";
 import { checkPluginNativeModules, scanBundledNodeBinaries } from "./native-modules.js";
 import { materializePluginViewRootSync } from "./view-root.js";
 import { checkPluginRevocation } from "./plugin-revocations.js";
@@ -249,7 +251,6 @@ export {
 const DEFAULT_VERSION = "0.0.0";
 const FIRST_PLUGIN_PRIORITY = 1_000;
 const PRIORITY_STEP = 10;
-const PLUGIN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 const UNSUPPORTED_COMPONENT_KEYS = ["channels", "lspServers", "outputStyles", "settings"] as const;
 
 interface PluginHookInspection {
@@ -1633,16 +1634,11 @@ function readManifest(
   candidate: PluginCandidate,
   diagnostics: PluginDiagnostic[],
 ): { canonical: ReturnType<typeof createCanonicalPlugin>; manifest: PluginManifest } | null {
+  let document: ParsedPluginManifestDocument | undefined;
   try {
-    const document = readPluginManifestDocument(detected.path, detected.adapterId);
-    const parsed = document.manifest;
-    const name = typeof parsed.name === "string" ? parsed.name.trim() : "";
-    if (!PLUGIN_NAME_PATTERN.test(name)) throw new Error(`Invalid plugin name: ${name}`);
-    const manifest = {
-      ...parsed,
-      name,
-      version: typeof parsed.version === "string" ? parsed.version : DEFAULT_VERSION,
-    } as PluginManifest;
+    document = readPluginManifestDocument(detected.path, detected.adapterId);
+    // MCP 配置加载消费的 manifest 与这里是同一份解析取舍（单点契约）。
+    const manifest = parsePluginManifest(document.manifest);
     return {
       canonical: createCanonicalPlugin({
         adapterId: document.adapterId,
@@ -1654,8 +1650,12 @@ function readManifest(
       manifest,
     };
   } catch (error) {
+    // 名字还能认出来时带上 pluginId，让 UI 能把诊断归到具体插件。
+    const name = document === undefined ? undefined : pluginManifestName(document.manifest);
+    const pluginId = name === undefined ? undefined : `${name}@${candidate.marketplace}`;
     diagnostics.push({
       code: "plugin_manifest_invalid",
+      ...(pluginId ? { pluginId } : {}),
       message: error instanceof Error ? error.message : `Invalid plugin manifest: ${detected.path}`,
       path: detected.path,
       severity: "error",

@@ -44,6 +44,7 @@ import {
   findNativePluginManifest,
   isRecord,
   NIBI_PLUGIN_EXTENSION_KEY,
+  parsePluginManifest,
   readPluginManifestDocument,
   readNativePluginManifest,
   resolveInside,
@@ -2954,16 +2955,10 @@ function readPluginManifestFromRoot(
   const detected = findPluginManifest(rootPath);
   if (detected) {
     const document = readPluginManifestDocument(detected.path, detected.adapterId);
-    const parsed = document.manifest;
-    const name = typeof parsed.name === "string" ? parsed.name.trim() : "";
-    if (!PLUGIN_NAME_PATTERN.test(name)) throw new Error(`Invalid plugin name: ${name}`);
+    // 与启动发现同一份身份/字段取舍（单点契约）；安装校验与加载不再各自裁决。
     return {
       adapterId: document.adapterId,
-      manifest: {
-        ...parsed,
-        name,
-        version: typeof parsed.version === "string" ? parsed.version : DEFAULT_VERSION,
-      } as PluginManifest,
+      manifest: parsePluginManifest(document.manifest),
       manifestPath: detected.path,
     };
   }
