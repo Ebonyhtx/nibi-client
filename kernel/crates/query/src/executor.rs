@@ -125,7 +125,8 @@ impl ToolBatch {
             Some(tool) => (tool.is_concurrency_safe(&input), Status::Queued),
             None if waits_for_mcp => (false, Status::Queued),
             None => {
-                let output = text_output(texts::no_such_tool(&name));
+                let output =
+                    text_output(texts::no_such_tool(&name, &registered_tool_names(&self.scope)));
                 let call = self.tool_call(&id, &name, None, &output, CallStatus::Error);
                 let message = self.result(&id, &assistant, output);
                 (
@@ -420,8 +421,23 @@ async fn execute_when_connected(
         None if cancel.is_cancelled() => {
             ToolExecution::output(text_output(texts::REJECT_MESSAGE.to_owned()))
         }
-        None => ToolExecution::output(text_output(texts::no_such_tool(&name))),
+        None => ToolExecution::output(text_output(texts::no_such_tool(
+            &name,
+            &registered_tool_names(&scope),
+        ))),
     }
+}
+
+/// 相近名建议的候选：此刻模型可见的工具名（进程注册表 + 会话面；漏掉会话级 MCP 工具时可接受——
+/// miss 提示只是建议，不改变错误分类）。
+fn registered_tool_names(scope: &RunScope) -> Vec<String> {
+    scope
+        .parts
+        .tools
+        .tools()
+        .iter()
+        .map(|tool| tool.name().to_owned())
+        .collect()
 }
 
 /// 执行一个调用：登记意图 → 通知开始 → 执行管线（进度同时转发）。管线排在结果前后的消息一并交出。

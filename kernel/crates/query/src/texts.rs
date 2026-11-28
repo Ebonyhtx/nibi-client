@@ -10,8 +10,46 @@ pub(crate) const INTERRUPT_MESSAGE_FOR_TOOL_USE: &str =
     nibi_kernel_api::user_input::INTERRUPT_TEXTS[1];
 pub(crate) const REJECT_MESSAGE: &str = nibi_kernel_api::tool::REJECT_MESSAGE;
 
-pub(crate) fn no_such_tool(name: &str) -> String {
-    format!("<tool_use_error>Error: No such tool available: {name}</tool_use_error>")
+pub(crate) fn no_such_tool(name: &str, candidates: &[String]) -> String {
+    match closest_name(name, candidates) {
+        // 带相近名建议时多一句 Did you mean；没有建议时保持原文本（逐字不变）。
+        Some(candidate) => format!(
+            "<tool_use_error>Error: No such tool available: {name}. Did you mean \"{candidate}\"?</tool_use_error>"
+        ),
+        None => format!("<tool_use_error>Error: No such tool available: {name}</tool_use_error>"),
+    }
+}
+
+/// 编辑距离（Levenshtein，按 char）：工具名 miss 时的相近建议，口径与 ext skills 的 closest 一致
+/// （不分大小写、距离 ≤2，平局取先出现的）。
+fn distance(left: &str, right: &str) -> usize {
+    let right: Vec<char> = right.chars().collect();
+    let mut row: Vec<usize> = (0..=right.len()).collect();
+    for (i, a) in left.chars().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, b) in right.iter().enumerate() {
+            let current = row[j + 1];
+            row[j + 1] = if a == *b {
+                previous
+            } else {
+                1 + previous.min(row[j]).min(row[j + 1])
+            };
+            previous = current;
+        }
+    }
+    row[right.len()]
+}
+
+fn closest_name<'a>(name: &str, candidates: &'a [String]) -> Option<&'a String> {
+    let wanted = name.to_lowercase();
+    candidates
+        .iter()
+        .filter(|candidate| candidate.as_str() != name)
+        .map(|candidate| (distance(&wanted, &candidate.to_lowercase()), candidate))
+        .filter(|(distance, _)| *distance <= 2)
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, candidate)| candidate)
 }
 
 pub(crate) fn tool_error(message: &str) -> String {
@@ -75,4 +113,27 @@ pub(crate) fn truncated_error(error: &ModelError) -> String {
         _ => "Connection lost mid-response.",
     };
     format!("API Error: {what} The response above may be incomplete.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::no_such_tool;
+
+    #[test]
+    fn a_misspelled_tool_gets_a_close_name_hint() {
+        let candidates = vec!["Read".to_owned(), "Glob".to_owned(), "Grep".to_owned()];
+        assert_eq!(
+            no_such_tool("Globb", &candidates),
+            "<tool_use_error>Error: No such tool available: Globb. Did you mean \"Glob\"?</tool_use_error>"
+        );
+    }
+
+    #[test]
+    fn a_tool_without_a_close_name_keeps_the_plain_text() {
+        let candidates = vec!["Read".to_owned(), "Glob".to_owned()];
+        assert_eq!(
+            no_such_tool("TotallyUnrelated", &candidates),
+            "<tool_use_error>Error: No such tool available: TotallyUnrelated</tool_use_error>"
+        );
+    }
 }
