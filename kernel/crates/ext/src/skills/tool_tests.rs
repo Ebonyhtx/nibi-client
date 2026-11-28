@@ -251,3 +251,72 @@ async fn the_k1_dont_ask_run_asks_for_greet_and_admits_plain() {
         "{plain:?}"
     );
 }
+
+/// 动态工作流工具面探针的替身：固定返回构造时的状态。
+struct FixedDeferral(nibi_kernel_api::workflow::WorkflowToolSurfaceDeferral);
+
+impl nibi_kernel_api::workflow::WorkflowToolSurfaceProbe for FixedDeferral {
+    fn deferral(
+        &self,
+        _session: &nibi_kernel_api::ids::SessionId,
+    ) -> nibi_kernel_api::workflow::WorkflowToolSurfaceDeferral {
+        self.0
+    }
+}
+
+const DWF_SKILL_BODY: &str = "---\ndescription: dynamic workflows\n---\n# Dynamic workflows\n";
+
+/// onDemand 尚未激活的会话：Skill 加载 `dynamic-workflows` 时正文前有「发 /workflow 启用」的提示；
+/// 其他技能与已激活会话不加提示；子 runtime 拿到的是「报告父代理」的版本。
+#[tokio::test]
+async fn a_deferred_dynamic_workflows_load_carries_the_activation_notice() {
+    let env = Arc::new(MemoryEnvironment::new(facts()).with_file(
+        &format!("{CWD}/.nibi/skills/dynamic-workflows/SKILL.md"),
+        DWF_SKILL_BODY,
+    ));
+    let tool_session = tool(env.clone());
+    tool_session.set_workflow_surface_probe(Arc::new(FixedDeferral(
+        nibi_kernel_api::workflow::WorkflowToolSurfaceDeferral::Session,
+    )));
+
+    let (progress, _ignored) = mpsc::channel(4);
+    let call = tool_session
+        .call_with_messages(
+            json!({"skill": "dynamic-workflows"}),
+            tool_context(env.clone(), PermissionMode::Default),
+            progress,
+        )
+        .await
+        .unwrap();
+    assert!(
+        body(&call).starts_with(DEFERRED_NOTICE),
+        "body should start with the deferred notice, got: {}",
+        body(&call)
+    );
+
+    // 已激活（探针回 None）：不加提示。
+    let tool_active = tool(env.clone());
+    tool_active.set_workflow_surface_probe(Arc::new(FixedDeferral(
+        nibi_kernel_api::workflow::WorkflowToolSurfaceDeferral::None,
+    )));
+    let (progress, _ignored) = mpsc::channel(4);
+    let call = tool_active
+        .call_with_messages(
+            json!({"skill": "dynamic-workflows"}),
+            tool_context(env.clone(), PermissionMode::Default),
+            progress,
+        )
+        .await
+        .unwrap();
+    assert!(!body(&call).contains("Note: the workflow tools"), "{:?}", body(&call));
+
+    // 子 runtime：拿到子代理版本的提示，探针缺席也一样。
+    let mut context = tool_context(env, PermissionMode::Default);
+    context.agent = Some(nibi_kernel_api::ids::AgentId::new("agent_1"));
+    let (progress, _ignored) = mpsc::channel(4);
+    let call = tool_session
+        .call_with_messages(json!({"skill": "dynamic-workflows"}), context, progress)
+        .await
+        .unwrap();
+    assert!(body(&call).starts_with(DEFERRED_SUBAGENT_NOTICE), "{:?}", body(&call));
+}

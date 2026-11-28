@@ -572,6 +572,20 @@ pub trait WorkflowActivation: Send + Sync {
     fn activate(&self, session: &crate::ids::SessionId);
 }
 
+/// Skill 工具看到的动态工作流工具面状态（Node `getDynamicWorkflowToolSurfaceDeferral` 的同口径）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowToolSurfaceDeferral {
+    /// 工具面可见（门常开，或 `onDemand` 已激活）：没有提示。
+    None,
+    /// `onDemand` 尚未激活：`/workflow` 激活后工具才出现，正文前的提示给这个恢复步骤。
+    Session,
+}
+
+/// 会话的动态工作流工具面探针（runtime 用灰度门实现；测试/嵌入可以不装——不装时没有提示）。
+pub trait WorkflowToolSurfaceProbe: Send + Sync {
+    fn deferral(&self, session: &crate::ids::SessionId) -> WorkflowToolSurfaceDeferral;
+}
+
 /// 持久化历史里有没有过工作流用法（`/workflow` 文本或十个工具的任一次调用）——
 /// Node `persistedMessagesShowDynamicWorkflow` 的同一判据，冷恢复按它决定 `onDemand` 会话是否激活。
 /// `ListModels` **不在**这份名单里：它也给 `CreateSession.model` 供目录，只为挑模型调过一次

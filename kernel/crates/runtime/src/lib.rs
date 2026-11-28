@@ -553,6 +553,9 @@ impl LocalKernel {
         ext.set_print_session(non_interactive);
         // Elicitation / ElicitationResult hooks（ext.md §3.13.6）：hook 引擎建好之后交给 MCP 的提问通道。
         ext.attach_hooks(hooks.clone());
+        // Skill 工具的动态工作流工具面探针（Node `getDynamicWorkflowToolSurfaceDeferral` 的内核一半）：
+        // onDemand 会话在激活前加载 `dynamic-workflows` 技能时，正文前附「发 /workflow 启用」的提示。
+        ext.set_workflow_surface_probe(Arc::new(crate::table::SurfaceProbe(gate.clone())));
         // agent 清单（context）与 Agent 工具共用一个目录：插件 agent 设置一次，两处同时看到（L12）。
         let agent_catalog = Arc::new(AgentCatalog::new(
             machine.info().clone(),

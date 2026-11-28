@@ -124,7 +124,7 @@ pub struct ExtConfig {
 
 pub struct Ext {
     skills: Arc<SkillCatalog>,
-    /// 模型侧 Skill 工具（需要保留具体类型，执行期门禁要装到它上面）。
+    /// 模型侧 Skill 工具（需要保留具体类型，执行期门禁与动态工作流工具面探针要装到它上面）。
     skill_tool: Arc<skills::SkillTool>,
     commands: Arc<CommandSet>,
     mcp: Arc<McpManager>,
@@ -893,6 +893,16 @@ impl Ext {
         {
             gate.register(plugin);
         }
+    }
+
+    /// 装上动态工作流工具面探针：`onDemand` 会话在激活前加载 `dynamic-workflows` 技能时，
+    /// Skill 工具在正文前附「发 `/workflow` 启用」的提示（Node `getDynamicWorkflowToolSurfaceDeferral`
+    /// 的内核一半）。入口装上；测试/嵌入可以不装。
+    pub fn set_workflow_surface_probe(
+        &self,
+        probe: Arc<dyn nibi_kernel_api::workflow::WorkflowToolSurfaceProbe>,
+    ) {
+        self.skill_tool.set_workflow_surface_probe(probe);
     }
 
     /// 会话级插件快照应用前调用：把付费插件名与服务器归属登记到执行期门禁。

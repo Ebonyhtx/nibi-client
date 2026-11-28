@@ -30,6 +30,23 @@ impl nibi_kernel_api::workflow::WorkflowActivation for GateActivation {
     }
 }
 
+/// Skill 工具的动态工作流工具面探针（lib.rs 装到 Ext 上）：`onDemand` 尚未激活的会话返回 Session。
+pub(crate) struct SurfaceProbe(pub(crate) Arc<PolicyGate>);
+
+impl nibi_kernel_api::workflow::WorkflowToolSurfaceProbe for SurfaceProbe {
+    fn deferral(
+        &self,
+        session: &SessionId,
+    ) -> nibi_kernel_api::workflow::WorkflowToolSurfaceDeferral {
+        let gate = self.0.dynamic_workflow(session);
+        if gate.enabled && gate.on_demand && !self.0.dynamic_workflow_visible(session) {
+            nibi_kernel_api::workflow::WorkflowToolSurfaceDeferral::Session
+        } else {
+            nibi_kernel_api::workflow::WorkflowToolSurfaceDeferral::None
+        }
+    }
+}
+
 /// 打开着的会话：句柄与它的任务作用域（释放时中止它的 actor 与主循环）。
 pub(crate) struct Open {
     pub(crate) session: Arc<Session>,

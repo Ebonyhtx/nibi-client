@@ -25,6 +25,30 @@ pub(crate) const NAME: &str = "Skill";
 pub const SKILL_MESSAGE_SOURCE: &str = "skill";
 /// 结果的字符上限。
 const MAX_RESULT_CHARS: usize = 100_000;
+/// 随包内置的工作流技能（`/workflow` 的 `skills:` 预加载读得到它）。
+const DYNAMIC_WORKFLOW_SKILL_NAME: &str = "dynamic-workflows";
+
+/**
+ * `onDemand` 会话在激活之前加载 [`DYNAMIC_WORKFLOW_SKILL_NAME`] 时，排在 skill 正文之前的提示
+ * （docs/dynamic-workflow/launch.md「On demand: activation」）。
+ *
+ * 修复原因：onDemand 下技能仍在列表里（`/workflow` 的 `skills:` 预加载要读得到它），用户只用文字说
+ * 「用工作流做 X」时模型会加载它；正文要求点名工作流就必须调 CreateWorkflow，而十个工作流工具在激活前
+ * 没有注册——模型卡住，或悄悄改用 Agent，用户不知道该发 `/workflow`。
+ *
+ * 为什么放在 Skill 结果里：只有真的加载这份技能的那一次调用才付这段 token，没提工作流的会话的工具声明、
+ * 系统提示、技能列表逐字不变。`/workflow` 命令路径读不到它：命令的激活发生在展开处，早于 `skills:`
+ * 预加载，那时探针已经是 false。文字请求仍然不是激活触发条件，这里只告知、不激活。
+ */
+const DEFERRED_NOTICE: &str = "Note: the workflow tools (CreateWorkflow and the others this skill names) were not enabled in this session at the moment this skill was loaded, so the instructions below cannot be followed yet. Do not try to call those tools, and do not stand in for a workflow with the Agent tool. Tell the user, in the user's language, to send a message that starts with `/workflow` to enable workflows in this session; the tools appear after that.";
+
+/**
+ * 子 runtime 的提示（Agent 子代理等 workflow 子会话）。修复原因（评审 CR-01）：子 runtime 的工具面是
+ * 创建时从父配置带来的，它没有 `/workflow` 入口，用户在父会话发命令也不会让工具出现在这个已经启动的
+ * 子会话里。上面那段话在这里是一条无法兑现的恢复步骤，所以它只被告知「这里跑不了工作流、把限制报告给
+ * 父代理」，由有命令入口的父会话去转告用户。
+ */
+const DEFERRED_SUBAGENT_NOTICE: &str = "Note: the workflow tools (CreateWorkflow and the others this skill names) are not available in this child agent session and will not become available in it, so the instructions below cannot be followed here. Do not try to call those tools, and do not stand in for a workflow with the Agent tool. Report this limitation in your result to the parent agent: workflows can only be started from the main session, after the user sends a message there that starts with `/workflow`.";
 
 pub struct SkillTool {
     catalog: Arc<SkillCatalog>,
@@ -33,6 +57,9 @@ pub struct SkillTool {
     runner: Option<Runner>,
     /// 付费插件执行期门禁；skill 来自付费插件时在调用前复核。
     paid_gate: std::sync::RwLock<Option<Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate>>>,
+    /// 动态工作流工具面探针；没装时（测试/嵌入）不加未激活提示。
+    workflow_surface:
+        std::sync::RwLock<Option<Arc<dyn nibi_kernel_api::workflow::WorkflowToolSurfaceProbe>>>,
 }
 
 impl SkillTool {
@@ -46,6 +73,7 @@ impl SkillTool {
             ids,
             runner,
             paid_gate: std::sync::RwLock::new(None),
+            workflow_surface: std::sync::RwLock::new(None),
         }
     }
 
@@ -58,6 +86,41 @@ impl SkillTool {
             .paid_gate
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(gate);
+    }
+
+    /// 入口装上动态工作流工具面探针（见 [`Ext::set_workflow_surface_probe`]）。
+    pub(crate) fn set_workflow_surface_probe(
+        &self,
+        probe: Arc<dyn nibi_kernel_api::workflow::WorkflowToolSurfaceProbe>,
+    ) {
+        *self
+            .workflow_surface
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(probe);
+    }
+
+    /// 动态工作流技能正文前的未激活提示；其他技能或已激活会话返回空。
+    fn deferred_notice(&self, skill: &str, context: &ToolUseContext) -> String {
+        if skill != DYNAMIC_WORKFLOW_SKILL_NAME {
+            return String::new();
+        }
+        // 判据是请求里的名字，与技能门认的是同一个；探针缺席时不加提示。
+        if context.agent.is_some() {
+            // 子 runtime 的工具面是创建时从父配置带来的，永远等不到激活。
+            return DEFERRED_SUBAGENT_NOTICE.to_owned();
+        }
+        match self
+            .workflow_surface
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|probe| probe.deferral(&context.session))
+        {
+            Some(nibi_kernel_api::workflow::WorkflowToolSurfaceDeferral::Session) => {
+                DEFERRED_NOTICE.to_owned()
+            }
+            _ => String::new(),
+        }
     }
 
     fn check_skill_license(&self, skill: &super::Skill) -> Result<(), String> {
@@ -210,6 +273,13 @@ impl Tool for SkillTool {
             super::body::render(&self.catalog, self.runner.as_ref(), &skill, args, &context)
                 .await
                 .map_err(|message| ToolError::Failed { message })?;
+        // 未激活提示排在正文之前（含 `<skill_content>` 一类包裹的话也在它前面）。
+        let notice = self.deferred_notice(&name, &context);
+        let content = if notice.is_empty() {
+            content
+        } else {
+            format!("{notice}\n\n{content}")
+        };
         Ok(self.launched(&name, content))
     }
 }
