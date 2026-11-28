@@ -431,24 +431,39 @@ impl Ext {
         self.check_paid_server(&request.scope.server_name)
             .map_err(nibi_kernel_api::mcp_ui::McpUiError::failed)?;
         let manager = self.mcp_for_session(&request.scope.session);
-        if manager.app_connection(&request.scope.server_name).is_none() {
-            // 与默认 `MCP_TIMEOUT`（连接与握手 30s）同一窗口；连不上时这一行之后仍是“不可用”。
-            let server = request.scope.server_name.clone();
+        let server = request.scope.server_name.clone();
+        // 三段顺序（上游 openMcpUiInstance 同一条，顺序不可变）：
+        // ① 先等在途连接落定（`initialize` 握手中）：桌面会在会话刚建、MCP 尚未 ready 时打开
+        //    页面，立即回“不可用”会把等待态变成错误页。已有凭证的校验路径仍然是同步拒绝
+        //    （`mcp_ui_validate`）。
+        // ② 仍不可用就触发一次重连（stdio 崩溃后的 failed 连接不会自行恢复；与默认
+        //    `MCP_TIMEOUT` 同一预算）。
+        // ③ 预算内仍不可用才如实报“连接不可用”（-32001 语义不变）。
+        if manager.app_connection(&server).is_none() {
+            let waiting = server.clone();
             manager
                 .wait(
                     MCP_UI_OPEN_WAIT_MS,
                     &move |view: &nibi_kernel_api::mcp_state::McpView| {
                         !view.servers.iter().any(|row| {
-                            row.name == server
+                            row.name == waiting
                                 && row.state == nibi_kernel_api::manage::McpServerState::Pending
                         })
                     },
                 )
                 .await;
         }
-        let connection = manager
-            .app_connection(&request.scope.server_name)
-            .ok_or_else(nibi_kernel_api::mcp_ui::McpUiError::app_unavailable)?;
+        let connection = match manager.app_connection(&server) {
+            Some(connection) => connection,
+            None => {
+                manager
+                    .reconnect_for_app_open(&server, MCP_UI_OPEN_WAIT_MS)
+                    .await;
+                manager
+                    .app_connection(&server)
+                    .ok_or_else(nibi_kernel_api::mcp_ui::McpUiError::app_unavailable)?
+            }
+        };
         Ok(self.app_instances.open(request, connection))
     }
 

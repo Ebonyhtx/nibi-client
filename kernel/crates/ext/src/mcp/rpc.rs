@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use nibi_kernel_api::env_files::PathStyle;
-use nibi_kernel_api::mcp::{McpConnectionId, McpElicitation, McpTransport, McpTransportEvent};
+use nibi_kernel_api::mcp::{
+    McpConnectionId, McpElicitation, McpError, McpTransport, McpTransportEvent,
+};
 use nibi_kernel_base::Spawner;
 
 use super::notices::{self, NoticeReceiver, NoticeSender};
@@ -32,6 +34,15 @@ pub(crate) enum RpcError {
     Cancelled,
     #[error("{0}")]
     Send(String),
+}
+
+/// 传输层的发送失败 → RPC 错误：传输自己判定的连接关闭（会话过期、判死、断流）直接归
+/// [`RpcError::Closed`]，调用方据此走「重连后重试一次」；其余发送失败按原样归 `Send`。
+fn send_error(error: McpError) -> RpcError {
+    match error {
+        McpError::Closed { message } => RpcError::Closed(message),
+        other => RpcError::Send(other.to_string()),
+    }
 }
 
 /// 交给连接任务的事件。
@@ -218,7 +229,7 @@ impl Client {
         self.transport
             .send(&self.connection, message)
             .await
-            .map_err(|error| RpcError::Send(error.to_string()))
+            .map_err(send_error)
     }
 
     /// 现代协议的信封（`_meta` 的三个保留键）：用户写了的键优先，没有被覆盖。
@@ -265,7 +276,7 @@ impl Client {
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         if let Err(error) = self.transport.send(&self.connection, message).await {
             lock(&self.pending).remove(&id);
-            return Err(RpcError::Send(error.to_string()));
+            return Err(send_error(error));
         }
         let outcome = tokio::select! {
             answered = receiver => answered.unwrap_or_else(|_| Err(RpcError::Closed("connection closed".to_owned()))),

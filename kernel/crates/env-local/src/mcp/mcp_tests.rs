@@ -553,3 +553,246 @@ fn a_non_utf8_line_is_decoded_lossily() {
     );
     assert!(!line.ends_with('\n'), "the line terminator is stripped");
 }
+
+// ———— 网络失败判死与会话过期（上游 countNetworkFailures / isRetryableCallError 的传输侧语义）————
+
+/// 服务器对每个请求的行为：应答一条 JSON，或者接了请求就掐断（连接重置类网络失败）。
+enum Step {
+    Respond(&'static str),
+    Drop,
+}
+
+/// 按 `steps` 逐个应答 POST 的 HTTP 夹具（GET 不经过这里，单独处理）。
+async fn scripted_server(
+    listener: TcpListener,
+    steps: Arc<Mutex<VecDeque<Step>>>,
+    get: Option<&'static str>,
+) {
+    loop {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let Some(request) = read_request(&mut socket).await else {
+            continue;
+        };
+        if request.method == "GET" {
+            // 事件流的结局交给调用方给的回复文本（None 之外的写法自带断流方式）。
+            let head = get.unwrap_or("HTTP/1.1 405 Method Not Allowed\r\n\r\n");
+            let _ = socket.write_all(head.as_bytes()).await;
+            continue;
+        }
+        let step = steps.lock().unwrap().pop_front();
+        match step {
+            Some(Step::Respond(status)) => {
+                // 400 是「只用正文表达会话不存在」的服务器：正文命中三种已知写法之一。
+                if status.starts_with("400") {
+                    let answer = reply(status, "", "No valid session ID provided");
+                    let _ = socket.write_all(answer.as_bytes()).await;
+                    continue;
+                }
+                let id = serde_json::from_str::<Value>(&request.body).unwrap()["id"].clone();
+                let body = json!({"jsonrpc": "2.0", "id": id, "result": {"n": 1}}).to_string();
+                let session = if status.starts_with("200") {
+                    "mcp-session-id: sess-9\r\n"
+                } else {
+                    ""
+                };
+                let answer = reply(status, session, &body);
+                let _ = socket.write_all(answer.as_bytes()).await;
+            }
+            // 接了请求不回话就掐断：客户端拿到的是网络层失败（重置类）。
+            Some(Step::Drop) | None => {}
+        }
+    }
+}
+
+use std::collections::VecDeque;
+
+#[tokio::test]
+async fn three_consecutive_network_failures_declare_the_server_unreachable_and_a_response_resets() {
+    let (listener, base) = listener().await;
+    let steps = Arc::new(Mutex::new(VecDeque::from([
+        // 失败、失败、响应（清零）、再失败三次 → 判死。
+        Step::Drop,
+        Step::Drop,
+        Step::Respond("200 OK"),
+        Step::Drop,
+        Step::Drop,
+        Step::Drop,
+    ])));
+    let server = tokio::spawn(scripted_server(listener, steps.clone(), None));
+    let (transport, dir) = transport(Some(egress().await));
+    let connect = McpConnect {
+        server: "web".to_owned(),
+        transport: McpTransportConfig::Http {
+            url: format!("{base}/mcp"),
+            headers: BTreeMap::new(),
+        },
+        env: Default::default(),
+    };
+    let id = transport
+        .connect(&workspace(dir.path().to_str().unwrap()), connect)
+        .await
+        .unwrap();
+    let mut events = transport.events(&id);
+    // 不发 `notifications/initialized`：GET 事件流不开，失败只来自 POST。
+    for attempt in 0..6u64 {
+        let outcome = transport
+            .send(&id, json!({"jsonrpc": "2.0", "id": attempt, "method": "ping"}))
+            .await;
+        // 第 2（响应）成功；第 5 次失败的同时送出判死的关闭事件。
+        if attempt == 2 {
+            assert!(outcome.is_ok(), "attempt {attempt} should succeed");
+        } else {
+            assert!(outcome.is_err(), "attempt {attempt} should fail");
+        }
+    }
+    assert!(matches!(
+        next(&mut events).await,
+        McpTransportEvent::Closed {
+            session_expired: false,
+            ..
+        }
+    ));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_dead_listener_stream_counts_toward_the_failure_limit() {
+    let (listener, base) = listener().await;
+    let steps = Arc::new(Mutex::new(VecDeque::from([
+        Step::Respond("200 OK"), // initialize
+        Step::Respond("202 Accepted"), // notifications/initialized → GET 事件流打开
+        Step::Drop,              // 失败一（事件流已计过一次）
+        Step::Drop,              // 失败二 → 判死
+    ])));
+    // 声明比实发更大的 content-length：服务器在半截流体上断开，客户端拿到的是
+    // 不完整响应的网络层错误（干净 EOF 会被当成流结束，不算失败）。事件不是 JSON
+    // （读到就丢）：流上不会有 Message 事件，判死只看网络层失败。
+    let get_head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 128\r\n\r\nevent: message\r\ndata: ping\r\n\r\n";
+    let server = tokio::spawn(scripted_server(listener, steps, Some(get_head)));
+    let (transport, dir) = transport(Some(egress().await));
+    let connect = McpConnect {
+        server: "web".to_owned(),
+        transport: McpTransportConfig::Http {
+            url: format!("{base}/mcp"),
+            headers: BTreeMap::new(),
+        },
+        env: Default::default(),
+    };
+    let id = transport
+        .connect(&workspace(dir.path().to_str().unwrap()), connect)
+        .await
+        .unwrap();
+    let mut events = transport.events(&id);
+    transport
+        .send(&id, json!({"jsonrpc": "2.0", "id": 0, "method": "initialize"}))
+        .await
+        .unwrap();
+    transport
+        .send(&id, json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .await
+        .unwrap();
+    // 事件流被服务器掐断（RST）：网络层失败计一次；再两次失败的 POST 凑满三次 → 判死。
+    transport
+        .send(&id, json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .await
+        .unwrap_err();
+    transport
+        .send(&id, json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        next(&mut events).await,
+        McpTransportEvent::Closed {
+            session_expired: false,
+            ..
+        }
+    ));
+    server.abort();
+}
+
+/// 只实现 POST 的有状态 server 对 GET 回 404：打开事件流失败只记日志，连接不断。
+#[tokio::test]
+async fn a_missing_listener_stream_does_not_kill_the_connection() {
+    let (listener, base) = listener().await;
+    let steps = Arc::new(Mutex::new(VecDeque::from([
+        Step::Respond("200 OK"),       // initialize
+        Step::Respond("202 Accepted"), // notifications/initialized → GET → 404
+        Step::Respond("200 OK"),       // 之后的调用照常
+    ])));
+    let server = tokio::spawn(scripted_server(listener, steps, None));
+    let (transport, dir) = transport(Some(egress().await));
+    let connect = McpConnect {
+        server: "web".to_owned(),
+        transport: McpTransportConfig::Http {
+            url: format!("{base}/mcp"),
+            headers: BTreeMap::new(),
+        },
+        env: Default::default(),
+    };
+    let id = transport
+        .connect(&workspace(dir.path().to_str().unwrap()), connect)
+        .await
+        .unwrap();
+    let mut events = transport.events(&id);
+    transport
+        .send(&id, json!({"jsonrpc": "2.0", "id": 0, "method": "initialize"}))
+        .await
+        .unwrap();
+    transport
+        .send(&id, json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .await
+        .unwrap();
+    let answer = transport
+        .send(&id, json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .await;
+    assert!(answer.is_ok(), "the connection must stay usable");
+    // 没有判死的关闭事件。
+    let quiet = tokio::time::timeout(Duration::from_millis(200), events.next()).await;
+    assert!(quiet.is_err(), "no close event should arrive, got {quiet:?}");
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_session_expired_body_on_400_closes_the_session() {
+    let (listener, base) = listener().await;
+    let steps = Arc::new(Mutex::new(VecDeque::from([
+        Step::Respond("200 OK"),
+        Step::Respond("400 Bad Request"),
+    ])));
+    let server = tokio::spawn(scripted_server(listener, steps, None));
+    let (transport, dir) = transport(Some(egress().await));
+    let connect = McpConnect {
+        server: "web".to_owned(),
+        transport: McpTransportConfig::Http {
+            url: format!("{base}/mcp"),
+            headers: BTreeMap::new(),
+        },
+        env: Default::default(),
+    };
+    let id = transport
+        .connect(&workspace(dir.path().to_str().unwrap()), connect)
+        .await
+        .unwrap();
+    let mut events = transport.events(&id);
+    transport
+        .send(&id, json!({"jsonrpc": "2.0", "id": 0, "method": "initialize"}))
+        .await
+        .unwrap();
+    // 带着会话 ID 的 POST 得到 400，正文说会话不存在：与会话过期的 404 同一处理。
+    let error = transport
+        .send(&id, json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, McpError::Closed { ref message } if message.contains("session expired")),
+        "{error}"
+    );
+    assert!(matches!(
+        next(&mut events).await,
+        McpTransportEvent::Closed {
+            session_expired: true,
+            ..
+        }
+    ));
+    server.abort();
+}

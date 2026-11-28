@@ -96,6 +96,13 @@ impl SessionConnections {
         self.owner(server)?.app_connection(server)
     }
 
+    /// App 打开等不到连接时的一次重连（知道这个服务器的那个 manager 做）。
+    pub(crate) async fn reconnect_for_app_open(&self, server: &str, budget_ms: u64) {
+        if let Some(manager) = self.owner(server) {
+            manager.reconnect_for_app_open(server, budget_ms).await;
+        }
+    }
+
     pub(crate) fn app_tool_visibility(&self, server: &str, tool: &str) -> Option<Vec<String>> {
         self.owner(server)?.app_tool_visibility(server, tool)
     }

@@ -319,10 +319,10 @@ impl Tool for McpTool {
                         timeout_ms / 1000
                     )));
                 }
-                // 会话过期（HTTP 404）：等连接任务重连后重试一次。
-                Err(RpcError::Closed(_)) if !retried && manager.expired(server) => {
+                // 会话过期或连接关闭（传输判定，只用于 HTTP / SSE）：重连后重试一次。
+                Err(error) if !retried && manager.retryable_call_error(server, &error) => {
                     retried = true;
-                    manager.wait_reconnected(server, &client).await;
+                    manager.reconnect_for_retry(server, &client).await;
                 }
                 Err(error) => return Err(failed(error.to_string())),
             }

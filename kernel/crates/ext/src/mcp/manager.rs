@@ -83,8 +83,6 @@ struct Server {
     /// 服务器声明了 `resources.subscribe`（MCP Apps 的资源订阅）。
     resource_subscribe: bool,
     prompts: Vec<Value>,
-    /// 最近一次断开是 HTTP 会话过期（工具调用据此重试一次）。
-    expired: bool,
     /// 连上过、断开后在退避重连（HTTP / SSE）；状态是 Pending（直接调用时不等它，ext.md §3.8）。
     reconnecting: bool,
     /// `-p` 里连上过的 stdio 服务器断开了，工具留着、等下次调用再连（ext.md §3.3.3）；状态仍是 Connected。
@@ -114,7 +112,6 @@ impl Server {
             resources: false,
             resource_subscribe: false,
             prompts: Vec::new(),
-            expired: false,
             reconnecting: false,
             dormant: false,
             wake: Arc::new(Notify::new()),
@@ -347,7 +344,7 @@ impl Inner {
     /// 页面发起的 `tools/call`（`mcp/uiCallTool` 的后半）：原始 `CallToolResult`，不转成模型工具结果、
     /// 不落盘。超时、断开与重试的口径与模型调用相同（`McpTool::call`）。
     pub(crate) async fn call_tool_for_ui(
-        &self,
+        self: &Arc<Self>,
         server: &str,
         tool: &str,
         arguments: Value,
@@ -377,10 +374,10 @@ impl Inner {
                         timeout.as_millis() / 1000
                     )));
                 }
-                // 会话过期（HTTP 404）：等连接任务重连后重试一次。
-                Err(RpcError::Closed(_)) if !retried && self.expired(server) => {
+                // 会话过期或连接关闭（传输判定）：重连后重试一次。
+                Err(error) if !retried && self.retryable_call_error(server, &error) => {
                     retried = true;
-                    self.wait_reconnected(server, &client).await;
+                    self.reconnect_for_retry(server, &client).await;
                 }
                 Err(error) => return Err(McpUiError::failed(error.to_string())),
             }
@@ -413,10 +410,26 @@ impl Inner {
         }
     }
 
-    pub(crate) fn expired(&self, name: &str) -> bool {
-        self.servers()
-            .get(name)
-            .is_some_and(|server| server.expired)
+    /// 工具调用是否可以在重连后重试一次（上游 `isRetryableCallError` 语义，只用于 HTTP / SSE）：
+    /// - 传输层判定的连接关闭（[`RpcError::Closed`]）：会话过期（带会话 ID 的 POST 404 / 400
+    ///   会话正文）、连接判死与断流都由 transport 送 `Closed`；
+    /// - 服务器或代理把连接关闭转成 JSON-RPC -32000 且消息命中 `Connection closed`——这是
+    ///   「不用错误文本做流程判断」规则的文档化例外（-32000 是通用服务端错误码，只有消息
+    ///   能区分连接关闭）。
+    /// 服务端其余 JSON-RPC 错误、响应丢失（发送失败）、超时不重试：服务器明说的错误重发没有意义。
+    pub(crate) fn retryable_call_error(&self, server: &str, error: &RpcError) -> bool {
+        let remote = self.servers().get(server).is_some_and(|server| {
+            !matches!(server.config.transport, McpTransportConfig::Stdio { .. })
+        });
+        remote
+            && match error {
+                RpcError::Closed(_) => true,
+                RpcError::Server {
+                    code: -32000,
+                    message,
+                } => message.to_lowercase().contains("connection closed"),
+                _ => false,
+            }
     }
 
     /// 等服务器换上新客户端（重连成功）或不再重连。
@@ -552,7 +565,6 @@ impl Inner {
             server.instructions = instructions;
             server.resources = resources;
             server.resource_subscribe = resource_subscribe;
-            server.expired = false;
             server.reconnecting = false;
             server.dormant = false;
         });
@@ -802,7 +814,9 @@ impl Inner {
                     self.update(&name, generation, |server| server.era = Some(session.era));
                     // 进程遥测（`process/mcpTelemetry`）：连上就拿 pid 记一次启动事实。
                     self.record_process(&name, &config, generation, session.client.pid());
-                    let (reason, expired, exited) = self.serve(&name, generation, session).await;
+                    // 会话过期不再单独记旗标：传输在关闭事件里带了 `session_expired`，
+                    // 调用重试的判据是「传输判定的连接关闭」（见 retryable_call_error）。
+                    let (reason, _expired, exited) = self.serve(&name, generation, session).await;
                     // 连接断了：页面实例与进行中的页面调用/采样一起作废（Node 的连接换代）。
                     self.notify_connection_lost(&name);
                     // 进程自己退出了：报一条 crash（主动关闭、写失败都不算）。
@@ -831,7 +845,6 @@ impl Inner {
                         server.client = None;
                         server.tools.clear();
                         server.model_tools.clear();
-                        server.expired = expired;
                         // stdio 不重连：下面马上记为失败。
                         server.reconnecting = remote;
                     });
@@ -1091,7 +1104,6 @@ impl McpManager {
                         server.prompts.clear();
                         server.instructions = None;
                         server.resources = false;
-                        server.expired = false;
                         server.reconnecting = false;
                         server.dormant = false;
                         server.process = None;

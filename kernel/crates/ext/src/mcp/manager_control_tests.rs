@@ -174,3 +174,73 @@ async fn stop_all_closes_a_connection_that_is_still_handshaking() {
         "the in-flight connection must be closed when the session stops"
     );
 }
+
+// ———— App 打开的那一次重连（上游 reconnectMcpAppConnection 语义）————
+
+fn connects(fake: &FakeMcp, name: &str) -> usize {
+    fake.roots()
+        .iter()
+        .filter(|(server, _)| server == name)
+        .count()
+}
+
+/// 失败的连接（stdio 崩溃后的 failed 不会自行恢复）：App 打开时换代重连一次，恢复后可用。
+#[tokio::test]
+async fn app_open_reconnects_a_failed_server_once() {
+    let handler = server(json!({"tools": {}}), None, |method, _| match method {
+        "tools/list" => Some(Ok(json!({"tools": [
+            {"name": "read", "inputSchema": {"type": "object"}}
+        ]}))),
+        _ => None,
+    });
+    let fake = Arc::new(FakeMcp::default().with("files", handler).refusing("files"));
+    let scope = TaskScope::root("test", |_| {});
+    let manager = McpManager::new(
+        fake.clone(),
+        scope.spawner(),
+        McpSettings::default(),
+        crate::clock_tests::TokioClock::new(),
+    );
+    manager.start(workspace(), vec![config("files")]);
+    manager.wait_ready().await;
+    assert!(matches!(manager.status()[0].1, McpStatus::Failed { .. }));
+    assert_eq!(connects(&fake, "files"), 1);
+    // 现在服务器能连了：App 打开的重连恰好一次，之后可用。
+    fake.accepting("files");
+    manager.reconnect_for_app_open("files", 5_000).await;
+    assert_eq!(manager.status()[0].1, McpStatus::Connected);
+    assert_eq!(connects(&fake, "files"), 2, "exactly one reconnect");
+    assert!(manager.app_connection("files").is_some());
+}
+
+/// 预算内仍连不上：重连一次后如实返回（状态仍是失败，调用方据此报“不可用”）。
+#[tokio::test]
+async fn app_open_reconnect_gives_up_within_the_budget() {
+    let fake = Arc::new(FakeMcp::default().with("slow", held(|_, _| None)));
+    let scope = TaskScope::root("test", |_| {});
+    let manager = McpManager::new(
+        fake.clone(),
+        scope.spawner(),
+        McpSettings::default(),
+        crate::clock_tests::TokioClock::new(),
+    );
+    manager.start(workspace(), vec![config("slow")]);
+    // 等初始连接的握手发出（连接已建立、服务器不回），再触发 App 打开的重连。
+    for _ in 0..500 {
+        if handshakes(&fake, "slow") == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(handshakes(&fake, "slow"), 1);
+    // 握手挂起：连接一直 Pending。预算耗尽后返回，不无限等。
+    let started = std::time::Instant::now();
+    manager.reconnect_for_app_open("slow", 100).await;
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "the reconnect wait must be bounded by the budget"
+    );
+    assert_eq!(manager.status()[0].1, McpStatus::Pending);
+    assert_eq!(connects(&fake, "slow"), 2, "exactly one reconnect attempt");
+    assert!(manager.app_connection("slow").is_none());
+}

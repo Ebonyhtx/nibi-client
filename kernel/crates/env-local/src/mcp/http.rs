@@ -13,6 +13,7 @@
 //! 自己等自己。
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nibi_kernel_base::OwnedTask;
@@ -31,8 +32,35 @@ const SESSION_HEADER: &str = "mcp-session-id";
 const ERROR_BODY_LIMIT: usize = 64 * 1024;
 /// JSON 响应体的上限。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
+/// 连续多少次网络层失败判死；任何 HTTP 响应清零（响应头与事件流体两层都要清零）。
+/// HTTP / SSE 服务器停掉时不派发任何关闭事件，只能由这里判死。
+const TERMINAL_NETWORK_FAILURES: u32 = 3;
 
 type Events = super::EventSender;
+
+/// 事件流体上的一次失败：传输层读取出错（网络）或 SSE 解码出错（协议，不计）。
+#[derive(Debug)]
+enum StreamError {
+    Network(String),
+    Decode(String),
+}
+
+impl StreamError {
+    fn reason(&self) -> String {
+        match self {
+            Self::Network(error) | Self::Decode(error) => error.clone(),
+        }
+    }
+}
+
+/// 服务器只用正文表达「会话不存在」（400）时的识别。这是「不用错误文本做流程判断」规则的
+/// 文档化例外：没有结构化字段可用，只匹配会话失效的三种已知写法。
+fn session_expired_body(body: &str) -> bool {
+    let body = body.to_ascii_lowercase();
+    body.contains("server not initialized")
+        || body.contains("no valid session id")
+        || body.contains("mcp-session-id header is required")
+}
 
 /// 一条 HTTP 连接（streamable 或 SSE）。
 pub(crate) struct HttpLink {
@@ -46,6 +74,16 @@ pub(crate) struct HttpLink {
     /// 后台读响应流的任务；连接释放时一起中止。
     readers: Mutex<Vec<OwnedTask<()>>>,
     closed: CancellationToken,
+    /// 网络失败计数（连续失败判死，见 [`TERMINAL_NETWORK_FAILURES`]）。
+    network: NetworkWatch,
+}
+
+/// 网络失败计数：请求失败或事件流体出错都计一次，任何 HTTP 响应清零。
+/// 主动关闭产生的失败不计数（`closed` 之后读者已停，判死事件也送不出去）。
+struct NetworkWatch {
+    failures: Mutex<u32>,
+    /// 判死只送一次关闭事件。
+    dead: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -77,19 +115,22 @@ fn messages(value: Value) -> Vec<Value> {
 }
 
 /// 读一个 SSE 流，把 `message`（或没有名字的）事件交出去；`endpoint` 事件交给 `endpoint`。
+/// 传输层读取出错归 `Network`，SSE 解码出错归 `Decode`。
 async fn read_sse(
     mut response: HttpResponse,
     events: Events,
     mut endpoint: Option<oneshot::Sender<String>>,
-) -> Result<(), String> {
+) -> Result<(), StreamError> {
     let mut decoder = SseDecoder::new();
     loop {
         let chunk = match response.chunk().await {
             Ok(Some(chunk)) => chunk,
             Ok(None) => return Ok(()),
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(StreamError::Network(error.to_string())),
         };
-        let found = decoder.push(&chunk).map_err(|error| error.to_string())?;
+        let found = decoder
+            .push(&chunk)
+            .map_err(|error| StreamError::Decode(error.to_string()))?;
         for event in found {
             match event.event.as_deref() {
                 Some("endpoint") => {
@@ -145,29 +186,77 @@ impl HttpLink {
         }));
     }
 
-    /// 收服务器主动发来的消息（streamable 的 GET 流）。405 表示服务器不提供，静默跳过。
-    async fn open_listener(&self) {
+    /// 收服务器主动发来的消息（streamable 的 GET 流）。405 表示服务器不提供，静默跳过
+    /// （只实现 POST 的有状态 server 对 GET 回 404/405）：打开失败不判死连接。
+    async fn open_listener(self: &Arc<Self>) {
         let request = self.request(HttpRequest::get(&self.post_url).header(ACCEPT, EVENT_STREAM));
         match self.egress.send(request).await {
             Ok(response) if response.is_success() => {
+                self.responded();
+                let link = self.clone();
                 let events = self.events.clone();
                 self.keep(nibi_kernel_base::owned(async move {
-                    if let Err(error) = read_sse(response, events, None).await {
+                    if let Err(StreamError::Network(error)) = read_sse(response, events, None).await
+                    {
                         tracing::debug!(error, "MCP listener stream ended");
+                        link.network_failed(error);
                     }
                 }));
             }
             Ok(response) => {
+                // 404 / 405：服务器不提供推送流（只实现 POST 的有状态 server），不是失败。
+                // 但它回了一个 HTTP 响应，说明服务器活着：与 POST 一样清零失败计数。
+                self.responded();
                 tracing::debug!(
                     status = response.status(),
                     "MCP server has no listener stream"
                 );
             }
-            Err(error) => tracing::debug!(%error, "MCP listener stream failed"),
+            Err(error) => {
+                // 打开事件流时的网络层失败与 POST 同样计数（HTTP 响应本身已在上面清零）。
+                if error.is_transient() {
+                    self.network_failed(error.to_string());
+                }
+                tracing::debug!(%error, "MCP listener stream failed");
+            }
         }
     }
 
-    pub(crate) async fn send(&self, message: Value) -> Result<(), McpError> {
+    /// 任何 HTTP 响应清零（服务器回了话就是活着；状态码不管）。
+    fn responded(&self) {
+        *lock(&self.network.failures) = 0;
+    }
+
+    /// 网络层失败计一次；连续 [`TERMINAL_NETWORK_FAILURES`] 次判死：送出连接关闭事件，
+    /// 恢复交给连接任务的重连（ext 的连接管理走既有失效/恢复流程）。
+    fn network_failed(self: &Arc<Self>, error: String) {
+        if self.closed.is_cancelled() {
+            // 主动关闭产生的失败不计数，也不判死。
+            return;
+        }
+        let exhausted = {
+            let mut failures = lock(&self.network.failures);
+            *failures += 1;
+            let count = *failures;
+            tracing::debug!(error, failures = count, "MCP HTTP transport network failure");
+            count >= TERMINAL_NETWORK_FAILURES
+        };
+        if !exhausted || self.network.dead.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        tracing::warn!(
+            server_url = %self.post_url,
+            %error,
+            "MCP HTTP transport declared the server unreachable after consecutive network failures"
+        );
+        self.deliver(vec![McpTransportEvent::Closed {
+            reason: Some("MCP server unreachable after consecutive network failures".to_owned()),
+            session_expired: false,
+            exited: false,
+        }]);
+    }
+
+    pub(crate) async fn send(self: &Arc<Self>, message: Value) -> Result<(), McpError> {
         if self.closed.is_cancelled() {
             return Err(McpError::Closed {
                 message: "connection closed".to_owned(),
@@ -180,11 +269,20 @@ impl HttpLink {
                 .header(CONTENT_TYPE, JSON)
                 .header(ACCEPT, "application/json, text/event-stream"),
         );
-        let response = self
-            .egress
-            .send(request)
-            .await
-            .map_err(|error| failed(error.to_string()))?;
+        let response = match self.egress.send(request).await {
+            Ok(response) => {
+                self.responded();
+                response
+            }
+            Err(error) => {
+                // 临时性网络层失败（连接重置/拒绝/超时类）计一次；策略、请求本身与 TLS 错误
+                // 重试也不会好，不计。
+                if error.is_transient() {
+                    self.network_failed(error.to_string());
+                }
+                return Err(failed(error.to_string()));
+            }
+        };
         let status = response.status();
         if let Some(session) = response.headers().get(SESSION_HEADER) {
             *lock(&self.session) = Some(session.to_owned());
@@ -201,6 +299,21 @@ impl HttpLink {
         }
         if !response.is_success() {
             let body = response.text(ERROR_BODY_LIMIT).await.unwrap_or_default();
+            // 只用正文表达「会话不存在」的服务器（400）：与 404 同一处理（见 session_expired_body）。
+            if status == 400
+                && self.streamable
+                && lock(&self.session).is_some()
+                && session_expired_body(&body)
+            {
+                self.deliver(vec![McpTransportEvent::Closed {
+                    reason: Some("MCP session expired".to_owned()),
+                    session_expired: true,
+                    exited: false,
+                }]);
+                return Err(McpError::Closed {
+                    message: "MCP session expired".to_owned(),
+                });
+            }
             return Err(failed(format!("HTTP {status}: {body}")));
         }
         if initialized && self.streamable {
@@ -215,10 +328,12 @@ impl HttpLink {
             .unwrap_or_default()
             .to_ascii_lowercase();
         if content_type.starts_with(EVENT_STREAM) {
+            let link = self.clone();
             let events = self.events.clone();
             self.keep(nibi_kernel_base::owned(async move {
-                if let Err(error) = read_sse(response, events, None).await {
+                if let Err(StreamError::Network(error)) = read_sse(response, events, None).await {
                     tracing::debug!(error, "MCP response stream ended early");
+                    link.network_failed(error);
                 }
             }));
         } else if content_type.starts_with(JSON) {
@@ -273,6 +388,10 @@ pub(crate) fn streamable(
         events: events.clone(),
         readers: Mutex::default(),
         closed: closed.clone(),
+        network: NetworkWatch {
+            failures: Mutex::default(),
+            dead: AtomicBool::new(false),
+        },
     });
     (link, nibi_kernel_base::owned(until_closed(closed, events)))
 }
@@ -301,7 +420,11 @@ pub(crate) async fn sse(
     let task = nibi_kernel_base::owned(async move {
         let reason = tokio::select! {
             read = read_sse(response, stream_events.clone(), Some(endpoint)) => {
-                Some(read.err().unwrap_or_else(|| "MCP SSE stream ended".to_owned()))
+                Some(match read {
+                    Err(error) => error.reason(),
+                    // 流正常结束也是断开（服务器不再推事件）。
+                    Ok(()) => "MCP SSE stream ended".to_owned(),
+                })
             }
             () = stop.cancelled() => None,
         };
@@ -338,6 +461,10 @@ pub(crate) async fn sse(
         events,
         readers: Mutex::default(),
         closed,
+        network: NetworkWatch {
+            failures: Mutex::default(),
+            dead: AtomicBool::new(false),
+        },
     });
     Ok((link, task))
 }

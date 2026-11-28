@@ -169,6 +169,19 @@ impl Inner {
             }
         }
     }
+
+    /// App 打开重连的预算等待（manager_control.rs 的 `reconnect_for_app_open`）：这个服务器仍在
+    /// 连接中时等到它落定（连上或失败）或预算耗尽。
+    pub(crate) async fn wait_while_connecting(&self, name: &str, deadline_ms: u64) {
+        self.wait_until(deadline_ms, || {
+            self.check(|servers| {
+                servers
+                    .get(name)
+                    .is_none_or(|server| server.status != McpStatus::Pending)
+            })
+        })
+        .await;
+    }
 }
 
 impl McpManager {

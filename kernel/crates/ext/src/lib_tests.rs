@@ -338,3 +338,137 @@ async fn visualize_skills_follow_the_inline_view_host() {
         .is_empty()
     );
 }
+
+// ———— App 打开三段等待（上游 openMcpUiInstance：等在途连接 → 重连一次 → 才报不可用）————
+
+fn ui_server(name: &str) -> McpServer {
+    McpServer {
+        name: name.to_owned(),
+        scope: McpScope::Project,
+        transport: McpTransportConfig::Stdio {
+            command: "node".to_owned(),
+            args: Vec::new(),
+            env: Default::default(),
+            cwd: None,
+        },
+        options: Default::default(),
+        machine: None,
+        oauth: None,
+        protocol: Default::default(),
+    }
+}
+
+fn ui_open_request(server: &str) -> nibi_kernel_api::mcp_ui::McpUiOpenRequest {
+    use nibi_kernel_api::mcp_ui::{McpUiOpenRequest, McpUiScope};
+    McpUiOpenRequest {
+        scope: McpUiScope {
+            workspace: workspace(),
+            workspace_identity: CWD.to_owned(),
+            session: SessionId::new("sess_ui"),
+            plugin_id: server.to_owned(),
+            server_name: server.to_owned(),
+        },
+        scope_id: "scope-1".to_owned(),
+        resource_uri: "ui://files/panel".to_owned(),
+        owner_web_contents_id: 1,
+        account_context: None,
+    }
+}
+
+fn connects(fake: &FakeMcp, name: &str) -> usize {
+    fake.roots()
+        .iter()
+        .filter(|(server, _)| server == name)
+        .count()
+}
+
+fn handshakes(fake: &FakeMcp, name: &str) -> usize {
+    fake.received()
+        .iter()
+        .filter(|(server, message)| server == name && message["method"] == "initialize")
+        .count()
+}
+
+/// 第一段：连接还在握手中时先等它落定，不立刻回“不可用”，也不触发重连。
+#[tokio::test]
+async fn app_open_waits_for_an_in_flight_connection_before_reconnecting() {
+    let fake = Arc::new(FakeMcp::default().with("slow", crate::test_support::held(|_, _| None)));
+    let scope = TaskScope::root("test", |_| {});
+    let ext = ext(
+        MemoryEnvironment::new(facts()),
+        fake.clone(),
+        &scope,
+        vec![ui_server("slow")],
+    );
+    ext.start().await;
+    for _ in 0..500 {
+        if handshakes(&fake, "slow") == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    // 打开请求等在途握手期间放行（无能力，连上即发布，不用再拉清单）。
+    let releasing = {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            fake.release("slow", json!({}), None);
+        })
+    };
+    let instance = ext.mcp_ui_open(ui_open_request("slow")).await.unwrap();
+    releasing.await.unwrap();
+    assert!(!instance.token.is_empty());
+    assert_eq!(connects(&fake, "slow"), 1, "the in-flight connection is reused");
+}
+
+/// 第二段：连接失败（不会自行恢复）时重连一次；恢复后签发实例。
+#[tokio::test]
+async fn app_open_reconnects_once_then_issues_the_instance() {
+    let handler = server(json!({"tools": {}}), None, |method, _| match method {
+        "tools/list" => Some(Ok(json!({"tools": [
+            {"name": "read", "inputSchema": {"type": "object"}}
+        ]}))),
+        _ => None,
+    });
+    let fake = Arc::new(FakeMcp::default().with("web", handler).refusing("web"));
+    let scope = TaskScope::root("test", |_| {});
+    let ext = ext(
+        MemoryEnvironment::new(facts()),
+        fake.clone(),
+        &scope,
+        vec![ui_server("web")],
+    );
+    ext.start().await;
+    ext.mcp().wait_ready().await;
+    assert!(ext.mcp().app_connection("web").is_none());
+    fake.accepting("web");
+    let instance = ext.mcp_ui_open(ui_open_request("web")).await.unwrap();
+    assert!(!instance.token.is_empty());
+    assert_eq!(connects(&fake, "web"), 2, "exactly one reconnect");
+}
+
+/// 第三段：预算内重连也救不回来，如实报 -32001 语义的“连接不可用”，重连只做一次。
+#[tokio::test]
+async fn app_open_reports_unavailable_when_the_reconnect_cannot_restore() {
+    let handler = server(json!({"tools": {}}), None, |_, _| None);
+    let fake = Arc::new(FakeMcp::default().with("web", handler).refusing("web"));
+    let scope = TaskScope::root("test", |_| {});
+    let ext = ext(
+        MemoryEnvironment::new(facts()),
+        fake.clone(),
+        &scope,
+        vec![ui_server("web")],
+    );
+    ext.start().await;
+    ext.mcp().wait_ready().await;
+    let error = ext.mcp_ui_open(ui_open_request("web")).await.unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            nibi_kernel_api::mcp_ui::McpUiError::Failed { message }
+                if message == "MCP App connection is unavailable"
+        ),
+        "{error:?}"
+    );
+    assert_eq!(connects(&fake, "web"), 2, "exactly one reconnect attempt");
+}

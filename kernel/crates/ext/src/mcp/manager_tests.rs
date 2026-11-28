@@ -474,3 +474,180 @@ fn the_logged_failure_reason_is_cut_to_300_characters() {
     assert!(long.starts_with(&logged));
     assert_eq!(logged_reason("closed"), "closed");
 }
+
+// ———— 工具调用重试一次（上游 isRetryableCallError 语义）————
+
+/// 只回 `read` 工具、tools/call 按调用次序作答的服务器：前 `hang` 次调用不回话（保持进行中），
+/// 之后成功；`error` 给定时每次调用都回那条 JSON-RPC 错误。
+fn retrying_server(hang: usize, error: Option<(i64, &'static str)>) -> Arc<crate::test_support::Handler> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    server(json!({"tools": {}}), None, move |method, _params| match method {
+        "tools/list" => Some(Ok(json!({"tools": [
+            {"name": "read", "inputSchema": {"type": "object"}}
+        ]}))),
+        "tools/call" => {
+            if let Some((code, message)) = error {
+                return Some(Err((code, message.to_owned())));
+            }
+            if calls.fetch_add(1, Ordering::SeqCst) < hang {
+                // 进行中：不回答，等连接被断开。
+                None
+            } else {
+                Some(Ok(json!({"content": [{"type": "text", "text": "retried"}]})))
+            }
+        }
+        _ => None,
+    })
+}
+
+fn remote_manager(fake: Arc<FakeMcp>, scope: &TaskScope) -> McpManager {
+    let manager = manager(fake, scope);
+    manager.start(workspace(), vec![config("web", true)]);
+    manager
+}
+
+fn tool_call(
+    manager: &McpManager,
+) -> (
+    Arc<dyn nibi_kernel_api::tool::Tool>,
+    nibi_kernel_api::tool::ToolUseContext,
+) {
+    let read = manager.find("mcp__web__read").unwrap();
+    let context = tool_context(
+        Arc::new(MemoryEnvironment::new(facts())),
+        PermissionMode::Default,
+    );
+    (read, context)
+}
+
+fn tool_calls(fake: &FakeMcp) -> usize {
+    fake.received()
+        .iter()
+        .filter(|(server, message)| server == "web" && message["method"] == "tools/call")
+        .count()
+}
+
+fn handshakes(fake: &FakeMcp) -> usize {
+    fake.received()
+        .iter()
+        .filter(|(_, message)| message["method"] == "initialize")
+        .count()
+}
+
+/// HTTP 会话过期（传输送 `session_expired` 的关闭事件）：等连接任务重连后重试一次。
+#[tokio::test]
+async fn a_call_retrying_once_after_the_http_session_expires() {
+    let fake = Arc::new(FakeMcp::default().with("web", retrying_server(1, None)));
+    let scope = TaskScope::root("test", |_| {});
+    let manager = remote_manager(fake.clone(), &scope);
+    manager.wait_ready().await;
+    let (read, context) = tool_call(&manager);
+    let (progress, _ignored) = mpsc::channel(4);
+    let call = tokio::spawn(async move { read.call(json!({}), context, progress).await });
+    // 等第一次 tools/call 到服务器（此时请求进行中、不回答），再让会话过期。
+    for _ in 0..500 {
+        if tool_calls(&fake) == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(tool_calls(&fake), 1);
+    fake.drop_server("web", true);
+    let output = call.await.unwrap().unwrap();
+    assert_eq!(text(&output), "retried");
+    assert_eq!(tool_calls(&fake), 2, "the call must be retried exactly once");
+    assert_eq!(handshakes(&fake), 2, "the reconnect must handshake once");
+}
+
+/// 服务器/代理把连接关闭转成 JSON-RPC -32000 + `Connection closed`：重连后重试一次。
+#[tokio::test]
+async fn a_call_retrying_once_when_the_server_reports_connection_closed() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let seen = Arc::new(AtomicUsize::new(0));
+    let counted = seen.clone();
+    let fake = Arc::new(FakeMcp::default().with(
+        "web",
+        server(json!({"tools": {}}), None, move |method, _params| match method {
+            "tools/list" => Some(Ok(json!({"tools": [
+                {"name": "read", "inputSchema": {"type": "object"}}
+            ]}))),
+            "tools/call" => {
+                if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Some(Err((-32000, "Connection closed".to_owned())))
+                } else {
+                    Some(Ok(json!({"content": [{"type": "text", "text": "retried"}]})))
+                }
+            }
+            _ => None,
+        }),
+    ));
+    let scope = TaskScope::root("test", |_| {});
+    let manager = remote_manager(fake.clone(), &scope);
+    manager.wait_ready().await;
+    let (read, context) = tool_call(&manager);
+    let (progress, _ignored) = mpsc::channel(4);
+    let output = read.call(json!({}), context, progress).await.unwrap();
+    assert_eq!(text(&output), "retried");
+    assert_eq!(tool_calls(&fake), 2, "the call must be retried exactly once");
+    assert_eq!(handshakes(&fake), 2, "the reconnect must handshake once");
+}
+
+/// 服务端其余 JSON-RPC 错误（包括 -32000 但消息不是连接关闭）不重试：服务器明说的错误重发没有意义。
+#[tokio::test]
+async fn a_server_json_rpc_error_is_not_retried() {
+    let fake = Arc::new(FakeMcp::default().with(
+        "web",
+        retrying_server(0, Some((-32000, "quota exceeded"))),
+    ));
+    let scope = TaskScope::root("test", |_| {});
+    let manager = remote_manager(fake.clone(), &scope);
+    manager.wait_ready().await;
+    let (read, context) = tool_call(&manager);
+    let (progress, _ignored) = mpsc::channel(4);
+    let error = read.call(json!({}), context, progress).await.unwrap_err();
+    assert!(
+        error.to_string().contains("quota exceeded"),
+        "the server error must surface: {error}"
+    );
+    assert_eq!(tool_calls(&fake), 1, "a server error must not be retried");
+    assert_eq!(handshakes(&fake), 1, "no reconnect on a server error");
+}
+
+/// 并发调用者共享同一次重连，各自重试一次（上游「并发调用者都看到会话过期」同一条）。
+#[tokio::test]
+async fn concurrent_callers_share_the_reconnect_and_each_retry_once() {
+    let fake = Arc::new(FakeMcp::default().with("web", retrying_server(2, None)));
+    let scope = TaskScope::root("test", |_| {});
+    let manager = remote_manager(fake.clone(), &scope);
+    manager.wait_ready().await;
+    let (read, context) = tool_call(&manager);
+    let (progress, _ignored) = mpsc::channel(4);
+    let first = tokio::spawn({
+        let read = read.clone();
+        let context = context.clone();
+        let progress = progress.clone();
+        async move { read.call(json!({}), context, progress).await }
+    });
+    let second = tokio::spawn({
+        let read = read.clone();
+        let context = context.clone();
+        let progress = progress.clone();
+        async move { read.call(json!({}), context, progress).await }
+    });
+    // 两个调用都到了服务器（都在进行中、不回答），再让会话过期。
+    for _ in 0..500 {
+        if tool_calls(&fake) == 2 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(tool_calls(&fake), 2);
+    fake.drop_server("web", true);
+    let outputs = [first.await.unwrap().unwrap(), second.await.unwrap().unwrap()];
+    for output in &outputs {
+        assert_eq!(text(output), "retried");
+    }
+    assert_eq!(tool_calls(&fake), 4, "each caller retries exactly once");
+    assert_eq!(handshakes(&fake), 2, "concurrent callers share one reconnect");
+}
