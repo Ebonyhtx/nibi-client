@@ -86,7 +86,8 @@ describe("useWorkflowRunJournalSummaries", () => {
     );
 
     await waitFor(() => expect(workflowRuns).toHaveBeenCalledTimes(1));
-    expect(hook.result.current).toBeNull();
+    // 查询在途是 `undefined`，失败收口才是 `null`——两者不共用，首帧不闪现「无法列出」。
+    await waitFor(() => expect(hook.result.current).toBeNull());
 
     hook.rerender({ live: true });
     await waitFor(() => expect(hook.result.current).toHaveLength(1));

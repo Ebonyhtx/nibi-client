@@ -207,6 +207,10 @@ export function UpdateStatusDialogController({
     const runningTaskCount = activity?.runningAgentSessionCount ?? 0;
     if (runningTaskCount > 0) {
       const confirmed = await requestConfirmation({
+        // 更新窗口只有 512px：用窄窗 presentation 固定宽度并紧凑排布，避免 footer 溢出。
+        presentation: "update-confirmation",
+        testId: "update-restart-confirmation",
+        showKeyboardHints: false,
         title: intl.formatMessage(
           { id: "updateReady.confirm.title" },
           {

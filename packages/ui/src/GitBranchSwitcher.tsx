@@ -47,6 +47,8 @@ import {
 
 interface GitBranchSwitcherProps {
   workspacePath: string;
+  /** 弹窗状态的归属域（上游按会话 ID 传入）；换域时关闭弹窗并拒收旧域回包，缺省跟随 workspacePath。 */
+  scopeKey?: string;
   gitSummary: GitRepositorySummary;
   dirtyFileCount: number;
   onRefreshGit: () => void;
@@ -63,6 +65,7 @@ interface GitBranchSwitcherProps {
 
 export function GitBranchSwitcher({
   workspacePath,
+  scopeKey,
   gitSummary,
   dirtyFileCount,
   onRefreshGit,
@@ -79,7 +82,6 @@ export function GitBranchSwitcher({
   const { intl, locale } = useNibiIntl();
   const numberFormatter = new Intl.NumberFormat(locale);
   const commandListRef = useRef<HTMLDivElement | null>(null);
-  const [gitGraphDialogOpen, setGitGraphDialogOpen] = useState(false);
   const {
     open,
     setOpen,
@@ -102,10 +104,19 @@ export function GitBranchSwitcher({
     commitAndSwitchBranch,
   } = useGitBranchSwitcher({
     workspacePath,
+    scopeKey,
     currentBranchName: gitSummary.branchName,
     headRefType: gitSummary.headRefType,
     onRefreshGit,
   });
+  const [gitGraphDialogOpen, setGitGraphDialogOpen] = useState(false);
+  // 只隔离图谱实例，防止旧会话回包覆盖新图谱；不能重建聊天区。
+  const graphScope = JSON.stringify([scopeKey, workspacePath]);
+  const [renderedGraphScope, setRenderedGraphScope] = useState(graphScope);
+  if (renderedGraphScope !== graphScope) {
+    setRenderedGraphScope(graphScope);
+    setGitGraphDialogOpen(false);
+  }
 
   const isVisible = gitSummary.isGitAvailable && gitSummary.isRepository;
   const displayedCurrentBranchName =
@@ -393,6 +404,7 @@ export function GitBranchSwitcher({
       />
 
       <GitGraphDialog
+        key={graphScope}
         open={gitGraphDialogOpen}
         workspacePath={workspacePath}
         onOpenChange={setGitGraphDialogOpen}
