@@ -36,6 +36,7 @@ import {
   preserveQuoteStyle,
 } from "../edit-matchers.js";
 import { resolveWorkspacePath } from "../path-policy.js";
+import { isWorkflowDraftPath } from "../../permission/workflow-draft-path.js";
 import {
   createReadFileStateKey,
   findEditableReadFileState,
@@ -505,6 +506,13 @@ async function writeEditResult(input: {
     sessionId: input.context.sessionId,
   });
   const writeStartedAt = Date.now();
+  // 草稿目录内的 Edit 与 Write 同理：写入执行点核验真实落点（ZP-20261110-04）。
+  const symlinkFreeBase = isWorkflowDraftPath({
+    filePath: input.filePath,
+    workingDirectory: input.context.workingDirectory,
+  })
+    ? input.context.workingDirectory
+    : undefined;
   const writeResult = await fileSystemPort.writeTextFile(
     {
       path: input.filePath,
@@ -514,6 +522,7 @@ async function writeEditResult(input: {
       createParents: true,
       atomic: true,
       expectedRevision: input.read?.revision,
+      ...(symlinkFreeBase === undefined ? {} : { symlinkFreeBase }),
       trace: createEditTrace(input.context),
     },
     { signal: input.context.abortSignal },
