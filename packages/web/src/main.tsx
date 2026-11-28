@@ -1,3 +1,12 @@
+// 远控 / 分享网页运行在用户自己的浏览器里，版本不受我们控制。
+// Vite 只降级语法、不补运行时 API：旧浏览器缺少产物用到的运行时方法时会在渲染期直接抛
+// TypeError，区域错误边界显示「这块界面出了点问题」。这里只补产物实际用到、且高于构建语法
+// 基线的 API；core-js 会先检测原生实现，不覆盖新版浏览器。
+// 必须放在最前面：ES module 按 import 顺序求值，其他模块执行前 API 需已就绪。
+// 范围与新增规则见 docs/web-remote-control/web-browser-support.md。
+import "core-js/stable/array/to-sorted";
+import "core-js/stable/array/to-reversed";
+import "core-js/stable/object/group-by";
 import {
   mobilePluginDiscoveryTelemetrySchema,
   resolveLocaleFromLanguageTag,
