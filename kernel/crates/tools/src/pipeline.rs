@@ -446,11 +446,34 @@ impl Pipeline {
                 mut output,
                 mut new_messages,
             }) => {
-                let payload = tag(
-                    hooks::post_tool_use(tool.name(), &input, &output, &context),
-                    machine,
-                );
-                let event = hooks::event(HookEventName::PostToolUse, &session, payload).await;
+                // 工具结果本身就带 is_error（MCP 服务器的 isError 不抛错）也要跑 PostToolUseFailure：
+                // Hook 以前按 Ok/Err 选事件，模型看到 is_error 的结果，Hook 跑的却是 PostToolUse
+                // （Node call-runner 的同一修法：Bash 非零退出在内核走 Err，这里只剩 MCP isError 一类）。
+                let failed_text = if output.is_error {
+                    Some(hooks::tool_output_error_text(&output))
+                } else {
+                    None
+                };
+                let payload = match &failed_text {
+                    Some(text) => tag(
+                        hooks::post_tool_use_failure(tool.name(), &input, text, false, &context),
+                        machine,
+                    ),
+                    None => tag(
+                        hooks::post_tool_use(tool.name(), &input, &output, &context),
+                        machine,
+                    ),
+                };
+                let event = hooks::event(
+                    if failed_text.is_some() {
+                        HookEventName::PostToolUseFailure
+                    } else {
+                        HookEventName::PostToolUse
+                    },
+                    &session,
+                    payload,
+                )
+                .await;
                 let mut post = self.hooks.run(event, context.cancel.clone()).await;
                 messages.after.append(&mut post.messages);
                 // 工具自己的后续消息（Skill 的正文）排在 PostToolUse 的消息之后

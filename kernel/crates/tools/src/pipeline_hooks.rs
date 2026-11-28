@@ -94,6 +94,19 @@ pub(crate) fn post_tool_use(
     })
 }
 
+/// 结果带 `is_error` 时给 PostToolUseFailure 的 error 文本：第一个文本块，与 ext mcp 的
+/// `error_text` 同口径（没有文本块时给 Unknown error）。
+pub(crate) fn tool_output_error_text(output: &ToolOutput) -> String {
+    output
+        .content
+        .iter()
+        .find_map(|block| match block {
+            ToolResultContent::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "Unknown error".to_owned())
+}
+
 pub(crate) fn post_tool_use_failure(
     tool: &str,
     input: &Value,
