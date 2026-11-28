@@ -1222,6 +1222,81 @@ export class NibiAgentProcessManager {
     const transport = new NibiStdioTransport(child, {
       windowsRuntime,
       onStderrLine: (line) => {
+        // runtime host 的退出诊断行（main.cpp ExitDiagnostic）：helper 与 CLI 共用 stderr，不能透传
+        // JSON 正文；校验后记一条结构化日志，身份只取创建时的 runtime，避开迟到事件与未初始化的代际字段。
+        const nativeMarker = "[nibi-runtime-host:exit] ";
+        if (windowsRuntime && line.startsWith(nativeMarker) && line.length <= 1024) {
+          try {
+            const value: unknown = JSON.parse(line.slice(nativeMarker.length));
+            if (value && typeof value === "object" && !Array.isArray(value)) {
+              const fields = value as Record<string, unknown>;
+              const numeric = ["hostPid", "helperPid", "runtimePid", "win32Error"];
+              const boolean = ["running", "rootExited", "forced", "jobEmpty"];
+              if (
+                numeric.every(
+                  (key) =>
+                    typeof fields[key] === "number" &&
+                    Number.isInteger(fields[key]) &&
+                    fields[key] >= 0 &&
+                    fields[key] <= 0xffffffff,
+                ) &&
+                boolean.every((key) => typeof fields[key] === "boolean") &&
+                [
+                  "none",
+                  "control_lost",
+                  "parent_exited",
+                  "root_exited",
+                  "start_cancelled",
+                  "start_timeout",
+                  "close_grace_elapsed",
+                ].includes(fields.reason as string) &&
+                [
+                  "none",
+                  "arguments",
+                  "parent_handle",
+                  "control_pipe",
+                  "control_owner",
+                  "create_job",
+                  "configure_job",
+                  "stdio_handles",
+                  "handle_list",
+                  "inherit_list",
+                  "job_attribute",
+                  "create_cli",
+                  "verify_job",
+                  "resume_cli",
+                  "root_exit_status",
+                  "terminate_job",
+                  "query_job",
+                  "control_write",
+                  "control_peek",
+                  "control_read",
+                  "control_frame",
+                  "open_previous_job",
+                  "previous_job_membership",
+                ].includes(fields.stage as string)
+              ) {
+                serviceLog.info(undefined, "Windows runtime host native exit", {
+                  hostPid: process.pid,
+                  helperPid: child.pid,
+                  runtimePid: windowsRuntime.runtimePid,
+                  nativeHostPid: fields.hostPid,
+                  nativeHelperPid: fields.helperPid,
+                  nativeRuntimePid: fields.runtimePid,
+                  reason: fields.reason,
+                  stage: fields.stage,
+                  win32Error: fields.win32Error,
+                  running: fields.running,
+                  rootExited: fields.rootExited,
+                  forced: fields.forced,
+                  jobEmpty: fields.jobEmpty,
+                });
+              }
+            }
+          } catch {
+            // 诊断解析或日志失败不得中断原 stderr/tail 路径。
+          }
+        }
         const diagnostic = parseNibiProcessDiagnostic(line);
         if (diagnostic && typeof runtimePid === "number") {
           // 根因：只保存 exit tail 会漏掉存活 runtime 的异常；此旁路不依赖 debug 开关。
