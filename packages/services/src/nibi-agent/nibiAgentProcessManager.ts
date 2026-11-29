@@ -30,6 +30,7 @@ import {
 import {
   NIBI_AGENT_RUNTIME,
   NIBI_AGENT_PROVIDER,
+  NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV,
   NIBI_RUNTIME_ENV_KEY,
   resolveWorkspaceKey,
   resolveNibiRuntimeEnv,
@@ -1181,6 +1182,12 @@ export class NibiAgentProcessManager {
       [NIBI_RUNTIME_ENV_KEY]: runtimeEnv,
       ...spawnEnv,
       ...effectiveCommand.env,
+      // 预装工具入口由执行端 Host 决定，不能继承 shell 或部署命令中的桌面提示到远端：
+      // 只采用 Host spawnEnv 里的哨兵值（未注入时显式清成 undefined）；注入时 PATH 也
+      // 钉回 Host 组装好的顺序（<bin> 最前），部署命令 env 改不了它的位置。
+      [NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV]:
+        spawnEnv[NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV],
+      ...(spawnEnv[NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV] ? { PATH: spawnEnv.PATH } : {}),
       // 生成文件根目录由执行端 Host 唯一决定，保证 Agent 写入与 Host 读取授权一致。
       [GEN_UI_OUTPUT_ROOT_ENV]: join(getAppConfigDir(), GEN_UI_OUTPUT_DIRECTORY),
       // 身份/隔离语义使用 workspaceIdentity；cwd 继续使用 workspacePath。

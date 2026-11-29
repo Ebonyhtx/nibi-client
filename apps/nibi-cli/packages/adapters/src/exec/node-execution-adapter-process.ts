@@ -32,6 +32,7 @@ import type {
   PreparedChildSpawn,
 } from "./execution-adapter-types.js";
 import type { ExecutionRequest, ExecutionRunOptions } from "@nibi/contracts";
+import { gitBashPreinstalledPathExport } from "./shell-init-snapshot.js";
 
 export class NodeExecutionAdapterProcess extends NodeExecutionAdapterResults {
   protected trackBashResources(
@@ -100,20 +101,45 @@ export class NodeExecutionAdapterProcess extends NodeExecutionAdapterResults {
         : undefined;
     const useLoginShell = shellInitSnapshot ? false : true;
     const resolvedShell = setResolvedShellLoginMode(resolvedCommand, useLoginShell);
-    const requestWithSources = applyBashSourcesToExecutionRequest(request, {
-      leadingSources: shellInitSnapshot
-        ? [
-            {
-              optional: true,
-              path: shellInitSnapshot.path,
-              shellPath: shellInitSnapshot.shellPath,
+    // 快照创建失败时命令退回 `-c -l` 执行，rc 文件仍可能把预装入口挤到后面：
+    // Git Bash 下在命令前补一行 export，把 <bin>（Agent PATH 第一项）重新放回最前。
+    // 有快照时不补——快照 PATH 已经带最前位置（withPreinstalledBinFirst）。
+    const preinstalledPathExport =
+      shellInitSnapshot === undefined &&
+      this.platform === "win32" &&
+      request.command.mode === "shell" &&
+      request.command.shellProfile === "posix-bash" &&
+      resolvedCommand.cwdDialect === "git-bash"
+        ? gitBashPreinstalledPathExport(snapshotEnv)
+        : undefined;
+    // shell 模式收窄后 command.command 才是字符串；argv 模式不适用（上面已限定 shell）。
+    const requestWithPreinstalledExport =
+      preinstalledPathExport && request.command.mode === "shell"
+        ? {
+            ...request,
+            command: {
+              ...request.command,
+              command: `${preinstalledPathExport}\n${request.command.command}`,
             },
-          ]
-        : [],
-      rootDir,
-      sessionId,
-      shellDialect: resolvedCommand.cwdDialect,
-    });
+          }
+        : request;
+    const requestWithSources = applyBashSourcesToExecutionRequest(
+      requestWithPreinstalledExport,
+      {
+        leadingSources: shellInitSnapshot
+          ? [
+              {
+                optional: true,
+                path: shellInitSnapshot.path,
+                shellPath: shellInitSnapshot.shellPath,
+              },
+            ]
+          : [],
+        rootDir,
+        sessionId,
+        shellDialect: resolvedCommand.cwdDialect,
+      },
+    );
     const capturePlan = createCwdCapturePlan(requestWithSources, {
       dialect: resolvedCommand.cwdDialect,
       platform: this.platform,

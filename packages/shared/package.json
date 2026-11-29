@@ -19,6 +19,7 @@
     "./model-config": "./src/model-config.ts",
     "./config-schema": "./src/config-schema.ts",
     "./node": "./src/node.ts",
+    "./preinstalled-tools": "./src/preinstalled-tools/index.ts",
     "./sqlite-migrations": "./src/sqlite-migrations/index.ts",
     "./managed-worktree": "./src/managed-worktree/index.ts",
     "./nibiEndpoint": "./src/nibiEndpoint.ts",

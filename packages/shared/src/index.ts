@@ -128,6 +128,7 @@ export * from "./media-preview.js";
 export * from "./plugin-display-name.js";
 export * from "./nibi-agent-runtime.js";
 export * from "./runtimeEnv.js";
+export * from "./preinstalled-tools/index.js";
 export * from "./dynamic-workflow-feature.js";
 export * from "./markdown-artifact-images.js";
 export * from "./serviceAuthority.js";

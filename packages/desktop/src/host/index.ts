@@ -88,9 +88,15 @@ import {
   buildTaskChangeSummary,
   createHostApiNetworkTransport,
   createSettingServiceWithMigrations,
+  getNibiDataRootDir,
   type BotProjectConnection,
   type HostApiNetworkTransport,
 } from "@nibi/services/node";
+import {
+  resolvePreinstalledToolsBinDir,
+  resolvePreinstalledToolsRelease,
+} from "@nibi/shared/preinstalled-tools";
+import { NIBI_PRODUCT_FLAVOR, resolveNibiRuntimeEnv } from "@nibi/shared";
 import { callBrokerMethod, mintBrokerSocketPath } from "@nibi/cua/broker";
 import { createHostResourceUsageResponder } from "./hostResourceUsage.js";
 import { createLocalPluginManagementBackend } from "./localPluginManagementService.js";
@@ -3484,6 +3490,15 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
               appControl: {
                 resolveWindowControllerService: () => windowHostControllerRuntime.service,
               },
+              // 预装工具固定入口：目录与发布目标无关，资源准备完成前即可注入（空 bin 合法），
+              // 既有会话下一条命令就能找到新入口。release 按 runtimeEnv + 安装包身份解析。
+              preinstalledToolsBinDir: resolvePreinstalledToolsBinDir({
+                dataRoot: getNibiDataRootDir(),
+                release: resolvePreinstalledToolsRelease({
+                  runtimeEnv: resolveNibiRuntimeEnv(process.env),
+                  productFlavor: NIBI_PRODUCT_FLAVOR,
+                }),
+              }),
               // 插件管理下沉 Host：17 条工作区级方法直答，不再依赖 agent 内核；
               // 2 条会话权威 catalog 与 suggested 进度仍转发给持有 session 的内核。
               ...(useHostPluginManagement

@@ -95,3 +95,29 @@ fn mcp_children_get_the_node_fallback_variables() {
         Some("/Applications/NIBI.app/nibi/node-runtime/npm")
     );
 }
+
+/// 预装工具哨兵（桌面 Host 注入的 NIBI_PREINSTALLED_TOOLS_AVAILABLE=1）：与 PATH 一起
+/// 投影给用户命令与 MCP 子进程，插件提示判定用；它不是凭据，远端/独立 CLI 不注入，
+/// 继承到同名值也不会由内核放行。
+#[test]
+fn children_see_the_preinstalled_tools_sentinel() {
+    let bin_path = r"C:\Users\u\AppData\Local\nibi\preinstalled-tools\production\bin";
+    let full_path =
+        r"C:\Users\u\AppData\Local\nibi\preinstalled-tools\production\bin;C:\Windows\System32";
+    let snapshot = snapshot(&[
+        ("PATH", full_path),
+        ("NIBI_PREINSTALLED_TOOLS_AVAILABLE", "1"),
+        // 非白名单的邻居变量照旧被剔除（不因加一个白名单项而放宽）。
+        ("NIBI_API_KEY", "secret"),
+    ]);
+    let env = super::project(&snapshot, None);
+    assert_eq!(
+        env.get("NIBI_PREINSTALLED_TOOLS_AVAILABLE")
+            .map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(env.get("NIBI_API_KEY"), None);
+    assert_eq!(env.get("PATH").map(String::as_str), Some(full_path));
+    // PATH 第一项就是预装入口目录（Host 前置），投影不改顺序。
+    assert_eq!(full_path.split(';').next(), Some(bin_path));
+}

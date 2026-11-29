@@ -55,6 +55,11 @@ const NAMES: &[&str] = &[
     // 白名单本来就是给子进程投影的。
     "NIBI_NODE_FALLBACK_EXEC_PATH",
     "NIBI_NODE_FALLBACK_NPM_ROOT",
+    // 桌面 Host 注入的预装工具哨兵（NIBI_PREINSTALLED_TOOLS_AVAILABLE=1）：插件用它判断
+    // 工具都不可用时给哪种提示（有变量 → 查看「帮助 → 预装工具」；没有 → 安装引导）。
+    // 查找程序不使用这个变量，查找只靠 PATH（<bin> 已由 Host 放在 agent PATH 最前）。
+    // 与 NIBI_NODE_FALLBACK_* 同理：不是凭据，本机桌面总会注入，远端/独立 CLI 不注入。
+    "NIBI_PREINSTALLED_TOOLS_AVAILABLE",
     // Windows
     "SystemRoot",
     "SystemDrive",

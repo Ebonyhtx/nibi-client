@@ -176,6 +176,7 @@ export { createAppControlReverseRpc } from "./app-control/reverseRpc.js";
 export { createNibiTaskServiceAdapter } from "./nibi-agent/nibiTaskServiceAdapter.js";
 export { createNibiSessionService } from "./nibi-session/nibiSessionService.js";
 import { buildMcpNodeFallbackHostEnv } from "./nibi-agent/mcpNodeFallback/index.js";
+import { buildPreinstalledToolsHostEnv } from "./nibi-agent/preinstalledToolsHostEnv.js";
 import { buildNodeReplHostEnv } from "./nibi-agent/nodeReplHostEnv.js";
 export {
   resolveDefaultNibiAgentCommand,
@@ -1236,6 +1237,11 @@ export function createLocalServices(options: {
   hostApiNetworkTransport?: HostApiNetworkTransport;
   /** Desktop Host 注入 Main 推送的实时界面语言，供 Nibi endpoint 的 X-Client-Language；远端 server 不注入。 */
   resolveClientLanguage?: () => string | undefined;
+  /**
+   * Desktop Host 注入 Main 推送的实时回复语言（null = 未设置）：内核 `session/readReplyLanguage`
+   * 的唯一应答来源，只读内存不做 IO；不注入的宿主一律回答 null。
+   */
+  resolveReplyLanguage?: () => string | null;
   /** Desktop Host 请求 Main 登记 Agent 已授权的精确本地视频路径。 */
   authorizeLocalMediaPreviewPath?: (path: string) => Promise<string>;
   /**
@@ -1281,6 +1287,12 @@ export function createLocalServices(options: {
   nibiAgentCommandResolver?: NibiAgentCommandResolver;
   /** Desktop Main 提前异步采集的本机 runtime 环境；Local Host 注入后不再同步启动 login shell。 */
   runtimeProcessEnvPatch?: Record<string, string>;
+  /**
+   * 预装工具固定入口目录（`<数据根>/preinstalled-tools/<release>/bin`）。Desktop Local Host
+   * 注入：Agent spawn 时 PATH 前置该目录并注入 NIBI_PREINSTALLED_TOOLS_AVAILABLE=1。
+   * 远端/非桌面宿主不注入——即使继承到同名变量也会在 spawn 边界被清除。
+   */
+  preinstalledToolsBinDir?: string;
   /** 本地桌面上次 workspace 缺失时，仅用于 Agent 子进程 spawn.cwd 兜底。 */
   nibiAgentSpawnFallbackCwd?: string;
   /** desktop-attached remote server 从 Desktop Host 收到的一次性 Agent 网络配置。 */
@@ -2384,6 +2396,7 @@ export function createLocalServices(options: {
   };
   const nibiAgentService = createNibiAgentService({
     appControlExecutor,
+    resolveReplyLanguage: options?.resolveReplyLanguage,
     prepareProjectExecution,
     // 删除受管 worktree 期间拒绝其中会话的新命令与冷订阅；cwd 未知时按拒绝处理。
     runSessionOperation: (target, operation) =>
@@ -2618,6 +2631,15 @@ export function createLocalServices(options: {
           kernel: agentKernel,
           execPath: process.execPath,
         })),
+        // 预装工具固定入口（桌面预装工具入口合同）：本机桌面总是注入 PATH 前置 <bin> 与
+        // NIBI_PREINSTALLED_TOOLS_AVAILABLE=1（半预装也注入，bin 可暂不存在）；远端/非桌面
+        // 不注入，且清除继承的同名值。查找只靠 PATH，变量只作插件提示判定。
+        ...buildPreinstalledToolsHostEnv({
+          // 远端 Host 不注入（options 不带 preinstalledToolsBinDir 时返回清除补丁）。
+          ...(!isDesktopAttachedRemote && options?.preinstalledToolsBinDir
+            ? { preinstalledToolsBinDir: options.preinstalledToolsBinDir }
+            : {}),
+        }),
         ...buildAgentTelemetrySpawnEnv({
           deviceMid: telemetryDeviceMid,
           runtimeSurface: options?.agentTelemetry?.runtimeSurface ?? "remote_workspace_host",
