@@ -7046,6 +7046,7 @@ const jaJP: Record<string, string> = {
   "preinstalledTools.installGuideTitle": "Installing tools",
   "preinstalledTools.installGuideBody":
     "ツールはこのページから配信 CDN から直接インストールできます（ダウンロード・展開・検証はすべて自動）。env_doctor による手動インストールも可能です：ドキュメントプラグインのディレクトリで `python tools/env_doctor.py --engine-guide` を実行し、Windows は `--install-engine --yes`、インストール後 `--office-home <インストール先>` で登録してください。登録に成功すると入口がこのページに表示されます。",
+  "preinstalledTools.openSourceAcknowledgement": "プリインストールツールはオープンソースソフトウェアに基づいています：Python（PSF）、qpdf（Apache-2.0）、Pandoc（GPL-2.0+）、Poppler（GPL-2.0+）、LibreOffice（MPL-2.0）。ライセンス全文とソースコードのポインタは docs/preinstalled-tools/licenses.md を参照。各アップストリームプロジェクトに感謝します。",
   "preinstalledTools.loadFailed": "Failed to read preinstalled tool state.",
   "preinstalledTools.loading": "Reading preinstalled tool state…",
   "preinstalledTools.installableSection": "インストール可能",

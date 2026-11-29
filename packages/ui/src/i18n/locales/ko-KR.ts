@@ -6916,6 +6916,7 @@ const koKR: Record<string, string> = {
   "preinstalledTools.installGuideTitle": "Installing tools",
   "preinstalledTools.installGuideBody":
     "도구는 이 페이지에서 배포 CDN으로 바로 설치할 수 있습니다(다운로드·압축 해제·검증이 모두 자동). env_doctor 수동 설치도 가능합니다: 문서 플러그인 디렉터리에서 `python tools/env_doctor.py --engine-guide`를 실행하고, Windows는 `--install-engine --yes`, 설치 후 `--office-home <설치 디렉터리>`로 등록하세요. 등록에 성공하면 항목이 이 페이지에 나타납니다.",
+  "preinstalledTools.openSourceAcknowledgement": "사전 설치 도구는 오픈소스 소프트웨어를 기반으로 합니다: Python(PSF), qpdf(Apache-2.0), Pandoc(GPL-2.0+), Poppler(GPL-2.0+), LibreOffice(MPL-2.0). 전체 라이선스와 소스 포인터는 docs/preinstalled-tools/licenses.md 참조. 각 업스트림 프로젝트에 감사드립니다.",
   "preinstalledTools.loadFailed": "Failed to read preinstalled tool state.",
   "preinstalledTools.loading": "Reading preinstalled tool state…",
   "preinstalledTools.installableSection": "설치 가능",

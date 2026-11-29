@@ -2313,6 +2313,7 @@ const enUS: Record<string, string> = {
   "preinstalledTools.installGuideTitle": "Installing tools",
   "preinstalledTools.installGuideBody":
     "Tools can be installed directly from the distribution CDN in this dialog (download, unpack, and verification are fully automated). Alternatively, follow env_doctor: run `python tools/env_doctor.py --engine-guide` in a document plugin, or `--install-engine --yes` (Windows, admin-free), then register the install directory with `--office-home <dir>`. Registered entries appear here automatically.",
+  "preinstalledTools.openSourceAcknowledgement": "The preinstalled tools are built on open-source software: Python (PSF), qpdf (Apache-2.0), Pandoc (GPL-2.0+), Poppler (GPL-2.0+), and LibreOffice (MPL-2.0). Full licenses and source pointers: docs/preinstalled-tools/licenses.md. Thanks to all upstream projects.",
   "preinstalledTools.loadFailed": "Failed to read preinstalled tool state.",
   "preinstalledTools.loading": "Reading preinstalled tool state…",
   "preinstalledTools.installableSection": "Available to install",

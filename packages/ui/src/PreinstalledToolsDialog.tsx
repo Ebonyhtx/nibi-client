@@ -522,6 +522,8 @@ export function PreinstalledToolsDialogView({
           <p className="font-medium text-foreground">{text("installGuideTitle")}</p>
           <p className="mt-1 whitespace-pre-line">{text("installGuideBody")}</p>
         </div>
+        {/* 开源致谢：各工具许可与源码指针见 docs/preinstalled-tools/licenses.md（分销义务清单）。 */}
+        <p className="px-1 text-ui-xs text-foreground-subtlest">{text("openSourceAcknowledgement")}</p>
       </DialogContent>
     </Dialog>
   );

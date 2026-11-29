@@ -2143,6 +2143,7 @@ const zhCN: Record<string, string> = {
   "preinstalledTools.installGuideTitle": "安装工具",
   "preinstalledTools.installGuideBody":
     "工具可直接在本页从分发 CDN 安装（下载、解包、验收全自动）。也可以按 env_doctor 引导手动安装：在文档插件目录运行 `python tools/env_doctor.py --engine-guide`，Windows 免管理员可用 `--install-engine --yes`，装完用 `--office-home <安装目录>` 登记。登记成功后入口会自动出现在本页。",
+  "preinstalledTools.openSourceAcknowledgement": "预装工具基于开源软件：Python（PSF）、qpdf（Apache-2.0）、Pandoc（GPL-2.0+）、Poppler（GPL-2.0+）、LibreOffice（MPL-2.0）。许可全文与对应源码指针见 docs/preinstalled-tools/licenses.md。感谢各上游项目。",
   "preinstalledTools.loadFailed": "读取预装工具状态失败。",
   "preinstalledTools.loading": "正在读取预装工具状态…",
   "preinstalledTools.installableSection": "可安装",

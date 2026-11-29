@@ -7011,6 +7011,7 @@ const ruRU: Record<string, string> = {
   "preinstalledTools.installGuideTitle": "Installing tools",
   "preinstalledTools.installGuideBody":
     "Инструменты можно установить прямо на этой странице из CDN дистрибутива (загрузка, распаковка и проверка полностью автоматические). Также доступна установка через env_doctor: выполните `python tools/env_doctor.py --engine-guide` в каталоге плагина документов, для Windows — `--install-engine --yes`, затем зарегистрируйте каталог установки через `--office-home <каталог>`. Записи появятся здесь автоматически.",
+  "preinstalledTools.openSourceAcknowledgement": "Предустановленные инструменты основаны на открытом ПО: Python (PSF), qpdf (Apache-2.0), Pandoc (GPL-2.0+), Poppler (GPL-2.0+), LibreOffice (MPL-2.0). Полные лицензии и указатели на исходный код — в docs/preinstalled-tools/licenses.md. Благодарим все вышестоящие проекты.",
   "preinstalledTools.loadFailed": "Failed to read preinstalled tool state.",
   "preinstalledTools.loading": "Reading preinstalled tool state…",
   "preinstalledTools.installableSection": "Доступно для установки",
