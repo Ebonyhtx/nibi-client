@@ -186,6 +186,8 @@ interface PersistedEventsLoadResult {
   subagentsSeed?: SessionSubagentsSeed;
   /** shared_context 不生成可见 row；只把脱敏 handover metadata 下发。 */
   sharedContextImport?: ConversationSnapshot["sharedContextImport"];
+  /** workflow journal 回放失败：跨轮成功数不能当成完整历史（unknown）。 */
+  workflowReplayIncomplete?: boolean;
   /** memory eventStore 取快照时已包含的 raw sequence 水位。 */
   sourceEventSeq?: number;
   /** 与本次历史事件使用同一容量的种子；null 表示已查询但没有历史水位。 */
@@ -3366,6 +3368,8 @@ export class ConversationV4Gateway {
       if (loaded.sharedContextImport) {
         latestPublisher.seedSharedContextImport(loaded.sharedContextImport);
       }
+      if (loaded.subagentsSeed) latestPublisher.seedSubagents(loaded.subagentsSeed);
+      if (loaded.workflowReplayIncomplete) latestPublisher.seedWorkflowActivityHistory(null);
       await this.seedPublisherUsage(
         sessionId,
         latestPublisher,
@@ -3402,6 +3406,8 @@ export class ConversationV4Gateway {
       publisher.seedSharedContextImport(loaded.sharedContextImport);
     }
     if (loaded.subagentsSeed) publisher.seedSubagents(loaded.subagentsSeed);
+    // journal 回放失败时跨轮成功数 unknown；排在 subagents 种子之后，让失败信号最后收口。
+    if (loaded.workflowReplayIncomplete) publisher.seedWorkflowActivityHistory(null);
     // 同次恢复的种子先应用，再补 live buffer；较新的使用量和选模事件始终获胜。
     if (loaded.usageSeed) publisher.seedUsage(loaded.usageSeed);
     const sourceEventSeq = Math.max(

@@ -6142,6 +6142,9 @@ export function SessionPane({
               sessionPlans={state.sessionPlans}
               plan={snapshot?.plan ?? null}
               backgroundWorks={snapshot?.backgroundWorks ?? EMPTY_BACKGROUND_WORKS}
+              // 已收起明细与跨轮成功数：本波只接数据，视觉消费留给状态区重皮波次。
+              completedActivityCount={snapshot?.completedActivityCount}
+              activitySummaryDismissed={snapshot?.activitySummaryDismissed}
               runningSubagents={subagents.running}
               workflowRuns={snapshot?.workflowRuns?.runs ?? EMPTY_WORKFLOW_RUNS}
               endedSubagentCount={subagents.endedTotal}

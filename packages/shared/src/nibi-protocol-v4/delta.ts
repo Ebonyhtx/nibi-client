@@ -12,6 +12,7 @@ import { streamablePathSchema } from "./core.js";
 import { conversationRowSchema } from "./rows.js";
 import { sharedContextImportStateSchema } from "./shared-context-import.js";
 import {
+  activitySummaryDismissedSchema,
   backgroundWorkSummarySchema,
   commandStateSummarySchema,
   goalStateSchema,
@@ -53,6 +54,9 @@ export const statePatchSchema = z.object({
   pendingInteractions: z.array(pendingInteractionSchema).optional(),
   pendingCommands: z.array(commandStateSummarySchema).optional(),
   backgroundWorks: z.array(backgroundWorkSummarySchema).optional(),
+  // 已收起明细与跨轮成功数（快照/补丁同形）：additive optional，旧 CLI 不发、旧桌面照常解析。
+  activitySummaryDismissed: activitySummaryDismissedSchema.optional(),
+  completedActivityCount: z.number().int().nonnegative().nullable().optional(),
   subagents: subagentProjectionStateSchema.optional(),
   // workflow run 的实时运行态。容器本身不 strict，所以旧桌面收到这个新键只是**剥离一个键**、
   // 保住 patch 其余全部键——这正是它不需要任何版本偏斜防御的原因。

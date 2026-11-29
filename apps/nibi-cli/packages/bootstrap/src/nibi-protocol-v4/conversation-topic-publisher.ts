@@ -338,6 +338,12 @@ export class ConversationTopicPublisher {
     this.wireSnapshotBytesUpperBound = this.measureWireSnapshotBytes(this.getWireSnapshot());
   }
 
+  /** workflow journal 回放失败时把跨轮成功数置 unknown；再次成功回放的种子解除。 */
+  seedWorkflowActivityHistory(seed: null): void {
+    this.projection.seedWorkflowActivityHistory(seed);
+    this.wireSnapshotBytesUpperBound = this.measureWireSnapshotBytes(this.getWireSnapshot());
+  }
+
   /**
    * 下发用快照：rows 只带尾部窗口（snapshotTailWindowRows），
    * totalCount/firstRowId 保留全序口径——客户端以 `window[0].rowId === firstRowId`

@@ -392,6 +392,16 @@ export const commandStateSummarySchema = z.object({
 });
 export type CommandStateSummary = z.infer<typeof commandStateSummarySchema>;
 
+// 已结束活动的收起边界（下一条真实用户输入被接纳后收起上一轮结束明细；权威记录与目录不删除）。
+// 身份清单 + 时间戳：UI 只按这三类身份过滤已收起明细，不推断归属。
+export const activitySummaryDismissedSchema = z.object({
+  at: timestampSchema,
+  workIds: z.array(z.string()),
+  subagentIds: z.array(z.string()),
+  workflowRunIds: z.array(z.string()),
+});
+export type ActivitySummaryDismissed = z.infer<typeof activitySummaryDismissedSchema>;
+
 export const backgroundWorkSummarySchema = z.object({
   workId: z.string(),
   // workflow = workflow run（CreateWorkflow）。**闭集加值的偏斜代价**：
@@ -543,6 +553,12 @@ export const conversationSnapshotSchema = z.object({
   pendingInteractions: z.array(pendingInteractionSchema),
   pendingCommands: z.array(commandStateSummarySchema),
   backgroundWorks: z.array(backgroundWorkSummarySchema),
+  // 已收起的上一轮结束明细身份；optional 只服务旧快照 wire 兼容，新 CLI 的投影始终携带该键
+  // （有收起边界才非空）。遵守上面的 optional 纪律注释：旧 CLI 不发这个键，旧桌面照常解析。
+  activitySummaryDismissed: activitySummaryDismissedSchema.optional(),
+  // 完整历史中成功的独立 child 与 Workflow 数；不含 Bash。null 表示完整历史读取失败，
+  // undefined 是旧 CLI 兼容（UI 回退预览计数）；数值是权威总数。
+  completedActivityCount: z.number().int().nonnegative().nullable().optional(),
   // optional 只服务旧快照 wire 兼容；新 CLI 的初始态和每次投影都始终携带该字段。
   subagents: subagentProjectionStateSchema.optional(),
   // 冷快照必须携带 workflowRuns：漏这一处，刷新/重连后正在跑的 run 会静默消失

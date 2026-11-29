@@ -85,6 +85,8 @@ export function createInitialConversationSnapshot(
     pendingInteractions: [],
     pendingCommands: [],
     backgroundWorks: [],
+    // 跨轮成功数从 0 起步（上游构造器同值）；unknown（null）只由 journal 回放失败种子写入。
+    completedActivityCount: 0,
     subagents: { revision: 0, childSessionIds: [], running: [], endedTotal: 0 },
     goal: null,
     plan: null,
@@ -196,6 +198,8 @@ const REVISION_BEARING_PATCH_KEYS: ReadonlyArray<keyof StatePatch> = [
   "queue",
   "pendingInteractions",
   "backgroundWorks",
+  // 收起边界是会话常驻投影的一部分：变化推进 conversation revision（上游同列）。
+  "activitySummaryDismissed",
   "subagents",
   "goal",
   "plan",

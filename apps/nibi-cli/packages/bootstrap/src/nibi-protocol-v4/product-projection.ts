@@ -449,6 +449,13 @@ export class ProductProjection {
   // 冷恢复 transcript 可能含旧版本先发布、后持久化失败的 ghost child。store seed 后
   // 必须持续排除，而不是只覆盖一次 snapshot；否则下一条无关事件会从历史 row 再物化它。
   private invalidSubagentChildSessionIds = new Set<string>();
+  // ── 已结束活动的跨轮成功数（completedActivityCount）──
+  // 口径：成功独立 child + completed Workflow，不含 Bash；Workflow actor（actors[].sessionId
+  // 登记表）不算独立 child，防同一子代理双计。侧表记**最新**终态：同身份恢复运行先撤销旧
+  // 成功（重新成功后只计一次）。journal 回放失败时整个计数 unknown（null），再次回放/种子解除。
+  private subagentOutcomeByChildId = new Map<string, "success" | "ended" | "running">();
+  private workflowOutcomeByRunId = new Map<string, "completed" | "ended" | "running">();
+  private workflowActorChildSessionIds = new Set<string>();
   // rowId → 权威 messageId 侧表。forkAssistant/editUserQuery 的命令载荷用 rowId
   // 定位，但旧 fork/rewind operations 用 messageId（history target）——桥接层经本表翻译。
   // 不进 row schema（客户端只发 rowId，messageId 是服务端内部锚点，避免污染冻结的行结构）。
@@ -746,8 +753,29 @@ export class ProductProjection {
       ),
     );
     const running = seed.running.filter((item) => allowed.has(item.childSessionId));
+    const runningIds = new Set(running.map((item) => item.childSessionId));
+    // 幽灵 child 的终态事实同步出计数侧表：manifest 是权威目录，计数只认它名下的身份。
+    for (const childId of [...this.subagentOutcomeByChildId.keys()]) {
+      if (!allowed.has(childId)) this.subagentOutcomeByChildId.delete(childId);
+    }
+    const dismissed = this.snapshot.activitySummaryDismissed;
+    // 冷恢复先回放输入，再补目录；旧 child 未出现在回放中时也必须归入历史，不能复活本轮结果。
+    // 回放窗口覆盖不到的 child 没有终态事件（outcome 侧表无条目），store 已证明它不在运行，
+    // 只能是更早的结束事实——并入已收起身份，边界时间戳照旧。
+    const archivedSeedIds = childSessionIds.filter(
+      (childId) =>
+        !runningIds.has(childId) && !this.subagentOutcomeByChildId.has(childId),
+    );
     this.snapshot = {
       ...this.snapshot,
+      ...(dismissed && archivedSeedIds.length > 0
+        ? {
+            activitySummaryDismissed: {
+              ...dismissed,
+              subagentIds: [...new Set([...dismissed.subagentIds, ...archivedSeedIds])],
+            },
+          }
+        : {}),
       subagents: {
         // 非空 cold manifest 必须至少从 1 开始；renderer 用 0 区分尚未建立权威态，
         // 否则旧 session 的 stateRevision=0 会让 child tab 失效同步被永久跳过。
@@ -756,6 +784,8 @@ export class ProductProjection {
         running,
         endedTotal: Math.max(0, childSessionIds.length - running.length),
       },
+      // 新种子解除 unknown（null）：计数来自回放出的权威终态事件，种子只负责权威目录。
+      completedActivityCount: this.recountCompletedActivities(),
     };
   }
 
@@ -1038,6 +1068,7 @@ export class ProductProjection {
       event.type === SessionEventType.TurnStarted
         ? undefined
         : (this.productTurnIdByRuntimeTurnId.get(runtimeTurnId) ?? runtimeTurnId);
+    const firstNewRowId = this.nextRowId;
     const reduced =
       event.type === SessionEventType.AssistantFeedbackUpdated
         ? this.onAssistantFeedbackUpdated(event)
@@ -1049,10 +1080,43 @@ export class ProductProjection {
             this.normalizationDiagnostics.push(...fact.diagnostics);
             return this.reduce(fact);
           })();
+    // 只有真实输入已接纳才收起上一轮结束明细；保留权威记录和运行项，供目录与冷恢复使用。
+    // Goal/Todo 属于会话常驻状态，不随 Activity 的展示阶段变化。rowId ≥ firstNewRowId 把
+    // 历史回放/upsert 挡在外面：发送失败、草稿编辑与系统续跑不推进边界。
+    const hasNewUserInput = reduced.some(
+      (delta) =>
+        (delta.op === "row.upserted" || delta.op === "row.appended") &&
+        delta.row.kind === "userInput" &&
+        delta.row.origin === "realUser" &&
+        delta.row.rowId >= firstNewRowId,
+    );
+    if (hasNewUserInput) {
+      const runningChildren = new Set(
+        this.snapshot.subagents?.running.map((item) => item.childSessionId),
+      );
+      reduced.push({
+        op: "state.updated",
+        patch: {
+          activitySummaryDismissed: {
+            at: this.ms(event),
+            workIds: this.snapshot.backgroundWorks
+              .filter((work) => work.status !== "running")
+              .map((work) => work.workId),
+            subagentIds: (this.snapshot.subagents?.childSessionIds ?? []).filter(
+              (id) => !runningChildren.has(id),
+            ),
+            workflowRunIds: (this.snapshot.workflowRuns?.runs ?? [])
+              .filter((run) => run.status !== "running" && run.status !== "pending")
+              .map((run) => run.runId),
+          },
+        },
+      });
+    }
+    const activityCountDeltas = this.accountCompletedActivities(reduced);
     const subagentDeltas = this.shouldMaterializeSubagentProjection(reduced)
       ? this.materializeSubagentProjection(reduced)
       : [];
-    const reducedWithSubagents = [...reduced, ...subagentDeltas];
+    const reducedWithSubagents = [...reduced, ...activityCountDeltas, ...subagentDeltas];
     // row、命令 target 与 actions 必须属于同一个 materialization transaction。
     // 旧实现只维护 side-map/最新行判断，UI action 由别处推断，cold/tool-only/failed
     // 轮会出现“入口可见但 target 不可解析”，新目标出现后旧入口也不会撤销。
@@ -1134,6 +1198,10 @@ export class ProductProjection {
     );
     clone.rewoundHookInvocationIds = new Set(this.rewoundHookInvocationIds);
     clone.invalidSubagentChildSessionIds = new Set(this.invalidSubagentChildSessionIds);
+    // 实时发布逐事件走原子 clone；遗漏计数侧表会让已记的成功在提交时丢失。
+    clone.subagentOutcomeByChildId = new Map(this.subagentOutcomeByChildId);
+    clone.workflowOutcomeByRunId = new Map(this.workflowOutcomeByRunId);
+    clone.workflowActorChildSessionIds = new Set(this.workflowActorChildSessionIds);
     clone.messageIdByRowId = new Map(this.messageIdByRowId);
     clone.outputContinuationRowIdByMessageId = new Map(this.outputContinuationRowIdByMessageId);
     clone.entityIdByRowId = new Map(this.entityIdByRowId);
@@ -1180,6 +1248,9 @@ export class ProductProjection {
     this.pendingSessionHookInvocations = candidate.pendingSessionHookInvocations;
     this.rewoundHookInvocationIds = candidate.rewoundHookInvocationIds;
     this.invalidSubagentChildSessionIds = candidate.invalidSubagentChildSessionIds;
+    this.subagentOutcomeByChildId = candidate.subagentOutcomeByChildId;
+    this.workflowOutcomeByRunId = candidate.workflowOutcomeByRunId;
+    this.workflowActorChildSessionIds = candidate.workflowActorChildSessionIds;
     this.messageIdByRowId = candidate.messageIdByRowId;
     this.outputContinuationRowIdByMessageId = candidate.outputContinuationRowIdByMessageId;
     this.entityIdByRowId = candidate.entityIdByRowId;
@@ -4467,6 +4538,84 @@ export class ProductProjection {
         };
     this.subagentRowIdByAgentId.set(agentId, row.rowId);
     return [{ op: existing ? "row.upserted" : "row.appended", row }];
+  }
+
+  /**
+   * 已结束活动的跨轮成功数归约：从本事件的权威终态 delta 更新侧表，计数变化时追加一条
+   * `completedActivityCount` patch。独立 child 认 SubagentStopped 的 childSessionId；
+   * workflow 认 run 状态（completed 计数，running/pending 撤销旧成功）；run 的
+   * actors[].sessionId 登记进排除表，防同一子代理既算 Workflow actor 又算独立 child。
+   */
+  private accountCompletedActivities(reduced: readonly ConversationDelta[]): ConversationDelta[] {
+    let changed = false;
+    for (const delta of reduced) {
+      if (delta.op === "row.appended" || delta.op === "row.upserted") {
+        if (delta.row.kind !== "subagent") continue;
+        const childId = delta.row.childSessionId;
+        if (!childId) continue;
+        const next: "success" | "ended" | "running" =
+          delta.row.status === "success"
+            ? "success"
+            : delta.row.status === "running"
+              ? "running"
+              : "ended";
+        if (this.subagentOutcomeByChildId.get(childId) !== next) {
+          this.subagentOutcomeByChildId.set(childId, next);
+          changed = true;
+        }
+        continue;
+      }
+      if (delta.op === "workflowRun.updated") {
+        const status = delta.run?.status;
+        if (status) {
+          const next: "completed" | "ended" | "running" =
+            status === "completed"
+              ? "completed"
+              : status === "running" || status === "pending"
+                ? "running"
+                : "ended";
+          if (this.workflowOutcomeByRunId.get(delta.runId) !== next) {
+            this.workflowOutcomeByRunId.set(delta.runId, next);
+            changed = true;
+          }
+        }
+        for (const actor of delta.actors ?? []) {
+          if (actor.sessionId) this.workflowActorChildSessionIds.add(actor.sessionId);
+        }
+        continue;
+      }
+      // workflowRun.removed：生产者淘汰最旧 run。事实仍在 journal/目录里，成功数不回退。
+    }
+    if (!changed) return [];
+    const count = this.countCompletedActivities();
+    if (this.snapshot.completedActivityCount === count) return [];
+    return [{ op: "state.updated", patch: { completedActivityCount: count } }];
+  }
+
+  /** null（unknown）期间冻结展示；回放/种子重新给出数字时解除。 */
+  private countCompletedActivities(): number | null {
+    return this.snapshot.completedActivityCount === null ? null : this.recountCompletedActivities();
+  }
+
+  /** 完整 child 种子替换后的批量重建，不在逐事件路径调用。 */
+  private recountCompletedActivities(): number {
+    let count = 0;
+    for (const [childId, outcome] of this.subagentOutcomeByChildId) {
+      if (outcome === "success" && !this.workflowActorChildSessionIds.has(childId)) count++;
+    }
+    for (const outcome of this.workflowOutcomeByRunId.values()) {
+      if (outcome === "completed") count++;
+    }
+    return count;
+  }
+
+  /**
+   * 完整 workflow journal 回放失败时的 unknown 种子（上游 `seedWorkflowActivityHistory(null)`
+   * 的对应物）：不能把有界/失败的回放伪装成完整历史。NIBI 的回放走事件，这里只接失败信号；
+   * 再次成功回放的种子路径（seedSubagents 重计数）解除 unknown。
+   */
+  seedWorkflowActivityHistory(seed: null): void {
+    this.snapshot = { ...this.snapshot, completedActivityCount: seed === null ? null : 0 };
   }
 
   // cancelBackgroundWork：后台任务生命周期（BackgroundTaskStarted/Updated/Completed）

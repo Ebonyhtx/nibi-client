@@ -53,6 +53,7 @@ import type {
   NibiTaskChangeSummary,
 } from "@nibi/shared";
 import type {
+  ActivitySummaryDismissed,
   BackgroundWorkSummary,
   GoalState,
   PlanState,
@@ -121,6 +122,15 @@ export interface ConversationStatusPanelProps {
   sessionPlans?: readonly ToolCallRow[];
   plan?: PlanState | null;
   backgroundWorks?: readonly BackgroundWorkSummary[];
+  /**
+   * 跨轮成功数（CLI 权威投影 `completedActivityCount`）：成功独立 Subagent + completed
+   * Workflow，排除 Workflow actor；不含 Bash。三态：null=完整历史读取失败（不显示数字），
+   * undefined=旧 CLI 兼容（回退预览计数），数值=权威总数。本波只接数据，视觉消费留给
+   * 状态区重皮波次。
+   */
+  completedActivityCount?: number | null;
+  /** 已收起的上一轮结束明细身份；权威记录与目录不删除，UI 只按这三类身份过滤明细。 */
+  activitySummaryDismissed?: ActivitySummaryDismissed;
   runningSubagents?: readonly NibiSessionRunningSubagent[];
   /** 本会话 `snapshot.workflowRuns.runs`；与 backgroundWorks 在模型层按 workId ≡ runId 联接。 */
   workflowRuns?: readonly WorkflowRunState[];
@@ -1912,6 +1922,9 @@ function ConversationStatusPanelImpl({
   sessionPlans,
   plan,
   backgroundWorks = EMPTY_BACKGROUND_WORKS,
+  // 本波只接数据：收起明细过滤/目录共存/三态计数的视觉消费由状态区重皮波次接线。
+  completedActivityCount: _completedActivityCount,
+  activitySummaryDismissed: _activitySummaryDismissed,
   runningSubagents = EMPTY_RUNNING_SUBAGENTS,
   workflowRuns = EMPTY_WORKFLOW_RUNS,
   endedWorkflowRunCount = 0,

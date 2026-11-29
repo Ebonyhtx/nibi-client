@@ -180,15 +180,20 @@ async function readConversationFileChanges(
  *
  * 事件 id / traceId 照 transcript hydration 的合成事件；sequenceNumber 由 cold merge 统一重排。
  */
+/**
+ * 冷物化时把本会话的 workflow run 从 journal 回放成 `DynamicWorkflowRunProgress` 会话事件。
+ * `incomplete` 表示回放失败：本会话的 workflow 历史不能当成完整读取（gateway 据此把
+ * `completedActivityCount` 置 unknown），绝不能把失败伪装成「本会话没有 run」。
+ */
 async function replayDynamicWorkflowRunEvents(
   context: NibiProtocolAgentServerContext,
   sessionId: string,
   record: NibiProtocolSessionRecord,
   memoryEvents: readonly SessionEvent[],
-): Promise<SessionEvent[]> {
-  if (context.sessions.get(sessionId) !== record) return [];
+): Promise<{ events: SessionEvent[]; incomplete: boolean }> {
+  if (context.sessions.get(sessionId) !== record) return { events: [], incomplete: false };
   const replay = record.app.replayDynamicWorkflowRuns;
-  if (!replay) return [];
+  if (!replay) return { events: [], incomplete: false };
   const excludeRunIds = new Set<string>();
   for (const event of memoryEvents) {
     if (event.type !== SessionEventType.DynamicWorkflowRunProgress) continue;
@@ -205,17 +210,20 @@ async function replayDynamicWorkflowRunEvents(
       module: "bootstrap.nibi_protocol",
       sessionId,
     });
-    return [];
+    return { events: [], incomplete: true };
   }
-  return payloads.map((payload, index) => ({
-    id: `dwf-replay-${index + 1}` as EventId,
-    sessionId: sessionId as SessionId,
-    type: SessionEventType.DynamicWorkflowRunProgress,
-    timestamp: new Date(0),
-    traceId: HYDRATION_TRACE_ID as TraceId,
-    sequenceNumber: 0,
-    payload,
-  }));
+  return {
+    incomplete: false,
+    events: payloads.map((payload, index) => ({
+      id: `dwf-replay-${index + 1}` as EventId,
+      sessionId: sessionId as SessionId,
+      type: SessionEventType.DynamicWorkflowRunProgress,
+      timestamp: new Date(0),
+      traceId: HYDRATION_TRACE_ID as TraceId,
+      sequenceNumber: 0,
+      payload,
+    })),
+  };
 }
 
 async function resolveConversationBackingRecord(
@@ -2003,7 +2011,8 @@ export function createConversationV4Gateway(
       // 事件前置到内存事件之前——cold merge 已把该类型归为 memory-only 权威（保序进 supplements），
       // 投影经同一个 reducer 归约，`workflowRuns` 因此在重启前后一致。
       const replayed = await replayDynamicWorkflowRunEvents(context, sessionId, record, liveEvents);
-      const events = replayed.length === 0 ? liveEvents : [...replayed, ...liveEvents];
+      const events =
+        replayed.events.length === 0 ? liveEvents : [...replayed.events, ...liveEvents];
       const store = context.deps.sessionStore;
       const source = await loadPersistedConversationMaterialization({
         memoryEvents: events,
@@ -2105,6 +2114,8 @@ export function createConversationV4Gateway(
           childSessionIds: subagents.childSessionIds,
           running: subagents.running,
         },
+        // journal 回放失败时跨轮成功数 unknown；成功路径不带这个键。
+        ...(replayed.incomplete ? { workflowReplayIncomplete: true } : {}),
         ...(source.sharedContextImport ? { sharedContextImport: source.sharedContextImport } : {}),
         sourceEventSeq,
       };
