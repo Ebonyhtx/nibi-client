@@ -1288,6 +1288,20 @@ export interface IPlatformService {
     toolId: string,
   ): Promise<import("./preinstalled-tools/index.js").PreinstalledToolDownloadResult>;
 
+  /**
+   * 安装/更新一个内置 catalog 工具（可装区「安装/更新」按钮）：下载 → 解包 → 占位改写 →
+   * 发布安装目录 → 运行检查验收 → 写入口 → 登记本地清单。回执是结构化信封（成功结果 /
+   * 阶段化失败视图）：失败不回收既有入口、不写坏清单；验收失败回滚安装目录。
+   */
+  installPreinstalledTool?(
+    toolId: string,
+  ): Promise<import("./preinstalled-tools/index.js").PreinstalledToolInstallOutcome>;
+
+  /** 订阅安装事务进度（下载阶段带字节进度，其余只有相位），返回 disposer；旧 preload 可不实现。 */
+  onPreinstalledToolInstallProgress?(
+    handler: (progress: import("./preinstalled-tools/index.js").PreinstalledToolInstallProgress) => void,
+  ): () => void;
+
   /** 订阅原生菜单「预装工具」打开请求，返回 disposer；旧 preload 可不实现。 */
   onOpenPreinstalledToolsDialog?(handler: () => void): () => void;
 

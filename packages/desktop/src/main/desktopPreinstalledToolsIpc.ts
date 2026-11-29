@@ -2,13 +2,15 @@
  * 预装工具管理面（帮助 → 预装工具）的 IPC 装配。
  *
  * 数据通道按 NIBI 既有 Dialog 惯例：renderer invoke（GetPreinstalledToolsState /
- * RemovePreinstalledToolEntry）直答 Main；原生菜单的 ShowPreinstalledTools 命令由
- * desktopCommandHandlers 以 OpenPreinstalledToolsDialog 事件发给目标窗口。
+ * RemovePreinstalledToolEntry / DownloadPreinstalledTool / InstallPreinstalledTool）直答
+ * Main；原生菜单的 ShowPreinstalledTools 命令由 desktopCommandHandlers 以
+ * OpenPreinstalledToolsDialog 事件发给目标窗口。安装事务的进度经
+ * PreinstalledToolInstallProgress 事件投给发起窗口。
  *
  * 发布身份与 Host 注入同一套解析（runtimeEnv + 安装包身份），保证管理面展示/移除的
  * 目录就是 Agent PATH 前置的那个 bin。
  */
-import { ipcMain } from "electron";
+import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { NIBI_PRODUCT_FLAVOR, PlatformChannels, resolveNibiRuntimeEnv } from "@nibi/shared";
 import { resolvePreinstalledToolsRelease } from "@nibi/shared/preinstalled-tools";
 import { getNibiDataRootDir } from "@nibi/services/node";
@@ -17,6 +19,10 @@ import {
   removePreinstalledToolEntries,
   PreinstalledToolsCatalogUnavailableError,
 } from "./desktopPreinstalledTools.js";
+import {
+  installPreinstalledTool,
+  PreinstalledToolInstallPhaseError,
+} from "./desktopPreinstalledToolsInstall.js";
 import {
   preparePreinstalledToolDownload,
   PreinstalledToolDownloadFailure,
@@ -101,6 +107,60 @@ export function registerPreinstalledToolsIpcHandlers(options: {
         options.logger.warn(`[preinstalled-tools] download failed for ${toolId}`, error);
       }
       throw error;
+    }
+  });
+  ipcMain.handle(PlatformChannels.InstallPreinstalledTool, async (event: IpcMainInvokeEvent, toolId: string) => {
+    if (typeof toolId !== "string" || toolId.length === 0) {
+      throw new Error("安装预装工具需要非空 toolId");
+    }
+    const release = resolveRelease();
+    const reportProgress = (progress: unknown) => {
+      // 进度只投给发起安装的窗口（多窗口下不广播）；窗口关了就静默停止投递。
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(PlatformChannels.PreinstalledToolInstallProgress, progress);
+      }
+    };
+    try {
+      // Windows 上 shim 在场 → shim 形态入口；不在场 → sh 脚本回退（登记链同一决策）。
+      // runtimeEnv（经 desktopElectronApp 触及 electron app）按需加载：部分 main 单测只
+      // mock 被测模块直接需要的 Electron API，静态引入会把 app 缺失带进无关测试的模块图
+      // （desktopRuntimeEnv 自身对 @nibi/server/remote 也是同一 lazy-import 口径）。
+      const { resolvePreinstalledEntryShimPath } = await import("./desktopRuntimeEnv.js");
+      const shimSource =
+        process.platform === "win32" ? (resolvePreinstalledEntryShimPath() ?? null) : null;
+      const result = await installPreinstalledTool({
+        dataRoot: getNibiDataRootDir(),
+        release,
+        toolId,
+        shimSource,
+        log: {
+          warn: (message, details) =>
+            options.logger.warn(`[preinstalled-tools] ${message}`, details),
+          info: (message) => options.logger.info(message),
+        },
+        onProgress: reportProgress,
+      });
+      options.logger.info(
+        `[preinstalled-tools] installed ${toolId} ${result.version} (${result.entryForm} entries: ${result.entryNames.join(", ")}) → ${result.installDir}`,
+      );
+      return { status: "ok", result } as const;
+    } catch (error) {
+      const failure =
+        error instanceof PreinstalledToolInstallPhaseError
+          ? {
+              phase: error.phase,
+              kind: error.kind,
+              message: error.message,
+            }
+          : {
+              phase: "catalog-write" as const,
+              message: error instanceof Error ? error.message : String(error),
+            };
+      options.logger.warn(
+        `[preinstalled-tools] install failed for ${toolId} (phase=${failure.phase}${failure.kind ? ` kind=${failure.kind}` : ""}): ${failure.message}`,
+        error,
+      );
+      return { status: "failed", failure } as const;
     }
   });
 }

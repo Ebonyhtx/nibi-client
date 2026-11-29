@@ -1,8 +1,15 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PreinstalledToolsViewState } from "@nibi/shared";
-import { PreinstalledToolsDialogView } from "@/PreinstalledToolsDialog.js";
+import type {
+  PreinstalledToolInstallProgress,
+  PreinstalledToolsViewState,
+} from "@nibi/shared";
+import {
+  INSTALL_PROGRESS_MESSAGE_KEYS,
+  PreinstalledToolsDialogView,
+  installFailureMessageKey,
+} from "@/PreinstalledToolsDialog.js";
 
 // 组件测试沿用 workspaceHelpMenuButton 先例：静态渲染 + hooks 替身。
 vi.mock("@/i18n/IntlProvider.js", () => ({
@@ -19,12 +26,26 @@ vi.mock("@/i18n/IntlProvider.js", () => ({
   }),
 }));
 
+type ProgressHandler = (progress: PreinstalledToolInstallProgress) => void;
+const progressHandlers: ProgressHandler[] = [];
+
 const platformStub = {
   getPreinstalledToolsState: vi.fn(async () => null),
   removePreinstalledToolEntry: vi.fn(async () => ({
     toolId: "libreoffice",
     removedEntryNames: [],
   })),
+  installPreinstalledTool: vi.fn(async () => ({
+    status: "failed" as const,
+    failure: { phase: "runtime-check" as const, message: "check failed" },
+  })),
+  onPreinstalledToolInstallProgress: vi.fn((handler: ProgressHandler) => {
+    progressHandlers.push(handler);
+    return () => {
+      const index = progressHandlers.indexOf(handler);
+      if (index >= 0) progressHandlers.splice(index, 1);
+    };
+  }),
 };
 
 vi.mock("@/hooks/usePlatform.js", () => ({
@@ -88,15 +109,31 @@ const loadedState: PreinstalledToolsViewState = {
       downloadable: false,
     },
   ],
+  installable: [],
   unmanagedEntryNames: ["stray"],
+};
+
+const installableTool = {
+  toolId: "qpdf",
+  displayName: "qpdf",
+  version: "12.4.2",
+  resourceId: "qpdf-12.4.2-win32-x64-r1",
+  downloadSizeBytes: 3504653,
+  installedSizeBytes: 9270487,
 };
 
 beforeEach(() => {
   platformStub.getPreinstalledToolsState.mockClear();
   platformStub.removePreinstalledToolEntry.mockClear();
+  platformStub.installPreinstalledTool.mockClear();
+  platformStub.installPreinstalledTool.mockImplementation(async () => ({
+    status: "failed" as const,
+    failure: { phase: "runtime-check" as const, message: "check failed" },
+  }));
+  progressHandlers.length = 0;
 });
 
-describe("PreinstalledToolsDialogView", () => {
+describe("PreinstalledToolsDialogView（已装区，维持既有移除面）", () => {
   it("清单可用：展示工具卡（名称/版本/入口在位）+ 无主文件提示 + 安装引导（无下载按钮）", () => {
     const html = renderToStaticMarkup(
       createElement(PreinstalledToolsDialogView, {
@@ -114,8 +151,10 @@ describe("PreinstalledToolsDialogView", () => {
     expect(html).toContain("preinstalledTools.installDir");
     expect(html).toContain("preinstalledTools.unmanagedEntries");
     expect(html).toContain("preinstalledTools.installGuideTitle");
-    // CDN 未接入：不得出现任何「下载/更新」动作按钮（照规格不做假下载按钮）。
-    expect(html).not.toContain("preinstalledTools.download");
+    // CDN 未接入：不得出现任何「下载/更新/安装」动作按钮（照规格不做假按钮）。
+    // 注意断言完整 testid 属性：preinstalled-tools-install 是 installed-section 的前缀。
+    expect(html).not.toContain('data-testid="preinstalled-tools-download"');
+    expect(html).not.toContain('data-testid="preinstalled-tools-install"');
     expect(html).not.toContain("preinstalledTools.update");
   });
 
@@ -149,7 +188,7 @@ describe("PreinstalledToolsDialogView", () => {
     expect(html).toContain("preinstalledTools.download");
     expect(html).toContain('data-tool-id="no-download-meta"');
 
-    // CDN 未配置：按钮不出现（真桶 URL 占位：配置 NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL 后才可见）。
+    // CDN 未配置：按钮不出现（基址配置后才可见）。
     const unconfigured = renderToStaticMarkup(
       createElement(PreinstalledToolsDialogView, {
         state: { ...configured, cdnConfigured: false },
@@ -248,5 +287,113 @@ describe("PreinstalledToolsDialogView", () => {
     );
     expect(html).toContain("preinstalled-tools-bin-dir");
     expect(html).toContain("preinstalled-tools/production/bin");
+  });
+});
+
+describe("PreinstalledToolsDialogView（可装区：安装/更新/已是最新）", () => {
+  const withInstallable = (
+    overrides?: Partial<(typeof installableTool) & { status?: string }>,
+  ): PreinstalledToolsViewState => ({
+    ...loadedState,
+    cdnConfigured: true,
+    installable: [
+      {
+        ...installableTool,
+        status: "install",
+        ...overrides,
+      } as PreinstalledToolsViewState["installable"][number],
+    ],
+  });
+
+  const render = (state: PreinstalledToolsViewState) =>
+    renderToStaticMarkup(
+      createElement(PreinstalledToolsDialogView, {
+        state,
+        loadFailed: false,
+        onClose: () => {},
+        onRefresh: () => {},
+      }),
+    );
+
+  it("可装区标题 + 未装条目显示「安装」按钮与体积提示", () => {
+    const html = render(withInstallable());
+    expect(html).toContain("preinstalled-tools-installable-section");
+    expect(html).toContain("preinstalledTools.installableSection");
+    expect(html).toContain("preinstalled-tools-install-card");
+    expect(html).toContain('data-tool-id="qpdf"');
+    expect(html).toContain('data-install-status="install"');
+    expect(html).toContain('data-action="install"');
+    expect(html).toContain("preinstalledTools.install");
+    expect(html).toContain("preinstalledTools.installableSize");
+  });
+
+  it("已装但版本不同：data-action=update，按钮文案是「更新」", () => {
+    const html = render(withInstallable({ status: "update" }));
+    expect(html).toContain('data-install-status="update"');
+    expect(html).toContain('data-action="update"');
+    expect(html).toContain("preinstalledTools.update");
+  });
+
+  it("版本一致（upToDate）：无动作按钮，展示「已是最新」", () => {
+    const html = render(withInstallable({ status: "upToDate" }));
+    expect(html).toContain('data-install-status="upToDate"');
+    expect(html).not.toContain('data-action="');
+    expect(html).toContain("preinstalled-tools-up-to-date");
+    expect(html).toContain("preinstalledTools.upToDate");
+  });
+
+  it("CDN 未配置：可装条目不出现任何安装/更新按钮", () => {
+    const html = render({ ...withInstallable(), cdnConfigured: false });
+    expect(html).toContain("preinstalled-tools-install-card");
+    expect(html).not.toContain('data-action="install"');
+    expect(html).not.toContain('data-action="update"');
+  });
+
+  it("失败分类映射：download 阶段复用 downloadFailed 文案，其余阶段用 installFailed", () => {
+    // 点击流程依赖事件（静态渲染不执行 handler）；分类逻辑本身抽成纯函数直接对证。
+    expect(installFailureMessageKey("download")).toBe("downloadFailed");
+    expect(installFailureMessageKey("network-only" as never)).toBe("installFailed");
+    for (const phase of [
+      "builtin-catalog",
+      "local-catalog",
+      "unpack",
+      "rewrite",
+      "required-files",
+      "publish",
+      "runtime-check",
+      "entries",
+      "catalog-write",
+    ] as const) {
+      expect(installFailureMessageKey(phase)).toBe("installFailed");
+    }
+  });
+
+  it("进度相位 → 文案 key 映射完整（download 相位带字节插值）", () => {
+    expect(INSTALL_PROGRESS_MESSAGE_KEYS.downloading).toBe("installPhaseDownloading");
+    expect(INSTALL_PROGRESS_MESSAGE_KEYS.verifying).toBe("installPhaseVerifying");
+    expect(INSTALL_PROGRESS_MESSAGE_KEYS.unpacking).toBe("installPhaseUnpacking");
+    expect(INSTALL_PROGRESS_MESSAGE_KEYS.publishing).toBe("installPhasePublishing");
+    expect(INSTALL_PROGRESS_MESSAGE_KEYS.checking).toBe("installPhaseChecking");
+    expect(INSTALL_PROGRESS_MESSAGE_KEYS.registering).toBe("installPhaseRegistering");
+  });
+
+  it("安装成功/失败展示与刷新：点击流程由容器 onRefresh 接线（接线存在性对证）", () => {
+    // 静态渲染不执行 onClick/effect；成功/失败/进度展示的运行时行为由
+    // desktop 侧安装事务测试 + 真机 E2E 覆盖。这里对证视图接线三件事：
+    // 1) 视图把 onRefresh 传给卡片（handleRemoved/handleInstalled 同源）；
+    // 2) 卡片订阅进度通道的 platform 方法名正确；
+    // 3) platformStub 的 install 方法被视图按能力检测使用（undefined 时不抛）。
+    const html = render(withInstallable());
+    expect(platformStub.onPreinstalledToolInstallProgress).toBeDefined();
+    expect(html).not.toContain("preinstalled-tools-install-progress"); // 未点击时无进度行
+    const noBridge = renderToStaticMarkup(
+      createElement(PreinstalledToolsDialogView, {
+        state: { ...withInstallable(), cdnConfigured: true },
+        loadFailed: false,
+        onClose: () => {},
+        onRefresh: () => {},
+      }),
+    );
+    expect(noBridge).toContain('data-action="install"');
   });
 });

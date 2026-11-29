@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import type { PreinstalledToolsViewState, PreinstalledToolViewState } from "@nibi/shared";
+import type {
+  PreinstalledToolInstallableViewState,
+  PreinstalledToolInstallProgress,
+  PreinstalledToolViewState,
+  PreinstalledToolsViewState,
+} from "@nibi/shared";
 import { logger } from "@/logger.js";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
@@ -28,15 +33,45 @@ import { usePreinstalledToolsDialogStore } from "@/preinstalledToolsDialogStore.
  * 预装工具管理页（帮助 → 预装工具）。
  *
  * 信息架构照上游 PreinstalledToolsDialog 适配 NIBI 视觉语言；规模按 NIBI 现状收敛：
- * - 「下载/更新」按钮只在 CDN 基址已配置（NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL）且清单为
- *   该工具声明了 download 归档元数据时出现（真桶 URL 占位：两者任一缺席按钮就不出现，
- *   不做假下载按钮）；下载走 Main 的 CDN 下载事务（sha256 校验 + 原子发布）。
- * - 当前没有自动预装开关；安装引导指向 env_doctor / 手动安装。
- * - 数据源 = Main 装配的本地清单 + bin 实扫（清单缺失/损坏时 catalogAvailable=false，
- *   tools=null：fail-safe，UI 只读展示且不提供任何移除操作）。
- * - 「移除入口」只撤清单归属该工具的入口文件；Main 拒绝时错误如实呈现。
+ * - **可装区**：内置 catalog（随主包分发）里有当前平台资源的条目全部列出。未装显示
+ *   「安装」、已装但版本不同显示「更新」、版本一致显示「已是最新」。安装走 Main 的
+ *   安装事务（CDN 下载 → 解包 → 占位改写 → 发布 → 运行检查验收 → 入口 → 登记），
+ *   进度经 PreinstalledToolInstallProgress 事件展示；失败按阶段分类
+ *   （download 复用归档下载失败文案，其余用安装失败文案）。
+ * - **已装区**：维持既有移除面。「移除入口」只撤清单归属该工具的入口文件；
+ *   Main 拒绝时错误如实呈现。
+ * - 「下载/更新」（仅归档）与「安装/更新」（完整安装）是两个动作：前者只在清单已登记
+ *   工具声明了 download 元数据时出现（既有按钮）；后者来自内置 catalog 比对。
+ * - 数据源 = Main 装配的本地清单 + bin 实扫 + 内置 catalog 比对（清单缺失/损坏时
+ *   catalogAvailable=false，tools=null：fail-safe，已装区只读展示且不提供移除操作；
+ *   可装区照常展示，点安装会被 Main 以 local-catalog 失败拒绝）。
  * - 回执只结束本次控件请求；显示状态始终来自重新拉取的完整快照（上游同款语义）。
  */
+
+function formatMegabytes(value: number): string {
+  const megabytes = value / (1024 * 1024);
+  return megabytes >= 100 ? String(Math.round(megabytes)) : megabytes.toFixed(1);
+}
+
+/** 安装进度相位 → 文案 key（导出供测试对照）。 */
+export const INSTALL_PROGRESS_MESSAGE_KEYS = {
+  downloading: "installPhaseDownloading",
+  verifying: "installPhaseVerifying",
+  unpacking: "installPhaseUnpacking",
+  publishing: "installPhasePublishing",
+  checking: "installPhaseChecking",
+  registering: "installPhaseRegistering",
+} as const;
+
+/**
+ * 安装失败阶段 → 文案 key：download 阶段复用归档下载失败文案（downloadFailed），
+ * 其余阶段用安装失败文案（installFailed）。导出供测试对照。
+ */
+export function installFailureMessageKey(
+  phase: "builtin-catalog" | "local-catalog" | "download" | "unpack" | "rewrite" | "required-files" | "publish" | "runtime-check" | "entries" | "catalog-write",
+): "downloadFailed" | "installFailed" {
+  return phase === "download" ? "downloadFailed" : "installFailed";
+}
 
 function usePreinstalledToolsState(open: boolean) {
   const platform = usePlatform();
@@ -62,6 +97,137 @@ function usePreinstalledToolsState(open: boolean) {
     void refresh();
   }, [open, refresh]);
   return { state, loadFailed, refresh };
+}
+
+/** 可装区卡片：安装 / 更新 / 已是最新；安装进度（下载字节/相位）与失败分类展示。 */
+function PreinstalledToolInstallableCard({
+  tool,
+  cdnConfigured,
+  onInstalled,
+}: {
+  tool: PreinstalledToolInstallableViewState;
+  cdnConfigured: boolean;
+  onInstalled: () => void;
+}) {
+  const platform = usePlatform();
+  const { intl } = useNibiIntl();
+  const text = (key: string, values?: Record<string, string | number>) =>
+    intl.formatMessage({ id: `preinstalledTools.${key}` }, values);
+  const [pending, setPending] = useState(false);
+  const [progress, setProgress] = useState<PreinstalledToolInstallProgress | null>(null);
+  const [installedVersion, setInstalledVersion] = useState<string | null>(null);
+  const [commandError, setCommandError] = useState<"download" | "install" | null>(null);
+  useEffect(() => {
+    const subscribe = platform.onPreinstalledToolInstallProgress;
+    if (!subscribe) return;
+    return subscribe((update) => {
+      if (update.toolId === tool.toolId) setProgress(update);
+    });
+  }, [platform, tool.toolId]);
+  const handleInstall = async () => {
+    setPending(true);
+    setCommandError(null);
+    setInstalledVersion(null);
+    setProgress({ toolId: tool.toolId, phase: "downloading" });
+    try {
+      if (!platform.installPreinstalledTool) throw new Error("预装工具命令不可用");
+      const outcome = await platform.installPreinstalledTool(tool.toolId);
+      if (outcome.status === "ok") {
+        setInstalledVersion(outcome.result.version);
+        // 回执只结束本次控件请求；卡片列表以重新拉取的完整快照为准（上游同款语义）。
+        onInstalled();
+      } else {
+        // download 阶段复用归档下载失败文案；其余阶段用安装失败文案（phase 分类）。
+        setCommandError(
+          installFailureMessageKey(outcome.failure.phase) === "downloadFailed"
+            ? "download"
+            : "install",
+        );
+      }
+    } catch (error) {
+      logger.warn("[PreinstalledTools] 安装失败", error);
+      setCommandError("install");
+    } finally {
+      setPending(false);
+    }
+  };
+  const actionLabel = tool.status === "install" ? text("install") : text("update");
+  return (
+    <div
+      className="space-y-3 rounded-xl border border-card-border bg-card p-4"
+      data-testid="preinstalled-tools-install-card"
+      data-tool-id={tool.toolId}
+      data-install-status={tool.status}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-ui-base font-medium">{tool.displayName}</span>
+          <Badge variant="secondary" data-testid="preinstalled-tools-installable-version">
+            {tool.version}
+          </Badge>
+        </div>
+        <div className="flex items-center gap-2">
+          {/* CDN 未配置时按钮不出现（照既有下载按钮同一门）；已是最新不给动作按钮。 */}
+          {tool.status !== "upToDate" && cdnConfigured ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              data-testid="preinstalled-tools-install"
+              data-action={tool.status}
+              onClick={() => void handleInstall()}
+            >
+              {pending ? text("installing") : actionLabel}
+            </Button>
+          ) : null}
+          {tool.status === "upToDate" ? (
+            <span
+              className="text-ui-caption text-foreground-subtle"
+              data-testid="preinstalled-tools-up-to-date"
+            >
+              {text("upToDate")}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <p className="text-ui-caption text-foreground-subtle">
+        {text("installableSize", {
+          download: formatMegabytes(tool.downloadSizeBytes),
+          installed: formatMegabytes(tool.installedSizeBytes),
+        })}
+      </p>
+      {pending && progress ? (
+        <p
+          className="text-ui-sm text-foreground-subtle"
+          data-testid="preinstalled-tools-install-progress"
+        >
+          {progress.phase === "downloading"
+            ? text(INSTALL_PROGRESS_MESSAGE_KEYS.downloading, {
+                received: formatMegabytes(progress.bytes ?? 0),
+                total: formatMegabytes(progress.totalBytes ?? 0),
+              })
+            : text(INSTALL_PROGRESS_MESSAGE_KEYS[progress.phase])}
+        </p>
+      ) : null}
+      {installedVersion && !commandError ? (
+        <p
+          className="text-ui-sm text-foreground-subtle"
+          data-testid="preinstalled-tools-install-done"
+        >
+          {text("installDone", { version: installedVersion })}
+        </p>
+      ) : null}
+      {commandError ? (
+        <p
+          role="alert"
+          className="text-ui-sm text-destructive"
+          data-testid="preinstalled-tools-install-error"
+        >
+          {text(commandError === "download" ? "downloadFailed" : "installFailed")}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 function PreinstalledToolCard({
@@ -137,8 +303,7 @@ function PreinstalledToolCard({
           ) : null}
         </div>
         <div className="flex items-center gap-2">
-          {/* CDN 未配置时按钮不出现（真桶 URL 占位：配置 NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL 后
-              且清单为该工具声明了 download 元数据才可见）。 */}
+          {/* CDN 未配置时按钮不出现（默认分发域名在场时可见；仅归档，不写入口与清单）。 */}
           {cdnConfigured && tool.downloadable ? (
             <Button
               type="button"
@@ -243,7 +408,7 @@ export function PreinstalledToolsDialogView({
   onRefresh: () => void;
 }) {
   const { intl } = useNibiIntl();
-  const handleRemoved = useCallback(() => {
+  const refresh = useCallback(() => {
     onRefresh();
   }, [onRefresh]);
   const text = (key: string) => intl.formatMessage({ id: `preinstalledTools.${key}` });
@@ -272,27 +437,53 @@ export function PreinstalledToolsDialogView({
                 {text("catalogUnavailable")}
               </p>
             ) : null}
-            {state.catalogAvailable && state.tools ? (
-              state.tools.length > 0 ? (
-                <div className="space-y-3">
-                  {state.tools.map((tool) => (
-                    <PreinstalledToolCard
-                      key={tool.toolId}
-                      tool={tool}
-                      cdnConfigured={state.cdnConfigured}
-                      onRemoved={handleRemoved}
-                    />
-                  ))}
-                </div>
-              ) : (
+            {state.installable.length > 0 ? (
+              <section className="space-y-3">
                 <p
-                  className="text-ui-sm text-foreground-subtle"
-                  data-testid="preinstalled-tools-empty"
+                  className="text-ui-sm font-medium text-foreground"
+                  data-testid="preinstalled-tools-installable-section"
                 >
-                  {text("empty")}
+                  {text("installableSection")}
                 </p>
-              )
+                {state.installable.map((tool) => (
+                  <PreinstalledToolInstallableCard
+                    key={tool.toolId}
+                    tool={tool}
+                    cdnConfigured={state.cdnConfigured}
+                    onInstalled={refresh}
+                  />
+                ))}
+              </section>
             ) : null}
+            <section className="space-y-3">
+              <p
+                className="text-ui-sm font-medium text-foreground"
+                data-testid="preinstalled-tools-installed-section"
+              >
+                {text("installedSection")}
+              </p>
+              {state.catalogAvailable && state.tools ? (
+                state.tools.length > 0 ? (
+                  <div className="space-y-3">
+                    {state.tools.map((tool) => (
+                      <PreinstalledToolCard
+                        key={tool.toolId}
+                        tool={tool}
+                        cdnConfigured={state.cdnConfigured}
+                        onRemoved={refresh}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p
+                    className="text-ui-sm text-foreground-subtle"
+                    data-testid="preinstalled-tools-empty"
+                  >
+                    {text("empty")}
+                  </p>
+                )
+              ) : null}
+            </section>
             {state.unmanagedEntryNames.length > 0 ? (
               <p
                 className="rounded-lg bg-surface p-3 text-ui-caption text-foreground-subtle"
@@ -325,8 +516,8 @@ export function PreinstalledToolsDialogView({
             {text("loading")}
           </p>
         )}
-        {/* 安装引导指向 env_doctor / 手动安装并登记；CDN 归档下载只对声明了 download 元数据
-            的工具开放按钮（CDN 未配置时不出现），登记成功后入口自动出现在本页。 */}
+        {/* 工具优先在本页从分发 CDN 直接安装；本地登记链（env_doctor）仍是替代路径，
+            登记成功后入口自动出现在已装区。 */}
         <div className="rounded-xl border border-card-border bg-card p-3 text-ui-sm text-foreground-subtle">
           <p className="font-medium text-foreground">{text("installGuideTitle")}</p>
           <p className="mt-1 whitespace-pre-line">{text("installGuideBody")}</p>

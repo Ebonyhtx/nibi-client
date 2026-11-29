@@ -169,6 +169,17 @@ export function createDesktopPlatform(options: {
       window.nibi.onOpenPreinstalledToolsDialog?.(handler) ?? (() => {}),
     getPreinstalledToolsState: () => window.nibi.getPreinstalledToolsState(),
     removePreinstalledToolEntry: (toolId) => window.nibi.removePreinstalledToolEntry(toolId),
+    // CDN 归档下载桥此前缺席（基址未配置时按钮不可见，缺口被掩盖）；默认分发域名接入后
+    // 按钮会出现，这里补齐映射，缺失 preload 时按能力检测回 undefined。
+    downloadPreinstalledTool: window.nibi.downloadPreinstalledTool
+      ? (toolId) => window.nibi.downloadPreinstalledTool!(toolId)
+      : undefined,
+    installPreinstalledTool: window.nibi.installPreinstalledTool
+      ? (toolId) => window.nibi.installPreinstalledTool!(toolId)
+      : undefined,
+    onPreinstalledToolInstallProgress: window.nibi.onPreinstalledToolInstallProgress
+      ? (handler) => window.nibi.onPreinstalledToolInstallProgress!(handler)
+      : undefined,
     onOpenTicketsPanel: (handler) => window.nibi.onOpenTicketsPanel?.(handler) ?? (() => {}),
     onWindowFullscreenChanged: (handler) => window.nibi.onWindowFullscreenChanged(handler),
     getDesktopWindowChromeState: window.nibi.getDesktopWindowChromeState

@@ -451,6 +451,20 @@ declare global {
       removePreinstalledToolEntry(
         toolId: string,
       ): Promise<import("@nibi/shared/preinstalled-tools").PreinstalledToolRemovalResult>;
+      /** 下载/更新一个已登记工具的 CDN 归档（sha256 校验通过后原子发布；失败零改动） */
+      downloadPreinstalledTool(
+        toolId: string,
+      ): Promise<import("@nibi/shared/preinstalled-tools").PreinstalledToolDownloadResult>;
+      /** 安装/更新一个内置 catalog 工具（失败折成结构化信封；phase 供 UI 分类展示） */
+      installPreinstalledTool(
+        toolId: string,
+      ): Promise<import("@nibi/shared/preinstalled-tools").PreinstalledToolInstallOutcome>;
+      /** 订阅安装事务进度（下载阶段带字节进度），返回 disposer */
+      onPreinstalledToolInstallProgress(
+        callback: (
+          progress: import("@nibi/shared/preinstalled-tools").PreinstalledToolInstallProgress,
+        ) => void,
+      ): () => void;
       onOpenTicketsPanel(callback: () => void): () => void;
       /** 原生窗口控制区安全边距（同步读取） */
       getWindowControlsOverlayMetrics(): WindowControlsOverlayMetrics;

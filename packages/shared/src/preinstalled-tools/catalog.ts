@@ -113,6 +113,25 @@ export const preinstalledToolViewStateSchema = z.object({
 });
 export type PreinstalledToolViewState = z.infer<typeof preinstalledToolViewStateSchema>;
 
+/** 可装区单工具视图：内置 catalog 资源 + 本地清单安装状态比对（Main 装配）。 */
+export const preinstalledToolInstallableViewStateSchema = z.object({
+  toolId: z.string().min(1),
+  displayName: z.string().min(1),
+  /** 内置 catalog 资源的版本。 */
+  version: z.string().min(1),
+  resourceId: z.string().min(1),
+  /**
+   * 与本地清单的比对结论：未装 = install；已装但版本不同 = update；一致 = upToDate。
+   * 版本按字符串不等判定（版本号形态不全是 semver，如 TeX Live 的 "2026"）。
+   */
+  status: z.enum(["install", "update", "upToDate"]),
+  downloadSizeBytes: z.number().int().nonnegative(),
+  installedSizeBytes: z.number().int().nonnegative(),
+});
+export type PreinstalledToolInstallableViewState = z.infer<
+  typeof preinstalledToolInstallableViewStateSchema
+>;
+
 /** Main → Dialog 的完整状态快照（一次查询 + 后续命令回执都投这个形状）。 */
 export const preinstalledToolsViewStateSchema = z.object({
   /** 本发布身份的固定 bin 目录（半预装时允许不存在）。 */
@@ -128,6 +147,13 @@ export const preinstalledToolsViewStateSchema = z.object({
    */
   cdnConfigured: z.boolean(),
   tools: z.array(preinstalledToolViewStateSchema).nullable(),
+  /**
+   * 可装区（内置 catalog 中有当前平台资源的条目，全部列出）：未装 status=install、
+   * 已装版本不同 status=update、一致 status=upToDate。本地清单不可用（fail-safe）时
+   * 照常给出（内置 catalog 是随包静态数据，可信）；此时点安装会被 Main 以
+   * local-catalog 失败拒绝。
+   */
+  installable: z.array(preinstalledToolInstallableViewStateSchema),
   /** bin 目录实扫出的、不属于任何清单工具的文件（仅展示，不提供操作）。 */
   unmanagedEntryNames: z.array(z.string()),
 });
@@ -150,6 +176,147 @@ export const preinstalledToolDownloadResultSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type PreinstalledToolDownloadResult = z.infer<typeof preinstalledToolDownloadResultSchema>;
+
+/* ============================== 内置 catalog（随包分发的构建期静态清单） ============================== */
+/*
+ * 形状与上游 v4.0.0 packages/desktop/src/preinstalled-tools/catalog.json 逐字段同形（制作
+ * 管线 scripts/preinstalled-tools/common/schema.mjs 是同一形状的纯 node 版），差异只有
+ * NIBI 化改名：上游归档块叫 `archive`，这里沿用共享契约命名 `download`。
+ * 与**本地清单**（上方 preinstalledToolsCatalogFileSchema）是两个东西：内置 catalog 是
+ * 随主包分发的「可装什么」，本地清单是用户数据根里的「装了什么」。安装事务把前者落成
+ * 后者（下载 → 解包 → 改写 → 入口 → 登记）。
+ */
+
+/** 解包后的占位改写声明（安装期按 mode 执行；本批只实现 text，其余如实拒绝）。 */
+export const preinstalledToolRewriteSchema = z.object({
+  /** 安装目录内的相对路径（/ 分隔）。 */
+  path: z.string().min(1),
+  /** 占位符（如 `/__nibi_python_install__`），改写为安装目录的绝对路径（正斜杠）。 */
+  placeholder: z.string().min(1),
+  mode: z.enum(["text", "binary", "binary-dir-prefix"]),
+});
+export type PreinstalledToolRewrite = z.infer<typeof preinstalledToolRewriteSchema>;
+
+/** 安装验收的运行检查：照声明真跑目标，输出含 expectedOutput 才算过（stdout+stderr 合并）。 */
+export const preinstalledToolRuntimeCheckSchema = z.object({
+  /** 引用的入口名（entries[].name）。 */
+  entry: z.string().min(1),
+  args: z.array(z.string()),
+  expectedOutput: z.string().min(1),
+  timeoutMs: z.number().int().positive(),
+});
+export type PreinstalledToolRuntimeCheck = z.infer<typeof preinstalledToolRuntimeCheckSchema>;
+
+/** 单个可安装资源（一个工具在当前阶段通常只有一个平台资源；darwin 留 TODO）。 */
+export const preinstalledToolResourceSchema = z.object({
+  toolId: z.string().min(1),
+  displayName: z.string().min(1),
+  resourceId: z.string().min(1),
+  version: z.string().min(1),
+  platforms: z
+    .array(z.object({ platform: z.string().min(1), arch: z.string().min(1) }))
+    .min(1),
+  binaryArch: z.string().min(1),
+  /** 展开后的安装体积（磁盘空间预检与管理面展示用）。 */
+  installedSizeBytes: z.number().int().nonnegative(),
+  /** 解包后必须存在的文件门禁（缺失 = 归档不完整，安装失败）。 */
+  requiredFiles: z.array(z.string().min(1)).min(1),
+  rewrite: z.array(preinstalledToolRewriteSchema),
+  entries: z.array(preinstalledToolCatalogEntrySchema).min(1),
+  runtimeChecks: z.array(preinstalledToolRuntimeCheckSchema).min(1),
+  download: preinstalledToolArchiveSchema,
+});
+export type PreinstalledToolResource = z.infer<typeof preinstalledToolResourceSchema>;
+
+export const preinstalledToolsBuiltinCatalogToolSchema = z.object({
+  toolId: z.string().min(1),
+  displayName: z.string().min(1),
+  resources: z.array(preinstalledToolResourceSchema).min(1),
+});
+export type PreinstalledToolsBuiltinCatalogTool = z.infer<
+  typeof preinstalledToolsBuiltinCatalogToolSchema
+>;
+
+export const preinstalledToolsBuiltinCatalogSchema = z.array(
+  preinstalledToolsBuiltinCatalogToolSchema,
+);
+export type PreinstalledToolsBuiltinCatalog = z.infer<typeof preinstalledToolsBuiltinCatalogSchema>;
+
+/* ============================== 安装事务（Main → Dialog） ============================== */
+/* 可装区视图 schema（preinstalledToolInstallableViewStateSchema）定义在上方状态快照区。 */
+
+/** 单条运行检查的验收证据（成功与失败都如实记录，失败不假称通过）。 */
+export const preinstalledToolRuntimeCheckResultSchema = z.object({
+  entry: z.string().min(1),
+  args: z.array(z.string()),
+  ok: z.boolean(),
+  exitCode: z.number().nullable(),
+  timedOut: z.boolean(),
+  durationMs: z.number().int().nonnegative(),
+  /** stdout+stderr 合并输出（超长截断）。 */
+  output: z.string(),
+});
+export type PreinstalledToolRuntimeCheckResult = z.infer<
+  typeof preinstalledToolRuntimeCheckResultSchema
+>;
+
+/** 「安装/更新」命令的成功结果：目录已发布、入口已写、清单已登记、验收证据如实随附。 */
+export const preinstalledToolInstallResultSchema = z.object({
+  toolId: z.string().min(1),
+  version: z.string().min(1),
+  resourceId: z.string().min(1),
+  installDir: z.string().min(1),
+  entryNames: z.array(z.string()).min(1),
+  entryForm: z.enum(["script", "shim"]),
+  runtimeChecks: z.array(preinstalledToolRuntimeCheckResultSchema),
+});
+export type PreinstalledToolInstallResult = z.infer<typeof preinstalledToolInstallResultSchema>;
+
+/**
+ * 安装失败视图：IPC 层把失败折成结构化回执（而非裸 Error），UI 按 phase 选文案 ——
+ * download 阶段复用既有 downloadFailed 文案，其余阶段用 installFailed 文案。
+ */
+export const preinstalledToolInstallFailureSchema = z.object({
+  phase: z.enum([
+    "builtin-catalog",
+    "local-catalog",
+    "download",
+    "unpack",
+    "rewrite",
+    "required-files",
+    "publish",
+    "runtime-check",
+    "entries",
+    "catalog-write",
+  ]),
+  /** download 阶段复用 PreinstalledToolDownloadError 分类（network/checksum/…）。 */
+  kind: z.string().optional(),
+  message: z.string(),
+});
+export type PreinstalledToolInstallFailure = z.infer<typeof preinstalledToolInstallFailureSchema>;
+
+/** 安装命令的回执信封（照 OpenInEditor 的 {success, error} 先例：不靠 IPC 裸 Error 分类）。 */
+export const preinstalledToolInstallOutcomeSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("ok"), result: preinstalledToolInstallResultSchema }),
+  z.object({ status: z.literal("failed"), failure: preinstalledToolInstallFailureSchema }),
+]);
+export type PreinstalledToolInstallOutcome = z.infer<typeof preinstalledToolInstallOutcomeSchema>;
+
+/** 安装进度事件（Main → Renderer）：下载阶段带字节进度，其余阶段只有相位。 */
+export const preinstalledToolInstallProgressSchema = z.object({
+  toolId: z.string().min(1),
+  phase: z.enum([
+    "downloading",
+    "verifying",
+    "publishing",
+    "unpacking",
+    "checking",
+    "registering",
+  ]),
+  bytes: z.number().int().nonnegative().optional(),
+  totalBytes: z.number().int().nonnegative().optional(),
+});
+export type PreinstalledToolInstallProgress = z.infer<typeof preinstalledToolInstallProgressSchema>;
 
 /**
  * 入口名 → 该形态入口在 bin 目录中占用的文件名（在位判断与展示用，逐形态精确）。

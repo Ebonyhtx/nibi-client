@@ -104,6 +104,8 @@ import type {
   FinalArmsCustomEventE2EEntry,
   PreinstalledToolRemovalResult,
   PreinstalledToolDownloadResult,
+  PreinstalledToolInstallOutcome,
+  PreinstalledToolInstallProgress,
   PreinstalledToolsViewState,
 } from "@nibi/shared";
 import { unwrapRemoteWorkspaceBindResult } from "./remoteWorkspaceBindBridge.js";
@@ -662,6 +664,18 @@ contextBridge.exposeInMainWorld("nibi", {
   /** 下载/更新一个已登记工具的 CDN 归档（sha256 校验通过后原子发布；失败零改动） */
   downloadPreinstalledTool: (toolId: string): Promise<PreinstalledToolDownloadResult> =>
     ipcRenderer.invoke(PlatformChannels.DownloadPreinstalledTool, toolId),
+  /** 安装/更新一个内置 catalog 工具（失败折成结构化信封；phase 供 UI 分类展示） */
+  installPreinstalledTool: (toolId: string): Promise<PreinstalledToolInstallOutcome> =>
+    ipcRenderer.invoke(PlatformChannels.InstallPreinstalledTool, toolId),
+  /** 订阅安装事务进度（下载阶段带字节进度），返回 disposer */
+  onPreinstalledToolInstallProgress: (
+    callback: (progress: PreinstalledToolInstallProgress) => void,
+  ): (() => void) => {
+    const handler = (_event: unknown, progress: PreinstalledToolInstallProgress) => callback(progress);
+    ipcRenderer.on(PlatformChannels.PreinstalledToolInstallProgress, handler);
+    return () =>
+      ipcRenderer.removeListener(PlatformChannels.PreinstalledToolInstallProgress, handler);
+  },
   onOpenTicketsPanel: (callback: () => void): (() => void) => {
     const handler = () => callback();
     ipcRenderer.on(PlatformChannels.OpenTicketsPanel, handler);

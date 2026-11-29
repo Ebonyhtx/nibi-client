@@ -116,19 +116,30 @@ const run = (root: string, baseUrls: readonly string[]) =>
     env: { NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL: baseUrls.join(",") },
   });
 
+/** 显式错配的 env（无合法候选 → 基址为空），用于「未配置」语义的用例（不发真实网络请求）。 */
+const runInvalid = (root: string) =>
+  preparePreinstalledToolDownload({
+    dataRoot: root,
+    release,
+    toolId: "synthetic",
+    env: { NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL: "ftp://x/y, /nope" },
+  });
+
 describe("resolvePreinstalledToolsCdnBaseUrls", () => {
-  it("未配置/空白/非法协议 → 空列表（真桶 URL 占位：无默认 CDN）", () => {
-    expect(resolvePreinstalledToolsCdnBaseUrls({})).toEqual([]);
+  it("未设置/空白 → 默认分发域名（NIBI_PREINSTALLED_TOOLS_DEFAULT_CDN_BASE_URL）；显式错配 → 空列表不回退", () => {
+    // 默认基址（env 未设置）：
+    expect(resolvePreinstalledToolsCdnBaseUrls({})).toEqual(["https://dl.nibistudio.cn"]);
     expect(
       resolvePreinstalledToolsCdnBaseUrls({ NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL: "  " }),
-    ).toEqual([]);
+    ).toEqual(["https://dl.nibistudio.cn"]);
+    // env 设置了非法值（无 http/https 候选）：视为未配置并记录，不回退默认。
     expect(
       resolvePreinstalledToolsCdnBaseUrls({
         NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL: "ftp://x/y, /nope",
       }),
     ).toEqual([]);
   });
-  it("逗号分隔多候选按序去重；上游 override 语义", () => {
+  it("逗号分隔多候选按序去重；env override 整体替换默认基址（上游 override 语义）", () => {
     expect(
       resolvePreinstalledToolsCdnBaseUrls({
         NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL:
@@ -217,13 +228,14 @@ describe("preparePreinstalledToolDownload（CDN 下载事务）", () => {
     await expect(run(root, [bad503, truncated])).rejects.toMatchObject({ kind: "checksum" });
   });
 
-  it("CDN 未配置：network 失败且文案点名配置位；失败后清单与入口原样", async () => {
+  it("CDN 显式错配（env 无合法候选）→ 空基址：network 失败且文案点名配置位；失败后清单与入口原样", async () => {
     const root = await makeRoot({ sha256: ARCHIVE_SHA256 });
     const catalogBefore = await readFile(
       join(root, "preinstalled-tools", release, "catalog.json"),
       "utf8",
     );
-    await expect(run(root, [])).rejects.toThrow("NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL");
+    // 显式设置非法值（视为未配置，不回退默认基址——否则本用例会发起真实网络请求）。
+    await expect(runInvalid(root)).rejects.toThrow("NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL");
     expect(await readFile(join(root, "preinstalled-tools", release, "catalog.json"), "utf8")).toBe(
       catalogBefore,
     );

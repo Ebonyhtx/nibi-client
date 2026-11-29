@@ -297,7 +297,7 @@ describe("清单完整性（sha256 sidecar）与入口形态", () => {
 });
 
 describe("CDN 配置与可下载视图", () => {
-  it("CDN 未配置：cdnConfigured=false；声明 download 元数据的工具 downloadable=true", async () => {
+  it("CDN 基址：env 未设置用默认分发域名（cdnConfigured=true）；显式错配=false；downloadable 随 download 元数据", async () => {
     const root = await makeDataRoot();
     const binDir = join(root, "preinstalled-tools", release, "bin");
     await mkdir(binDir, { recursive: true });
@@ -323,16 +323,26 @@ describe("CDN 配置与可下载视图", () => {
       ],
     });
     await writeFile(join(binDir, "dl-entry"), "x", "utf8");
-    const state = await readPreinstalledToolsState({
+    // env 未设置：默认基址在场（dl.nibistudio.cn）→ cdnConfigured=true。
+    const defaultBase = await readPreinstalledToolsState({
       dataRoot: root,
       release,
       env: {},
     });
-    expect(state.cdnConfigured).toBe(false);
-    const tools = state.tools!;
+    expect(defaultBase.cdnConfigured).toBe(true);
+    const tools = defaultBase.tools!;
     expect(tools.find((tool) => tool.toolId === "downloadable")?.downloadable).toBe(true);
     expect(tools.find((tool) => tool.toolId === "libreoffice")?.downloadable).toBe(false);
 
+    // env 显式错配（无合法候选）：视为未配置 → cdnConfigured=false。
+    const misconfigured = await readPreinstalledToolsState({
+      dataRoot: root,
+      release,
+      env: { NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL: "ftp://x/y" },
+    });
+    expect(misconfigured.cdnConfigured).toBe(false);
+
+    // env override：整体替换默认基址。
     const configured = await readPreinstalledToolsState({
       dataRoot: root,
       release,
@@ -342,6 +352,56 @@ describe("CDN 配置与可下载视图", () => {
       },
     });
     expect(configured.cdnConfigured).toBe(true);
+  });
+
+  it("可装区：内置 catalog 有当前平台资源的条目全部列出，状态按本地清单版本比对", async () => {
+    const root = await makeDataRoot();
+    const binDir = join(root, "preinstalled-tools", release, "bin");
+    await mkdir(binDir, { recursive: true });
+    // 本地清单登记了一个 qpdf 旧版本（builtin 是 12.4.2）→ 状态 update。
+    await writeCatalog(root, {
+      schemaVersion: 1,
+      tools: [
+        {
+          toolId: "qpdf",
+          displayName: "qpdf",
+          version: "12.3.0",
+          installDir: join(tmpdir(), "nibi-qpdf"),
+          entries: [{ name: "qpdf", target: join(tmpdir(), "nibi-qpdf", "bin", "qpdf.exe") }],
+        },
+      ],
+    });
+    const state = await readPreinstalledToolsState({ dataRoot: root, release, env: {} });
+    expect(state.installable.length).toBe(7);
+    const statuses = new Map(state.installable.map((tool) => [tool.toolId, tool.status]));
+    expect(statuses.get("qpdf")).toBe("update");
+    for (const toolId of ["pandoc", "poppler", "libreoffice", "python", "nibi-math-venv", "nibi-math-tex"]) {
+      expect(statuses.get(toolId)).toBe("install");
+    }
+    const qpdf = state.installable.find((tool) => tool.toolId === "qpdf")!;
+    expect(qpdf.version).toBe("12.4.2");
+    expect(qpdf.resourceId).toBe("qpdf-12.4.2-win32-x64-r1");
+    expect(qpdf.downloadSizeBytes).toBeGreaterThan(0);
+    expect(qpdf.installedSizeBytes).toBeGreaterThan(0);
+
+    // fail-safe（清单损坏）：tools=null 但可装区照常给出（内置 catalog 是随包静态数据）。
+    await writeFile(join(root, "preinstalled-tools", release, "catalog.json"), "{ not json", "utf8");
+    const failSafe = await readPreinstalledToolsState({ dataRoot: root, release, env: {} });
+    expect(failSafe.catalogAvailable).toBe(false);
+    expect(failSafe.tools).toBeNull();
+    expect(failSafe.installable.length).toBe(7);
+  });
+
+  it("可装区平台过滤：非 win32/x64 视角没有匹配资源（当前 catalog 只随 win32-x64 资源）", async () => {
+    const root = await makeDataRoot();
+    const state = await readPreinstalledToolsState({
+      dataRoot: root,
+      release,
+      env: {},
+      platform: "linux",
+      arch: "arm64",
+    });
+    expect(state.installable).toEqual([]);
   });
 });
 

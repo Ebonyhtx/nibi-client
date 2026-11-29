@@ -389,6 +389,14 @@ export const PlatformChannels = {
    * CDN 基址已配置时按钮才出现；sha256 校验通过后原子发布到 tools 目录）。
    */
   DownloadPreinstalledTool: "nibi:download-preinstalled-tool",
+  /**
+   * Renderer → Main：安装/更新一个内置 catalog 工具（下载 → 解包 → 占位改写 → 发布 →
+   * 验收 → 入口 → 登记）。回执是结构化信封（成功结果 / 阶段化失败视图），失败不回收
+   * 既有入口、不写坏清单。
+   */
+  InstallPreinstalledTool: "nibi:install-preinstalled-tool",
+  /** Main → Renderer：安装事务进度（下载阶段带字节进度，其余只有相位）。 */
+  PreinstalledToolInstallProgress: "nibi:preinstalled-tool-install-progress",
   /** Main → Renderer：打开我的工单面板 */
   OpenTicketsPanel: "nibi:open-tickets-panel",
   /** Main → Renderer：窗口全屏状态变化 */
@@ -1423,6 +1431,16 @@ export interface PlatformChannelMap {
   [PlatformChannels.DownloadPreinstalledTool]: {
     request: string;
     response: import("./preinstalled-tools/index.js").PreinstalledToolDownloadResult;
+  };
+  /** Renderer → Main：安装/更新内置 catalog 工具；失败折成结构化信封（phase 分类展示）。 */
+  [PlatformChannels.InstallPreinstalledTool]: {
+    request: string;
+    response: import("./preinstalled-tools/index.js").PreinstalledToolInstallOutcome;
+  };
+  /** Main → Renderer：安装事务进度（下载字节/相位）。 */
+  [PlatformChannels.PreinstalledToolInstallProgress]: {
+    request: import("./preinstalled-tools/index.js").PreinstalledToolInstallProgress;
+    response: void;
   };
   [PlatformChannels.GetApplicationIcon]: {
     request: string | import("./platform.js").ApplicationIconRequest;

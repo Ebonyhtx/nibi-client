@@ -106,19 +106,30 @@ export function joinPreinstalledDownloadUrl(baseUrl: string, path: string): stri
 }
 
 /**
- * CDN 基址解析（Main 进程 env；NIBI 没有默认官方 CDN，真桶 URL 占位）：
- * 变量未设置/为空 → 返回 []，管理面据此隐藏「下载/更新」按钮；
- * 逗号分隔多个候选，按书写顺序去重保留。
+ * 预装工具 CDN 下载基址默认值（NIBI 分发域名，与远端资源发布共用 `dl.nibistudio.cn`；
+ * 归档对象 key 为 catalog download.path，即 `preinstalled-tools/<toolId>/<resourceId>.tar.gz`）。
+ * env override 照上游 override 语义：设置了 `NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL` 就**整体
+ * 替换**默认值（内网镜像/调试桶用）；基址不合法（解析不出 http/https URL）视为未配置，
+ * 不回退默认（显式错配不得被静默吞掉）。
+ */
+export const NIBI_PREINSTALLED_TOOLS_DEFAULT_CDN_BASE_URL = "https://dl.nibistudio.cn";
+
+/**
+ * CDN 基址解析（Main 进程 env）：
+ * 变量未设置/为空 → 默认分发域名（`NIBI_PREINSTALLED_TOOLS_DEFAULT_CDN_BASE_URL`）；
+ * 变量设置了合法候选 → 整体替换默认值（逗号分隔多候选，按书写顺序去重保留）；
+ * 变量设置但全部非法 → 返回 []（视为未配置，管理面隐藏下载/安装按钮，不回退默认）。
  */
 export function resolvePreinstalledToolsCdnBaseUrls(
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
   const raw = env[NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL_ENV];
-  if (!raw?.trim()) return [];
+  if (!raw?.trim()) return [NIBI_PREINSTALLED_TOOLS_DEFAULT_CDN_BASE_URL];
   const candidates = raw
     .split(",")
     .map((value) => value.trim())
     .filter((value) => /^https?:\/\//.test(value));
+  if (candidates.length === 0) return [];
   return [...new Set(candidates)];
 }
 

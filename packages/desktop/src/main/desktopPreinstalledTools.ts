@@ -1,18 +1,23 @@
 /**
- * 预装工具管理面（帮助 → 预装工具）的 Main 侧数据源。
+ * 预装工具管理面（帮助 → 预装工具）的 Main 侧数据源（本地清单机械 + 状态装配 + 移除）。
  *
  * 拆层（与上游 desktop/src/preinstalled-tools 对齐的职责切分，规模按 NIBI 现状收敛）：
  * - Main 读取并装配**本地清单**（`<数据根>/preinstalled-tools/<release>/catalog.json`）；
- *   CDN 下载事务在 desktopPreinstalledToolsDownload.ts（同进程），本模块只装配状态。
- * - 清单由本地安装链路（env_doctor 等）登记写入；入口是记录的派生文件，写盘方负责生成
- *   （script 或 shim 形态按清单记录的 form），本模块只负责**按清单撤下归属入口**。
+ *   CDN 下载事务在 desktopPreinstalledToolsDownload.ts，CDN **安装事务**在
+ *   desktopPreinstalledToolsInstall.ts，内置 catalog（可装区）在
+ *   desktopPreinstalledToolsBuiltin.ts——本模块装配状态与撤下归属入口。
+ * - 清单由两条链路登记写入：本地安装链路（env_doctor 等）与 Main 的 CDN 安装事务
+ *   （内置 catalog 条目 → 下载 → 解包 → 改写 → 发布 → 验收 → 入口 → 登记）。
+ *   入口是记录的派生文件，写盘方负责生成（script 或 shim 形态按清单记录的 form），
+ *   本模块负责**按清单撤下归属入口**（并把入口维护的文件级机械供给安装事务复用）。
  * - 清单完整性（sha256 sidecar）：写方每次更新 catalog.json 后同步写 `catalog.json.sha256`；
  *   本模块读取时校验，不匹配按清单不可用（fail-safe），sidecar 缺席按无签名清单接受。
  * - fail-safe（照上游 catalog.ts 逐字语义）：清单装配失败返回 null —— 工具归属未知，
- *   管理面不得按清单回收任何入口或目录，也不把无主文件当作可清理对象。
+ *   管理面不得按清单回收任何入口或目录，也不把无主文件当作可清理对象；安装事务面对
+ *   损坏清单同样拒绝登记（不重建、不合并）。
  */
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   computePreinstalledToolsCatalogChecksum,
@@ -30,14 +35,18 @@ import {
   type PreinstalledToolsRelease,
 } from "@nibi/shared/preinstalled-tools";
 import { resolvePreinstalledToolsCdnBaseUrls } from "./desktopPreinstalledToolsDownload.js";
+import {
+  computeInstallableViewState,
+  loadBuiltinPreinstalledCatalog,
+} from "./desktopPreinstalledToolsBuiltin.js";
 
 /** 单条清单登记在本发布身份目录里的文件名（与 shared 契约同源）。 */
-const CATALOG_FILE_NAME = "catalog.json";
+export const CATALOG_FILE_NAME = "catalog.json";
 
 /** 被撤下但仍在运行、暂时删不掉的 shim 副本（上游 RETIRED_DIR 同名语义）。 */
 const RETIRED_DIR = ".retired";
 
-async function writeAtomically(directory: string, name: string, content: string): Promise<void> {
+export async function writeAtomically(directory: string, name: string, content: string): Promise<void> {
   await mkdir(directory, { recursive: true });
   const temporary = join(directory, `.${name}-${randomUUID()}`);
   try {
@@ -49,7 +58,7 @@ async function writeAtomically(directory: string, name: string, content: string)
 }
 
 /** 尽力删除已撤下的 shim 副本；仍在运行的留给下次入口维护，失败不影响入口状态。 */
-async function cleanRetiredPreinstalledEntries(binDir: string): Promise<void> {
+export async function cleanRetiredPreinstalledEntries(binDir: string): Promise<void> {
   let names: string[];
   try {
     names = await readdir(join(binDir, RETIRED_DIR));
@@ -66,7 +75,7 @@ async function cleanRetiredPreinstalledEntries(binDir: string): Promise<void> {
  * 上游 13 号票一致）。改名后新调用立即找不到入口；正在运行的调用照常跑完并返回目标
  * 的退出码。改名后立即尝试删除（多数入口并未在运行）；删不掉的留给下次维护。
  */
-async function retirePreinstalledExecutable(binDir: string, file: string): Promise<void> {
+export async function retirePreinstalledExecutable(binDir: string, file: string): Promise<void> {
   const retired = join(binDir, RETIRED_DIR, `${file.replace(/\.exe$/i, "")}-${randomUUID()}.exe`);
   await mkdir(join(binDir, RETIRED_DIR), { recursive: true });
   try {
@@ -79,7 +88,7 @@ async function retirePreinstalledExecutable(binDir: string, file: string): Promi
 }
 
 /** 撤下一个 bin 文件；Windows 上的 .exe 先改名移走，其他文件（.shim 配置、sh 脚本）直接删除。 */
-async function removePreinstalledEntryFile(binDir: string, file: string): Promise<void> {
+export async function removePreinstalledEntryFile(binDir: string, file: string): Promise<void> {
   if (process.platform === "win32" && /\.exe$/i.test(file))
     return retirePreinstalledExecutable(binDir, file);
   await rm(join(binDir, file), { force: true });
@@ -90,7 +99,7 @@ async function removePreinstalledEntryFile(binDir: string, file: string): Promis
  * 降级语义是「无 sidecar 接受」，宁可降级也不留一个与新内容不符的旧校验值把读取方
  * 锁死在清单不可用状态。
  */
-async function writeCatalogWithIntegrity(
+export async function writeCatalogWithIntegrity(
   rootDir: string,
   content: string,
   log: { error(...args: unknown[]): void },
@@ -220,19 +229,28 @@ export async function readPreinstalledToolsState(input: {
   dataRoot: string;
   release: PreinstalledToolsRelease;
   env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  arch?: string;
 }): Promise<PreinstalledToolsViewState> {
   const { binDir } = resolvePreinstalledToolsPaths(input);
-  const [catalog, binEntryNames] = await Promise.all([
+  const [catalog, binEntryNames, builtinCatalog] = await Promise.all([
     loadPreinstalledToolsCatalogFile(input),
     scanBinEntryNames(binDir),
+    // 内置 catalog 装配失败只影响可装区（如实为空），不影响已装区与 fail-safe 分支。
+    Promise.resolve(loadBuiltinPreinstalledCatalog()),
   ]);
+  const installable = builtinCatalog
+    ? computeInstallableViewState(catalog, builtinCatalog, input.platform, input.arch)
+    : [];
   if (!catalog) {
     // fail-safe：归属未知时不标注任何无主文件（不知道它们属于谁，也就不提供任何操作）。
+    // 可装区照常给出（内置 catalog 是随包静态数据，可信；点安装会被安装事务拒绝）。
     return {
       binDir,
       catalogAvailable: false,
-      cdnConfigured: false,
+      cdnConfigured: resolvePreinstalledToolsCdnBaseUrls(input.env ?? process.env).length > 0,
       tools: null,
+      installable,
       unmanagedEntryNames: [],
     };
   }
@@ -262,6 +280,7 @@ export async function readPreinstalledToolsState(input: {
     catalogAvailable: true,
     cdnConfigured: resolvePreinstalledToolsCdnBaseUrls(input.env ?? process.env).length > 0,
     tools,
+    installable,
     unmanagedEntryNames: [...binEntryNames].filter((name) => !claimed.has(name)).sort(),
   };
 }
