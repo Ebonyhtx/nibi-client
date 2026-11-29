@@ -1,0 +1,26 @@
+{
+  "platform": "win32-x64",
+  "inputs": [
+    {
+      "id": "libreoffice-msi",
+      "url": "https://mirrors.tuna.tsinghua.edu.cn/libreoffice/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi",
+      "sizeBytes": 376311808,
+      "sha256": "0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94",
+      "provenance": "清华 TUNA 镜像的 LibreOffice stable 26.8.3 win x86-64 MSI（上游用 26.8.1，该版本已移出 TUNA stable 目录；NIBI 取同一 26.8 稳定线的当前补丁版 26.8.3）。官方下载页同文件：download.documentfoundation.org"
+    },
+    {
+      "id": "noto-sans-cjk-sc-regular",
+      "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+      "sizeBytes": 16437364,
+      "provenance": "显式补充输入（照上游做法）：LibreOffice 26.8.x 的 Windows MSI 不再捆绑 Noto CJK 字体（实测 26.8.3 管理解包 Fonts/ 目录 127 个字体无 CJK），按上游「未修改字体记录固定提交中的原始字体」口径，从 notofonts/noto-cjk 官方仓库固定提交 f8d157532fbfaeda587e826d4cd5b21a49186f7c 取原始字体；sha256 首次下载建立后写回",
+      "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+    },
+    {
+      "id": "noto-serif-cjk-sc-regular",
+      "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf",
+      "provenance": "显式补充输入（同上，noto-cjk 固定提交）；sha256 首次下载建立后写回",
+      "sha256": "2a2eae2628df83556c54018c41e20fa532c1b862c5256ae8b3f23feb918d12ca",
+      "sizeBytes": 24543080
+    }
+  ]
+}

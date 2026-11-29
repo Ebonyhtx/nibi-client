@@ -1,0 +1,16 @@
+{
+  "platform": "win32-x64",
+  "inputs": [
+    {
+      "id": "install-tl-zip",
+      "url": "https://mirrors.tuna.tsinghua.edu.cn/CTAN/systems/texlive/tlnet/install-tl.zip",
+      "provenance": "清华 tlnet 的 TeX Live 网络安装器（math-modeling manifest domestic.tlnet 指向同一地址）；tlnet 内容随镜像滚动，摘要首次下载建立后写回，重做时以当次为准",
+      "sha256": "4ca08695ebdd7d56e3089d10d98ad4291780c56e0a9b061ded0eff42a93c0d98",
+      "sizeBytes": 25154032
+    }
+  ],
+  "tex": {
+    "scheme": "basic",
+    "tlmgrRepository": "https://mirrors.tuna.tsinghua.edu.cn/CTAN/systems/texlive/tlnet"
+  }
+}

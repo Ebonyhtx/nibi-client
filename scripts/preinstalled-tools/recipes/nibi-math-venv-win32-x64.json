@@ -1,0 +1,17 @@
+{
+  "platform": "win32-x64",
+  "inputs": [
+    {
+      "id": "python-org-3.12.10-amd64-exe",
+      "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
+      "sizeBytes": 26964224,
+      "provenance": "python.org 官方安装器（版本对齐数模锁的生成解释器 CPython 3.12.10，见 math-modeling/tools/requirements-3.12.lock 头注与 environment-manifest.json 的 lockInterpreter）。制作方式：/layout 取出内嵌 MSI → msiexec /a 管理解包拼装 TargetDir（实测原因：本机残留一个 TargetDir 已清空的 3.12.10 per-user 注册记录，同版本 /quiet 安装撞维护模式 1603；管理解包不查安装状态、不写注册表）；pip 经标准库 ensurepip 离线安装。摘要首次下载建立后写回",
+      "sha256": "67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb"
+    }
+  ],
+  "python": {
+    "version": "3.12.10",
+    "entryName": "nibi-math-python",
+    "overlayPlaceholder": "/__nibi_math_venv_install__"
+  }
+}

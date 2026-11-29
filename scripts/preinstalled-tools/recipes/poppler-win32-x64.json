@@ -1,0 +1,12 @@
+{
+  "platform": "win32-x64",
+  "inputs": [
+    {
+      "id": "poppler-windows-zip",
+      "url": "https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip",
+      "provenance": "poppler-windows 社区 Release（oschwartz10612，官方 Windows 构建的社区分发，manifest foreign.githubPoppler 指向同一仓库；上游 win32 用 conda-forge 26.10.0，NIBI 取社区最新 26.09.0）；摘要首次下载建立后写回",
+      "sha256": "7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0",
+      "sizeBytes": 43709956
+    }
+  ]
+}

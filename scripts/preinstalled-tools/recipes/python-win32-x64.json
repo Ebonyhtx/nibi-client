@@ -1,0 +1,25 @@
+{
+  "platform": "win32-x64",
+  "inputs": [
+    {
+      "id": "python-build-standalone-install-only-stripped",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "provenance": "python-build-standalone release 20261026 CPython 3.12.16（上游 python 资源同一构建）；摘要首次下载建立后写回",
+      "sha256": "1f2ab53880fc67ea323398c6388e05af28addc99a8e389209f08a51fdff4b149",
+      "sizeBytes": 22014416
+    },
+    {
+      "id": "python-build-standalone-full",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-pc-windows-msvc-pgo-full.tar.zst",
+      "provenance": "同一 release 的 full 构建，仅用于取 python/licenses/ 第三方库许可文本（OpenSSL、SQLite、libffi 等）；摘要首次下载建立后写回",
+      "sha256": "37b4eb2818fee605fefa75ed156c4f2e1aaeaebaf662f9b30177c842ee16c48f",
+      "sizeBytes": 43768992
+    }
+  ],
+  "python": {
+    "version": "3.12.16",
+    "pbsRelease": "20261026",
+    "entryName": "nibi-python",
+    "overlayPlaceholder": "/__nibi_python_install__"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "platform": "win32-x64",
+  "inputs": [
+    {
+      "id": "qpdf-msvc64-zip",
+      "url": "https://github.com/qpdf/qpdf/releases/download/v12.4.2/qpdf-12.4.2-msvc64.zip",
+      "sha256": "db87077e683630c1217e0e8f9a20a9749d952ab676e881c3689187763a5de25d",
+      "provenance": "官方 Release 资产；sha256 来自官方 PGP 签名的 qpdf-12.4.2.sha256 清单（https://github.com/qpdf/qpdf/releases/download/v12.4.2/qpdf-12.4.2.sha256）"
+    },
+    {
+      "id": "qpdf-source-tar-gz",
+      "url": "https://github.com/qpdf/qpdf/releases/download/v12.4.2/qpdf-12.4.2.tar.gz",
+      "sha256": "8a58af5b6141319287c1883bec8bd1bd545b7567b7fc5e6ce5d25a1c85f36397",
+      "provenance": "官方源码归档（GPL/Artistic 许可文本来源）；sha256 来自同一官方签名清单"
+    }
+  ]
+}

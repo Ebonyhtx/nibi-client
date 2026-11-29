@@ -189,6 +189,8 @@ export default defineConfig({
             "packages/services/src/gen-ui/**/*.test.ts",
             "scripts/assert-safe-cua-helper-zip.test.mjs",
             "scripts/ci/ci-telemetry-keyword-guard.test.mjs",
+            // 预装工具制作管线的单测（schema 对齐 / 缓存命中 / 幂等）。
+            "scripts/preinstalled-tools/**/*.test.mjs",
           ],
           exclude: [
             "packages/desktop/test/e2e/**",

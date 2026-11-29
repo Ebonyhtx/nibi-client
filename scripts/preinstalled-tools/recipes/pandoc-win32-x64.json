@@ -1,0 +1,12 @@
+{
+  "platform": "win32-x64",
+  "inputs": [
+    {
+      "id": "pandoc-windows-zip",
+      "url": "https://github.com/jgm/pandoc/releases/download/3.13/pandoc-3.13-windows-x86_64.zip",
+      "provenance": "官方 Release 资产（jgm/pandoc 3.13，与上游 win32-x64 资源同版本）；摘要首次下载建立后写回",
+      "sha256": "23e1f2e978a3df80db8bf65c9c59534f41a23140480cfb4f783a882ab7dc6a4e",
+      "sizeBytes": 42983200
+    }
+  ]
+}
