@@ -10,6 +10,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ENGINE_MODULE_ENV = "NIBI_CUA_ENGINE_MODULE";
@@ -52,12 +53,35 @@ export class CuaEngineUnavailableError extends Error {
   }
 }
 
+const PLUGIN_ROOT_ENV = "NIBI_CUA_PLUGIN_ROOT";
+
+/**
+ * computer-use 插件根（`NIBI_CUA_PLUGIN_ROOT`，内核/bootstrap 注入）下的引擎闭包。
+ * 进程内 broker（node_repl 宿主 bundle）里 `packageRootUrl` 指向 bundle 而不是包根，
+ * 插件根下的 `node_modules` 是引擎唯一随包安装的位置——与 sharp/koffi 同一 seeding 面。
+ */
+function resolvePluginRootEngineUrl(env) {
+  const pluginRoot = env?.[PLUGIN_ROOT_ENV]?.trim();
+  if (!pluginRoot) return undefined;
+  try {
+    const candidate = new URL(
+      `file://${join(pluginRoot, "node_modules/@trycua/cua-driver/dist/index.js").replace(/\\/g, "/")}`,
+    );
+    return existsSync(fileURLToPath(candidate)) ? candidate.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 引擎模块位置，解析顺序：
  *   1. `NIBI_CUA_ENGINE_MODULE`（dev / 测试显式指定；打包后也可由宿主注入）；
  *   2. **相对自身**：`<包根>/node_modules/@trycua/cua-driver/dist/index.js`——打包出来的
  *      `tools/cua-helper/` 就是这个形态，生产态不依赖任何环境变量（宿主只传 ELECTRON_RUN_AS_NODE）；
- *   3. 退回裸包名（workspace 里 pnpm 的链接能解析到）。
+ *   3. **插件根**：`$NIBI_CUA_PLUGIN_ROOT/node_modules/@trycua/cua-driver/dist/index.js`——
+ *      进程内 broker 跑在 node_repl 宿主 bundle 里，"相对自身"解析不到包根，插件根下的
+ *      node_modules 闭包是随包安装面（第 2 步在这里落空，所以要有这一步）；
+ *   4. 退回裸包名（workspace 里 pnpm 的链接能解析到）。
  */
 function resolveEngineModuleUrl(env, packageRootUrl) {
   const configured = (env?.[ENGINE_MODULE_ENV] ?? process.env[ENGINE_MODULE_ENV] ?? "").trim();
@@ -70,9 +94,11 @@ function resolveEngineModuleUrl(env, packageRootUrl) {
       const staged = new URL("node_modules/@trycua/cua-driver/dist/index.js", packageRootUrl);
       if (existsSync(fileURLToPath(staged))) return staged.href;
     } catch {
-      // 目录不存在就退回裸包名。
+      // 目录不存在就退回插件根。
     }
   }
+  const pluginRoot = resolvePluginRootEngineUrl(env);
+  if (pluginRoot) return pluginRoot;
   return "@trycua/cua-driver";
 }
 
@@ -81,19 +107,32 @@ function resolveEngineModuleUrl(env, packageRootUrl) {
  *   1. `NIBI_CUA_DRIVER_DAEMON`（dev / 测试显式指定绝对路径）；
  *   2. **相对自身**：`<包根>/bin/cua-driver[.exe]`——产品态与 `.staging/tools/cua-helper`
  *      都把 GitHub release 的 daemon 放在这一层（npm 包本身**不包含**这个可执行文件）；
- *   3. 找不到 → undefined（退回进程内引擎，只是拿不到原生 ghost）。
+ *   3. **插件根**：`$NIBI_CUA_PLUGIN_ROOT/bin/cua-driver[.exe]`（进程内 broker 形态的第 2 步
+ *      落空时的同一替代面；缺失就退回进程内引擎，只是没有原生 ghost）；
+ *   4. 找不到 → undefined（退回进程内引擎，只是拿不到原生 ghost）。
  */
 export function resolveDaemonPath(env, packageRootUrl = PACKAGE_ROOT_URL) {
   const configured = (env?.[DAEMON_PATH_ENV] ?? "").trim();
   if (configured) return configured;
-  if (!packageRootUrl) return undefined;
   const fileName = process.platform === "win32" ? "cua-driver.exe" : "cua-driver";
-  try {
-    const candidate = fileURLToPath(new URL(`bin/${fileName}`, packageRootUrl));
-    return existsSync(candidate) ? candidate : undefined;
-  } catch {
-    return undefined;
+  if (packageRootUrl) {
+    try {
+      const candidate = fileURLToPath(new URL(`bin/${fileName}`, packageRootUrl));
+      if (existsSync(candidate)) return candidate;
+    } catch {
+      // 包根不可解析就试插件根。
+    }
   }
+  const pluginRoot = env?.[PLUGIN_ROOT_ENV]?.trim();
+  if (pluginRoot) {
+    try {
+      const candidate = join(pluginRoot, "bin", fileName);
+      if (existsSync(candidate)) return candidate;
+    } catch {
+      // 路径非法按缺失处理。
+    }
+  }
+  return undefined;
 }
 
 /**

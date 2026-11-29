@@ -108,6 +108,38 @@ fn computer_use_starts_the_shared_host_with_only_the_cua_credentials() {
 }
 
 #[test]
+fn standalone_sentinel_socket_is_copied_to_the_shared_host() {
+    // 独立 CLI 形态（kernel/crates/cli/src/standalone_cua.rs 自签）：socket 是哨兵值
+    // "in-process"，authority 是 provenance 随机数。白名单复制把它们原样带到 node_repl
+    // 子进程，宿主据此在本进程内自起 broker（packages/computer-use/broker-in-process.js）。
+    let host = host_dir();
+    let plugins = Plugins(vec![
+        plugin("node-repl-host", &host),
+        plugin("computer-use", "/plugins/computer-use"),
+    ]);
+    let mut env = env();
+    env.insert(
+        "NIBI_CUA_PERMISSION_BROKER_SOCKET".to_owned(),
+        "in-process".to_owned(),
+    );
+    env.insert(
+        "NIBI_CUA_PLUGIN_AUTHORITY".to_owned(),
+        "a1b2c3d4e5f60718".to_owned(),
+    );
+
+    let server = builtin_server(&plugins, &env).expect("the host plugin is present");
+    let (_, _, env) = stdio(&server);
+    assert_eq!(
+        env.get("NIBI_CUA_PERMISSION_BROKER_SOCKET").map(String::as_str),
+        Some("in-process")
+    );
+    assert_eq!(
+        env.get("NIBI_CUA_PLUGIN_AUTHORITY").map(String::as_str),
+        Some("a1b2c3d4e5f60718")
+    );
+}
+
+#[test]
 fn browser_use_gets_the_shared_host_without_cua_credentials() {
     let host = host_dir();
     let plugins = Plugins(vec![

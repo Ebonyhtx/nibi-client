@@ -465,7 +465,17 @@ function handleLine(backend, socket, line) {
   });
 }
 
-export async function startHelper({ socketPath, argv = [], env = process.env } = {}) {
+/**
+ * 生命周期形态：
+ *   - `"child"`（缺省）：Helper 是被 fork 的独立进程——握手经 child IPC（transport_ready/ready），
+ *     宿主断连即关停，shutdown 以 `process.exit(0)` 收尾。
+ *   - `"embedded"`：进程内 broker 形态（独立 CLI 的 node_repl 宿主里自起 broker，见
+ *     `../broker-in-process.js`）——**同一份 backend/semantics/引擎**，但不注册任何 IPC /
+ *     信号钩子，shutdown 只收资源、绝不 `process.exit`（宿主进程的生命周期归 node_repl 管）。
+ *
+ * @param {{ socketPath?: string, argv?: string[], env?: NodeJS.ProcessEnv, lifecycle?: "child" | "embedded" }} options
+ */
+export async function startHelper({ socketPath, argv = [], env = process.env, lifecycle = "child" } = {}) {
   const args = parseArgs(argv.length > 0 ? argv : process.argv.slice(2));
   // 显式 --socket 优先（宿主总是给）；缺省时回落到**稳定端点**——它与 agent spawn env 里那个
   // 名字一致，所以"懒启动"（agent 先带着名字起来、Helper 后被拉起）也能对上。
@@ -539,20 +549,29 @@ export async function startHelper({ socketPath, argv = [], env = process.env } =
       // 忽略：进程退出会收尾。
     }
     await new Promise((resolve) => server.close(() => resolve()));
-    process.exit(0);
+    // 只有 fork 形态才自终止；embedded 形态的进程归 node_repl 宿主管，这里只收资源。
+    if (lifecycle === "child") process.exit(0);
   };
-  process.on("message", (message) => {
-    if (message?.protocol === CONTROL_PROTOCOL && message.type === "shutdown") void shutdown();
-  });
-  process.on("disconnect", () => void shutdown());
+  if (lifecycle === "child") {
+    process.on("message", (message) => {
+      if (message?.protocol === CONTROL_PROTOCOL && message.type === "shutdown") void shutdown();
+    });
+    process.on("disconnect", () => void shutdown());
+  }
 
-  return { server, engine, socketPath: boundPath, metadata, shutdown };
+  return { server, engine, socketPath: boundPath, metadata, shutdown, lifecycle };
 }
 
 // `new URL(import.meta.url).pathname` 不解码 `%20`：装在 `C:\Program Files\...`（含空格）
 // 或中文路径时，比较永远为 false，Helper 会静默不启动、连 pipe 都不绑（2026-11-26 排查）。
+// 还必须带 fork 契约的 `--socket`：本文件也会被打进 node_repl 宿主 bundle（进程内 broker 与
+// Helper 同一份实现），bundle 以 `node server.js` 启动时 argv[1] === import.meta.url 同样成立，
+// 没有这条就等于每次起宿主都在里面误起一个 Helper。合法 fork（宿主配方 / launcher / 测试脚手架）
+// 总是带 --socket；embedded 形态经 startInProcessComputerUseBroker 直接调 startHelper，不走 argv。
 const isDirectEntry =
-  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  process.argv[1] &&
+  process.argv.includes("--socket") &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectEntry) {
   void startHelper().catch((error) => {

@@ -54,6 +54,9 @@ export interface SocketPathOptions {
 export declare function mintBrokerSocketPath(options?: SocketPathOptions): string;
 export declare function resolveBrokerSocketPath(options?: SocketPathOptions): string;
 
+/** 临时端点（每调用一个随机名）：测试与进程内 broker 用；产品链路必须走稳定端点。 */
+export declare function mintEphemeralBrokerSocketPath(options?: SocketPathOptions): string;
+
 export interface BrokerRequest {
   id?: string | null;
   method: string;

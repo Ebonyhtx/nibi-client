@@ -15,6 +15,9 @@ import {
   type NodeReplRunResult,
 } from "@nibi/core/repl";
 import { createComputerUseRuntime, type ComputerUseRuntime } from "@nibi/cua";
+import { mintEphemeralBrokerSocketPath } from "@nibi/cua/broker";
+import { startInProcessComputerUseBroker, type InProcessComputerUseBroker } from "@nibi/cua/broker/in-process";
+import { IN_PROCESS_BROKER_SOCKET } from "@nibi/cua/broker/socketPath";
 import { createHelperLauncher } from "@nibi/cua/helper-launcher";
 // 只加载 broker 协议常量；shared 总入口会初始化无关领域的 schema。
 import {
@@ -462,6 +465,12 @@ export function captureComputerUseRuntimeFromEnvironment(
 ): ComputerUseRuntime | undefined {
   const socketPath = env.NIBI_CUA_PERMISSION_BROKER_SOCKET?.trim();
   if (!socketPath) return undefined;
+  // 独立 CLI 形态：裸终端跑 nibi（Rust 内核）时没有桌面 Host 注入的真实 socket，自签侧
+  // （kernel/crates/cli/src/standalone_cua.rs）放的是哨兵值——broker 跑在本进程，首次 CUA
+  // 调用才加载引擎并监听。真实 socket 走外部 Helper（原行为）。
+  if (socketPath === IN_PROCESS_BROKER_SOCKET) {
+    return createInProcessComputerUseRuntime(env);
+  }
   // 宿主只探测稳定 socket、绝不拉起 Helper；SDK 首调自拉这一半必须接上，否则 Helper
   // 永远不存在，所有 CUA 调用都以 broker_not_accepting 结束（2026-11-26 真机：NIBI 的
   // 电脑操控一直卡在“正在启动”）。`helper-launcher` 读宿主注入的配方并幂等 fork。
@@ -471,6 +480,57 @@ export function captureComputerUseRuntimeFromEnvironment(
     refreshMarkerPath: env.NIBI_CUA_PERMISSION_BROKER_REFRESH_MARKER?.trim(),
     ...(launcher.available ? { ensureBrokerAvailable: () => launcher.ensure() } : {}),
   });
+}
+
+/**
+ * 独立 CLI 形态：broker 与 Helper 是同一份实现（`startHelper` 的 embedded 生命周期），跑在
+ * 本进程、连随机的临时端点（每 node_repl 一份，互不冲突）。首次 CUA 调用才启动；启动失败
+ * 直接抛给本次调用（模型能看到真实原因），不缓存失败，下次调用重试。`ensureBrokerAvailable`
+ * 置空，避免 SDK 默认的 standalone 懒启动去 fork 外部 Helper。安全边界与已接受风险见
+ * `@nibi/cua/broker/in-process` 的模块注释。
+ */
+export function createInProcessComputerUseRuntime(
+  env: NodeJS.ProcessEnv,
+  start: (
+    socketPath: string,
+    brokerEnv: NodeJS.ProcessEnv,
+  ) => Promise<InProcessComputerUseBroker> = async (socketPath, brokerEnv) =>
+    startInProcessComputerUseBroker({ socketPath, env: brokerEnv }),
+): ComputerUseRuntime {
+  // 哨兵值不传给 broker/engine 侧：它们读 env 解析插件根与引擎模块，
+  // socket 字段对下游没有意义，留着只会让诊断误报"连 in-process 端点"。
+  const brokerEnv = { ...env };
+  delete brokerEnv.NIBI_CUA_PERMISSION_BROKER_SOCKET;
+  const socketPath = mintEphemeralBrokerSocketPath({ env: brokerEnv });
+  let broker: Promise<InProcessComputerUseBroker> | undefined;
+  const ensureBroker = (): Promise<InProcessComputerUseBroker> => {
+    if (broker) return broker;
+    const starting = start(socketPath, brokerEnv);
+    broker = starting;
+    starting.catch(() => {
+      if (broker === starting) broker = undefined;
+    });
+    return starting;
+  };
+  const runtime = createComputerUseRuntime({
+    brokerSocketPath: socketPath,
+    ensureBrokerAvailable: async () => {},
+    env: brokerEnv,
+  });
+  return {
+    execute: async (input) => {
+      await ensureBroker();
+      return runtime.execute(input);
+    },
+    closeSession: (context) => runtime.closeSession(context),
+    dispose: async () => {
+      await runtime.dispose();
+      const running = broker;
+      broker = undefined;
+      const started = await running?.catch(() => undefined);
+      await started?.stop();
+    },
+  };
 }
 
 function isWorkerCallData(value: unknown): value is WorkerCallData {

@@ -50,6 +50,7 @@ mod request_headers;
 mod signals;
 mod skills;
 mod ssh_executor;
+mod standalone_cua;
 mod system_proxy;
 
 use std::path::PathBuf;
@@ -256,6 +257,9 @@ fn process_uid() -> Option<u32> {
 /// 返回进程的退出码（工作区信任的对话框里拒绝时不是 0，workspace-trust.md §2.4）。
 async fn run(invocation: Invocation) -> Result<u8> {
     let startup = capture()?;
+    // 独立 CLI 的进程内 CUA 凭据自签（standalone_cua.rs）：交互会话、无宿主凭据时自签
+    // 哨兵 socket + provenance 随机数 + node_repl 执行面。app-server / executor 不走这里。
+    let startup = standalone_cua::mint_if_eligible(startup, &invocation.mode).await;
     let paths = setup::storage_paths(&startup, &StorageSettings::default());
     let clock = Arc::new(SystemClock::new(startup.zone.clone()));
     // 只写文件：TUI 占着终端，`-p` 的 stdout 是输出（logging.md §6）。

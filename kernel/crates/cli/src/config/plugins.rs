@@ -213,8 +213,8 @@ pub(crate) async fn sources(
         suppressed_builtins: section.suppressed_builtins,
         paid_installed_ids,
         paid_license,
-        host_node_repl: host_flag("NIBI_HOST_NODE_REPL"),
-        host_browser_broker: host_flag("NIBI_HOST_BROWSER_BROKER"),
+        host_node_repl: host_flag("NIBI_HOST_NODE_REPL", process_env),
+        host_browser_broker: host_flag("NIBI_HOST_BROWSER_BROKER", process_env),
         // 商店目录的展示投影：Composer 的 `@` 插件面板与推荐插件解析都要（含未安装的条目）。
         listings: nibi_kernel_platform::plugin_marketplace::listings(storage).await,
         // 插件清单模板 `${NIBI_PLUGIN_DATA}` 的数据根与 `${user_config.*}` 的配置值。
@@ -225,12 +225,15 @@ pub(crate) async fn sources(
 }
 
 /// Host 声明「由它提供 node_repl 执行面」的开关。只认 `1`：空值、其它值都按未提供处理（fail-closed）。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "entry crate: the Host's node_repl capability flags (§4)"
-)]
-fn host_flag(name: &str) -> bool {
-    matches!(std::env::var(name).as_deref(), Ok("1"))
+///
+/// 读**入口快照**（`ConfigInputs.process_env`），不读真实进程环境：桌面注入与独立 CLI 自签
+/// （`standalone_cua.rs`）都只进快照，两个形态共用同一条判定；这里多读一次真实环境会让
+/// 自签的快照值在插件选择时落空。
+fn host_flag(name: &str, process_env: &[(String, String)]) -> bool {
+    matches!(
+        nibi_kernel_base::secret::env_var(process_env, name),
+        Some("1")
+    )
 }
 
 #[cfg(test)]
