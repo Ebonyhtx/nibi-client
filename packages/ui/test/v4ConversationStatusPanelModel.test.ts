@@ -4,21 +4,16 @@ import type {
   BackgroundWorkSummary,
   GoalState,
   PlanState,
-  ToolCallRow,
   WorkflowRunNode,
   WorkflowRunState,
 } from "@nibi/shared/nibi-protocol-v4";
 import {
+  buildActivityCapsuleSummary,
   buildConversationStatusPanelModel,
-  resolveSoleRunningWorkflowRunTarget,
+  collectWorkflowChildSessionIds,
   workflowRunOpenTarget,
 } from "@/v4/conversationStatusPanelModel.js";
-import {
-  CONVERSATION_STATUS_PANEL_WIDE_OFFSET_CLASS_NAME,
-  getConversationStatusPanelOffsetClassName,
-  resolveConversationStatusPanelVariant,
-  shouldUseConversationStatusPanelInlineLayout,
-} from "@/v4/conversationLayout.js";
+import type { ActivitySummaryDismissed } from "@nibi/shared/nibi-protocol-v4";
 
 function gitSummary(overrides: Partial<GitRepositorySummary> = {}): GitRepositorySummary {
   return {
@@ -87,22 +82,6 @@ function workflowRun(overrides: Partial<WorkflowRunState> = {}): WorkflowRunStat
     actors: [],
     nodes: [],
     lastEventSequence: 0,
-    ...overrides,
-  };
-}
-
-function sessionPlan(rowId: number, overrides: Partial<ToolCallRow> = {}): ToolCallRow {
-  return {
-    rowId,
-    turnId: `turn-${rowId}`,
-    createdAt: 1_700_000_000_000 + rowId,
-    createdAtSeq: rowId,
-    kind: "toolCall",
-    toolCallId: `plan-${rowId}`,
-    toolName: "ExitPlanMode",
-    status: "success",
-    input: { plan: `# 计划 ${rowId}` },
-    inputText: JSON.stringify({ plan: `# 计划 ${rowId}` }),
     ...overrides,
   };
 }
@@ -574,152 +553,197 @@ describe("buildConversationStatusPanelModel", () => {
     expect(model.git).toBeNull();
   });
 
-  it("lists only terminal ExitPlanMode rows with markdown, newest first", () => {
-    const model = buildConversationStatusPanelModel({
-      workspacePath: "/repo",
-      sessionPlans: [
-        sessionPlan(4, { status: "cancelled" }),
-        sessionPlan(8, { status: "error", input: { plan: "# 最新计划" } }),
-        sessionPlan(9, { status: "running" }),
-        sessionPlan(10, { toolName: "Write" }),
-        sessionPlan(11, { input: {}, inputText: "{}" }),
-      ],
-    });
+});
 
-    expect(model.hasContent).toBe(true);
-    expect(model.sessionPlans?.items.map((item) => item.toolCallId)).toEqual(["plan-8", "plan-4"]);
-    expect(model.sessionPlans?.items[0]?.title).toBe("最新计划");
+// Workflow actor 的归属集合：actors[].sessionId 是协议事实；缺席即无关联，不猜测。
+describe("collectWorkflowChildSessionIds", () => {
+  it("collects actor session ids across runs and skips runs without identity", () => {
+    const ids = collectWorkflowChildSessionIds([
+      workflowRun({
+        actors: [
+          { siteId: "a", ordinal: 0, sessionId: "child-1", status: "running" },
+          { siteId: "b", ordinal: 1, status: "completed" },
+        ] as WorkflowRunState["actors"],
+      }),
+      workflowRun({
+        runId: "dwfrun-2",
+        actors: [{ siteId: "a", ordinal: 0, sessionId: "child-2", status: "waiting" }] as WorkflowRunState["actors"],
+      }),
+    ]);
+
+    expect([...ids].sort()).toEqual(["child-1", "child-2"]);
   });
 });
 
-describe("conversation status panel layout", () => {
-  it("maps the status panel layout to its offset class", () => {
-    expect(getConversationStatusPanelOffsetClassName("auto")).toBe(
-      CONVERSATION_STATUS_PANEL_WIDE_OFFSET_CLASS_NAME,
-    );
-    expect(getConversationStatusPanelOffsetClassName("inline")).toBe(
-      CONVERSATION_STATUS_PANEL_WIDE_OFFSET_CLASS_NAME,
-    );
-    expect(getConversationStatusPanelOffsetClassName("none")).toBeUndefined();
-  });
+// Activity 胶囊的归一化汇总：ended 明细过滤、三态完成计数、目录共存资格。
+describe("buildActivityCapsuleSummary", () => {
+  // 汇总吃的 model 与投影必须同源：先建模型（模型自己过滤 running 闸门），再喂同一份投影。
+  function capsuleModel(input: Parameters<typeof buildConversationStatusPanelModel>[0] = {}) {
+    return buildConversationStatusPanelModel(input);
+  }
 
-  it("preserves manual variants while leaving auto mode to CSS", () => {
-    expect(
-      resolveConversationStatusPanelVariant({
-        variantOverride: "mini",
-      }),
-    ).toBe("mini");
-    expect(
-      resolveConversationStatusPanelVariant({
-        variantOverride: null,
-      }),
-    ).toBe("auto");
-  });
+  function dismissed(
+    overrides: Partial<ActivitySummaryDismissed> = {},
+  ): ActivitySummaryDismissed {
+    return { at: 1_000, workIds: [], subagentIds: [], workflowRunIds: [], ...overrides };
+  }
 
-  it("only applies inline offset when content can render in expanded inline mode", () => {
-    expect(
-      shouldUseConversationStatusPanelInlineLayout({
-        hasContent: true,
-        variant: "auto",
-      }),
-    ).toBe(true);
-    expect(
-      shouldUseConversationStatusPanelInlineLayout({
-        hasContent: false,
-        variant: "panel",
-      }),
-    ).toBe(false);
-    expect(
-      shouldUseConversationStatusPanelInlineLayout({
-        hasContent: true,
-        variant: "mini",
-      }),
-    ).toBe(false);
-  });
-});
-
-// composer 徽标直达（docs/dynamic-workflow/presentation.md「Other places a run appears」）：
-// 判定吃的是 buildConversationStatusPanelModel 的产出，徽标与胶囊共用同一份运行态真值。
-describe("resolveSoleRunningWorkflowRunTarget", () => {
-  const workflowWork = backgroundWork({
-    workId: "dwfrun-1",
-    kind: "workflow",
-    title: "发布前检查",
-    startedAt: 1_700_000_000_000,
-  });
-
-  it("returns the open target when the only running activity is one workflow run", () => {
-    const model = buildConversationStatusPanelModel({
-      backgroundWorks: [workflowWork],
-      workflowRuns: [workflowRun()],
-    });
-
-    expect(resolveSoleRunningWorkflowRunTarget(model)).toEqual({
-      runId: "dwfrun-1",
-      toolCallId: "tool-wf-1",
-      workflowName: "发布前检查",
-    });
-  });
-
-  it("treats a pending run as running and omits the name when the title is the id", () => {
-    const model = buildConversationStatusPanelModel({
-      backgroundWorks: [
-        backgroundWork({ workId: "dwfrun-1", kind: "workflow", title: "dwfrun-1" }),
-      ],
-      workflowRuns: [workflowRun({ status: "pending" })],
-    });
-
-    expect(resolveSoleRunningWorkflowRunTarget(model)).toEqual({
-      runId: "dwfrun-1",
-      toolCallId: "tool-wf-1",
-    });
-  });
-
-  it("returns null once a terminal or a subagent runs alongside the workflow", () => {
-    const withBash = buildConversationStatusPanelModel({
-      backgroundWorks: [workflowWork, backgroundWork({ workId: "bash-1", kind: "bash" })],
-      workflowRuns: [workflowRun()],
-    });
-    expect(resolveSoleRunningWorkflowRunTarget(withBash)).toBeNull();
-
-    const withSubagent = buildConversationStatusPanelModel({
-      backgroundWorks: [workflowWork],
-      workflowRuns: [workflowRun()],
-      runningSubagents: [
-        {
-          childSessionId: "child-1",
-          agentId: "agent-1",
-          subagentType: "Explore",
-          title: "分析",
-          status: "running",
-        },
-      ],
-    });
-    expect(resolveSoleRunningWorkflowRunTarget(withSubagent)).toBeNull();
-  });
-
-  it("returns null for two workflow runs and for a sole run without a tool call id", () => {
-    const two = buildConversationStatusPanelModel({
-      backgroundWorks: [workflowWork, backgroundWork({ workId: "dwfrun-2", kind: "workflow" })],
-      workflowRuns: [workflowRun(), workflowRun({ runId: "dwfrun-2", toolCallId: "tool-wf-2" })],
-    });
-    expect(resolveSoleRunningWorkflowRunTarget(two)).toBeNull();
-
-    const withoutToolCallId = buildConversationStatusPanelModel({
-      backgroundWorks: [workflowWork],
-      workflowRuns: [workflowRun({ toolCallId: undefined })],
-    });
-    expect(resolveSoleRunningWorkflowRunTarget(withoutToolCallId)).toBeNull();
-
-    // 偏斜降级行（work 有、run 无）同样没有可开的详情页。
-    const degraded = buildConversationStatusPanelModel({
-      backgroundWorks: [workflowWork],
+  it("keeps only running works in the running list and routes terminal bash works to ended", () => {
+    const backgroundWorks = [
+      backgroundWork({ workId: "bash-run", kind: "bash" }),
+      backgroundWork({ workId: "bash-done", kind: "bash", status: "resultPending", endedAt: 900 }),
+      backgroundWork({ workId: "bash-fail", kind: "bash", status: "failed", endedAt: 900 }),
+      backgroundWork({ workId: "agent-done", kind: "subagent", status: "cancelled" }),
+    ];
+    const summary = buildActivityCapsuleSummary({
+      model: capsuleModel({ backgroundWorks }),
+      backgroundWorks,
       workflowRuns: [],
     });
-    expect(degraded.runningWorkflowRuns).toHaveLength(1);
-    expect(resolveSoleRunningWorkflowRunTarget(degraded)).toBeNull();
 
-    expect(resolveSoleRunningWorkflowRunTarget(buildConversationStatusPanelModel({}))).toBeNull();
+    expect(summary.runningBashWorks.map((work) => work.workId)).toEqual(["bash-run"]);
+    expect(summary.endedBashWorks.map((work) => work.workId)).toEqual(["bash-done", "bash-fail"]);
+    expect(summary.failedCount).toBe(1);
+    expect(summary.completedBashCount).toBe(1);
+    // 已结束的 subagent 不进明细（NIBI 无 ended 子代理投影，历史走目录）。
+    expect(summary.endedCount).toBe(2);
+  });
+
+  it("keeps terminal workflow runs out of the running list and into ended details", () => {
+    const workflowRuns = [
+      workflowRun({ runId: "dwfrun-live", status: "running" }),
+      workflowRun({ runId: "dwfrun-pending", status: "pending" }),
+      workflowRun({ runId: "dwfrun-ok", status: "completed" }),
+      workflowRun({ runId: "dwfrun-err", status: "errored" }),
+      workflowRun({ runId: "dwfrun-stop", status: "stopped" }),
+    ];
+    const summary = buildActivityCapsuleSummary({
+      model: capsuleModel({ workflowRuns }),
+      workflowRuns,
+    });
+
+    expect(summary.runningWorkflowRuns.map((row) => row.runId)).toEqual([
+      "dwfrun-live",
+      "dwfrun-pending",
+    ]);
+    expect(summary.endedWorkflowRuns.map((run) => run.runId)).toEqual([
+      "dwfrun-ok",
+      "dwfrun-err",
+      "dwfrun-stop",
+    ]);
+    expect(summary.previewCompletedCount).toBe(1);
+    expect(summary.failedCount).toBe(1);
+    expect(summary.stoppedCount).toBe(1);
+  });
+
+  it("hides dismissed ended details by identity list", () => {
+    const backgroundWorks = [
+      backgroundWork({ workId: "bash-old", kind: "bash", status: "failed", endedAt: 500 }),
+      backgroundWork({ workId: "bash-new", kind: "bash", status: "failed", endedAt: 2_000 }),
+    ];
+    const workflowRuns = [
+      workflowRun({ runId: "dwfrun-old", status: "completed" }),
+      workflowRun({ runId: "dwfrun-new", status: "stopped" }),
+    ];
+    const summary = buildActivityCapsuleSummary({
+      model: capsuleModel({ backgroundWorks, workflowRuns }),
+      backgroundWorks,
+      workflowRuns,
+      activitySummaryDismissed: dismissed({
+        workIds: ["bash-old"],
+        workflowRunIds: ["dwfrun-old"],
+      }),
+    });
+
+    expect(summary.endedBashWorks.map((work) => work.workId)).toEqual(["bash-new"]);
+    expect(summary.endedWorkflowRuns.map((run) => run.runId)).toEqual(["dwfrun-new"]);
+    // 失败数只属于当前展示批次：旧失败已收起，不再计数。
+    expect(summary.failedCount).toBe(1);
+  });
+
+  it("projects the completed count in three states", () => {
+    // undefined = 旧 CLI：回退预览计数（completed run 数）。
+    const legacy = buildActivityCapsuleSummary({
+      model: capsuleModel(),
+      workflowRuns: [workflowRun({ runId: "dwfrun-ok", status: "completed" })],
+    });
+    expect(legacy.completedCount).toBe(1);
+
+    // 数值 = CLI 权威总数 + 本轮 Bash 成功；跨轮成功不被下一轮清零。
+    const authoritative = buildActivityCapsuleSummary({
+      model: capsuleModel(),
+      backgroundWorks: [
+        backgroundWork({ workId: "bash-done", kind: "bash", status: "resultPending" }),
+      ],
+      workflowRuns: [workflowRun({ runId: "dwfrun-ok", status: "completed" })],
+      completedActivityCount: 105,
+    });
+    expect(authoritative.completedCount).toBe(106);
+
+    // null = 完整历史读取失败：不显示数字，但已观察到的成功状态不能被抹掉。
+    const unknown = buildActivityCapsuleSummary({
+      model: capsuleModel(),
+      workflowRuns: [workflowRun({ runId: "dwfrun-ok", status: "completed" })],
+      completedActivityCount: null,
+    });
+    expect(unknown.completedCount).toBeNull();
+    expect(unknown.hasCompletedResult).toBe(true);
+    expect(unknown.result).toBe("completed");
+  });
+
+  it("ranks running above failed, and keeps stopped only when nothing succeeded", () => {
+    const runningWorks = [backgroundWork({ workId: "bash-run", kind: "bash" })];
+    const running = buildActivityCapsuleSummary({
+      model: capsuleModel({ backgroundWorks: runningWorks }),
+      backgroundWorks: runningWorks,
+    });
+    expect(running.result).toBe("running");
+
+    const failedWorks = [
+      backgroundWork({ workId: "bash-fail", kind: "bash", status: "failed", endedAt: 900 }),
+    ];
+    const failed = buildActivityCapsuleSummary({
+      model: capsuleModel({ backgroundWorks: failedWorks }),
+      backgroundWorks: failedWorks,
+    });
+    expect(failed.result).toBe("failed");
+
+    const stoppedWorks = [
+      backgroundWork({ workId: "bash-stop", kind: "bash", status: "cancelled", endedAt: 900 }),
+    ];
+    const stopped = buildActivityCapsuleSummary({
+      model: capsuleModel({ backgroundWorks: stoppedWorks }),
+      backgroundWorks: stoppedWorks,
+    });
+    expect(stopped.result).toBe("stopped");
+
+    // 成功在场（哪怕停止也在场）→ 已完成；停止不算成功。
+    const mixedWorks = [
+      backgroundWork({ workId: "bash-stop", kind: "bash", status: "cancelled", endedAt: 900 }),
+      backgroundWork({ workId: "bash-done", kind: "bash", status: "resultPending", endedAt: 900 }),
+    ];
+    const completed = buildActivityCapsuleSummary({
+      model: capsuleModel({ backgroundWorks: mixedWorks }),
+      backgroundWorks: mixedWorks,
+    });
+    expect(completed.result).toBe("completed");
+    expect(completed.completedCount).toBe(1);
+  });
+
+  it("marks directory eligibility from archived identities only", () => {
+    const none = buildActivityCapsuleSummary({ model: capsuleModel() });
+    expect(none.hasArchivedSubagents).toBe(false);
+    expect(none.hasArchivedWorkflowRuns).toBe(false);
+
+    const archived = buildActivityCapsuleSummary({
+      model: capsuleModel(),
+      activitySummaryDismissed: dismissed({
+        subagentIds: ["child-1"],
+        workflowRunIds: ["dwfrun-1"],
+      }),
+    });
+    expect(archived.hasArchivedSubagents).toBe(true);
+    expect(archived.hasArchivedWorkflowRuns).toBe(true);
   });
 
   it("shares the row-to-target conversion with the panel row", () => {

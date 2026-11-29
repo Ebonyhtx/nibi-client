@@ -97,6 +97,7 @@ import {
 } from "@/ChatMediaAttachmentPreviewDialog.js";
 import type { LexicalChatInputHandle } from "@/LexicalChatInput.js";
 import { ChatPromptEditor } from "@/prompt-editor/ChatPromptEditor.js";
+import { ComposerStatusRow } from "@/v4/ConversationStatusPanel.js";
 import { usePromptEditorDragState } from "@/prompt-editor/usePromptEditorDragState.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { advanceComposerDraftRevision } from "@/v4/composer/composerDraftRevision.js";
@@ -189,7 +190,6 @@ import {
   recordSentConversationSelections,
 } from "@/lib/conversationSelectionReference.js";
 import { deleteConversationAnnotationWithUndo } from "@/selection-comment/index.js";
-import { ConversationBackgroundWorkTrigger } from "@/v4/composer/ConversationBackgroundWorkTrigger.js";
 import { V4ComposerCuaEntry } from "@/v4/composer/V4ComposerCuaEntry.js";
 import {
   V4ComposerModeSwitch,
@@ -494,14 +494,11 @@ export interface ConversationComposerProps {
   /** 选中思考深度；同时带上用户操作时看到的模型，避免异步回流后把 thought 归到另一模型。 */
   onSelectThought: (thought: string, modelContext: { provider: string; model: string }) => void;
   onSwitchMode: (mode: string) => void;
-  /** 打开当前 session 的 Status panel，并直达 Running 明细。 */
-  onOpenRunningBackgroundWorks?: () => void;
   /**
-   * 后台任务入口点击的落点：`"workflow-run"` = 唯一在跑的工作流直达详情页（宿主判定），
-   * 缺省 `"panel"` = 展开状态胶囊。入口据此换 tooltip；行为本身在 onOpenRunningBackgroundWorks 里。
+   * 输入框上方的状态胶囊行内容（Goal / Todo / Git / Activity，由 SessionPane 装配）。
+   * 错误 / 初始化失败横幅在场时只隐藏入口，不清除任务状态。
    */
-  backgroundWorkOpenTarget?: "panel" | "workflow-run";
-  runningSubagentCount?: number;
+  statusContent?: ReactNode;
   /** prepare/configOptions 失败时，custom provider 选择走 workspace recovery 链。 */
   onRecoverCustomModelSelection?: (
     value: string,
@@ -603,9 +600,7 @@ function ConversationComposerImpl({
   onSelectModel,
   onSelectThought,
   onSwitchMode,
-  onOpenRunningBackgroundWorks,
-  backgroundWorkOpenTarget = "panel",
-  runningSubagentCount = 0,
+  statusContent,
   onRecoverCustomModelSelection,
   onSendCompressionCommand,
   error,
@@ -2605,8 +2600,8 @@ function ConversationComposerImpl({
     ],
   );
 
-  // 左下：模式选择 + CUA 入口 + 当前 session 后台任务入口。followupMode 由 app 设置页同步到 CLI，
-  // 不在 composer 暴露局部开关；后台入口只消费同一 snapshot，不维护第二份任务状态。
+  // 左下：模式选择 + CUA 入口。后台活动入口移入输入框上方的状态胶囊行，
+  // 这里不再保留第二套计数入口；followupMode 由 app 设置页同步到 CLI，不在 composer 暴露局部开关。
   const leadingActionsNode = useMemo(
     () => (
       <>
@@ -2629,12 +2624,6 @@ function ConversationComposerImpl({
           isWebRemoteControl={isWebRemoteControl}
           currentSessionBusy={canStop}
         />
-        <ConversationBackgroundWorkTrigger
-          backgroundWorks={snapshot?.backgroundWorks ?? []}
-          runningSubagentCount={runningSubagentCount}
-          onOpen={onOpenRunningBackgroundWorks}
-          openTarget={backgroundWorkOpenTarget}
-        />
       </>
     ),
     [
@@ -2645,13 +2634,9 @@ function ConversationComposerImpl({
       draftConfig,
       handleConfigPickerOpenChange,
       isWebRemoteControl,
-      backgroundWorkOpenTarget,
-      onOpenRunningBackgroundWorks,
       onSwitchMode,
       provider,
       remoteSessionId,
-      runningSubagentCount,
-      snapshot?.backgroundWorks,
       workspaceIdentity,
       workspacePath,
     ],
@@ -2745,6 +2730,12 @@ function ConversationComposerImpl({
             </Button>
           ) : null}
         </div>
+      ) : null}
+      {/* 与横幅实际渲染条件一致，仅隐藏入口，不清除任务状态；会话/工作区切换用 key 清掉展开中的浮层。 */}
+      {!visibleError && initialization?.status !== "failed" && statusContent ? (
+        <ComposerStatusRow key={JSON.stringify([workspaceIdentity, workspacePath, sessionId])}>
+          {statusContent}
+        </ComposerStatusRow>
       ) : null}
       <div className="chat-composer-input-surface relative w-full">
         {modelSweepKey > 0 ? (

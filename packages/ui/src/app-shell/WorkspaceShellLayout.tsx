@@ -382,8 +382,6 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   sidePaneFullView,
   isBrowserOpen,
   supportsEmbeddedBrowser,
-  summaryPanelVariantOverride,
-  onSummaryPanelVariantOverrideChange,
   sidePaneState,
   recentClosedSidePaneTabs,
   projectName,
@@ -2360,8 +2358,6 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                     gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
                     gitWorktreeChangeSummary={gitWorktreeChangeSummary}
                     activeTaskChangeSummary={activeTaskChangeSummary}
-                    summaryPanelVariantOverride={summaryPanelVariantOverride}
-                    onSummaryPanelVariantOverrideChange={onSummaryPanelVariantOverrideChange}
                     onRefreshGit={handleRefreshGit}
                     onOpenGitReview={handleOpenGitReview}
                     onOpenBrowserUrl={handleOpenBrowserUrl}
@@ -2883,10 +2879,6 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                                   activeTaskChangeSummary={activeTaskChangeSummary}
                                   gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
                                   gitWorktreeChangeSummary={gitWorktreeChangeSummary}
-                                  summaryPanelVariantOverride={summaryPanelVariantOverride}
-                                  onSummaryPanelVariantOverrideChange={
-                                    onSummaryPanelVariantOverrideChange
-                                  }
                                   onRefreshGit={handleRefreshGit}
                                   onOpenGitReview={handleOpenGitReview}
                                   onPaneActiveSessionChange={handlePaneActiveSessionChange}

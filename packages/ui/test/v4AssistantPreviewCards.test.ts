@@ -215,6 +215,8 @@ vi.mock("@/v4/ConversationHeader.js", async () => {
 vi.mock("@/v4/ConversationStatusPanel.js", async () => {
   const React = await import("react");
   return {
+    ComposerStatusRow: ({ children }: { children: React.ReactNode }) =>
+      React.createElement("div", null, children),
     ConversationStatusPanel: () => React.createElement("div", { "data-testid": "mock-status" }),
   };
 });

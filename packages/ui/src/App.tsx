@@ -72,7 +72,6 @@ import { useMarketingTaskCompletionRefresh } from "@/components/marketing-touch/
 import type { AppProps, WorkspaceMainView } from "@/app-shell/types.js";
 import type {
   ChatSearchResultHighlightRequest,
-  ChatViewSummaryPanelVariant,
   ConversationFindMatchState,
 } from "@/v4/legacyChatViewTypes.js";
 import { getActiveSidePaneTab } from "@/lib/workspaceSidePane.js";
@@ -213,8 +212,6 @@ export function App({
   );
   const activeTaskId = workspaceShellNibiState.activeTaskId;
   const sidePaneOwnerId = activeTaskId;
-  const [summaryPanelVariantOverride, setSummaryPanelVariantOverride] =
-    useState<ChatViewSummaryPanelVariant | null>(null);
   const draftFocusVersion = workspaceShellNibiState.draftFocusVersion;
   const {
     isTerminalOpen,
@@ -1268,8 +1265,6 @@ export function App({
           isGitOpen={isGitOpen}
           isSidePaneOpen={isSidePaneOpen}
           sidePaneFullView={supportsSidePaneFullView ? sidePaneFullView : undefined}
-          summaryPanelVariantOverride={summaryPanelVariantOverride}
-          onSummaryPanelVariantOverrideChange={setSummaryPanelVariantOverride}
           sidePaneState={sidePaneState}
           recentClosedSidePaneTabs={recentClosedSidePaneTabs}
           shellPanelIds={shellPanelIds}

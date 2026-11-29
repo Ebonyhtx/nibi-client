@@ -133,6 +133,10 @@ body,
     transparent 70%
   );
   --nibi-paper-grain-opacity: 0.024;
+  /* 状态胶囊（输入框上方）与详情浮层的两级投影：胶囊沿用上游亮主题语义（无投影，
+     与输入框默认态一致）；浮层用小偏移、宽扩散、低透明度的柔和面板投影。 */
+  --shadow-composer-soft: 0 0 #0000;
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 8%);
 }
 
 :is(.dark, .theme-nibi-dark) {
@@ -170,6 +174,10 @@ body,
     transparent 68%
   );
   --nibi-paper-grain-opacity: 0.03;
+  /* 深色纸案上低透明度投影几乎不可见，但保留上游语义的小偏移软阴影；
+     浮层面板投影加深一档才能在暗色上托住层级。 */
+  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 32%);
 }
 
 /*
@@ -1224,6 +1232,9 @@ html[data-document-hidden] *::after {
     transparent 68%
   );
   --nibi-paper-grain-opacity: 0.022;
+  /* 同 nibi-dark：胶囊软阴影走上游深色语义；浮层面板投影按石青纸案加深。 */
+  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 36%);
   --nibi-feather-1: #5ec2b6;
   --nibi-feather-2: #7ab8df;
   --nibi-feather-3: #74b98a;
@@ -1372,6 +1383,9 @@ html[data-document-hidden] *::after {
     transparent 70%
   );
   --nibi-paper-grain-opacity: 0.018;
+  /* 海沫青浅色纸案：胶囊走上游「其他主题」软阴影；浮层投影贴本主题的淡墨语言。 */
+  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 10%);
   --nibi-feather-1: #266161;
   --nibi-feather-2: #4b8c8c;
   --nibi-feather-3: #4d8c68;

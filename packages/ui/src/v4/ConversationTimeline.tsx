@@ -58,10 +58,7 @@ import {
   splitConversationTimelineLiveTail,
   type ConversationLatestTurnSummary,
 } from "@/v4/conversationTimelineLiveTail.js";
-import {
-  getConversationContentWidthClassName,
-  getConversationStatusPanelOffsetClassName,
-} from "@/v4/conversationLayout.js";
+import { getConversationContentWidthClassName } from "@/v4/conversationLayout.js";
 import type { ConversationTurnRenderUnit } from "@/v4/conversationTurnRenderUnits.js";
 import { ConversationTurnRenderUnitCache } from "@/v4/turnRenderUnitCache/index.js";
 import {
@@ -164,7 +161,9 @@ function ConversationBackToBottomButton({
       size="icon"
       variant="outline"
       className={cn(
-        "rounded-full border-border/80 bg-card shadow-[var(--nibi-shadow-card-hover)] transition-[transform,background-color,box-shadow] duration-150 hover:-translate-y-0.5 hover:bg-card-selected",
+        // 与输入框上方状态胶囊同一套外观 token（0.5px input 边框、bg-input 覆盖到边框下、
+        // backdrop-blur-md、composer 软阴影）；沿用 outline hover，按钮保持圆形。
+        "rounded-full border-[0.5px] border-input-border bg-input bg-clip-border backdrop-blur-md shadow-(--shadow-composer-soft) transition-[transform,background-color,box-shadow] duration-150 hover:-translate-y-0.5",
         className,
       )}
       data-testid={TID_V4_TIMELINE_BOTTOM}
@@ -418,8 +417,6 @@ export interface ConversationTimelineProps {
    * 供输入框占位「工作中 N 秒」与回答气泡使用；值变化时才回调。
    */
   onLatestTurnSummaryChange?: (summary: ConversationLatestTurnSummary) => void;
-  /** 右侧状态面板对消息列的布局模式；auto 由 conversation container query 裁决。 */
-  summaryPanelLayout?: "none" | "auto" | "inline";
   conversationFindQuery?: string;
   conversationFindActiveIndex?: number;
   conversationFindNavigationRequestId?: number;
@@ -486,7 +483,6 @@ function ConversationTimelineImpl({
   floatingComposerDock = false,
   onComposerDockHeightChange,
   onLatestTurnSummaryChange,
-  summaryPanelLayout = "none",
   conversationFindQuery = "",
   conversationFindActiveIndex = -1,
   conversationFindNavigationRequestId = 0,
@@ -722,13 +718,9 @@ function ConversationTimelineImpl({
     centerYPx: number;
     maxHeightPx: number;
   } | null>(null);
-  // 右侧状态面板完整 inline 展开时，中间消息列和输入 dock 必须使用同一偏移；
-  // 否则面板会覆盖正文，而不是并排布局。
-  const summaryPanelInlineOffsetClassName =
-    getConversationStatusPanelOffsetClassName(summaryPanelLayout);
+  // 状态区已是输入框上方的胶囊行；正文列不再为右上角面板让位或偏移。
   const contentWidthClassName = getConversationContentWidthClassName({
     centeredEmptyLayout,
-    statusPanelLayout: summaryPanelLayout,
   });
 
   const syncShareSelectionPanelLayout = useCallback(() => {
@@ -2156,7 +2148,6 @@ function ConversationTimelineImpl({
                 centeredEmptyLayout
                   ? "flex w-full max-w-2xl shrink-0 items-center justify-center"
                   : "min-h-0 flex-1",
-                !centeredEmptyLayout && summaryPanelInlineOffsetClassName,
               )}
             >
               {emptyState}
@@ -2180,7 +2171,6 @@ function ConversationTimelineImpl({
                   className={cn(
                     "relative mx-auto w-full shrink-0",
                     contentWidthClassName,
-                    summaryPanelInlineOffsetClassName,
                   )}
                 >
                   {headerSlot}
@@ -2196,7 +2186,6 @@ function ConversationTimelineImpl({
                   // 用 @min-[1280px] 降级为只过渡 transform，避免大范围跳变叠加位移抖动。
                   "relative mx-auto w-full shrink-0 transition-[width,max-width,transform] duration-150 ease-out @min-[1280px]/conversation:transition-[transform]",
                   contentWidthClassName,
-                  summaryPanelInlineOffsetClassName,
                 )}
                 style={{ height: totalSize }}
               >
@@ -2242,7 +2231,6 @@ function ConversationTimelineImpl({
                     // ≥1280px 面板让位时降级为只过渡 transform，避免大范围跳变叠加位移抖动。
                     "relative mx-auto w-full shrink-0 transition-[width,max-width,transform] duration-150 ease-out @min-[1280px]/conversation:transition-[transform]",
                     contentWidthClassName,
-                    summaryPanelInlineOffsetClassName,
                   )}
                 >
                   <ConversationTurnGroup
@@ -2263,7 +2251,6 @@ function ConversationTimelineImpl({
                   className={cn(
                     "relative mx-auto w-full shrink-0",
                     contentWidthClassName,
-                    summaryPanelInlineOffsetClassName,
                   )}
                 >
                   <ConversationPendingGuideList
@@ -2317,8 +2304,7 @@ function ConversationTimelineImpl({
                   !centeredEmptyLayout &&
                     !floatingComposerDock &&
                     "px-4 pb-[max(1rem,env(safe-area-inset-bottom))]",
-                  !centeredEmptyLayout && summaryPanelInlineOffsetClassName,
-                )}
+                  )}
               >
                 <div data-v4-back-to-bottom-anchor="composer-dock" className="relative">
                   {backToBottomVisible ? (
@@ -2328,7 +2314,7 @@ function ConversationTimelineImpl({
                       //
                       // 圆钮采用自己的居中定位；`pointer-events-auto` 保留：
                       // 它是"按钮点得动"唯一可断言的契约。
-                      className="pointer-events-auto absolute bottom-full left-1/2 z-30 mb-2 -translate-x-1/2 shadow-sm"
+                      className="pointer-events-auto absolute bottom-full left-1/2 z-30 mb-4 -translate-x-1/2"
                       label={intl.formatMessage({ id: "chat.scrollToBottom" })}
                       onClick={handleBackToBottom}
                     />

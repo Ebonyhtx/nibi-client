@@ -1,10 +1,10 @@
 import type { GitRepositorySummary } from "@nibi/shared";
 import type {
+  ActivitySummaryDismissed,
   BackgroundWorkSummary,
   GoalState,
   PlanState,
   RunningSubagentSummary,
-  ToolCallRow,
   WorkflowRunState,
 } from "@nibi/shared/nibi-protocol-v4";
 import type { SessionWorkflowPhaseSummary } from "@nibi/shared/nibi-protocol-v4";
@@ -12,7 +12,6 @@ import {
   deriveSessionWorkflowPhases,
   workflowRunStepCounts,
 } from "@nibi/shared/nibi-protocol-v4";
-import { extractPlanToolCallContent, getPlanDirectoryTitle } from "@/lib/planToolCall.js";
 import { workflowRunParallelPhaseLabel } from "@/lib/workflowRunLine.js";
 
 export interface ConversationStatusPanelGitModel {
@@ -32,18 +31,6 @@ export interface ConversationStatusPanelPlanModel {
   completedCount: number;
   waitingCount: number;
   totalCount: number;
-}
-
-export interface ConversationStatusPanelSessionPlanItem {
-  rowId: number;
-  toolCallId: string;
-  markdown: string;
-  title?: string;
-  planFilePath?: string;
-}
-
-export interface ConversationStatusPanelSessionPlansModel {
-  items: ConversationStatusPanelSessionPlanItem[];
 }
 
 export interface ConversationStatusPanelRunningSubagent extends RunningSubagentSummary {
@@ -94,8 +81,8 @@ export interface ConversationStatusPanelWorkflowRun {
  * 「打开哪个 run 的详情页」的意图。会话与 workspace 身份由宿主补齐，面板不感知 scope
  * （与工具卡走同一个 handler，不存在第二条打开路径）。
  *
- * 住在模型文件而不是组件里：composer 徽标的直达判定（`resolveSoleRunningWorkflowRunTarget`）
- * 与面板行产出同一形状，组件层从模型取类型，不反向依赖。
+ * 住在模型文件而不是组件里：Activity 胶囊浮层的 run 行与状态卡时代的 composer 徽标
+ * 共用这一形状，组件层从模型取类型，不反向依赖。
  */
 export interface ConversationStatusPanelWorkflowRunTarget {
   runId: string;
@@ -106,7 +93,7 @@ export interface ConversationStatusPanelWorkflowRunTarget {
 /**
  * 面板行 → 打开意图。无 `toolCallId` 即 null（没有可开的详情页 tab）。名字只在真有时带上：
  * `title ≡ runId` 是未命名 run 的兜底样子（core 的 workflowTaskSubject 落到 taskId），把 runId
- * 冻进 tab 标签比通用兜底名更糟。面板行与 composer 徽标直达共用这一处换算。
+ * 冻进 tab 标签比通用兜底名更糟。Activity 胶囊浮层的 run 行统一走这一处换算。
  */
 export function workflowRunOpenTarget(
   run: ConversationStatusPanelWorkflowRun,
@@ -123,7 +110,6 @@ export interface ConversationStatusPanelModel {
   hasContent: boolean;
   git: ConversationStatusPanelGitModel | null;
   goal: GoalState | null;
-  sessionPlans: ConversationStatusPanelSessionPlansModel | null;
   plan: ConversationStatusPanelPlanModel | null;
   runningBashWorks: BackgroundWorkSummary[];
   runningSubagentWorks: ConversationStatusPanelRunningSubagent[];
@@ -136,8 +122,6 @@ export interface BuildConversationStatusPanelModelInput {
   gitDirtyFileCount?: number;
   gitWorktreeChangeSummary?: { added: number; removed: number } | null;
   goal?: GoalState | null;
-  sessionPlans?: readonly ToolCallRow[];
-  workspacePath?: string;
   plan?: PlanState | null;
   backgroundWorks?: readonly BackgroundWorkSummary[];
   runningSubagents?: readonly RunningSubagentSummary[];
@@ -195,35 +179,6 @@ function buildPlanModel(plan: PlanState | null | undefined) {
     waitingCount: plan.items.length - completed.length,
     totalCount: plan.items.length,
   };
-}
-
-function buildSessionPlansModel(
-  rows: readonly ToolCallRow[] | undefined,
-  workspacePath: string | undefined,
-): ConversationStatusPanelSessionPlansModel | null {
-  if (!rows?.length) return null;
-  const items = rows
-    .filter(
-      (row) =>
-        row.toolName === "ExitPlanMode" &&
-        (row.status === "success" || row.status === "error" || row.status === "cancelled"),
-    )
-    .toSorted((left, right) => right.rowId - left.rowId)
-    .flatMap((row) => {
-      const content = extractPlanToolCallContent(row, workspacePath ?? "");
-      if (!content.markdown) return [];
-      const title = getPlanDirectoryTitle(content.markdown);
-      return [
-        {
-          rowId: row.rowId,
-          toolCallId: row.toolCallId,
-          markdown: content.markdown,
-          ...(title ? { title } : {}),
-          ...(content.planFilePath ? { planFilePath: content.planFilePath } : {}),
-        },
-      ];
-    });
-  return items.length > 0 ? { items } : null;
 }
 
 /**
@@ -321,23 +276,18 @@ export function workflowRunWords(
 }
 
 /**
- * composer 徽标直达：本会话的运行态**恰好**
- * 是一条可开详情页的 workflow run 时，返回它的打开意图；否则 null，徽标退回展开胶囊。
- *
- * 判定条件逐项都有理由：终端 / 子代理为零——徽标是它们唯一的入口，直达会把它们藏掉；
- * workflow 恰一条——两条以上选哪条是用户的事；带 `toolCallId`——降级行（work 有、run 无）与
- * 旧 CLI 的 run 没有可开的详情页，与面板行「不可点」同义，退回胶囊让 Stop 仍可达。
- * 输入就是 `buildConversationStatusPanelModel` 的产出：徽标与胶囊共用同一份运行态真值。
+ * Workflow run 内部子代理的归属集合：`actors[].sessionId` 是协议写明的归属事实
+ * （sessionId 缺席 = 没有关联，不猜测也不隐藏）。Activity 胶囊用它把「Workflow 内部
+ * 子代理」从独立 Subagent 计数与列表里去掉——它们在所属 run 的详情里看，不重复占一层。
  */
-export function resolveSoleRunningWorkflowRunTarget(
-  model: Pick<
-    ConversationStatusPanelModel,
-    "runningBashWorks" | "runningSubagentWorks" | "runningWorkflowRuns"
-  >,
-): ConversationStatusPanelWorkflowRunTarget | null {
-  if (model.runningBashWorks.length > 0 || model.runningSubagentWorks.length > 0) return null;
-  if (model.runningWorkflowRuns.length !== 1) return null;
-  return workflowRunOpenTarget(model.runningWorkflowRuns[0]!);
+export function collectWorkflowChildSessionIds(
+  runs: readonly WorkflowRunState[],
+): Set<string> {
+  return new Set(
+    runs.flatMap((run) =>
+      run.actors.flatMap((actor) => (actor.sessionId ? [actor.sessionId] : [])),
+    ),
+  );
 }
 
 export function buildConversationStatusPanelModel(
@@ -345,7 +295,6 @@ export function buildConversationStatusPanelModel(
 ): ConversationStatusPanelModel {
   const git = input.isOfficeMode ? null : buildGitModel(input);
   const goal = input.goal ?? null;
-  const sessionPlans = buildSessionPlansModel(input.sessionPlans, input.workspacePath);
   const plan = buildPlanModel(input.plan);
   const runningBashWorks: BackgroundWorkSummary[] = [];
   const workflowWorkByWorkId = new Map<string, BackgroundWorkSummary>();
@@ -414,7 +363,6 @@ export function buildConversationStatusPanelModel(
   return {
     git,
     goal,
-    sessionPlans,
     plan,
     runningBashWorks,
     runningSubagentWorks,
@@ -422,11 +370,127 @@ export function buildConversationStatusPanelModel(
     hasContent: Boolean(
       git ||
       goal ||
-      sessionPlans ||
       plan ||
       runningBashWorks.length > 0 ||
       runningSubagentWorks.length > 0 ||
       runningWorkflowRuns.length > 0,
     ),
+  };
+}
+
+/**
+ * Activity 胶囊的归一化汇总：运行项、已结束明细、结果计数与历史目录资格，全部从同一份
+ * 投影算出——胶囊摘要与浮层列表共用这一份结果，不再各数各的。
+ *
+ * 已结束明细的过滤规则（上游同语义）：已收起边界 `activitySummaryDismissed` 按**身份清单**
+ * 纯成员判断挡旧明细（Bash workId、workflow runId）；同一身份重新执行后仍走原 ID 的，
+ * 上游对 Subagent 明细才补 `endedAt > at` 的时刻比较——NIBI 没有 ended Subagent 明细投影
+ * （cursor query 按需取，snapshot 只带目录总数），所以这里只剩 Bash 与 workflow run 两类，
+ * Subagent 历史一律走目录入口。
+ */
+export interface ConversationActivityCapsuleSummary {
+  /** 独立运行项（Workflow 内部子代理已按 `collectWorkflowChildSessionIds` 去除）。 */
+  runningBashWorks: BackgroundWorkSummary[];
+  runningSubagentWorks: ConversationStatusPanelRunningSubagent[];
+  runningWorkflowRuns: ConversationStatusPanelWorkflowRun[];
+  runningCount: number;
+  /** 本轮（未收起）已结束明细：Bash 与 workflow run；Subagent 无明细投影。 */
+  endedBashWorks: BackgroundWorkSummary[];
+  endedWorkflowRuns: WorkflowRunState[];
+  endedCount: number;
+  failedCount: number;
+  stoppedCount: number;
+  /** 本轮 Bash 成功（resultPending 待投递）——跨轮成功数不含它。 */
+  completedBashCount: number;
+  /** 旧 CLI 兼容预览：completed run 数（无 ended 子代理明细可加）。 */
+  previewCompletedCount: number;
+  /**
+   * 跨轮成功数三态：null = 完整历史读取失败（不显示数字）；undefined = 旧 CLI（回退
+   * 预览计数）；数值 = CLI 权威 `completedActivityCount` + 本轮 Bash 成功。
+   */
+  completedCount: number | null | undefined;
+  hasCompletedResult: boolean;
+  /** 胶囊主文案的结果档位：运行优先，其次失败、停止、已完成。 */
+  result: "running" | "failed" | "stopped" | "completed";
+  /** 已收起边界里出现过 Subagent / Workflow 身份——目录入口的资格事实（宿主能力另行 AND）。 */
+  hasArchivedSubagents: boolean;
+  hasArchivedWorkflowRuns: boolean;
+}
+
+export function buildActivityCapsuleSummary(input: {
+  model: Pick<
+    ConversationStatusPanelModel,
+    "runningBashWorks" | "runningSubagentWorks" | "runningWorkflowRuns"
+  >;
+  backgroundWorks?: readonly BackgroundWorkSummary[];
+  workflowRuns?: readonly WorkflowRunState[];
+  completedActivityCount?: number | null;
+  activitySummaryDismissed?: ActivitySummaryDismissed;
+}): ConversationActivityCapsuleSummary {
+  const dismissed = input.activitySummaryDismissed;
+
+  // 已结束的 Bash：running 之外的都算；resultPending 是成功待投递。按已收起身份清单过滤。
+  const endedBashWorks = (input.backgroundWorks ?? []).filter(
+    (work) =>
+      work.kind === "bash" &&
+      work.status !== "running" &&
+      !dismissed?.workIds.includes(work.workId),
+  );
+  // 已结束的 workflow run：pending/running 之外的都是终态，按已收起身份清单过滤。
+  const endedWorkflowRuns = (input.workflowRuns ?? []).filter(
+    (run) =>
+      run.status !== "pending" &&
+      run.status !== "running" &&
+      !dismissed?.workflowRunIds.includes(run.runId),
+  );
+  const runningCount =
+    input.model.runningBashWorks.length +
+    input.model.runningSubagentWorks.length +
+    input.model.runningWorkflowRuns.length;
+  const failedCount =
+    endedBashWorks.filter((work) => work.status === "failed").length +
+    endedWorkflowRuns.filter((run) => run.status === "errored").length;
+  const stoppedCount =
+    endedBashWorks.filter((work) => work.status === "cancelled").length +
+    endedWorkflowRuns.filter((run) => run.status === "stopped").length;
+  const completedBashCount = endedBashWorks.filter(
+    (work) => work.status === "resultPending",
+  ).length;
+  const previewCompletedCount = endedWorkflowRuns.filter(
+    (run) => run.status === "completed",
+  ).length;
+  // null 只表示完整数量未知，不能抹掉已观察到的成功状态；undefined 兼容旧 CLI。
+  const completedCount =
+    input.completedActivityCount === null
+      ? null
+      : completedBashCount + (input.completedActivityCount ?? previewCompletedCount);
+  const hasCompletedResult =
+    (completedCount ?? 0) > 0 || completedBashCount + previewCompletedCount > 0;
+  const result: ConversationActivityCapsuleSummary["result"] = runningCount > 0
+    ? "running"
+    : failedCount > 0
+      ? "failed"
+      : !hasCompletedResult && stoppedCount > 0
+        ? "stopped"
+        : "completed";
+  const endedCount = endedBashWorks.length + endedWorkflowRuns.length;
+
+  return {
+    runningBashWorks: input.model.runningBashWorks,
+    runningSubagentWorks: input.model.runningSubagentWorks,
+    runningWorkflowRuns: input.model.runningWorkflowRuns,
+    runningCount,
+    endedBashWorks,
+    endedWorkflowRuns,
+    endedCount,
+    failedCount,
+    stoppedCount,
+    completedBashCount,
+    previewCompletedCount,
+    completedCount,
+    hasCompletedResult,
+    result,
+    hasArchivedSubagents: Boolean(dismissed?.subagentIds.length),
+    hasArchivedWorkflowRuns: Boolean(dismissed?.workflowRunIds.length),
   };
 }
