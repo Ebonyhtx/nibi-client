@@ -539,6 +539,27 @@ impl Live {
             _ => false,
         }
     }
+
+    /// 立即发送抢占的前台认领（agents.md §4.1.1）：子代理还在跑、没转过后台，而且它的前台等待
+    /// 没有先一步结束（`run_finished` 是子循环任务的 `is_finished()`——收尾已完成的不认领，结果
+    /// 走前台）。成功时登记成后台：登记在先（Bash 转后台的同一纪律），父调用回“已启动”时它已经
+    /// 算后台工作，终态通知由收尾按这条登记路由。判定与登记在同一把锁里：先结算后抢占的竞态以
+    /// 这里的状态为准（已停放/已结束的不再认领）。
+    pub(crate) fn claim_background(&self, agent: &AgentId, run_finished: bool) -> bool {
+        if run_finished {
+            return false;
+        }
+        self.change(|agents| {
+            let Some(entry) = agents.get_mut(agent) else {
+                return false;
+            };
+            if entry.background || !matches!(entry.state, AgentState::Running { .. }) {
+                return false;
+            }
+            entry.background = true;
+            true
+        })
+    }
 }
 
 /// 状态转移之后统一记时刻：进入运行时重新开始计时，离开运行（停放、结束）时记结束时刻。状态改在很多处

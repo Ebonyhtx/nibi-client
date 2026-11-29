@@ -1369,7 +1369,8 @@ impl Projection {
             .filter(|row| {
                 row["kind"] == "subagent"
                     && row["status"] == "running"
-                    && row["backgrounded"] == true
+                    // 前台子代理行没有 backgrounded 键（抢占转后台才有）：读缺失键必须走 get。
+                    && row.get("backgrounded").and_then(Value::as_bool) == Some(true)
             })
             .filter_map(|row| {
                 // 子代理行的必填字段（schema 是 strict：缺一个键会让客户端拒掉整帧 patch）。
@@ -1410,7 +1411,9 @@ impl Projection {
             .collect();
         let mut changed = false;
         for row in &mut self.rows {
-            if row["kind"] != "subagent" || row["backgrounded"] != true {
+            if row["kind"] != "subagent"
+                || row.get("backgrounded").and_then(Value::as_bool) != Some(true)
+            {
                 continue;
             }
             let Some(work) = row["workId"].as_str() else {

@@ -799,6 +799,16 @@ pub trait Interactions: Send + Sync {
     fn lasting(&self, _session: &SessionId) -> Option<Arc<dyn Interactions>> {
         None
     }
+
+    /// 本回合挂起的、发起方是子代理工具调用的询问（`asked_by` 是子代理名的）：立即发送抢占把前台
+    /// 子代理转后台时，actor 借它把这些审批从回合级改挂会话级（agents.md §4.1.1——审批请求属于
+    /// child，不随父轮关闭）。缺省空：没有挂起询问面的实现没有可改挂的。
+    async fn turn_asks_by_agent(&self, _session: &SessionId, _asked_by: &str) -> Vec<ToolUseId> {
+        Vec::new()
+    }
+
+    /// 把一条回合级询问改挂会话级（抢占的同一后续）：等待方不动，回合收尾不再取消它。
+    async fn reclassify_ask(&self, _session: &SessionId, _tool_use: &ToolUseId) {}
 }
 
 #[cfg(test)]

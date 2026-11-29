@@ -558,3 +558,7 @@ mod tests;
 #[cfg(test)]
 #[path = "machines_tests.rs"]
 mod machines_tests;
+
+#[cfg(test)]
+#[path = "preempt_tests.rs"]
+mod preempt_tests;

@@ -22,6 +22,7 @@ use crate::context::Context;
 use crate::index::Topics;
 use crate::live::Live;
 use crate::projection::state::Followup;
+use crate::server::{Defaults, Server};
 
 fn selection(provider: &str, model: &str, reasoning: Option<&str>) -> ModelSelection {
     ModelSelection {
@@ -992,3 +993,191 @@ async fn plain_allow_does_not_touch_the_permission_mode() {
     assert_eq!(answer["decision"], "allow");
 }
 
+
+/// sendText 的立即发送抢占（agents.md §4.1.1）：忙时 startNow 照常入队后立即提升
+/// （sendQueuedNow 的同一条通道），ack 报 startNow；空闲与显式 queue 的形状不变。
+
+/// 只登记发往内核的命令的会话句柄。
+struct SendNowHandle {
+    id: SessionId,
+    view: SessionView,
+    sent: Mutex<Vec<CommandEnvelope>>,
+}
+
+#[async_trait]
+impl SessionHandle for SendNowHandle {
+    fn id(&self) -> &SessionId {
+        &self.id
+    }
+
+    async fn send(&self, envelope: CommandEnvelope) -> KernelAck {
+        self.sent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(envelope);
+        KernelAck::Accepted {
+            result: Value::Null,
+        }
+    }
+
+    fn subscribe(
+        &self,
+        _after: Option<u64>,
+    ) -> futures_util::stream::BoxStream<'static, SequencedEvent> {
+        futures_util::stream::pending().boxed()
+    }
+
+    async fn view(&self) -> Result<SessionView, KernelError> {
+        Ok(self.view.clone())
+    }
+}
+
+/// sendText 处理方只需要 workspace 的缺省面；会话打开在这里不走（句柄直接给出）。
+struct SendNowKernel;
+
+#[async_trait]
+impl nibi_kernel_api::session_api::Kernel for SendNowKernel {
+    async fn create_session(
+        &self,
+        _request: nibi_kernel_api::session_api::CreateSession,
+    ) -> Result<SessionId, KernelError> {
+        Err(KernelError::Unsupported {
+            what: "session creation".to_owned(),
+        })
+    }
+
+    async fn open_session(
+        &self,
+        _session: &SessionId,
+    ) -> Result<Arc<dyn SessionHandle>, KernelError> {
+        Err(KernelError::Unsupported {
+            what: "session opening".to_owned(),
+        })
+    }
+
+    async fn list_sessions(
+        &self,
+        _filter: SessionFilter,
+    ) -> Result<Vec<nibi_kernel_api::store::SessionSummary>, KernelError> {
+        Ok(Vec::new())
+    }
+}
+
+async fn send_now(phase: Phase, requested: Option<&str>) -> (Ack, Vec<CommandEnvelope>) {
+    let scope = TaskScope::root("send-now-test", |_| {});
+    let (out, _host): (DuplexStream, DuplexStream) = duplex(1 << 16);
+    let (peer, _writer) = connection::start(out, &scope.spawner(), Options::default());
+    let clock = Arc::new(ResolveClock(AtomicU64::new(1_000)));
+    let context = Arc::new(Context::new(peer, clock));
+    let topics = Arc::new(Topics::new(context.clone(), &scope.spawner()));
+    let mut view = permission_view("none");
+    view.running = phase == Phase::Running;
+    view.pending = Vec::new();
+    let handle = Arc::new(SendNowHandle {
+        id: SessionId::new("session_1"),
+        view: view.clone(),
+        sent: Mutex::new(Vec::new()),
+    });
+    let dyn_handle: Arc<dyn SessionHandle> = handle.clone();
+    let live = Live::new(
+        context.clone(),
+        topics,
+        &dyn_handle,
+        &view,
+        Followup::Queue,
+        Arc::new(crate::local_ttft::LocalTtftRecorder::new("cli-1".to_owned())),
+        scope.spawner(),
+        true,
+        &[],
+    );
+    let server = {
+        let kernel: Arc<dyn nibi_kernel_api::session_api::Kernel> = Arc::new(SendNowKernel);
+        Arc::new(Server::new(
+            context,
+            kernel,
+            scope.spawner(),
+            Defaults {
+                selection: selection("p", "m", None),
+                mode: PermissionMode::Default,
+                environment: EnvironmentId::new("local"),
+            },
+            None,
+        ))
+    };
+    let mut payload = json!({"text": "now please"});
+    if let Some(requested) = requested {
+        payload["requestedDelivery"] = json!(requested);
+    }
+    let envelope = Envelope {
+        command_id: "cmd_now".to_owned(),
+        client_id: "desktop".to_owned(),
+        session_id: Some("session_1".to_owned()),
+        base_revision: None,
+        base_log_epoch: None,
+        kind: "sendText".to_owned(),
+        payload,
+        input_origin: Some("desktop".to_owned()),
+        ttft: None,
+    };
+    let ack = send_text(
+        server.as_ref(),
+        dyn_handle.as_ref(),
+        &live,
+        &envelope,
+        phase,
+        view.revision,
+    )
+    .await;
+    (ack, handle.sent.lock().unwrap().clone())
+}
+
+#[tokio::test]
+async fn a_busy_start_now_queues_then_promotes_the_input() {
+    let (ack, sent) = send_now(Phase::Running, Some("startNow")).await;
+    assert_eq!(ack.status, Status::Accepted);
+    let result = ack.result.expect("the sendText ack carries the receipt");
+    assert_eq!(
+        result["delivery"],
+        json!("startNow"),
+        "the preemption ack reports startNow: {result}"
+    );
+    // 两条命令：先照常入队（提升项是这条输入自己的命令 id），再立即提升。
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0].id.as_str(), "cmd_now");
+    assert_eq!(
+        sent[0].command,
+        Command::Submit {
+            text: "now please".to_owned(),
+            attachments: Vec::new(),
+            delivery: Delivery::Queue,
+        }
+    );
+    // 立即提升是 sendQueuedNow 的同一条通道：队列项就是这条输入的命令 id。
+    assert_eq!(sent[1].id.as_str(), "cmd_now:send-now");
+    assert_eq!(
+        sent[1].command,
+        Command::SendQueuedNow {
+            item: CommandId::new("cmd_now"),
+        }
+    );
+}
+
+#[tokio::test]
+async fn an_idle_start_now_only_submits() {
+    let (ack, sent) = send_now(Phase::CompletedSuccess, Some("startNow")).await;
+    assert_eq!(ack.status, Status::Accepted);
+    let result = ack.result.expect("the sendText ack carries the receipt");
+    assert_eq!(result["delivery"], json!("startNow"));
+    assert_eq!(sent.len(), 1, "idle sends no promotion: {sent:?}");
+    assert!(matches!(sent[0].command, Command::Submit { .. }));
+}
+
+#[tokio::test]
+async fn a_busy_queue_delivery_is_not_a_preemption() {
+    let (ack, sent) = send_now(Phase::Running, Some("queue")).await;
+    assert_eq!(ack.status, Status::Accepted);
+    let result = ack.result.expect("the sendText ack carries the receipt");
+    assert_eq!(result["delivery"], json!("queue"));
+    assert_eq!(sent.len(), 1, "explicit queue does not preempt: {sent:?}");
+    assert!(matches!(sent[0].command, Command::Submit { .. }));
+}

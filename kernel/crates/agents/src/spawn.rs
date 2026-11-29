@@ -320,14 +320,53 @@ fn abort_of(agent: &LiveAgent) -> Abort {
     }
 }
 
-/// 跑到结束。前台时 `cancel` 是父工具调用的取消信号，收到后中止子循环并等它收尾。
+/// 前台等待的取消面：父工具调用的取消令牌，与登记簿里这次运行的 abort（取消发生时读它的原因：
+/// 只有立即发送抢占 `Submit` 认领转后台，用户中断、退出照旧取消），加上抢占后的改挂回调。
+/// 改挂回调：给一条子代理审批的工具调用 id，actor 把它从回合级改挂会话级。
+pub(crate) type Reclassify = Arc<
+    dyn Fn(&ToolUseId) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+        + Send
+        + Sync,
+>;
+
+pub(crate) struct Foreground {
+    pub(crate) cancel: CancellationToken,
+    pub(crate) run_abort: Option<Abort>,
+    /// 抢占认领后的改挂回调：actor 把子代理的审批从回合级改挂会话级（agents.md §4.1.1——
+    /// 审批请求属于 child，不随父轮关闭）。
+    pub(crate) request_reclassification: Option<Reclassify>,
+}
+
+/// 一次前台驱动（[`drive`] 带前台等待时）的结局。
+pub(crate) enum Driven {
+    /// 子代理在等待里结束：已经收尾结算（轮次与结果落库、停放/结束与通知路由）。`parked` 为真时
+    /// 父调用回“已启动”（keepalive 停放）。
+    Finished {
+        finished: Box<Finished>,
+        parked: bool,
+    },
+    /// 立即发送抢占认领：子代理转后台继续跑，父调用立即回“已启动”；轮次与结果的落库、停放与
+    /// 通知由子任务在子循环结束时自己做（与 `background` 的后台续跑同一段收尾）。
+    Backgrounded,
+}
+
+/// 前台等待的结束方式（两种都已完成收尾结算）。
+enum Waited {
+    /// 子循环结束、收尾结算已做（结果与停放与否）。
+    Settled(Finished, bool),
+    /// 抢占认领：子任务继续拥有子循环，收尾也在子任务里。
+    Backgrounded,
+}
+
+/// 跑到结束。前台时 `foreground` 是父工具调用的取消面：取消发生时先做认领判断（同步段，见
+/// [`run_loop`]），认领就转后台并立即回 [`Driven::Backgrounded`]，否则照旧取消并等收尾。
 pub(crate) async fn drive(
     core: &Arc<Core>,
     agent: &LiveAgent,
     opening: Opening,
     parent: Option<Parent>,
-    cancel: Option<CancellationToken>,
-) -> Finished {
+    foreground: Option<Foreground>,
+) -> Driven {
     let Opening { messages, turn } = opening;
     let started = core.ports.clock.now_ms();
     tracing::info!(
@@ -360,15 +399,52 @@ pub(crate) async fn drive(
         .asking(&agent.definition.agent_type, agent.asks.clone())
         .with_core(core.clone()),
     );
-    let result = match core.registry() {
+    let waited = match core.registry() {
         Some(registry) => {
-            run_loop(core, agent, registry, messages, sink.clone(), abort, cancel).await
+            run_loop(core, agent, registry, messages, sink.clone(), abort, foreground, started)
+                .await
         }
         // 主线程的注册表已随内核释放（R1-13）：不带工具空跑没有意义，按失败结束。
-        None => Err(QueryError::Unsupported {
-            what: "running a subagent after the kernel was released".to_owned(),
-        }),
+        None => {
+            let result = Err(QueryError::Unsupported {
+                what: "running a subagent after the kernel was released".to_owned(),
+            });
+            let (finished, parked) = settle_run(core, agent, &sink, started, result).await;
+            Waited::Settled(finished, parked)
+        }
     };
+    match waited {
+        Waited::Backgrounded => Driven::Backgrounded,
+        Waited::Settled(finished, parked) => Driven::Finished {
+            finished: Box::new(finished),
+            parked,
+        },
+    }
+}
+
+/// 收尾三步：轮次与结果落库（[`finish`]）→ 结算（停放/结束 + 通知路由）→ 唤醒要续跑的。
+/// 前台调用与被认领的后台续跑走同一段；返回结算是否停放。
+async fn settle_run(
+    core: &Arc<Core>,
+    agent: &LiveAgent,
+    sink: &Arc<ChildSink>,
+    started: u64,
+    result: Result<QueryStop, QueryError>,
+) -> (Finished, bool) {
+    let finished = finish(core, agent, sink, started, result).await;
+    let settled = routing::settle(core, &agent.agent, &finished);
+    routing::wake(core, settled.wakes).await;
+    (finished, settled.parked)
+}
+
+/// 子循环结束后的落库：这一轮的用量、报表与重启恢复要用的终态（docs/subagent-restart-resume.md）。
+async fn finish(
+    core: &Arc<Core>,
+    agent: &LiveAgent,
+    sink: &Arc<ChildSink>,
+    started: u64,
+    result: Result<QueryStop, QueryError>,
+) -> Finished {
     // 子会话这一轮的 `turn_usage`（usage.md §2.4）：用量行是观测，写不进去只记日志。
     let status = match &result {
         Ok(QueryStop::Aborted) => CallStatus::Cancelled,
@@ -460,7 +536,10 @@ pub(crate) fn ending_of(
     }
 }
 
-/// 组装子循环并跑到结束。前台时 `cancel` 是父工具调用的取消信号，收到后中止子循环并等它收尾。
+/// 组装子循环并跑到结束。前台时 `foreground` 是父工具调用的取消面：取消发生时先做认领判断——
+/// 一段无 await 的同步代码里读原因、查注册表、选分支。所有等待出口（子循环先结束、取消先到、
+/// 子循环出错）都汇进这段或 [`Waited`] 的两个分支：收尾期间的抢占不再误认领（注册表里已不是
+/// 运行中，认领被拒），认了领的收尾按后台分支走路（agents.md §4.1.1）。
 async fn run_loop(
     core: &Arc<Core>,
     agent: &LiveAgent,
@@ -468,8 +547,9 @@ async fn run_loop(
     messages: Vec<Message>,
     sink: Arc<ChildSink>,
     abort: Abort,
-    cancel: Option<CancellationToken>,
-) -> Result<QueryStop, QueryError> {
+    foreground: Option<Foreground>,
+    started: u64,
+) -> Waited {
     // fork：主线程的整份注册表与主线程的 system（同对照实现，修复线 L-A，agents.md §8.1.2）。
     let (tools, context): (
         Arc<dyn ToolRegistry>,
@@ -516,32 +596,113 @@ async fn run_loop(
         max_turns: agent.definition.max_turns,
         prompt_hook_messages: Vec::new(),
     };
-    let run = nibi_kernel_api::orchestration::QueryRunner::run(
-        &runner,
-        request,
-        sink.clone(),
-        abort.clone(),
-    );
-    tokio::pin!(run);
-    match cancel {
-        Some(cancel) => tokio::select! {
-            result = &mut run => result,
-            () = cancel.cancelled() => {
-                abort.abort(AbortReason::User);
-                run.await
+    let Some(foreground) = foreground else {
+        let run_sink = sink.clone();
+        let result = nibi_kernel_api::orchestration::QueryRunner::run(
+            &runner, request, run_sink, abort,
+        )
+        .await;
+        let (finished, parked) = settle_run(core, agent, &sink, started, result).await;
+        return Waited::Settled(finished, parked);
+    };
+    // 抢占面：子循环放进 agents 作用域的任务里跑。认领后本调用立刻返回（句柄丢弃，任务仍属于
+    // 作用域），任务把它跑到结束并在结束时自己收尾；照旧取消或子循环先结束时，收完尾的结果
+    // 经任务交回来。
+    let task_core = core.clone();
+    let task_agent = agent.clone();
+    let task_sink = sink.clone();
+    let task_abort = abort.clone();
+    let run_sink = sink.clone();
+    let mut task = core.ports.spawner.spawn("subagent", async move {
+        let result = nibi_kernel_api::orchestration::QueryRunner::run(
+            &runner, request, run_sink, task_abort,
+        )
+        .await;
+        settle_run(&task_core, &task_agent, &task_sink, started, result).await
+    });
+    tokio::select! {
+        settled = &mut task => {
+            let (finished, parked) = joined(settled);
+            Waited::Settled(finished, parked)
+        }
+        () = foreground.cancel.cancelled() => {
+            // 认领判断（全同步）：只有立即发送抢占（Submit）认领，Stop/断连/退出照旧取消。
+            // 运行先一步结束（任务已收完尾）时不再认领——与「先结算后抢占」竞态的裁决在
+            // `claim_background` 的一把锁里，以 agents 表为准。
+            let reason = foreground.run_abort.as_ref().and_then(Abort::reason);
+            if reason == Some(AbortReason::Submit)
+                && core.live.claim_background(&agent.agent, task.is_finished())
+            {
+                tracing::info!(
+                    event = "subagent.backgrounded",
+                    session = %agent.parent,
+                    agent = %agent.agent,
+                    child = %agent.child,
+                    "the preempted subagent keeps running in the background"
+                );
+                // 父调用面摘除：输出发端放手（父回合的收尾边界才到）、进度通道收走（管线以
+                // 通道关闭为完成边界）；子代理的审批改挂会话级（回合收尾不再取消它们）。
+                sink.claim(&|tool_use| {
+                    let tool_use = tool_use.clone();
+                    let request_reclassification = foreground.request_reclassification.clone();
+                    Box::pin(async move {
+                        if let Some(request_reclassification) = request_reclassification {
+                            request_reclassification(&tool_use).await;
+                        }
+                    })
+                        as std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+                })
+                .await;
+                // 生命周期再宣告（按注册表现值）：启动事件当时按前台发的，投影的前台卡片
+                // 靠这条 Spawned 翻成后台工作卡（`backgrounded` + `workId`），终态通知仍走原链。
+                if let Some(entry) = core.live.get(&agent.agent) {
+                    core.hub.subagent_lifecycle(
+                        &entry,
+                        nibi_kernel_api::agents::SubagentLifecyclePhase::Spawned,
+                        "running".to_owned(),
+                        None,
+                    );
+                }
+                return Waited::Backgrounded;
             }
-        },
-        None => run.await,
+            // 照旧取消：原因原样传给子循环（用户中断、退出）。认领被拒的抢占也按普通取消传：
+            // 子代理里再派生的 Agent 不因此转后台，随这次取消一起结束。
+            abort.abort(match reason {
+                Some(reason @ (AbortReason::User | AbortReason::Shutdown)) => reason,
+                Some(AbortReason::Submit) | None => AbortReason::User,
+            });
+            let (finished, parked) = joined(task.await);
+            Waited::Settled(finished, parked)
+        }
     }
 }
 
-/// 后台运行：在 agents 的作用域里跑；结束后按 agents.md §5.1 停放、续跑或送出通知（`routing`）。
+/// 子任务的结局：正常是收完尾的结果与停放与否；任务体出错（panic、作用域中止）按失败结束。
+/// 结算没跑成时条目留在注册表里，由 TaskStop、无进展钟或关停回收——与修前子循环 panic 直接
+/// 掀翻父任务相比，失败不再扩散。
+fn joined(settled: Result<(Finished, bool), nibi_kernel_base::TaskError>) -> (Finished, bool) {
+    match settled {
+        Ok(settled) => settled,
+        Err(error) => (
+            Finished {
+                ending: Ending::Failed,
+                report: Report::default(),
+                usage: None,
+                error: Some(QueryError::Api {
+                    message: error.to_string(),
+                }),
+            },
+            false,
+        ),
+    }
+}
+
+/// 后台运行：在 agents 的作用域里跑；结束后按 agents.md §5.1 停放、续跑或送出通知
+/// （收尾结算在 `drive` 里做）。
 pub(crate) fn background(core: &Arc<Core>, agent: LiveAgent, opening: Opening) {
     let task_core = core.clone();
     let _task = core.ports.spawner.spawn("subagent", async move {
-        let finished = drive(&task_core, &agent, opening, None, None).await;
-        let settled = routing::settle(&task_core, &agent.agent, &finished);
-        routing::wake(&task_core, settled.wakes).await;
+        drive(&task_core, &agent, opening, None, None).await;
     });
 }
 

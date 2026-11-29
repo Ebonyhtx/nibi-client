@@ -111,7 +111,7 @@ async fn the_innermost_agent_keeps_its_name_when_forwarded() {
         Some(Parent {
             session: SessionId::new("sess_main"),
             interactions: parent.clone(),
-            progress,
+            progress: Arc::new(std::sync::Mutex::new(Some(progress))),
         }),
         None,
     );

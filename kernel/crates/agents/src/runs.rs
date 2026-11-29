@@ -24,16 +24,27 @@ pub(crate) struct RunInfo {
     pub(crate) selection: ModelSelection,
 }
 
+/// 登记簿的一项：运行的事实与它的 abort（Agent 工具认领抢占时读原因，agents.md §4.1）。
+struct RunEntry {
+    info: RunInfo,
+    abort: Abort,
+}
+
 #[derive(Default)]
-pub(crate) struct RunBook(Mutex<HashMap<RunId, RunInfo>>);
+pub(crate) struct RunBook(Mutex<HashMap<RunId, RunEntry>>);
 
 impl RunBook {
-    fn runs(&self) -> std::sync::MutexGuard<'_, HashMap<RunId, RunInfo>> {
+    fn runs(&self) -> std::sync::MutexGuard<'_, HashMap<RunId, RunEntry>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn get(&self, run: &RunId) -> Option<RunInfo> {
-        self.runs().get(run).cloned()
+        self.runs().get(run).map(|entry| entry.info.clone())
+    }
+
+    /// 这次运行的 abort（与事实同批登记、同批删除；调用发生在运行里，总能取到）。
+    pub(crate) fn abort_of(&self, run: &RunId) -> Option<Abort> {
+        self.runs().get(run).map(|entry| entry.abort.clone())
     }
 }
 
@@ -68,7 +79,13 @@ impl QueryRunner for Tracked {
             workspace: request.workspace.clone(),
             selection: request.selection.clone(),
         };
-        self.book.runs().insert(request.run.clone(), info);
+        self.book.runs().insert(
+            request.run.clone(),
+            RunEntry {
+                info,
+                abort: abort.clone(),
+            },
+        );
         let _entry = Entry {
             book: &self.book,
             run: request.run.clone(),

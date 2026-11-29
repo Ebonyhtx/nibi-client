@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use nibi_kernel_base::TaskScope;
-use nibi_kernel_api::abort::Abort;
+use nibi_kernel_api::abort::{Abort, AbortReason};
 use nibi_kernel_api::agents::{SubagentQueries, TaskListStore};
 use nibi_kernel_api::env::{EnvPath, OperationContext, Origin, WorkspaceRef};
 use nibi_kernel_api::ids::{
@@ -204,6 +204,10 @@ pub(crate) struct ParentRunner {
     pub(crate) tool: String,
     pub(crate) input: Value,
     pub(crate) output: Arc<Mutex<Option<ToolOutput>>>,
+    /// 工具调用以错误结束时的文字（`ToolError::Cancelled` 一类；正常结束为空）。
+    pub(crate) failure: Arc<Mutex<Option<String>>>,
+    /// 这次父运行的 abort（登记簿里也有；抢占测试经它发 User/Submit）。
+    pub(crate) run_abort: Arc<Mutex<Option<Abort>>>,
 }
 
 pub(crate) fn workspace() -> WorkspaceRef {
@@ -247,29 +251,81 @@ impl QueryRunner for ParentRunner {
         &self,
         request: QueryRequest,
         _sink: Arc<dyn RunSink>,
-        _abort: Abort,
+        abort: Abort,
     ) -> Result<QueryStop, QueryError> {
+        *self
+            .run_abort
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(abort.clone());
         let tool = self.registry.find(&self.tool).unwrap();
         let (progress, _updates) = mpsc::channel(16);
         let mut context = tool_context(&request.session, &request.run);
         context.agent = request.agent.clone();
         context.machine = self.machine.clone();
         context.local = self.local.clone();
+        // 执行管线给工具的取消令牌是这次运行的子令牌（executor.rs 的同一接法）：中止父运行
+        // 时工具看得到（前台抢占测试靠它触发 Agent 的认领判断）。
+        context.cancel = abort.token().child_token();
         let output = match tool.validate_input(&self.input, &context).await {
-            Validation::Invalid { message, .. } => ToolOutput {
+            Validation::Invalid { message, .. } => Some(ToolOutput {
                 content: vec![ToolResultContent::Text {
                     text: format!("<tool_use_error>{message}</tool_use_error>"),
                 }],
                 is_error: true,
                 display: Value::Null,
+            }),
+            Validation::Ok => match tool.call(self.input.clone(), context, progress).await {
+                Ok(output) => Some(output),
+                // 被取消的工具调用（ToolError::Cancelled）：记下错误文字，结果留空。
+                Err(error) => {
+                    *self.failure.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(error.to_string());
+                    None
+                }
             },
-            Validation::Ok => tool
-                .call(self.input.clone(), context, progress)
-                .await
-                .unwrap(),
         };
-        *self.output.lock().unwrap_or_else(PoisonError::into_inner) = Some(output);
+        if let Some(output) = output {
+            *self.output.lock().unwrap_or_else(PoisonError::into_inner) = Some(output);
+        }
         Ok(QueryStop::Completed)
+    }
+}
+
+/// 一次还在跑的可抢占调用（[`Harness::call_preemptible`] 的产物）。
+pub(crate) struct PreemptibleCall {
+    /// 调用的任务：结束时结果是结果文字（`None` 表示工具以错误结束，见 `failure`）。
+    pub(crate) task: nibi_kernel_base::Task<Option<ToolOutput>>,
+    /// 这次父运行的 abort（抢占用）。
+    pub(crate) run_abort: Arc<Mutex<Option<Abort>>>,
+    /// 工具调用以错误结束时的文字。
+    pub(crate) failure: Arc<Mutex<Option<String>>>,
+}
+
+impl PreemptibleCall {
+    /// 发出这次运行的抢占/中断。`run_abort` 已登记（测试先等它）。
+    pub(crate) fn abort(&self, reason: AbortReason) {
+        self.run_abort
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .expect("the parent run is not registered yet")
+            .abort(reason);
+    }
+
+    /// 等父运行的 abort 登记好（`ParentRunner::run` 的第一件事）。
+    pub(crate) async fn registered(&self) {
+        for _ in 0..10_000 {
+            if self
+                .run_abort
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+            {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the parent run was not registered");
     }
 }
 
@@ -676,6 +732,8 @@ impl Harness {
             tool: tool.to_owned(),
             input,
             output: output.clone(),
+            failure: Arc::new(Mutex::new(None)),
+            run_abort: Arc::new(Mutex::new(None)),
         };
         let runner = self.agents.track(Arc::new(parent));
         let session = SessionId::new(session);
@@ -717,6 +775,79 @@ impl Harness {
             .unwrap_or_else(PoisonError::into_inner)
             .take()
             .unwrap()
+    }
+
+    /// 同 [`Harness::call`]，但父运行的 abort 交给调用方（前台抢占测试用）：调用在 agents 的
+    /// 作用域任务里跑，工具调用的取消令牌接在这次运行的 abort 上。工具以错误结束时结果为空、
+    /// 错误文字在 `failure`。
+    pub(crate) fn call_preemptible(
+        &self,
+        session: &str,
+        tool: &str,
+        input: Value,
+    ) -> PreemptibleCall {
+        let output = Arc::new(Mutex::new(None));
+        let failure = Arc::new(Mutex::new(None));
+        let run_abort = Arc::new(Mutex::new(None));
+        let parent = ParentRunner {
+            registry: self.agents.registry(),
+            machine: self.machine.clone(),
+            local: self.local.clone(),
+            tool: tool.to_owned(),
+            input,
+            output: output.clone(),
+            failure: failure.clone(),
+            run_abort: run_abort.clone(),
+        };
+        let runner = self.agents.track(Arc::new(parent));
+        let store = self.store.clone();
+        let spawner = self._scope.spawner();
+        let name = tool.to_owned();
+        let target = session.to_owned();
+        let task = spawner.spawn("test-parent", async move {
+            let session = SessionId::new(target);
+            store
+                .create(nibi_kernel_api::store::SessionMeta {
+                    id: session.clone(),
+                    kind: nibi_kernel_api::store::SessionKind::Interactive,
+                    parent: None,
+                    workspace: workspace(),
+                    title: String::new(),
+                    trace: nibi_kernel_api::ids::TraceId::new(session.as_str()),
+                    created_at_ms: 0,
+                })
+                .await
+                .unwrap();
+            let agent = session
+                .as_str()
+                .strip_prefix("sess_subagent_")
+                .map(nibi_kernel_api::ids::AgentId::new);
+            let request = QueryRequest {
+                session,
+                run: RunId::new(format!("run_parent_{name}")),
+                workspace: workspace(),
+                agent,
+                messages: Vec::new(),
+                selection: selection(),
+                mode: PermissionMode::DontAsk,
+                source: QuerySource::MainThread,
+                max_turns: None,
+                prompt_hook_messages: Vec::new(),
+            };
+            runner
+                .run(request, Arc::new(RecordingSink::default()), Abort::new())
+                .await
+                .unwrap();
+            output
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+        });
+        PreemptibleCall {
+            task,
+            run_abort,
+            failure,
+        }
     }
 
     pub(crate) fn seen(&self) -> Vec<Seen> {

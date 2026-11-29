@@ -21,10 +21,18 @@ impl Actor {
     /// 用户中断（esc / ctrl+c）：先取消本会话全部 loop 唤醒（任务表的 owner 是 cron 能力，
     /// tools-more.md §18.1），再中止回合或后台工作；空闲时取消了唤醒也算接受。
     pub(crate) async fn interrupt(&mut self) -> Ack {
+        self.interrupting(AbortReason::User).await
+    }
+
+    /// 中止在跑的回合，`reason` 分流后续（agents.md §4.1.1）：用户中断（`User`）把在跑的前台
+    /// 子代理一并取消；立即发送抢占的 `Submit`（[`Actor::send_queued_now`] 忙时）让它们转后台
+    /// 继续跑——Agent 工具的认领判断读这个原因。回合里正在等用户回答的交互两类都取消（回合
+    /// 结束了）；后台子代理的询问不属于回合，留着。空闲时取消了唤醒也算接受。
+    pub(crate) async fn interrupting(&mut self, reason: AbortReason) -> Ack {
         let cancelled = self.deps.cron.cancel_loops(&self.meta.id).await;
         match &self.running {
             Some(running) => {
-                running.abort.abort(AbortReason::User);
+                running.abort.abort(reason);
                 // 回合里正在等用户回答的交互一并取消，等待中的工具立即得到错误并结束；后台子代理的询问不属于这个
                 // 回合，留着（agents.md §4.1.1）。
                 self.cancel_turn_asks().await;

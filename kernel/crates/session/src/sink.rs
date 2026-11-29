@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nibi_kernel_api::ids::{OperationId, SessionId};
+use nibi_kernel_api::ids::{OperationId, SessionId, ToolUseId};
 use nibi_kernel_api::message::{CompactTrigger, Message};
 use nibi_kernel_api::model::ModelSelection;
 use nibi_kernel_api::orchestration::{
@@ -34,6 +34,17 @@ pub(crate) enum SinkRequest {
     /// 工具被取消：撤回它还没回答的询问（与 `Ask` 走同一个通道，所以总排在它的 `Ask` 之后）。
     CancelAsk {
         tool_use: nibi_kernel_api::ids::ToolUseId,
+    },
+    /// 抢占认领的改挂清单（agents.md §4.1.1）：本回合挂起的、发起方是子代理的询问（`asked_by`
+    /// 是子代理名的）。
+    TurnAsksByAgent {
+        asked_by: String,
+        reply: oneshot::Sender<Vec<nibi_kernel_api::ids::ToolUseId>>,
+    },
+    /// 把一条回合级询问改挂会话级：等待方不动，回合收尾不再取消它（审批请求属于 child）。
+    ReclassifyAsk {
+        tool_use: nibi_kernel_api::ids::ToolUseId,
+        reply: oneshot::Sender<()>,
     },
     /// 工具边界领取插话与通知（不出队，query.md §4.1、§5）。
     ClaimSteering {
@@ -353,6 +364,30 @@ impl Interactions for ActorSink {
             session: self.session.clone(),
             detached: self.detached.clone(),
         }))
+    }
+
+    /// 抢占认领的改挂清单：本回合挂起的、发起方是子代理工具调用的询问。
+    async fn turn_asks_by_agent(&self, _session: &SessionId, asked_by: &str) -> Vec<ToolUseId> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.sender.clone().send(SinkRequest::TurnAsksByAgent {
+            asked_by: asked_by.to_owned(),
+            reply,
+        });
+        answer.await.unwrap_or_default()
+    }
+
+    /// 把一条回合级询问改挂会话级：等待方不动，回合收尾不再取消它。
+    async fn reclassify_ask(&self, _session: &SessionId, tool_use: &ToolUseId) {
+        let (reply, answer) = oneshot::channel();
+        let _ = self
+            .sender
+            .clone()
+            .send(SinkRequest::ReclassifyAsk {
+                tool_use: tool_use.clone(),
+                reply,
+            })
+            .await;
+        let _ = answer.await;
     }
 }
 

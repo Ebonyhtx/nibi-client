@@ -306,6 +306,15 @@ impl Actor {
                 self.ask(request, reply, crate::actor::AskScope::Turn).await
             }
             SinkRequest::CancelAsk { tool_use } => self.cancel_ask(&tool_use).await,
+            // 抢占认领的改挂清单：本回合挂起的、发起方是子代理工具调用的询问（agents.md §4.1.1）。
+            SinkRequest::TurnAsksByAgent { asked_by, reply } => {
+                let _ = reply.send(self.turn_asks_by_agent(&asked_by));
+            }
+            // 把一条回合级询问改挂会话级：等待方不动，回合收尾不再取消它（审批请求属于 child）。
+            SinkRequest::ReclassifyAsk { tool_use, reply } => {
+                self.reclassify_ask(&tool_use);
+                let _ = reply.send(());
+            }
             SinkRequest::ClaimSteering { reply } => {
                 let claimed = self.claim_steering();
                 // 用户 steer 进在跑的一轮：每个 run 重新得到一对提醒（Node steering.ts 的

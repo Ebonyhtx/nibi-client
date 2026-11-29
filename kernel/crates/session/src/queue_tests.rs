@@ -2,6 +2,7 @@
 
 use nibi_kernel_base::TaskScope;
 use nibi_kernel_api::ids::CommandId;
+use nibi_kernel_api::message::{ContentBlock, Message, ToolResultContent};
 use nibi_kernel_api::session_api::{Command, Delivery, KernelEvent};
 
 use super::tests::{answer, asked, asking_session, until_finished};
@@ -186,6 +187,64 @@ async fn send_queued_now_preempts_the_running_turn() {
         .requests()
         .iter()
         .any(|request| format!("{:?}", request.messages).contains("send me now")));
+}
+
+/// 忙时的 `sendQueuedNow` 是抢占（`Submit`，运行中提交新输入），不是用户中断：不追加中断标记、
+/// 不把在跑工具的结果换成拒绝文字（agents.md §4.1.1 的前置——Agent 工具的认领判断读这个原因；
+/// query 层的同一规则在 run_turn_tests 回归）。
+#[tokio::test]
+async fn send_queued_now_preempts_with_the_submit_reason() {
+    let scope = TaskScope::root("test", |_| {});
+    let (store, _model, session) = asking_session(&scope).await;
+    let mut events = session.subscribe(Some(0));
+    session.send(submit("c1", "ask me")).await;
+    let _asked = asked(&mut events).await;
+    session.send(submit("c2", "send me now")).await;
+    session
+        .send(queue_op(
+            "c3",
+            Command::SendQueuedNow {
+                item: CommandId::new("c2"),
+            },
+        ))
+        .await;
+    until_finished(&mut events, 2).await;
+
+    let loaded = store.load(&nibi_kernel_api::ids::SessionId::new("sess_1")).await.unwrap();
+    let texts: Vec<String> = loaded
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::User(user) => Some(user.content.iter().filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.clone()),
+                ContentBlock::ToolResult { content, .. } => Some(
+                    content
+                        .iter()
+                        .filter_map(|part| match part {
+                            ToolResultContent::Text { text } => Some(text.clone()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                _ => None,
+            }).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    // 不追加中断消息（后面的新输入本身就是上下文）。
+    assert!(
+        !texts
+            .iter()
+            .any(|text| text.starts_with("[Request interrupted by user")),
+        "a preemption does not append the interrupt message: {texts:?}"
+    );
+    // 在跑工具的结果不换成拒绝文字（Submit 只取消可中断的工具；Esc 的普通中断才会换）。
+    assert!(
+        !texts.iter().any(|text| text.contains("The user doesn't want to proceed")),
+        "a preemption keeps the running tool's own result: {texts:?}"
+    );
 }
 
 /// U36：加锁只允许 queued + 未加锁；有锁时删除/重排/立即发送/无匹配 editor 的编辑都拒绝；

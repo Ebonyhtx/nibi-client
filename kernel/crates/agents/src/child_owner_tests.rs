@@ -74,7 +74,7 @@ async fn foreground_children_forward_to_the_parent_session() {
     let child = sink(Some(Parent {
         session: SessionId::new("sess_parent"),
         interactions: root.clone(),
-        progress,
+        progress: Arc::new(std::sync::Mutex::new(Some(progress))),
     }));
     let own = SessionId::new("sess_child");
     assert_eq!(child.owner_session(&own).await, SessionId::new("sess_root"));

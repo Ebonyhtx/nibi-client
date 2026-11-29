@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use nibi_kernel_api::ids::ToolUseId;
 use nibi_kernel_api::message::{ToolResultContent, Usage};
 use nibi_kernel_api::orchestration::QueryError;
 use nibi_kernel_api::permission::PermissionDecision;
@@ -19,7 +20,6 @@ use crate::child::Parent;
 use crate::definitions::{AgentDefinition, GENERAL_PURPOSE};
 use crate::live::{AgentState, LiveAgent};
 use crate::report::{self, Ending};
-use crate::routing;
 use crate::spawn;
 
 pub(crate) const NAME: &str = "Agent";
@@ -332,19 +332,37 @@ impl Tool for AgentTool {
         let parent = Parent {
             session: context.session.clone(),
             interactions: context.interactions.clone(),
-            progress,
+            progress: Arc::new(std::sync::Mutex::new(Some(progress))),
         };
-        let finished = spawn::drive(
-            core,
-            &entry,
-            opening,
-            Some(parent),
-            Some(context.cancel.clone()),
-        )
-        .await;
-        let settled = routing::settle(core, &entry.agent, &finished);
-        routing::wake(core, settled.wakes).await;
-        if settled.parked {
+        // 前台等待：父工具调用的取消令牌，加登记簿里这次运行的 abort——取消发生时读原因：
+        // 立即发送抢占（Submit）认领转后台，Stop/断连照旧取消（agents.md §4.1.1）。认领后的
+        // 改挂回调交回会话 actor：子代理挂在父回合上的审批（asked_by 是子代理名的）从回合级
+        // 改挂会话级，回合收尾不再取消它们（审批请求属于 child）。
+        let interactions = context.interactions.clone();
+        let reclassify_session = context.session.clone();
+        let foreground = spawn::Foreground {
+            cancel: context.cancel.clone(),
+            run_abort: core.runs.abort_of(&context.run),
+            request_reclassification: Some(Arc::new(
+                move |tool_use: &ToolUseId| {
+                    let tool_use = tool_use.clone();
+                    let interactions = interactions.clone();
+                    let session = reclassify_session.clone();
+                    Box::pin(async move { interactions.reclassify_ask(&session, &tool_use).await })
+                        as std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+                },
+            )),
+        };
+        let driven = spawn::drive(core, &entry, opening, Some(parent), Some(foreground)).await;
+        let (finished, parked) = match driven {
+            // 抢占认领：子代理转后台续跑，父调用立即回“已启动”（`async_launched`，与 `run_in_background`
+            // 的启动结果同文字）；终态由收尾经通知送回会话。
+            spawn::Driven::Backgrounded => {
+                return Ok(launched_output(&entry));
+            }
+            spawn::Driven::Finished { finished, parked } => (*finished, parked),
+        };
+        if parked {
             // 还有在跑的后台子代理（交互模式）：转成后台、停放，父调用回“已启动”（`async_launched`）。
             return Ok(launched_output(&entry));
         }

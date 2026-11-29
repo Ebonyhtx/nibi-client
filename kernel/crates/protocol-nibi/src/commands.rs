@@ -1123,10 +1123,15 @@ async fn send_text(
     let running = phase == Phase::Running;
     let requested = payload["requestedDelivery"].as_str();
     let followup = live.followup();
+    // 忙时的立即发送（startNow）是抢占（agents.md §4.1.1）：照常入队后立即提升（sendQueuedNow
+    // 的同一条通道）——忙时以 `Submit` 中止当前回合（在跑的前台子代理据此转后台续跑而不是被
+    // 取消），回合收尾先开提升的这条输入；空闲（旧回合在两条命令之间结束）时直接开。guide 与
+    // 显式 queue 的语义不变。
+    let preempt_now = running && requested == Some("startNow");
     let (delivery, admitted) = match requested {
         Some("guide") if running => (Delivery::Steer, "guide"),
         None if running && followup == Followup::Guide => (Delivery::Steer, "guide"),
-        _ if running => (Delivery::Queue, "queue"),
+        _ if running => (Delivery::Queue, if preempt_now { "startNow" } else { "queue" }),
         _ => (Delivery::Queue, "startNow"),
     };
     let requested = match requested {
@@ -1188,7 +1193,28 @@ async fn send_text(
     );
     let result = json!({"type": "inputAccepted", "delivery": admitted, "inputId": command});
     match send(handle, command, submit).await {
-        KernelAck::Accepted { .. } => Ack::accepted(command, revision, Some(result)),
+        KernelAck::Accepted { .. } => {
+            if preempt_now {
+                // 立即提升（sendQueuedNow 的同一条通道；队列项就是这条输入的命令 id）：忙时抢占
+                // 当前回合、空闲时直接开。被拒只剩“项已被排水并开跑”一种实际可能——同样算立即生效。
+                let promoted = send(
+                    handle,
+                    &format!("{command}:send-now"),
+                    Command::SendQueuedNow {
+                        item: CommandId::new(command),
+                    },
+                )
+                .await;
+                if let KernelAck::Rejected { reason } = &promoted {
+                    tracing::info!(
+                        event = "protocol.send_now.already_drained",
+                        %reason,
+                        "the promoted send-now input was no longer queued"
+                    );
+                }
+            }
+            Ack::accepted(command, revision, Some(result))
+        }
         KernelAck::Duplicate => inbox::duplicate(&Ack::accepted(command, revision, Some(result))),
         KernelAck::Rejected { reason } => Ack::refused(
             command,

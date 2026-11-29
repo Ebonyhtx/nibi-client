@@ -14,6 +14,7 @@
 //! v1 是 text-only：`EditQueued` 只改正文，附件/引用/模型选择等字段由协议投影保留队列项
 //! 原值；内核没有 queued-intent store，不假装支持这些字段的改写。
 
+use nibi_kernel_api::abort::AbortReason;
 use nibi_kernel_api::ids::CommandId;
 use nibi_kernel_api::message::ContentBlock;
 use nibi_kernel_api::session_api::{QueueEditLock, QueuedInput};
@@ -238,7 +239,10 @@ impl Actor {
         self.emit_queue();
         if self.busy() {
             self.promote = Some((input, kind));
-            let _ = self.interrupt().await;
+            // 忙时抢占当前回合：原因用 `Submit`（运行中提交新输入）——在跑的前台子代理据此转后台
+            // 续跑而不是被取消（agents.md §4.1.1）；Esc 的普通中断（`User`）照旧取消它们。回合
+            // 收尾的 `start_next` 先开提升的这一项。
+            let _ = self.interrupting(AbortReason::Submit).await;
             return accepted();
         }
         self.start_promoted(input, kind).await;

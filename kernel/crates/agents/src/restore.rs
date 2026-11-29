@@ -33,7 +33,6 @@ use crate::child::Asks;
 use crate::definitions::{AgentDefinition, AgentSource};
 use crate::live::{AgentState, LiveAgent, Shown};
 use crate::report::{self, Ending, Report};
-use crate::routing;
 use crate::spawn::{self, Opening};
 
 /// 子会话里记身份与派生参数的 entry（重启后只有它能说明“这个子会话是谁”）。
@@ -398,9 +397,8 @@ fn background_limited(core: &Arc<Core>, agent: LiveAgent, opening: Opening) {
     let _task = core.ports.spawner.spawn("subagent", async move {
         // 信号量不会关闭；拿不到名额只可能是被丢弃（作用域关闭），那时也不必再跑。
         let _slot = RESUME_SLOTS.acquire().await;
-        let finished = spawn::drive(&task_core, &agent, opening, None, None).await;
-        let settled = routing::settle(&task_core, &agent.agent, &finished);
-        routing::wake(&task_core, settled.wakes).await;
+        // 收尾结算（轮次与结果落库、停放/结束与通知路由）在 `drive` 里做。
+        spawn::drive(&task_core, &agent, opening, None, None).await;
     });
 }
 

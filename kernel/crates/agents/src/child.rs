@@ -35,11 +35,13 @@ impl std::fmt::Debug for Asks {
     }
 }
 
-/// 前台子代理的父工具调用：进度与交互都交给它。
+/// 前台子代理的父工具调用：进度与交互都交给它。可克隆（认领时从 sink 整份摘除）。
+#[derive(Clone)]
 pub(crate) struct Parent {
     pub(crate) session: SessionId,
     pub(crate) interactions: Arc<dyn Interactions>,
-    pub(crate) progress: mpsc::Sender<ToolProgress>,
+    /// 父工具调用的进度通道：执行管线的进度转发以通道关闭为完成边界；认领后收走发端。
+    pub(crate) progress: Arc<Mutex<Option<mpsc::Sender<ToolProgress>>>>,
 }
 
 #[derive(Default)]
@@ -58,8 +60,8 @@ pub(crate) struct ChildSink {
     pub(crate) session: SessionId,
     /// 这次运行开头的 user 消息：子会话里写文件的 checkpoint 挂在它上面（Node `messageId`）。
     prompt: MessageId,
-    /// None：后台子代理。
-    pub(crate) parent: Option<Parent>,
+    /// None：后台子代理。认领后摘除（Mutex）：前台与后台的收尾不同路（agents.md §4.1.1）。
+    parent: Mutex<Option<Parent>>,
     /// 后台子代理询问用的父会话入口；没有时（`-p`）不询问。
     asks: Option<Asks>,
     /// 写进询问的子代理名字（agent 类型）。
@@ -91,7 +93,7 @@ impl ChildSink {
             agent,
             session,
             prompt,
-            parent,
+            parent: Mutex::new(parent),
             asks: None,
             name: String::new(),
             record: Mutex::default(),
@@ -138,12 +140,57 @@ impl ChildSink {
     }
 
     /// 询问要交给谁：前台是父工具调用，后台是父会话的入口；都没有时为 None。
-    fn asker(&self) -> Option<(&SessionId, &Arc<dyn Interactions>)> {
-        match (&self.parent, &self.asks) {
-            (Some(parent), _) => Some((&parent.session, &parent.interactions)),
-            (None, Some(asks)) => Some((&self.session, &asks.0)),
-            (None, None) => None,
+    fn asker(&self) -> Option<(SessionId, Arc<dyn Interactions>)> {
+        match self.parent() {
+            Some(parent) => Some((parent.session.clone(), parent.interactions.clone())),
+            None => self
+                .asks
+                .as_ref()
+                .map(|asks| (self.session.clone(), asks.0.clone())),
         }
+    }
+
+    /// 抢占认领（前台转后台，agents.md §4.1.1）：摘除父工具调用面。
+    ///
+    /// 输出端（`interactions`）不放手，父回合的收尾边界（`RunSink` 全部引用释放）就永远不到——
+    /// 父回合卡在收尾、提升的输入开不了轮；进度通道同样收走（管线以通道关闭为完成边界）。
+    /// 之后再没有父工具调用的收尾步骤（PostToolUse、checkpoint 都属于已交回 async_launched 的
+    /// 那次调用），摘除不影响子代理的落库。
+    ///
+    /// 等审批的子代理同样转后台：它挂在父回合上的审批（`asked_by` 是子代理名的，agents.md
+    /// §4.1.1 的同一判据）改挂到会话级——回合收尾的 `cancel_turn_asks` 只清回合级，这条询问
+    /// 留着，用户批准或拒绝后子代理继续（上游：审批请求属于 child，不随父轮关闭）。
+    pub(crate) async fn claim(
+        &self,
+        request_reclassification: &(dyn Fn(&ToolUseId) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync),
+    ) {
+        let Some(parent) = self.parent().clone() else {
+            return;
+        };
+        *self
+            .parent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        parent
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        for tool_use in parent
+            .interactions
+            .turn_asks_by_agent(&parent.session, &self.name)
+            .await
+        {
+            request_reclassification(&tool_use).await;
+        }
+    }
+
+    /// 认领后的父工具调用面（None：已是后台）。
+    fn parent(&self) -> Option<Parent> {
+        self.parent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn record(&self) -> std::sync::MutexGuard<'_, Record> {
@@ -262,7 +309,7 @@ impl Interactions for ChildSink {
             _ => None,
         };
         let _waiting = Waiting::start(&self.live, &self.agent, permission);
-        asker.ask(session, request).await
+        asker.ask(&session, request).await
     }
 
     /// 询问转给父会话，撤回也转过去（没有入口的后台子代理的询问当场按没人回答处理，没有可撤回的）。
@@ -272,7 +319,7 @@ impl Interactions for ChildSink {
         tool_use: &nibi_kernel_api::ids::ToolUseId,
     ) {
         if let Some((session, asker)) = self.asker() {
-            asker.cancel_ask(session, tool_use).await;
+            asker.cancel_ask(&session, tool_use).await;
         }
     }
 
@@ -292,7 +339,7 @@ impl Interactions for ChildSink {
 
     /// 子代理里再派生的后台子代理也经最外层会话的入口询问：前台转给父工具调用，后台就是自己的入口。
     fn lasting(&self, _session: &SessionId) -> Option<Arc<dyn Interactions>> {
-        match &self.parent {
+        match self.parent() {
             Some(parent) => parent.interactions.lasting(&parent.session),
             None => self.asks.as_ref().map(|asks| asks.0.clone()),
         }
@@ -301,7 +348,7 @@ impl Interactions for ChildSink {
     /// 前台子代理的会话级状态（定时任务、worktree）记在父会话名下（docs/specs/rust-cli/tools-more.md
     /// §10.2）；后台子代理没有父调用，是它自己。
     async fn owner_session(&self, session: &SessionId) -> SessionId {
-        match &self.parent {
+        match self.parent() {
             Some(parent) => parent.interactions.owner_session(&parent.session).await,
             None => session.clone(),
         }
@@ -313,7 +360,7 @@ impl Interactions for ChildSink {
         _session: &SessionId,
         root: nibi_kernel_api::env::EnvPath,
     ) -> Result<(), OrchestrationError> {
-        match &self.parent {
+        match self.parent() {
             Some(parent) => {
                 parent
                     .interactions
@@ -331,7 +378,7 @@ impl Interactions for ChildSink {
         &self,
         _session: &SessionId,
     ) -> Option<nibi_kernel_api::model::ModelSelection> {
-        let parent = self.parent.as_ref()?;
+        let parent = self.parent()?;
         parent.interactions.current_selection(&parent.session).await
     }
 
@@ -340,7 +387,7 @@ impl Interactions for ChildSink {
         &self,
         _session: &SessionId,
     ) -> Option<nibi_kernel_api::automation::TurnFacts> {
-        let parent = self.parent.as_ref()?;
+        let parent = self.parent()?;
         parent.interactions.turn_facts(&parent.session).await
     }
 
@@ -352,7 +399,7 @@ impl Interactions for ChildSink {
         request: nibi_kernel_api::auxiliary::AuxiliaryTextRequest,
     ) -> Result<Option<String>, OrchestrationError> {
         match self.asker() {
-            Some((session, asker)) => asker.auxiliary_text(session, request).await,
+            Some((session, asker)) => asker.auxiliary_text(&session, request).await,
             None => Ok(None),
         }
     }
@@ -460,10 +507,12 @@ impl RunSink for ChildSink {
         }
         // 后台无进展提醒的进展与在途工具（stall.rs）：同一条事件路径折进条目，不另起总线。
         self.live.note_event(&self.agent, &event);
-        // 进度只给 UI：通道满了就丢，不拖慢子循环。
-        if let Some(parent) = &self.parent {
+        // 进度只给 UI：通道满了就丢，不拖慢子循环；认领后收走（通道关闭，父调用收尾）。
+        if let Some(parent) = self.parent()
+            && let Some(progress) = parent.progress.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+        {
             let data = json!({ "agentId": self.agent, "event": event });
-            let _ = parent.progress.try_send(ToolProgress { data });
+            let _ = progress.try_send(ToolProgress { data });
         }
         true
     }

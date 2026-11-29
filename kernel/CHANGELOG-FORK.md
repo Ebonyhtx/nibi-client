@@ -1391,3 +1391,77 @@ Node 的宿主目录端口（`packages/bootstrap/src/app/model-catalog-port.ts:8
   - 验证：在 WSL Ubuntu 24.04 用 NDK r27c（API 24 clang）+ `aarch64-linux-android` target
     重跑 workflow 同一条 `cargo build --lib`，`llvm-readelf -h` 认作 Shared object、
     `llvm-nm -D` 能找到 `nibi_app_server_start`。
+
+## 13. 2026-11-29 立即发送抢占把前台子代理转后台（agents.md §4.1.1）
+
+对齐上游 v4.0.0 的「前台子代理转后台」（turn-steering 的 input_preemption 一节）：用户在子代理
+运行中立即发送（`sendQueuedNow` 忙时抢占），只是要交付新指令，不是要放弃子代理的工作——被抢占
+回合里正在跑的前台子代理不再一律杀掉，转后台继续跑；被抢占回合与新 turn 的输入形态不变（取消
+旧轮 + 普通用户消息开新轮）。
+
+实现（结构化原因 + 一处认领点，不发第二套枚举）：
+
+- **结构化原因**：抢占入口从普通中断分流出来。`session::Actor::interrupting(reason)`（cron.rs）
+  把原来的 `interrupt()` 参数化——Esc/`Command::Interrupt` 仍用 `User`；`send_queued_now` 忙时
+  （queue.rs）改用 `Submit`（kernel-api `AbortReason` 的既有变体，语义即上游的
+  `InputPreemptionAbortReason`，不必新增）。队列授权不变：提升项先记 `promote` 再抢占，回合收尾
+  的 `start_next` 先开它（等价上游 `preserveQueueAutoDrainOnCancel` + promotion lease 的授权语义）。
+- **认领点**：`agents::spawn::run_loop`。前台子循环从内联 future 改放进 agents 作用域的任务
+  （`core.ports.spawner.spawn("subagent")`，与后台续跑同一作用域），`tokio::select!` 等它或父工具
+  调用的取消令牌。取消分支里做认领判断——**一段无 await 的同步代码**：读父运行 abort 的原因
+  （登记簿 `RunBook` 新带 `abort_of`，与父运行的模型选择同一条通道）、查注册表
+  （`Live::claim_background`：还在跑、没转过后台、子循环任务没先结束）、选分支。只有 `Submit`
+  认领：`slot.background = true`（登记在先，Bash 转后台的同一纪律），父调用立即回
+  `async_launched`（与 `run_in_background` 的启动结果同文字），子任务把它跑到结束并在结束时自己
+  收尾（轮次/结果落库 → `routing::settle` → 通知，与 `spawn::background` 同一段）。`User`/`Shutdown`
+  照旧取消，原因原样传给子循环；认领被拒的 `Submit` 也按普通取消传——子代理里再派生的 Agent 不
+  因此转后台，随这次取消一起结束（上游 2026-11-12 的同一约定）。
+- **竞态纪律（上游 2026-10-30 的坑在 NIBI 结构里的对应）**：所有等待出口（子循环先结束、取消先
+  到、子循环任务出错）汇进 `Waited::{Settled, Backgrounded}` 两个分支；收尾结算只在一个地方做。
+  「先结算后抢占」与「先认领后完成」都在 `Live` 的一把锁里裁决：认领要求条目 `Running` 且未转
+  后台，结算读 `background` 定前台/后台分支——两边谁先到谁定，另一方按表行事，不会出现
+  「已结束却标后台」或两头都不收尾。子循环任务出错（panic/作用域中止）按失败结束，不再掀翻父
+  任务（修前内联 panic 会沿着 await 链传上去）。
+- **不变**：等审批的子代理同样转后台（询问属于子代理、Session 作用域，回合结束的
+  `cancel_turn_asks` 不碰它）；抢占不追加中断标记（`respond::mark_interrupted` 的既有规则，
+  run_turn_tests 回归）；被抢占回合的在跑工具结果不换拒绝文字（executor 的 Submit + Block 语义）。
+
+**差异与未做**：上游 executor 的「抢占接管点」（`InputPreemptionControl.register` + executor 判
+wait）在 NIBI 不需要对应物——executor 的 `abort_text` 对 `Submit` 已按 `InterruptBehavior` 分流，
+Agent 工具是 Block，结果原样交付；收尾段被抢占时 NIBI 交付的是真实结果（上游给取消文字）。
+`modelOverride.background: "deny"` 无 NIBI 对应物（`definition.background` 只是「缺省后台启动」），
+未做。JS 侧（`packages/core` 的 subagent runner）只有闲时自动转后台，没有抢占认领——JS 栈的
+立即发送仍杀前台子代理，待后续对齐。
+
+**真实用户路径（2026-11-29 复核补全）**：桌面本地 agent 只跑 Rust app-server（`nibi-rs`，fail-closed），
+Composer 的「立即发送」走 `sendText requestedDelivery=startNow`，此前协议层把它静默降级成 Queue——
+抢占从未发生。现在协议层 `send_text`（protocol-nibi `commands.rs`）忙时 startNow：照常入队后立即
+提升（`sendQueuedNow` 的同一条内核通道，队列项就是这条输入的命令 id），ack 报 `startNow`；提升
+在忙时以 `Submit` 抢占当前回合，直达内核认领。guide/显式 queue 语义不变；空闲时保持原有
+直接开轮。TS 面（`nibi.cjs app-server`，远端/server-cli）不经 Rust 内核，JS core runner 的抢占
+认领仍缺（见下「差异与未做」）。
+
+**认领后的父调用面摘除与审批改挂**：子代理转后台继续跑时，`ChildSink::claim`（child.rs）整份摘除
+父工具调用面——输出发端不放手，父回合的收尾边界（`RunSink` 引用全释放）永远不到，提升的输入
+开不了轮；进度通道同步收走（管线以通道关闭为完成边界）。摘除后没有父调用收尾步骤可丢（
+PostToolUse/checkpoint 属于已交回 async_launched 的那次调用）。等审批的子代理同样转后台：它挂在
+父回合上的审批（`asked_by` 是子代理名的，唯一写入点在子代理 sink 的询问里）经 `Interactions::
+turn_asks_by_agent` 列出、`reclassify_ask` 改挂会话级（session actor 新增两条 SinkRequest）——回合
+收尾的 `cancel_turn_asks` 只清回合级，审批留着，用户批准或拒绝后子代理继续。
+
+**投影修复（端到端测试暴露的存量 bug）**：`background_works` / `set_background_stalls`（
+protocol-nibi projection）用 Index 读 `row["backgrounded"]`——前台子代理行没有这个键，直接 panic
+（桌面面上任何前台子代理运行中的会话读都会炸）。改走 `get`（文件里原有的同一纪律）。认领时另发
+一条 `Subagent Spawned`（按注册表现值 background=true），前台卡片借此翻成后台工作卡
+（`backgrounded` + `workId`）。
+
+**验证**：`cargo test -p nibi-kernel-agents --lib` 149 passed（新 `preempt_tests` 3 例：Submit 认领
+→ async_launched + 后台完成通知回顶层会话；User 照旧取消不发通知；认领登记纪律以 agents 表为
+准）；`cargo test -p nibi-kernel-session --lib` 235 passed（新 `send_queued_now_preempts_with_the_
+submit_reason`：抢占不追加中断标记、不换拒绝文字）；`cargo test -p nibi-kernel-protocol-nibi
+--lib` 384 passed（新 3 例：忙时 startNow 入队+立即提升两条内核命令且 ack 报 startNow；空闲只
+入队；显式 queue 不抢占）；`cargo test -p nibi-kernel-cli --test send_now_preempt` 1 passed（真
+实内核 + 真实协议层的端到端：`v4/command` sendText 忙时 startNow → 前台子代理 async_launched 转
+后台（Spawned 重宣告 background=true）→ 回合 1 Interrupted → 提升的输入开回合 2（sn2 的模型请
+求带 "second input"）→ 放行后子代理后台完成、BackgroundWork completed 送顶层会话）；
+`cargo test -p nibi-kernel-query --lib` 158 passed；`cargo check --workspace --tests` 全绿。

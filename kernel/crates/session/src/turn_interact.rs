@@ -104,6 +104,34 @@ impl Actor {
         }
     }
 
+    /// 抢占认领的改挂清单（agents.md §4.1.1）：本回合挂起的、发起方是子代理工具调用的询问
+    /// （`asked_by` 是子代理名的，唯一写入点在子代理 sink 的询问里）。回合级才能改挂：会话级的
+    /// 本来就不随回合结束取消。
+    pub(crate) fn turn_asks_by_agent(&self, asked_by: &str) -> Vec<nibi_kernel_api::ids::ToolUseId> {
+        self.pending
+            .iter()
+            .filter(|pending| pending.scope == crate::actor::AskScope::Turn)
+            .filter(|pending| {
+                matches!(
+                    &pending.request,
+                    InteractionRequest::Permission { asked_by: Some(name), .. } if name == asked_by
+                )
+            })
+            .filter_map(|pending| Some(pending.request.tool_use().clone()))
+            .collect()
+    }
+
+    /// 把一条回合级询问改挂会话级（抢占的同一后续）：等待方（父工具调用的审批等待）不动，
+    /// 回合收尾的 `cancel_turn_asks` 不再取消它——用户批准或拒绝后子代理继续。
+    pub(crate) fn reclassify_ask(&mut self, tool_use: &nibi_kernel_api::ids::ToolUseId) {
+        for pending in &mut self.pending {
+            if pending.request.tool_use() == tool_use {
+                pending.scope = crate::actor::AskScope::Session;
+                return;
+            }
+        }
+    }
+
     /// 工具被取消，撤回它的询问（`Interactions::cancel_ask`）。
     ///
     /// 修复（R1-5）：以前工具被取消时只丢掉等回答的 future，这里的待回答交互要到回合结束才清——对话框一直显示，
