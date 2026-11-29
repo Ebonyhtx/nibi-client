@@ -2,6 +2,9 @@ import {
   CoreErrorType,
   SessionEventType,
   createCoreError,
+  isInputPreemptionAbortReason,
+  type InputPreemptionControl,
+  type InputPreemptionHandling,
   type SessionEvent,
 } from "@nibi/contracts";
 import type { ToolExecutionContext, ToolEntry, ToolExecutionModelContext } from "../types.js";
@@ -90,6 +93,23 @@ export function observeToolAdmissionClock(
   else if (payload.type === "model_request_admitted") deadline.resume();
 }
 
+/** 一次工具调用的输入抢占接管点；`decide` 供 executor 在 abort 里调用。 */
+export interface InputPreemptionSlot extends InputPreemptionControl {
+  /** 未注册判断函数时返回 "cancel"；同一次 abort 里重复调用结果必须一致。 */
+  decide(): InputPreemptionHandling;
+}
+
+/** 新建一次工具调用的输入抢占接管点；后注册的判断函数覆盖先注册的。 */
+export function createInputPreemptionSlot(): InputPreemptionSlot {
+  let registered: (() => InputPreemptionHandling) | undefined;
+  return {
+    register(decide) {
+      registered = decide;
+    },
+    decide: () => registered?.() ?? "cancel",
+  };
+}
+
 export async function executeWithTimeout<TInput, TOutput>(
   handler: (input: TInput, context: ToolExecutionContext) => Promise<TOutput>,
   input: TInput,
@@ -97,6 +117,7 @@ export async function executeWithTimeout<TInput, TOutput>(
   deadline: ToolDeadline,
   abortController: AbortController,
   entry: ToolEntry,
+  inputPreemption?: InputPreemptionSlot,
 ): Promise<TOutput> {
   return new Promise((resolve, reject) => {
     if (context.abortSignal.aborted) {
@@ -151,6 +172,15 @@ export async function executeWithTimeout<TInput, TOutput>(
 
     const abortHandler = () => {
       if (timedOut) return;
+      // 立即发送抢占时，工具注册的判断函数说 wait（前台 Agent 已转后台），就不在这里判取消，
+      // 等 handler 返回。runner 在同一次 abort 里调用同一个函数，两边结果一致；
+      // 没有注册、判断为 cancel 或其他停止原因时照旧立即取消。
+      if (
+        isInputPreemptionAbortReason(context.abortSignal.reason) &&
+        inputPreemption?.decide() === "wait"
+      ) {
+        return;
+      }
       rejectOnce(
         createCoreError(
           CoreErrorType.ToolCancelled,

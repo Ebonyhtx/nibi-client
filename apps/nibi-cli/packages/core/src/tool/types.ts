@@ -1,4 +1,8 @@
-import type { ToolSearchExecutionContext, ModelCallWrapper } from "@nibi/contracts";
+import type {
+  InputPreemptionControl,
+  ToolSearchExecutionContext,
+  ModelCallWrapper,
+} from "@nibi/contracts";
 import type { McpToolUiDescriptor } from "@nibi/shared/mcp-apps";
 // ============================================================
 // Tool Types - Core tool types for registry and executor
@@ -154,6 +158,13 @@ export interface ToolExecutionContext {
   spanId?: string;
   parentSpanId?: string;
   abortSignal: AbortSignal;
+  /**
+   * 本次工具调用的输入抢占接管点：立即发送抢占时 Agent handler 把它经
+   * SubagentRunOptions 传给 runner，runner 注册判断函数后前台等待中的子代理
+   * 转入后台而不是被取消。判断函数有副作用，只有 handler 该把它下传，
+   * 不得自行调用。缺席即本次调用没有接管点（照旧取消）。
+   */
+  inputPreemption?: InputPreemptionControl;
   backgroundTaskControlPort?: BackgroundTaskControlPort;
   emitEvent?: (event: SessionEvent) => Promise<void>;
   executionPort?: ExecutionPort;

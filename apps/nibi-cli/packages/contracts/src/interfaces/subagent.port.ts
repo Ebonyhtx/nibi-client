@@ -5,6 +5,7 @@
 import type { AgentBackgroundedOutput, AgentOutput } from "../tools/agent.js";
 import type { Model, ModelSelection } from "../model/index.js";
 import type { ModelRequestDependencies } from "../model/invocation-context.js";
+import type { InputPreemptionControl } from "../tools/contract.js";
 import type { SessionId, ToolCallId, TurnId } from "./shared.js";
 import type { TraceContext } from "../tracing/tracer.js";
 
@@ -31,6 +32,12 @@ export interface SubagentRunOptions {
     requestDependencies?: ModelRequestDependencies;
     background: "deny" | "allow";
   };
+  /**
+   * executor 为本次 Agent 工具调用提供的输入抢占接管点。runner 注册判断函数后，
+   * 立即发送抢占时前台等待中的子代理转入后台而不是被取消；缺席时照旧取消。
+   * 判断函数有副作用（真的转后台），handler 不得调用它。
+   */
+  inputPreemption?: InputPreemptionControl;
 }
 
 export interface SubagentLaunchRequest extends SubagentRunRequest {

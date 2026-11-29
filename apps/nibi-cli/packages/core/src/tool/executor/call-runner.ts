@@ -54,6 +54,7 @@ import { appendHookAdditionalContexts, serializeOutput } from "./result-serializ
 import { runToolCallWithTelemetry } from "./telemetry.js";
 import {
   ToolDeadline,
+  createInputPreemptionSlot,
   executeWithTimeout,
   linkAbortSignal,
   observeToolAdmissionClock,
@@ -467,6 +468,9 @@ async function executeToolCallImpl(
     });
     const executionAbortController = new AbortController();
     const unlinkParentAbort = linkAbortSignal(options?.signal, executionAbortController);
+    // 输入抢占接管点每次工具调用新建：Agent handler 经 context 把它传给 runner，
+    // runner 注册判断函数；abort 到达时 executor 在同一次 abort 里调用同一个函数。
+    const inputPreemptionSlot = createInputPreemptionSlot();
     // 可暂停的 deadline：本次调用内部的模型请求在准入闸门前排队时暂停计时。排队的两端
     // 以本 toolCallId 的 ModelNetworkStatus 会话事件到达，所以在事件出口拦一层即可，handler 无感。
     const deadline = new ToolDeadline(timeoutMs);
@@ -498,6 +502,7 @@ async function executeToolCallImpl(
         spanId: traceContext.spanId,
         parentSpanId: traceContext.parentSpanId,
         abortSignal: executionAbortController.signal,
+        inputPreemption: inputPreemptionSlot,
         backgroundTaskControlPort: deps.backgroundTaskControlPort,
         emitEvent,
         executionPort: deps.executionPort,
@@ -571,6 +576,7 @@ async function executeToolCallImpl(
         deadline,
         executionAbortController,
         entry,
+        inputPreemptionSlot,
       );
       const durationMs = Date.now() - startTime;
       if (isToolHandlerFailure(output)) {

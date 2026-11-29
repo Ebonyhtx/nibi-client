@@ -231,6 +231,9 @@ const agentHandler: ToolHandler = async (input, context) => {
       signal: context.abortSignal,
       ...(context.model ? { model: context.model } : {}),
       ...(context.subagentModelOverride ? { modelOverride: context.subagentModelOverride } : {}),
+      // 输入抢占接管点原样下传 runner：runner 注册判断函数，立即发送抢占时
+      // 前台等待中的子代理转后台。缺席（其他调用方）时照旧取消。
+      ...(context.inputPreemption ? { inputPreemption: context.inputPreemption } : {}),
     },
   );
 };
