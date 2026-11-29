@@ -3001,6 +3001,16 @@ export const nibiPluginInfoSchema = z
     codeBlockedReason: nibiPluginGateReasonSchema.optional(),
     // 发现时的包内容 hash；同意记录按它绑定，同版本换内容需要重新确认。
     packageHash: z.string().optional(),
+    // 工作区目录插件的声明信任判定（目录插件默认不加载）。缺省 = 非工作区候选；
+    // state=pending 时发现层已强制停用，UI 展示待信任徽标与信任入口。
+    workspaceTrust: z
+      .object({
+        state: z.enum(["trusted", "pending"]),
+        pluginRoot: z.string(),
+        declarationDigest: z.string(),
+      })
+      .strict()
+      .optional(),
     rootSource: nibiPluginScopeSchema.optional(),
     enabledSource: nibiPluginScopeSchema.optional(),
     optionSources: z.record(z.string(), nibiPluginScopeSchema).optional(),
@@ -3556,6 +3566,38 @@ export const nibiPluginsConsentResultSchema = z
   })
   .strict();
 export type NibiPluginsConsentResult = z.infer<typeof nibiPluginsConsentResultSchema>;
+
+// 工作区目录插件信任（plugins/workspaceTrust）：信任时 CLI 在文件锁内重读项目配置与
+// 插件声明，摘要必须与设置页看到的一致，否则拒绝——避免「批准 A、执行 B」。
+// trusted:false 撤销该插件根的全部记录，不要求摘要一致。
+const workspacePluginSha256DigestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+export const nibiPluginsWorkspaceTrustParamsSchema = z
+  .object({
+    workspace: nibiWorkspaceRefSchema,
+    pluginRoot: nonEmptyString,
+    declarationDigest: workspacePluginSha256DigestSchema,
+    trusted: z.boolean(),
+  })
+  .strict();
+export type NibiPluginsWorkspaceTrustParams = z.infer<
+  typeof nibiPluginsWorkspaceTrustParamsSchema
+>;
+export const nibiPluginsWorkspaceTrustReasonCodeSchema = z.enum([
+  "workspace_plugin_declaration_changed",
+  "workspace_plugin_trust_unavailable",
+]);
+export type NibiPluginsWorkspaceTrustReasonCode = z.infer<
+  typeof nibiPluginsWorkspaceTrustReasonCodeSchema
+>;
+export const nibiPluginsWorkspaceTrustResultSchema = z
+  .object({
+    accepted: z.boolean(),
+    reasonCode: nibiPluginsWorkspaceTrustReasonCodeSchema.optional(),
+  })
+  .strict();
+export type NibiPluginsWorkspaceTrustResult = z.infer<
+  typeof nibiPluginsWorkspaceTrustResultSchema
+>;
 
 // 商店信息（Store Listing）：目录条目携带的展示性元数据（显示名/icon/分类/作者/链接/hero/
 // 示例提示词），全部可选，UI 缺失时按降级矩阵处理（字母头像/隐藏区块/省略信息行）。
@@ -4275,6 +4317,8 @@ export const nibiProtocolMethods = {
   pluginsResolveSuggestedReference: "plugins/resolveSuggestedReference",
   pluginsSetEnabled: "plugins/setEnabled",
   pluginsConsent: "plugins/consent",
+  // 工作区目录插件信任：设置页逐个「信任/撤销」写入用户域存储（信任后新会话生效）。
+  pluginsWorkspaceTrust: "plugins/workspaceTrust",
   pluginsOverview: "plugins/overview",
   pluginsMarketplaceAdd: "plugins/marketplace/add",
   pluginsMarketplaceRemove: "plugins/marketplace/remove",

@@ -67,6 +67,7 @@ import type {
   NibiPluginsValidateResult,
   NibiPluginsSetEnabledResult,
   NibiPluginsConsentResult,
+  NibiPluginsWorkspaceTrustResult,
   NibiPluginsCancelOperationResult,
   NibiPluginOperationProgressNotification,
   NibiProviderRuntimeHeadersRequestParams,
@@ -164,6 +165,7 @@ import type {
   NibiAgentRemovePluginMarketplaceParams,
   NibiAgentRestoreBuiltinPluginParams,
   NibiAgentPluginConsentParams,
+  NibiAgentPluginWorkspaceTrustParams,
   NibiAgentSetPluginEnabledParams,
   NibiAgentSetAutomationEnabledParams,
   NibiAgentUninstallPluginParams,
@@ -911,6 +913,9 @@ releaseSessionsUnderDirectory?(
   describePlugin(params: NibiAgentDescribePluginParams): Promise<NibiPluginsDescribeResult>;
   setPluginEnabled(params: NibiAgentSetPluginEnabledParams): Promise<NibiPluginsSetEnabledResult>;
   setPluginConsent(params: NibiAgentPluginConsentParams): Promise<NibiPluginsConsentResult>;
+  setPluginWorkspaceTrust(
+    params: NibiAgentPluginWorkspaceTrustParams,
+  ): Promise<NibiPluginsWorkspaceTrustResult>;
   // ---- 定时任务(automation)管理 ----
   listAutomations(params: NibiAgentWorkspaceTarget): Promise<NibiAutomation[]>;
   listAllAutomations(): Promise<NibiAutomation[]>;

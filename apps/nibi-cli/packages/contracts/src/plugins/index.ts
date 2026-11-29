@@ -400,6 +400,32 @@ export interface PluginConfig {
   suppressedBuiltins: string[];
 }
 
+/**
+ * 工作区目录插件的信任判定状态（目录插件默认不加载，用户逐个信任后才在新会话生效）。
+ * 摘要与 pluginRoot 由发现层对同一批发现材料计算；`pending` 时发现层强制停用该插件。
+ */
+export interface PluginWorkspaceTrust {
+  state: "trusted" | "pending";
+  /** 插件根相对工作区根的键，统一 `/` 分隔；受管 worktree 与源仓库得到同一个键。 */
+  pluginRoot: string;
+  declarationDigest: string;
+}
+
+/** 用户域信任存储里的一条记录。 */
+export interface WorkspacePluginTrustRecord {
+  pluginRoot: string;
+  declarationDigest: string;
+}
+
+/** 随发现请求传入的工作区插件信任上下文；没有工作区插件目录时缺省。 */
+export interface WorkspacePluginDiscoveryInput {
+  workspaceRoot: string;
+  /** 工作区层 plugins.dirs 解析出的候选根（绝对路径）。 */
+  roots: readonly string[];
+  /** 用户域信任存储中属于当前工作区身份的记录。 */
+  trusted: readonly WorkspacePluginTrustRecord[];
+}
+
 export interface PluginMetadata {
   /**
    * 已解析的验收合同。仅当 manifest.acceptance 存在**且**校验通过时才有值；
@@ -459,6 +485,11 @@ export interface PluginMetadata {
   packageHash?: string;
   /** 发现来源的信任等级；P2 能力网关按它决定可授予上限。 */
   trust: PluginTrustLevel;
+  /**
+   * 工作区目录插件的声明信任判定；非工作区候选缺省。`pending` 时发现层已把插件
+   * 强制停用，UI 据此展示待信任徽标与信任入口（信任后新会话生效）。
+   */
+  workspaceTrust?: PluginWorkspaceTrust;
   /** 清单 `ui.surfaces[]` 解析结果（已校验）；未声明或全部非法时缺省。 */
   uiSurfaces?: PluginUiSurfaceDefinition[];
   userConfig?: Record<string, PluginUserConfigOption>;
@@ -548,6 +579,12 @@ export interface PluginDiscoverRequest {
    * 门禁（fail-closed）；只有确知无需裁剪的调用方才显式传放行函数。
    */
   paidPluginGate?: (plugin: PaidPluginGateInput) => PaidPluginGateResult;
+  /**
+   * 工作区目录插件的信任上下文（由 bootstrap 在发现入口读用户域信任存储后传入）：
+   * 工作区层 plugins.dirs 的候选根 + 当前工作区身份的信任记录。缺省时工作区目录
+   * 候选全部按待信任处理。
+   */
+  workspacePlugins?: WorkspacePluginDiscoveryInput;
   storageRoot: string;
   trace?: TraceContext;
   workingDirectory: string;

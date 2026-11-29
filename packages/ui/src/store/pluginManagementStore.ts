@@ -130,6 +130,17 @@ export interface PluginManagementState {
     pluginId: string,
     pluginService: IPluginManagementService,
   ) => Promise<boolean>;
+  /**
+   * 工作区目录插件的信任/撤销（plugins/workspaceTrust）。成败都重新拉取：
+   * 声明变了时要展示新的待信任摘要，成功时展示已信任状态。
+   * 拒绝时 errorCode = workspace_plugin_declaration_changed | workspace_plugin_trust_failed，
+   * 由调用方映射到 workspaceTrust.changed / workspaceTrust.failed 文案。
+   */
+  trustWorkspacePlugin: (
+    pluginId: string,
+    trusted: boolean,
+    pluginService: IPluginManagementService,
+  ) => Promise<boolean>;
   dismissConsent: () => void;
   // 按需拉取插件组件清单（名称+描述）；force 跳过缓存重试。
   describePlugin: (
@@ -573,6 +584,83 @@ export const createPluginManagementStore = (initialService?: IPluginManagementSe
         logger.error("[plugins] revoke consent failed", { pluginId, error: toMessage(error) });
         set({ error: toMessage(error), lastFailedPluginId: pluginId });
         return false;
+      }
+    },
+
+    async trustWorkspacePlugin(pluginId, trusted, pluginService) {
+      const {
+        authorityKey,
+        configScope,
+        plugins,
+        workspacePath,
+        workspaceIdentity,
+      } = get();
+      if (!workspacePath) return false;
+      const plugin = plugins.find((candidate) => candidate.id === pluginId);
+      const trust = plugin?.workspaceTrust;
+      // 没有待信任摘要就没有可提交的声明（非工作区候选或列表过期）：先重拉再让调用方决定。
+      if (!trust) {
+        await loadInto(set, get, {
+          workspacePath,
+          workspaceIdentity: workspaceIdentity ?? null,
+          authorityKey: authorityKey ?? null,
+          configScope: configScope ?? null,
+          pluginService,
+          fresh: true,
+        });
+        return false;
+      }
+      const finish = beginPluginOperation(set, get, `plugin:workspace-trust:${pluginId}`);
+      const version = get().operationVersion;
+      try {
+        const result = await pluginService.setPluginWorkspaceTrust({
+          workspacePath,
+          ...(workspaceIdentity ? { workspaceIdentity } : {}),
+          pluginRoot: trust.pluginRoot,
+          declarationDigest: trust.declarationDigest,
+          trusted,
+        });
+        // 无论成败都重新拉取：声明变了时要展示新的待信任摘要，成功时展示已信任状态。
+        await loadInto(set, get, {
+          workspacePath,
+          workspaceIdentity: workspaceIdentity ?? null,
+          authorityKey: authorityKey ?? null,
+          configScope: configScope ?? null,
+          pluginService,
+          fresh: true,
+        });
+        if (get().operationVersion !== version) return result.accepted;
+        if (!result.accepted) {
+          // 拒绝原因只留机器码：文案由调用方按插件名映射
+          // （workspaceTrust.changed / workspaceTrust.failed），避免英文机器串直接上屏。
+          set({
+            error: null,
+            errorCode:
+              result.reasonCode === "workspace_plugin_declaration_changed"
+                ? "workspace_plugin_declaration_changed"
+                : "workspace_plugin_trust_failed",
+            lastFailedPluginId: pluginId,
+          });
+        } else {
+          set({ error: null, errorCode: null, lastFailedPluginId: null });
+        }
+        return result.accepted;
+      } catch (error) {
+        logger.error("[plugins] workspace trust decision failed", {
+          pluginId,
+          trusted,
+          error: toMessage(error),
+        });
+        if (get().operationVersion === version) {
+          set({
+            error: toMessage(error),
+            errorCode: "workspace_plugin_trust_failed",
+            lastFailedPluginId: pluginId,
+          });
+        }
+        return false;
+      } finally {
+        finish();
       }
     },
 

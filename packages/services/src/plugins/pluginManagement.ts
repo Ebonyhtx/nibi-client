@@ -24,6 +24,7 @@ import type {
   NibiPluginsSetEnabledResult,
   NibiPluginsUninstallResult,
   NibiPluginsValidateResult,
+  NibiPluginsWorkspaceTrustResult,
   NibiWorkspaceRef,
 } from "@nibi/shared";
 import { ServiceChannels } from "@nibi/shared";
@@ -40,6 +41,7 @@ import type {
   NibiAgentPluginViewParams,
   NibiAgentPluginsAuditParams,
   NibiAgentPluginConsentParams,
+  NibiAgentPluginWorkspaceTrustParams,
   NibiAgentRemovePluginMarketplaceParams,
   NibiAgentRestoreBuiltinPluginParams,
   NibiAgentSetPluginEnabledParams,
@@ -112,6 +114,10 @@ export interface IPluginManagementService {
   describePlugin(params: NibiAgentDescribePluginParams): Promise<NibiPluginsDescribeResult>;
   setPluginEnabled(params: NibiAgentSetPluginEnabledParams): Promise<NibiPluginsSetEnabledResult>;
   setPluginConsent(params: NibiAgentPluginConsentParams): Promise<NibiPluginsConsentResult>;
+  /** 工作区目录插件信任（信任/撤销写入用户域存储；拒绝时 reasonCode 给出原因）。 */
+  setPluginWorkspaceTrust(
+    params: NibiAgentPluginWorkspaceTrustParams,
+  ): Promise<NibiPluginsWorkspaceTrustResult>;
   /**
    * 扩展代码请求打开自己的面板。Host-local backend 提供；旧 backend / 远端 agent 缺席，
    * renderer 按“没有事件”处理，不把缺席当成已支持。
@@ -143,6 +149,7 @@ export function withPluginTelemetry(
     "configurePlugin",
     "resetPluginConfig",
     "setPluginEnabled",
+    "setPluginWorkspaceTrust",
   ]);
   return new Proxy(service, {
     get(target, property) {

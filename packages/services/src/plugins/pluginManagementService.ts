@@ -41,6 +41,7 @@ export interface PluginManagementServiceDependencies {
     | "describePlugin"
     | "setPluginEnabled"
     | "setPluginConsent"
+    | "setPluginWorkspaceTrust"
   >;
 }
 
@@ -78,6 +79,9 @@ export function createPluginManagementService(
     marketplaces?: unknown[];
     marketplace?: { id: string };
     plugin?: { id: string; marketplace: string; source: string; version?: string };
+    // 工作区目录插件信任的拒绝结果（plugins/workspaceTrust）。
+    accepted?: boolean;
+    reasonCode?: string;
   };
   const report = (
     action: string,
@@ -248,6 +252,10 @@ export function createPluginManagementService(
     setPluginConsent: (params) =>
       observe(params.granted ? "consent_grant" : "consent_revoke", params, (clean) =>
         agent.setPluginConsent(clean as typeof params),
+      ),
+    setPluginWorkspaceTrust: (params) =>
+      observe(params.trusted ? "workspace_trust" : "workspace_trust_revoke", params, (clean) =>
+        agent.setPluginWorkspaceTrust(clean as typeof params),
       ),
     // Host-local backend 提供扩展宿主事件；旧 agent 路由没有这两条事件源，返回 None。
     // 必须用 `onDynamic*` 命名：RPC proxy 只把它当作“返回 Event 的方法”来订阅。

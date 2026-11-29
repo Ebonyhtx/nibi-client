@@ -254,6 +254,10 @@ export async function createNibiApp(options: NibiAppOptions): Promise<NibiApp> {
       env: options.env,
       logger,
       options,
+      // 目录插件信任记录按工作区身份过滤（与 Hook/MCP 信任同一 resolver）。
+      ...(options.runtimeConfig?.memory?.workspaceIdentity
+        ? { workspaceIdentity: String(options.runtimeConfig.memory.workspaceIdentity) }
+        : {}),
       startupTimer,
       workingDirectory,
     });

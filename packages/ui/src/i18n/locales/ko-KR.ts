@@ -5481,6 +5481,18 @@ const koKR: Record<string, string> = {
   "settings.plugins.detail.updateAvailable": "업데이트 가능 → v{version}",
   "settings.plugins.detail.updateNewSessionsNote": "새 세션에서 적용됩니다",
   "settings.plugins.effect.newSession": "플러그인 변경 사항은 새 세션에서 적용됩니다",
+  // 작업 공간 플러그인 디렉터리 신뢰(plugins/workspaceTrust): 디렉터리 플러그인은 기본으로
+  // 로드되지 않고, 사용자가 하나씩「신뢰」하면 로컬 사용자 영역에 기록되어 이후 새 세션에
+  // 적용됩니다. 선언이 변경되면 다시 신뢰 대기로 돌아갑니다.
+  "settings.plugins.workspaceTrust.pending": "신뢰 대기",
+  "settings.plugins.workspaceTrust.pendingHint":
+    "이 플러그인은 프로젝트 디렉터리에 있으며 이 컴퓨터에서 아직 신뢰되지 않았습니다: Hook이 실행되지 않고, MCP가 시작되지 않으며, 스킬과 명령도 나타나지 않습니다. 신뢰하면 로컬 사용자 영역에 기록되어 새 세션에 적용됩니다.",
+  "settings.plugins.workspaceTrust.trust": "신뢰",
+  "settings.plugins.workspaceTrust.trusted": "{plugin}을(를) 신뢰했습니다. 새 세션에 적용됩니다",
+  "settings.plugins.workspaceTrust.changed": "{plugin}의 선언이 변경되었습니다. 확인 후 다시 신뢰해 주세요",
+  "settings.plugins.workspaceTrust.failed": "{plugin}을(를) 신뢰할 수 없습니다",
+  "settings.plugins.workspaceTrust.revoke": "신뢰 취소",
+  "settings.plugins.workspaceTrust.revoked": "신뢰를 취소했습니다. 이 플러그인은 새 세션에 로드되지 않습니다",
   "settings.plugins.detail.versionChanged": "다른 버전을 사용할 수 있습니다",
   "settings.plugins.detail.warnings": "경고",
   "settings.plugins.empty": "플러그인을 찾을 수 없습니다",

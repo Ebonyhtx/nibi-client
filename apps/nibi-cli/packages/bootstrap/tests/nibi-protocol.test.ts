@@ -4,8 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { createSqliteSessionStore } from "@nibi/adapters/storage";
-import { writePluginConsent } from "@nibi/adapters/plugins";
+import {
+  computeWorkspacePluginDeclarationDigest,
+  workspacePluginRootKey,
+  writePluginConsent,
+} from "@nibi/adapters/plugins";
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
   NIBI_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS,
@@ -72,6 +77,7 @@ import {
   type Provider,
 } from "@nibi/provider";
 import { NibiProtocolAgentServer } from "../src/nibi-protocol/server.js";
+import { resolveWorkspacePluginTrustStorePath } from "../src/workspace-plugin-trust.js";
 import { NibiProtocolNdjsonConnection } from "../src/nibi-protocol/transport.js";
 import {
   shouldCloseSessionForExpectedPersistence,
@@ -1779,15 +1785,44 @@ describe("NibiProtocolAgentServer", () => {
           },
         }),
       );
-      await writeFile(
-        join(pluginRoot, "plugin.json"),
-        JSON.stringify({
-          name: "status-plugin",
-          mcpServers: {
-            "plugin-live": {
-              command: "plugin-server",
-            },
+      const statusPluginManifest = {
+        name: "status-plugin",
+        mcpServers: {
+          "plugin-live": {
+            command: "plugin-server",
           },
+        },
+      };
+      await writeFile(join(pluginRoot, "plugin.json"), JSON.stringify(statusPluginManifest));
+      // 项目内 dirs 现在默认待信任（目录插件信任准入）：按新语义预置一条信任记录，
+      // 摘要与发现链同算法现算——manifest 原文读盘，其余声明文件缺失记 null。
+      const pluginRootKey = workspacePluginRootKey(workspacePath, pluginRoot);
+      const declarationDigest = await computeWorkspacePluginDeclarationDigest({
+        pluginRoot: pluginRootKey,
+        rootPath: pluginRoot,
+        manifestPath: join(pluginRoot, "plugin.json"),
+        manifest: statusPluginManifest,
+        readText: (path) => {
+          try {
+            return readFileSync(path, "utf8");
+          } catch {
+            return undefined;
+          }
+        },
+      });
+      await mkdir(join(storageDir, "security"), { recursive: true });
+      await writeFile(
+        resolveWorkspacePluginTrustStorePath(storageDir),
+        JSON.stringify({
+          schemaVersion: 1,
+          records: [
+            {
+              // 未传 workspaceIdentity 时 identity resolver 落到工作区绝对路径。
+              workspaceIdentity: workspacePath,
+              pluginRoot: pluginRootKey,
+              declarationDigest,
+            },
+          ],
         }),
       );
       // 项目内 dirs 属于本地信任；本地 MCP 需要逐版本同意，否则会被同意门禁停用。

@@ -5593,6 +5593,18 @@ const jaJP: Record<string, string> = {
   "settings.plugins.detail.updateAvailable": "アップデートがあります → v{version}",
   "settings.plugins.detail.updateNewSessionsNote": "新しいセッションで有効になります",
   "settings.plugins.effect.newSession": "プラグインの変更は新しいセッションで有効になります",
+  // ワークスペースプラグインディレクトリの信頼（plugins/workspaceTrust）：ディレクトリ
+  // プラグインは既定で読み込まれず、ユーザーが個別に「信頼」するとローカルのユーザー領域に
+  // 記録され、その後に作成されるセッションで有効になります。宣言が変わると信頼待ちに戻ります。
+  "settings.plugins.workspaceTrust.pending": "信頼待ち",
+  "settings.plugins.workspaceTrust.pendingHint":
+    "このプラグインはプロジェクトディレクトリにあり、この端末ではまだ信頼されていません：Hook は実行されず、MCP は起動せず、スキルやコマンドも表示されません。信頼するとローカルのユーザー領域に記録され、新しいセッションで有効になります。",
+  "settings.plugins.workspaceTrust.trust": "信頼",
+  "settings.plugins.workspaceTrust.trusted": "{plugin} を信頼しました。新しいセッションで有効になります",
+  "settings.plugins.workspaceTrust.changed": "{plugin} の宣言が変更されました。確認して再度信頼してください",
+  "settings.plugins.workspaceTrust.failed": "{plugin} を信頼できませんでした",
+  "settings.plugins.workspaceTrust.revoke": "信頼を取り消す",
+  "settings.plugins.workspaceTrust.revoked": "信頼を取り消しました。このプラグインは新しいセッションで読み込まれません",
   "settings.plugins.detail.versionChanged": "別のバージョンが利用可能です",
   "settings.plugins.detail.warnings": "警告",
   "settings.plugins.empty": "プラグインが見つかりません",

@@ -122,6 +122,13 @@ export interface NibiAgentPluginConsentParams extends NibiAgentWorkspaceTarget {
   pluginId: string;
 }
 
+/** 工作区目录插件信任（plugins/workspaceTrust）：pluginRoot 为相对工作区的 `/` 键。 */
+export interface NibiAgentPluginWorkspaceTrustParams extends NibiAgentWorkspaceTarget {
+  declarationDigest: string;
+  pluginRoot: string;
+  trusted: boolean;
+}
+
 // Plugin 对话引用 catalog：
 // 带 sessionId → session-owned 冻结 catalog（必须路由到持有该 session 的 workspace client）；
 // 不带 → workspace 当前 catalog（新建草稿 Picker）。

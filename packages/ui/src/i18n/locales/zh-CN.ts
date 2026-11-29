@@ -4811,6 +4811,17 @@ const zhCN: Record<string, string> = {
   "settings.plugins.detail.versionChanged": "有不同版本可用",
   "settings.plugins.detail.updateNewSessionsNote": "将在新会话中生效",
   "settings.plugins.effect.newSession": "插件变更将在新会话中生效",
+  // 工作区目录插件信任（plugins/workspaceTrust）：目录插件默认不加载，用户逐个「信任」后
+  // 写入本机用户域存储，之后新建的会话才生效；声明变化（如 git pull）后回到待信任。
+  "settings.plugins.workspaceTrust.pending": "待信任",
+  "settings.plugins.workspaceTrust.pendingHint":
+    "该插件来自项目目录且尚未被本机信任：Hook 不执行、MCP 不启动、技能与命令不出现。信任后会写入本机用户域存储，并在新会话生效。",
+  "settings.plugins.workspaceTrust.trust": "信任",
+  "settings.plugins.workspaceTrust.trusted": "已信任 {plugin}，新会话生效",
+  "settings.plugins.workspaceTrust.changed": "{plugin} 的声明已变化，请确认后重新信任",
+  "settings.plugins.workspaceTrust.failed": "无法信任 {plugin}",
+  "settings.plugins.workspaceTrust.revoke": "撤销信任",
+  "settings.plugins.workspaceTrust.revoked": "已撤销信任；该插件不会进入新会话",
   "settings.plugins.checkForUpdates": "检查更新",
   "settings.plugins.checkForUpdates.found": "发现 {count} 个插件可更新",
   "settings.plugins.checkForUpdates.none": "所有已安装插件已是最新",

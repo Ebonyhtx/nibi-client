@@ -165,6 +165,8 @@ export function toPluginInfo(plugin: PluginMetadata, configResult?: ConfigResult
     ...(plugin.blockedReason ? { blockedReason: plugin.blockedReason } : {}),
     ...(plugin.codeBlockedReason ? { codeBlockedReason: plugin.codeBlockedReason } : {}),
     ...(plugin.packageHash ? { packageHash: plugin.packageHash } : {}),
+    // 工作区目录插件的信任判定随 list 下发：UI 据此展示待信任徽标与信任入口。
+    ...(plugin.workspaceTrust ? { workspaceTrust: plugin.workspaceTrust } : {}),
     rootPath: plugin.rootPath,
     ...(plugin.userConfig ? { userConfig: plugin.userConfig } : {}),
     ...(Object.keys(configuredOptions).length > 0 ? { configuredOptions } : {}),
@@ -314,6 +316,10 @@ export async function listPlugins(
   const outcome = resolveNibiPlugins({
     configResult,
     logger: context.logger,
+    // 工作区身份随请求下发：信任记录按身份过滤（与 Hook/MCP 信任同一 resolver）。
+    ...(params.workspace.workspaceIdentity
+      ? { workspaceIdentity: params.workspace.workspaceIdentity }
+      : {}),
     workingDirectory: params.workspace.workspacePath,
   });
   return toPluginsListResult(configResult, outcome);
@@ -339,6 +345,9 @@ export async function getPluginsBootstrap(
   const outcome = resolveNibiPlugins({
     configResult,
     logger: context.logger,
+    ...(params.workspace.workspaceIdentity
+      ? { workspaceIdentity: params.workspace.workspaceIdentity }
+      : {}),
     workingDirectory: params.workspace.workspacePath,
   });
   enrichCachedClaudeMarketplaceIconsForOverview({
@@ -458,6 +467,9 @@ export async function getPluginsOverview(
       params.configScope,
     ),
     logger: context.logger,
+    ...(params.workspace.workspaceIdentity
+      ? { workspaceIdentity: params.workspace.workspaceIdentity }
+      : {}),
     workingDirectory: params.workspace.workspacePath,
   });
   return toPluginsOverviewResult(overview);

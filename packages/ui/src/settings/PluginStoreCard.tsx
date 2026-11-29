@@ -4,6 +4,7 @@ import {
   Loader2,
   MoreHorizontal,
   Power,
+  ShieldAlert,
   TriangleAlert,
   Trash2,
 } from "lucide-react";
@@ -37,11 +38,23 @@ export interface PluginStoreActions {
   onInstall: (item: StorePluginItem) => void;
   onUninstall: (pluginId: string) => void;
   onSetEnabled?: (pluginId: string, enabled: boolean) => void;
+  /** 工作区目录插件的信任入口（待信任插件的开关被锁定，只能先信任）。 */
+  onTrustWorkspacePlugin?: (pluginId: string) => void;
   /** 删除当前 Workspace scope 的显式配置，使其回退到 User。 */
   onResetConfig?: (pluginId: string) => void;
   onUpdate: (pluginId: string) => void;
   activeOperations: ReadonlyArray<{ id: string }>;
   togglingPluginId: string | null;
+}
+
+/**
+ * 工作区目录插件未被本机用户信任（目录插件默认不加载）。
+ * 这类插件由发现层强制停用：开关锁定为关，启用菜单与打开 UI 都不提供，只能先「信任」。
+ */
+export function isWorkspaceTrustPending(
+  item: Pick<StorePluginItem, "info"> | null | undefined,
+): boolean {
+  return item?.info?.workspaceTrust?.state === "pending";
 }
 
 /**
@@ -117,6 +130,69 @@ export function PluginStoreDisabledBadge({ item }: { item: StorePluginItem }) {
   );
 }
 
+/**
+ * 工作区目录插件「待信任」胶囊：声明摘要还没有被本机信任，插件被强制停用。
+ * hover 提示说明信任后新会话生效。
+ */
+export function PluginStoreTrustPendingBadge({
+  item,
+}: {
+  item: Pick<StorePluginItem, "id" | "info">;
+}) {
+  const { intl } = useNibiIntl();
+  if (!isWorkspaceTrustPending(item)) return null;
+  const label = intl.formatMessage({ id: "settings.plugins.workspaceTrust.pending" });
+  const hint = intl.formatMessage({ id: "settings.plugins.workspaceTrust.pendingHint" });
+  return (
+    <ControlHintTooltip title={hint}>
+      <span
+        data-testid="plugin-settings-trust-pending"
+        data-plugin-id={item.id}
+        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/14 px-1.5 py-0.5 text-ui-sm leading-none whitespace-nowrap text-warning"
+        aria-label={label}
+      >
+        <ShieldAlert className="size-3" aria-hidden="true" />
+        {label}
+      </span>
+    </ControlHintTooltip>
+  );
+}
+
+/** 待信任插件的「信任」胶囊：提交设置页看到的声明摘要，信任后新会话生效。 */
+export function PluginStoreTrustButton({
+  item,
+  actions,
+  size = "sm",
+}: {
+  item: Pick<StorePluginItem, "id" | "info">;
+  actions: Pick<PluginStoreActions, "onTrustWorkspacePlugin" | "activeOperations">;
+  size?: "sm" | "default" | "lg";
+}) {
+  const { intl } = useNibiIntl();
+  if (!isWorkspaceTrustPending(item) || !actions.onTrustWorkspacePlugin) return null;
+  const busy = actions.activeOperations.some(
+    (operation) => operation.id === `plugin:workspace-trust:${item.id}`,
+  );
+  return (
+    <Button
+      type="button"
+      data-testid="plugin-settings-trust"
+      data-plugin-id={item.id}
+      variant="secondary"
+      size={size}
+      className="rounded-full"
+      disabled={busy}
+      onClick={(event) => {
+        event.stopPropagation();
+        actions.onTrustWorkspacePlugin?.(item.id);
+      }}
+    >
+      {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+      {intl.formatMessage({ id: "settings.plugins.workspaceTrust.trust" })}
+    </Button>
+  );
+}
+
 /** 详情页与管理视图的插件级启停开关；紧凑商店卡片只保留「…」菜单。 */
 export function PluginStoreEnabledSwitch({
   item,
@@ -133,7 +209,10 @@ export function PluginStoreEnabledSwitch({
       data-testid="plugin-store-enabled-switch"
       data-plugin-id={item.id}
       checked={enabled}
-      disabled={actions.togglingPluginId === item.id}
+      // 待信任插件锁定为关：必须先信任（新会话才生效），不允许直接启用。
+      disabled={
+        isWorkspaceTrustPending(item) || actions.togglingPluginId === item.id
+      }
       aria-label={
         enabled
           ? intl.formatMessage({ id: "settings.plugins.store.menu.disable" })
@@ -162,7 +241,10 @@ export function PluginStoreItemMenu({
   const { intl } = useNibiIntl();
   const enabled = item.info?.enabled ?? false;
   const busy = isItemBusy(item, actions);
-  const canToggleEnabled = Boolean(item.info && actions.onSetEnabled);
+  // 待信任插件的启用菜单不提供：开关已锁定，先「信任」再谈启停。
+  const canToggleEnabled = Boolean(
+    item.info && actions.onSetEnabled && !isWorkspaceTrustPending(item),
+  );
   // 分隔线不应跟随 item.installed 无条件渲染；启停/更新/恢复配置都不出现时，
   // 菜单只剩「卸载」一项，上方却留下一条孤立横线。分隔线只在卸载前确有其他操作项时才有意义。
   const hasActionsBeforeUninstall = canToggleEnabled;
@@ -409,6 +491,7 @@ export function PluginStoreCard({
           </span>
           <PluginStorePaidPlanBadge item={item} />
           <PluginStoreDisabledBadge item={item} />
+          <PluginStoreTrustPendingBadge item={item} />
         </div>
         {item.orphaned ? (
           <div
@@ -429,11 +512,17 @@ export function PluginStoreCard({
       <div className="flex shrink-0 items-center gap-1.5">
         {item.installed ? (
           <>
-            <PluginStoreOpenUiButton item={item} actions={actions} />
-            <PluginStoreUpdateButton item={item} actions={actions} />
-            {/* Bugfix：旧版误写 suppression 后可能只剩安装记录、没有运行时 info；
-                此时仍须保留卸载菜单，让用户能清理安装记录与脏 suppression。 */}
-            <PluginStoreItemMenu item={item} actions={actions} />
+            {/* 待信任插件：唯一入口是「信任」；打开 UI/更新/启停菜单全部让位。 */}
+            <PluginStoreTrustButton item={item} actions={actions} />
+            {!isWorkspaceTrustPending(item) ? (
+              <>
+                <PluginStoreOpenUiButton item={item} actions={actions} />
+                <PluginStoreUpdateButton item={item} actions={actions} />
+                {/* Bugfix：旧版误写 suppression 后可能只剩安装记录、没有运行时 info；
+                    此时仍须保留卸载菜单，让用户能清理安装记录与脏 suppression。 */}
+                <PluginStoreItemMenu item={item} actions={actions} />
+              </>
+            ) : null}
           </>
         ) : (
           <PluginStoreInstallButton item={item} actions={actions} />
@@ -451,7 +540,14 @@ export function PluginStoreOpenUiButton({
   actions: PluginStoreActions;
 }) {
   const { intl } = useNibiIntl();
-  if (!item.installed || !isUiPluginItem(item) || !actions.onOpenUi) return null;
+  // 待信任插件不提供「打开 UI」：插件还没被允许加载，面板入口先隐藏。
+  if (
+    !item.installed ||
+    !isUiPluginItem(item) ||
+    !actions.onOpenUi ||
+    isWorkspaceTrustPending(item)
+  )
+    return null;
   return (
     <Button
       type="button"

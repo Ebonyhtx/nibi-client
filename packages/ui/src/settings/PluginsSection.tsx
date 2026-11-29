@@ -40,6 +40,8 @@ import {
 import {
   PluginStoreItemMenu,
   PluginStoreOpenUiButton,
+  PluginStoreTrustButton,
+  PluginStoreTrustPendingBadge,
   PluginStoreUpdateBadge,
   PluginStoreUpdateButton,
   PluginUpdateAllButton,
@@ -220,6 +222,7 @@ function PluginList({
   const consentPrompt = usePluginManagementStore((state) => state.consentPrompt);
   const grantConsent = usePluginManagementStore((state) => state.grantConsent);
   const revokeConsent = usePluginManagementStore((state) => state.revokeConsent);
+  const trustWorkspacePlugin = usePluginManagementStore((state) => state.trustWorkspacePlugin);
   const dismissConsent = usePluginManagementStore((state) => state.dismissConsent);
   const activeOperations = usePluginManagementStore((state) => state.activeOperations);
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
@@ -443,6 +446,53 @@ function PluginList({
     },
     [intl, locale, pluginManagementService, plugins, resetPluginConfig, storeItemById],
   );
+  // 工作区目录插件的信任/撤销：拒绝时按机器码映射 changed/failed 文案（声明在审核后
+  // 又被改动要引导重新确认，而不是笼统的「失败」）。
+  const handleTrustWorkspacePlugin = useCallback(
+    async (pluginId: string, trusted: boolean) => {
+      const plugin = plugins.find((candidate) => candidate.id === pluginId);
+      const pluginLabel = plugin
+        ? resolveManagedPluginDisplay(plugin, storeItemById.get(plugin.id), locale).name
+        : pluginId;
+      const accepted = await trustWorkspacePlugin(
+        pluginId,
+        trusted,
+        pluginManagementService,
+      );
+      const state = usePluginManagementStore.getState();
+      if (!accepted) {
+        toast(
+          state.errorCode === "workspace_plugin_declaration_changed"
+            ? intl.formatMessage(
+                { id: "settings.plugins.workspaceTrust.changed" },
+                { plugin: pluginLabel },
+              )
+            : intl.formatMessage(
+                { id: "settings.plugins.workspaceTrust.failed" },
+                { plugin: pluginLabel },
+              ),
+          { variant: "warning" },
+        );
+        return;
+      }
+      toast(
+        trusted
+          ? intl.formatMessage(
+              { id: "settings.plugins.workspaceTrust.trusted" },
+              { plugin: pluginLabel },
+            )
+          : intl.formatMessage({ id: "settings.plugins.workspaceTrust.revoked" }),
+      );
+    },
+    [
+      intl,
+      locale,
+      pluginManagementService,
+      plugins,
+      storeItemById,
+      trustWorkspacePlugin,
+    ],
+  );
   const uninstall = usePluginUninstall({
     store: usePluginManagementStore,
     pluginService: pluginManagementService,
@@ -630,6 +680,7 @@ function PluginList({
       onInstall: () => onOpenPluginStore(),
       onUninstall: uninstall.requestUninstall,
       onSetEnabled: (pluginId, enabled) => void handleSetEnabled(pluginId, enabled),
+      onTrustWorkspacePlugin: (pluginId) => void handleTrustWorkspacePlugin(pluginId, true),
       onResetConfig:
         configScope === "workspace"
           ? (pluginId) => void handleResetPluginConfig(pluginId)
@@ -642,6 +693,7 @@ function PluginList({
       configScope,
       handleResetPluginConfig,
       handleSetEnabled,
+      handleTrustWorkspacePlugin,
       handleUpdatePlugin,
       onDetailOpenChange,
       onOpenPluginStore,
@@ -703,6 +755,11 @@ function PluginList({
                     {resolveManagedPluginDisplay(plugin, storeItemById.get(plugin.id), locale).name}
                   </span>
                   <PluginStoreUpdateBadge item={storeItemById.get(plugin.id)} />
+                  {plugin.workspaceTrust?.state === "pending" ? (
+                    <PluginStoreTrustPendingBadge
+                      item={storeItemById.get(plugin.id) ?? { id: plugin.id, info: plugin }}
+                    />
+                  ) : null}
                 </div>
                 {resolveManagedPluginDisplay(plugin, storeItemById.get(plugin.id), locale)
                   .description ? (
@@ -745,6 +802,24 @@ function PluginList({
               <PluginStoreOpenUiButton item={storeItemById.get(plugin.id)!} actions={actions} />
             ) : null}
             <div className="flex shrink-0 items-center gap-2">
+              {/* 待信任：行内「信任」胶囊；已信任：行内「撤销信任」ghost 按钮（新会话生效）。 */}
+              {plugin.workspaceTrust?.state === "pending" ? (
+                <PluginStoreTrustButton item={storeItemById.get(plugin.id) ?? { id: plugin.id, info: plugin }} actions={actions} />
+              ) : plugin.workspaceTrust?.state === "trusted" ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="plugin-settings-revoke-trust"
+                  data-plugin-id={plugin.id}
+                  disabled={activeOperations.some(
+                    (operation) => operation.id === `plugin:workspace-trust:${plugin.id}`,
+                  )}
+                  onClick={() => void handleTrustWorkspacePlugin(plugin.id, false)}
+                >
+                  {intl.formatMessage({ id: "settings.plugins.workspaceTrust.revoke" })}
+                </Button>
+              ) : null}
               {togglingPluginId === plugin.id ? (
                 <Loader2
                   className="size-4 animate-spin text-foreground-subtle"
@@ -765,7 +840,9 @@ function PluginList({
                 data-testid="plugin-settings-enabled-switch"
                 data-plugin-id={plugin.id}
                 checked={plugin.enabled}
-                disabled={togglingPluginId === plugin.id}
+                disabled={
+                  plugin.workspaceTrust?.state === "pending" || togglingPluginId === plugin.id
+                }
                 aria-busy={togglingPluginId === plugin.id}
                 aria-label={intl.formatMessage(
                   {

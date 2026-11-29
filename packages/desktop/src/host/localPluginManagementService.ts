@@ -35,6 +35,7 @@ import {
   seedOfficialPlugins,
   setPluginConsent,
   setPluginEnabled,
+  setPluginWorkspaceTrust,
   uninstallPlugin,
   updatePlugin,
   updatePluginMarketplace,
@@ -371,6 +372,16 @@ export function createLocalPluginManagementService(
         pluginId: params.pluginId,
         granted: params.granted,
       }),
+    setPluginWorkspaceTrust: (params) =>
+      setPluginWorkspaceTrust(
+        {
+          workspace: toWorkspaceRef(params),
+          pluginRoot: params.pluginRoot,
+          declarationDigest: params.declarationDigest,
+          trusted: params.trusted,
+        },
+        context,
+      ),
     cancelPluginOperation: (params) => {
       const controller = operations.get(params.operationId);
       if (!controller)

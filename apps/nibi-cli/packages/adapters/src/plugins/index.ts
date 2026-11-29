@@ -76,11 +76,13 @@ import {
 } from "./marketplace.js";
 import { createBuiltinPaidPluginGate } from "./paid-plugin-discovery-gate.js";
 import { loadBundledOfficialPluginRootsSync } from "./official-marketplace.js";
+import { trustOf } from "./workspace-plugin-declaration/index.js";
 import type {
   LoadedPlugin,
   PluginAbortOptions,
   PluginCandidate,
   PluginComponents,
+  PluginWorkspaceTrust,
 } from "./types.js";
 
 export {
@@ -248,6 +250,22 @@ export {
   type MaterializePluginViewRootInput,
 } from "./view-root.js";
 
+// 工作区目录插件的声明摘要与信任准入：启动发现与设置页信任写入共用同一实现，
+// 保证两处对同一插件算出同一摘要（上游 workspace-plugin-dir-trust 语义）。
+export {
+  computeWorkspacePluginDeclarationDigest,
+  computeWorkspacePluginDeclarationDigestFromRoot,
+  findWorkspacePluginManifestPath,
+  trustOf,
+  workspacePluginRootKey,
+  type WorkspacePluginTextReader,
+} from "./workspace-plugin-declaration/index.js";
+export type {
+  PluginWorkspaceTrust,
+  WorkspacePluginDiscoveryInput,
+  WorkspacePluginTrustRecord,
+} from "./types.js";
+
 const DEFAULT_VERSION = "0.0.0";
 const FIRST_PLUGIN_PRIORITY = 1_000;
 const PRIORITY_STEP = 10;
@@ -348,14 +366,22 @@ export class NodePluginAdapter implements PluginPort {
       const candidateDefaultEnabled =
         candidate.defaultEnabled ||
         (request.officialPluginsEnabledByDefault?.has(loaded.id) ?? false);
+      // 待信任的工作区目录插件强制停用（目录插件默认不加载，用户在设置页逐个信任后
+      // 才在新会话生效）：不解析 Hook、MCP、技能、命令（emptyComponents 路径），后续
+      // 付费/同意门禁也不再触发。已信任插件在本次发现里重新计算摘要——声明变了
+      // （例如 git pull 拉到新版本）就回到 pending；只改脚本/技能正文不影响摘要。
+      // 摘要与 manifest 读自同一批发现材料（发现全程同步，无 await 边界）。
+      const workspaceTrust = trustOf(request.workspacePlugins, candidate, loaded);
       // 付费门禁在发现层执行（默认内置 license 门禁）：被拒插件按未启用处理，
       // 其 mcp/hooks/skill/command 能力根全部不进入发现结果——这是运行时门禁，
       // 商店里的"已停用"必须与它一致。
-      const configuredEnabled = resolveEnabled(
-        request.config,
-        loaded.id,
-        candidateDefaultEnabled,
-      );
+      const configuredEnabled =
+        workspaceTrust?.state !== "pending" &&
+        resolveEnabled(
+          request.config,
+          loaded.id,
+          candidateDefaultEnabled,
+        );
       let enabled = configuredEnabled;
       let blockedReason: { code: PluginDiagnostic["code"]; message: string } | undefined;
       // 撤销名单是最外层的安全决定：命中 block 时不论用户怎么配置都不加载，
@@ -640,7 +666,13 @@ export class NodePluginAdapter implements PluginPort {
           requiredPermissions,
           capabilityProfile,
           loaded.runtime,
-          { blockedReason, codeBlockedReason, packageHash: candidate.packageHash },
+          {
+            blockedReason,
+            codeBlockedReason,
+            packageHash: candidate.packageHash,
+            // 信任判定随元数据下发：UI 据此展示待信任徽标与信任入口，信任后新会话生效。
+            workspaceTrust,
+          },
         ),
       );
     }
@@ -656,18 +688,30 @@ export class NodePluginAdapter implements PluginPort {
   }
 
   private resolveCandidates(
-    request: Pick<PluginDiscoverRequest, "config" | "officialPluginRoots" | "storageRoot">,
+    request: Pick<
+      PluginDiscoverRequest,
+      "config" | "officialPluginRoots" | "storageRoot" | "workspacePlugins"
+    >,
     diagnostics: PluginDiagnostic[],
     options?: PluginAbortOptions,
   ): PluginCandidate[] {
     const candidates: PluginCandidate[] = [];
+    // 工作区层 plugins.dirs 的根集合（规范化比较）：命中者带 workspace 标记，
+    // 走声明信任准入；用户层 dirs 与其他来源直接纳纳，不受目录信任约束。
+    const workspaceRoots = new Set(
+      (request.workspacePlugins?.roots ?? []).map(
+        (rootPath) => pluginRootKey(resolve(rootPath)),
+      ),
+    );
     for (const rootPath of request.config.dirs) {
+      const resolvedRoot = resolve(rootPath);
       candidates.push({
         defaultEnabled: true,
         marketplace: NIBI_INLINE_PLUGIN_MARKETPLACE,
-        rootPath: resolve(rootPath),
+        rootPath: resolvedRoot,
         source: "inline",
         trust: "local",
+        ...(workspaceRoots.has(pluginRootKey(resolvedRoot)) ? { workspace: true } : {}),
       });
     }
     for (const rootPath of request.officialPluginRoots ?? []) {
@@ -863,6 +907,7 @@ function createPluginMetadata(
     blockedReason?: { code: PluginDiagnostic["code"]; message: string };
     codeBlockedReason?: { code: PluginDiagnostic["code"]; message: string };
     packageHash?: string;
+    workspaceTrust?: PluginWorkspaceTrust;
   } = {},
 ): PluginMetadata {
   // manifest 的 author/homepage 作为详情页信息区的回退来源（商店 listing 优先）。
@@ -883,6 +928,7 @@ function createPluginMetadata(
     ...(gate.blockedReason ? { blockedReason: gate.blockedReason } : {}),
     ...(gate.codeBlockedReason ? { codeBlockedReason: gate.codeBlockedReason } : {}),
     ...(gate.packageHash ? { packageHash: gate.packageHash } : {}),
+    ...(gate.workspaceTrust ? { workspaceTrust: gate.workspaceTrust } : {}),
     commandRootCount: component.commandRoots.length,
     // 详情 UI 过去靠 plugin.skillCount（权威计数）+ 一条 UI 侧 join（按 pluginName 过滤
     // skillsService 结果）拿名称，二者数据源分离。停用插件走 emptyComponents() 使 skillCount=0、

@@ -5147,6 +5147,18 @@ const enUS: Record<string, string> = {
   "settings.plugins.detail.versionChanged": "A different version is available",
   "settings.plugins.detail.updateNewSessionsNote": "Takes effect in new sessions",
   "settings.plugins.effect.newSession": "Plugin changes take effect in new sessions",
+  // Workspace plugin directory trust (plugins/workspaceTrust): directory plugins stay unloaded
+  // until the user trusts them one by one; the decision is stored in the local user-domain store
+  // and applies to new sessions only. A changed declaration goes back to pending.
+  "settings.plugins.workspaceTrust.pending": "Trust pending",
+  "settings.plugins.workspaceTrust.pendingHint":
+    "This plugin comes from the project directory and is not yet trusted on this machine: hooks do not run, MCP servers do not start, and skills or commands do not appear. Trusting stores the decision in the local user-domain store and takes effect in new sessions.",
+  "settings.plugins.workspaceTrust.trust": "Trust",
+  "settings.plugins.workspaceTrust.trusted": "Trusted {plugin}; takes effect in new sessions",
+  "settings.plugins.workspaceTrust.changed": "{plugin}'s declaration changed; review it and trust again",
+  "settings.plugins.workspaceTrust.failed": "Could not trust {plugin}",
+  "settings.plugins.workspaceTrust.revoke": "Revoke trust",
+  "settings.plugins.workspaceTrust.revoked": "Trust revoked; the plugin will not load in new sessions",
   "settings.plugins.checkForUpdates": "Check for updates",
   "settings.plugins.checkForUpdates.found": "Found {count} plugin update(s) available",
   "settings.plugins.checkForUpdates.none": "All installed plugins are up to date",

@@ -28,6 +28,9 @@ export {
   resolvePluginStorageRoot,
   type PluginManagementContext,
 } from "./nibi-protocol/plugins.js";
+// 工作区目录插件信任：与上面同一批 Host 直答处理器，写在独立文件（照 workspace-hook-trust
+// 的先例），因为写入需要文件锁内的重读比对逻辑。
+export { setPluginWorkspaceTrust } from "./nibi-protocol/workspace-plugin-trust.js";
 export { listPluginUiSurfaces } from "./nibi-protocol/plugin-ui-surfaces.js";
 export {
   activatePluginExtensions,

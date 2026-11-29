@@ -34,11 +34,14 @@ import documentsIconUrl from "@/assets/document-skill-icons/documents@2x.png";
 import pdfIconUrl from "@/assets/document-skill-icons/pdf@2x.png";
 import spreadsheetsIconUrl from "@/assets/document-skill-icons/spreadsheets@2x.png";
 import {
+  isWorkspaceTrustPending,
   PluginStoreDisabledBadge,
   PluginStoreInstallButton,
   PluginStoreItemMenu,
   PluginStorePaidPlanBadge,
   PluginStoreOpenUiButton,
+  PluginStoreTrustButton,
+  PluginStoreTrustPendingBadge,
   PluginStoreUpdateButton,
   type PluginStoreActions,
 } from "@/settings/PluginStoreCard.js";
@@ -168,32 +171,40 @@ export function PluginStoreDetailView({
             </h1>
             <PluginStorePaidPlanBadge item={item} />
             <PluginStoreDisabledBadge item={item} />
+            <PluginStoreTrustPendingBadge item={item} />
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <PluginStoreUpdateButton item={item} actions={actions} />
-            {item.installed ? (
-              <>
-                <PluginStoreItemMenu
-                  item={item}
-                  actions={actions}
-                  triggerVariant="outline"
-                  triggerSize="icon-lg"
-                />
-                {/* 顶部试用与示例提示词共用同一 canonical 构造；空 prompt 表示只预填 Plugin mention。 */}
-                {/* 只有会话右侧市场提供 onOpenUi；主导航详情保留普通插件的「立即试用」。 */}
-                {isUiPluginItem(item) && actions.onOpenUi ? (
-                  <PluginStoreOpenUiButton item={item} actions={actions} />
-                ) : (
-                  <TryNowButton
-                    item={item}
-                    canUsePaidPlugins={canUsePaidPlugins}
-                    onUsePrompt={onUsePrompt}
-                  />
-                )}
-              </>
+            {/* 待信任插件：详情页唯一入口是「信任」，启停/试用/菜单先让位。 */}
+            {isWorkspaceTrustPending(item) ? (
+              <PluginStoreTrustButton item={item} actions={actions} size="lg" />
             ) : (
               <>
-                <PluginStoreInstallButton item={item} actions={actions} size="lg" />
+                <PluginStoreUpdateButton item={item} actions={actions} />
+                {item.installed ? (
+                  <>
+                    <PluginStoreItemMenu
+                      item={item}
+                      actions={actions}
+                      triggerVariant="outline"
+                      triggerSize="icon-lg"
+                    />
+                    {/* 顶部试用与示例提示词共用同一 canonical 构造；空 prompt 表示只预填 Plugin mention。 */}
+                    {/* 只有会话右侧市场提供 onOpenUi；主导航详情保留普通插件的「立即试用」。 */}
+                    {isUiPluginItem(item) && actions.onOpenUi ? (
+                      <PluginStoreOpenUiButton item={item} actions={actions} />
+                    ) : (
+                      <TryNowButton
+                        item={item}
+                        canUsePaidPlugins={canUsePaidPlugins}
+                        onUsePrompt={onUsePrompt}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <PluginStoreInstallButton item={item} actions={actions} size="lg" />
+                  </>
+                )}
               </>
             )}
           </div>

@@ -5560,6 +5560,18 @@ const ruRU: Record<string, string> = {
   "settings.plugins.detail.updateAvailable": "Доступно обновление → v{version}",
   "settings.plugins.detail.updateNewSessionsNote": "Вступит в силу в новых сеансах",
   "settings.plugins.effect.newSession": "Изменения плагинов вступят в силу в новых сеансах",
+  // Доверие к каталогам плагинов рабочей области (plugins/workspaceTrust): плагины из каталогов
+  // по умолчанию не загружаются; после «доверия» запись сохраняется в локальном пользовательском
+  // хранилище и вступает в силу в новых сеансах. Изменение объявления возвращает статус «ожидает».
+  "settings.plugins.workspaceTrust.pending": "Ожидает доверия",
+  "settings.plugins.workspaceTrust.pendingHint":
+    "Этот плагин находится в каталоге проекта и ещё не доверен на этом компьютере: Hook не выполняются, MCP не запускаются, навыки и команды не появляются. После доверия запись сохраняется в локальном пользовательском хранилище и вступает в силу в новых сеансах.",
+  "settings.plugins.workspaceTrust.trust": "Доверить",
+  "settings.plugins.workspaceTrust.trusted": "Доверен {plugin}; вступит в силу в новых сеансах",
+  "settings.plugins.workspaceTrust.changed": "Объявление {plugin} изменилось; проверьте и доверьте снова",
+  "settings.plugins.workspaceTrust.failed": "Не удалось доверить {plugin}",
+  "settings.plugins.workspaceTrust.revoke": "Отозвать доверие",
+  "settings.plugins.workspaceTrust.revoked": "Доверие отозвано; плагин не будет загружаться в новых сеансах",
   "settings.plugins.detail.versionChanged": "Доступна другая версия",
   "settings.plugins.detail.warnings": "Предупреждения",
   "settings.plugins.empty": "Плагины не найдены",

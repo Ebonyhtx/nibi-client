@@ -97,6 +97,7 @@ import {
   nibiPluginsRestoreBuiltinResultSchema,
   nibiPluginsSetEnabledResultSchema,
   nibiPluginsConsentResultSchema,
+  nibiPluginsWorkspaceTrustResultSchema,
   nibiPluginsCancelOperationResultSchema,
   nibiPluginsUninstallResultSchema,
   nibiPluginsValidateResultSchema,
@@ -220,6 +221,7 @@ import type {
   NibiAgentSetModelParams,
   NibiAgentSetPluginEnabledParams,
   NibiAgentPluginConsentParams,
+  NibiAgentPluginWorkspaceTrustParams,
   NibiAgentSetThoughtLevelParams,
   NibiAgentPluginReferenceCatalogParams,
   NibiAgentSkillReferenceCatalogParams,
@@ -4908,6 +4910,21 @@ export function createNibiAgentService(
           granted: params.granted,
         },
         nibiPluginsConsentResultSchema,
+        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
+      );
+    },
+
+    async setPluginWorkspaceTrust(params: NibiAgentPluginWorkspaceTrustParams) {
+      const client = await getPluginManagementClient();
+      return client.request(
+        nibiProtocolMethods.pluginsWorkspaceTrust,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginRoot: params.pluginRoot,
+          declarationDigest: params.declarationDigest,
+          trusted: params.trusted,
+        },
+        nibiPluginsWorkspaceTrustResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
     },

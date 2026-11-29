@@ -60,6 +60,7 @@ import {
   type MarketplaceSource,
   type PluginMarketplaceEntry,
 } from "@nibi/adapters/plugins";
+import { resolveWorkspacePluginDiscovery } from "./workspace-plugin-trust.js";
 import type {
   Logger,
   PluginCapabilityGrant,
@@ -90,6 +91,11 @@ export interface ResolveNibiPluginsOptions {
   officialPluginRoots?: string[];
   pluginStorageRoot?: string;
   projectConfigPath?: string;
+  /**
+   * 工作区身份（与 Hook/MCP 信任同一 resolver）：Host 协议调用传入 workspaceRef 的
+   * workspaceIdentity；缺省用 workingDirectory 绝对路径。用于过滤用户域信任记录。
+   */
+  workspaceIdentity?: string;
   /**
    * 显式宿主入口前缀（仅内部/测试使用），透传给内置插件 seed 的 runtime manifest 重写。
    *
@@ -356,6 +362,16 @@ export function resolveNibiPlugins(options: ResolveNibiPluginsOptions = {}): Plu
     }),
     officialPluginsEnabledByDefault: DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS,
     storageRoot: pluginStorageRoot,
+    // 工作区目录插件的信任上下文：没有工作区层 dirs 时 undefined（目录插件默认不加载，
+    // 信任记录读不出/损坏按「没有信任」fail-safe）。
+    workspacePlugins: resolveWorkspacePluginDiscovery({
+      configResult,
+      workingDirectory,
+      ...(options.workspaceIdentity !== undefined
+        ? { workspaceIdentity: options.workspaceIdentity }
+        : {}),
+      ...(options.logger ? { logger: options.logger } : {}),
+    }),
     workingDirectory,
   });
 }

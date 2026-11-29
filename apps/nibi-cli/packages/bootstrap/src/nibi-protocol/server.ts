@@ -126,6 +126,7 @@ import { refreshProviderRegistry, updateAccountProviderConfig } from "./account-
 import { updateModelIoPreferences } from "./model-io-preferences.js";
 import { updateDynamicWorkflowPolicy } from "./dynamic-workflow-policy.js";
 import { grantWorkspaceHookTrustForProtocol } from "./workspace-hook-trust.js";
+import { setPluginWorkspaceTrust } from "./workspace-plugin-trust.js";
 import {
   V4InteractionRegistry,
   resolveV4InteractionRegistryOptionsFromEnv,
@@ -857,6 +858,11 @@ export class NibiProtocolAgentServer {
         );
       case nibiProtocolMethods.pluginsConsent:
         return await setPluginConsent(this.context, request.params);
+      case nibiProtocolMethods.pluginsWorkspaceTrust:
+        return await setPluginWorkspaceTrust(request.params, {
+          ...(this.context.deps?.env ? { env: this.context.deps.env } : {}),
+          ...(this.context.logger ? { logger: this.context.logger } : {}),
+        });
       case nibiProtocolMethods.pluginsOverview:
         return await getPluginsOverview(this.context, request.params);
       case nibiProtocolMethods.processChildProcesses:

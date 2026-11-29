@@ -6,6 +6,7 @@ import type { StartupTimer } from "../startup-logging.js";
 import { resolveOfficialPluginRoots } from "./bundled-plugins.js";
 import { DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS } from "./official-plugin-definitions.js";
 import { getPluginStorageRoot } from "./paths.js";
+import { resolveWorkspacePluginDiscovery } from "../workspace-plugin-trust.js";
 import type { NibiAppOptions } from "./types.js";
 import { filterVisualizeSkillRoots } from "./visualize-skill-gate.js";
 
@@ -17,6 +18,8 @@ export function resolveStartupPlugins(input: {
   options: Pick<NibiAppOptions, "officialPluginRoots" | "pluginStorageRoot" | "includeVisualize">;
   startupTimer: StartupTimer;
   workingDirectory: string;
+  /** 工作区身份（与 Hook/MCP 信任同一 resolver）；目录插件信任记录按它过滤。 */
+  workspaceIdentity?: string;
 }): PluginLoadOutcome {
   const pluginStorageRoot =
     input.options.pluginStorageRoot ?? getPluginStorageRoot(input.cliStorageRoot);
@@ -28,6 +31,15 @@ export function resolveStartupPlugins(input: {
       logger: input.logger,
       storageRoot: pluginStorageRoot,
       suppressedBuiltins: new Set(input.configResult.config.plugins.suppressedBuiltins),
+    }),
+    // 应用启动与 CLI 子命令同一准入：工作区目录插件默认不加载，pending 强制停用。
+    workspacePlugins: resolveWorkspacePluginDiscovery({
+      configResult: input.configResult,
+      workingDirectory: input.workingDirectory,
+      ...(input.workspaceIdentity !== undefined
+        ? { workspaceIdentity: input.workspaceIdentity }
+        : {}),
+      ...(input.logger ? { logger: input.logger } : {}),
     }),
     // defaultEnabled 的 official plugin (如 skill-creator) 只有在这里
     // 把名单传给 discoverNodePluginsSync 才会真正默认开启。CLI 子命令路径
