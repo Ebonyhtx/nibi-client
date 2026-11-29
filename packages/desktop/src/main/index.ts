@@ -357,6 +357,9 @@ const linuxDesktopIntegrationIconPath =
       : join(import.meta.dirname, "../../build/icons/512x512.png")
     : iconPath;
 let currentApplicationLocale: Locale = DEFAULT_LOCALE;
+// Agent 回复语言（#33）：Main 内存是实时值的唯一来源；setting.json 写入可能滞后或失败，
+// Host 的内核反向请求只应答这份内存。null = 未设置。
+let currentReplyLanguage: string | null = null;
 let closeToTrayOnWindows = true;
 // CR-01：托盘实例创建结果（模块级，关窗分支读取）。DBus 能力探测通过不等于 Electron
 // Tray 创建成功；隐藏窗口前必须确认最终用户入口真实存在，否则隐藏即失联。
@@ -2147,6 +2150,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
     initialDesktopZoomLevel: currentDesktopZoomLevel,
     initialWindowSize: currentDesktopWindowSize,
     currentApplicationLocale: () => currentApplicationLocale,
+    currentReplyLanguage: () => currentReplyLanguage,
     resolveBrowserViewOwner: (webContentsId) =>
       browserGuestManager.getTabOwnerByWebContentsId(webContentsId) ?? undefined,
     persistWindowSize: async (state) => {
@@ -2276,6 +2280,8 @@ app.whenReady().then(async () => {
       loadedBootstrapLocale = true;
       currentApplicationLocale = bootstrapSettings.locale;
     }
+    // 回复语言初值在 spawn 任何 Host 之前读定；Host 之后只吃内存与变更消息，不读 setting.json。
+    currentReplyLanguage = bootstrapSettings.replyLanguage ?? null;
     // Linux 默认值归位迁移（spec：docs/desktop/linux-close-to-tray.md）：shared 迁移无平台
     // 概念、曾把存量 Linux 用户归为 true，但 Linux 此前无设置入口，存量 true 非用户显式
     // 选择；首次启动强制归位为默认关并落标记，之后尊重用户选择。
@@ -2568,6 +2574,25 @@ app.whenReady().then(async () => {
     },
     focusWorkspaceInExistingWindow: (path, extra) =>
       focusWorkspaceInExistingWindow(path, windowWorkspaceMap, extra),
+    applyReplyLanguage: async (raw) => {
+      const language = raw.trim() || null;
+      // 进程内调用不经 RPC，undefined 不会被吞掉：合并后该字段为空，setting.json 里删除。
+      await mainSettingService.update({ replyLanguage: language ?? undefined });
+      currentReplyLanguage = language;
+      // Host 的内核反向请求只应答这份内存；广播在写盘成功之后，避免 Host 先拿到未落盘的值。
+      for (const child of windowHostProcessMap.values()) {
+        child.postMessage({
+          type: HostMessageTypes.ReplyLanguageChanged,
+          replyLanguage: language,
+        });
+      }
+      // 设置页的 `value` 随本机设置快照刷新；全窗口广播与 setAutoDownloadAndInstallUpdates 同一先例。
+      for (const win of getApplicationWindowsExcludingCuaIndicator()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send(PlatformChannels.SettingsChanged);
+        }
+      }
+    },
     windowWorkspaceMap,
     windowUnreadCountMap,
     resolveSystemLocale: resolveSystemApplicationLocale,

@@ -6,10 +6,16 @@ import type {
   LocalePreference,
   NibiInteractionBehavior,
 } from "@nibi/shared";
-import { LOCALE_NATIVE_NAMES, SUPPORTED_LOCALES, appToolSearchModeSchema } from "@nibi/shared";
+import {
+  LOCALE_NATIVE_NAMES,
+  REPLY_LANGUAGE_MAX_LENGTH,
+  SUPPORTED_LOCALES,
+  appToolSearchModeSchema,
+} from "@nibi/shared";
 import {
   TID_SETTINGS_ASK_USER_QUESTION_AUTO_RESOLUTION_SWITCH,
   TID_SETTINGS_NATIVE_SEARCH_SWITCH,
+  TID_SETTINGS_REPLY_LANGUAGE_INPUT,
   TID_SETTINGS_TOOL_SEARCH_SELECT,
   TID_SETTINGS_TOOL_SEARCH_OPTION,
 } from "@nibi/shared/test-ids";
@@ -30,9 +36,13 @@ import {
 import { Switch } from "@/components/ui/switch.js";
 import { Input } from "@/components/ui/input.js";
 import { Button } from "@/components/ui/button.js";
+import { toast } from "@/components/ui/toast.js";
+import { logger } from "@/logger.js";
+import { isImeComposingKeyEvent } from "@/lib/imeComposition.js";
 import { SettingsBadge, SettingsGroupCard, SettingsRow } from "@/settings/SettingsPageParts.js";
 import { DataBaseDirControl } from "@/settings/DataBaseDirControl.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
+import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { useOptionalServices } from "@/hooks/useServices.js";
 import { ProactiveSuggestionsSetting } from "@/settings/ProactiveSuggestionsSetting.js";
 import { DynamicWorkflowModeSetting } from "@/settings/DynamicWorkflowModeSetting.js";
@@ -866,6 +876,77 @@ export function GeneralSectionContent({
 }
 
 /**
+ * Agent 回复语言。值由 Main 持有：经 platform.setReplyLanguage 写入，Main 写盘成功后广播
+ * settings-changed，`value` 随本机设置快照刷新。失焦或回车保存，Esc 恢复。
+ * Web 远控没有这个平台方法，不写本机设置，只显示本机提示。
+ */
+function ReplyLanguageSetting({ value = "" }: { value?: string }) {
+  const { intl } = useNibiIntl();
+  // 可选注入：SettingsPage 挂在远端 workspace 或测试的最小 Provider 下时没有 Platform，
+  // 此时没有本机平台方法，只显示本机提示（与 Web 远控同一形态）。
+  const platform = useOptionalPlatform();
+  const [draft, setDraft] = useState(value);
+  // 已保存的值变化（保存成功后的快照刷新、其他窗口修改）时，草稿跟上。
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  const label = intl.formatMessage({ id: "settings.replyLanguage" });
+
+  const commit = async () => {
+    const next = draft.trim();
+    setDraft(next);
+    if (next === value) return;
+    try {
+      await platform?.setReplyLanguage?.(next);
+    } catch (error) {
+      setDraft(value);
+      logger.warn("[settings] 保存回复语言失败", { error: String(error) });
+      toast(intl.formatMessage({ id: "settings.replyLanguageSaveError" }));
+    }
+  };
+
+  // 不包外层元素：SettingsRow 靠 first:border-t-0 画行间分隔线，包一层会让它变成首行而丢掉上边框。
+  return (
+    <SettingsRow
+      searchTarget="agentBehavior.replyLanguage"
+      label={label}
+      description={intl.formatMessage({ id: "settings.replyLanguageDescription" })}
+      controlLayout="wide"
+      control={
+        platform?.setReplyLanguage ? (
+          <Input
+            size="lg"
+            value={draft}
+            maxLength={REPLY_LANGUAGE_MAX_LENGTH}
+            spellCheck={false}
+            placeholder={intl.formatMessage({ id: "settings.replyLanguagePlaceholder" })}
+            aria-label={label}
+            data-testid={TID_SETTINGS_REPLY_LANGUAGE_INPUT}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            onBlur={() => void commit()}
+            onKeyDown={(event) => {
+              if (isImeComposingKeyEvent(event)) return;
+              if (event.key === "Enter") {
+                event.currentTarget.blur();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setDraft(value);
+              }
+            }}
+            className="w-full"
+          />
+        ) : (
+          <p className="text-ui-sm leading-5 text-foreground-subtle">
+            {intl.formatMessage({ id: "settings.replyLanguageLocalOnly" })}
+          </p>
+        )
+      }
+    />
+  );
+}
+
+/**
  * 行为与工具：只收影响 Agent 单轮行为的开关。
  * 上游 3.18.2 把工具搜索、增强 Find/Grep、交互行为、提问自动继续、动态工作流、
  * 模型 I/O 保留策略和流式展示放在同一页；「插件自动推荐」在 NIBI 没有对应设置，
@@ -880,6 +961,7 @@ export function AgentBehaviorSectionContent({
   modelIoFullRetentionEnabled = false,
   messageStreamShowReasoning,
   messageStreamShowTodos,
+  replyLanguage,
   onNativeSearchEnhancementsEnabledChange,
   onNibiInteractionBehaviorChange,
   onAskUserQuestionAutoResolutionEnabledChange = async () => {},
@@ -895,6 +977,7 @@ export function AgentBehaviorSectionContent({
   modelIoFullRetentionEnabled?: boolean;
   messageStreamShowReasoning: boolean;
   messageStreamShowTodos: boolean;
+  replyLanguage?: string;
   onNativeSearchEnhancementsEnabledChange: (enabled: boolean) => Promise<void>;
   onNibiInteractionBehaviorChange: (behavior: NibiInteractionBehavior) => Promise<void>;
   onAskUserQuestionAutoResolutionEnabledChange?: (enabled: boolean) => Promise<void>;
@@ -975,6 +1058,8 @@ export function AgentBehaviorSectionContent({
         title={intl.formatMessage({ id: "settings.agentBehavior.group.interaction" })}
         description={intl.formatMessage({ id: "settings.agentBehavior.group.interactionDesc" })}
       >
+        {/* 上游规格：设置 › 行为与工具，第二组第一行。 */}
+        <ReplyLanguageSetting value={replyLanguage} />
         <SettingsRow
           searchTarget="agentBehavior.interaction"
           label={intl.formatMessage({ id: "settings.nibiInteractionBehavior" })}

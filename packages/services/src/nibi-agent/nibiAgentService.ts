@@ -47,6 +47,7 @@ import { completeNewModelSelection } from "@nibi/provider";
 import {
   subagentRuntimeConfigSchema,
   nibiSubagentsReadRuntimeConfigParamsSchema,
+  nibiSessionReadReplyLanguageParamsSchema,
   type SubagentRuntimeConfig,
   NIBI_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS,
   formatLogPrefix,
@@ -1098,6 +1099,11 @@ interface CreateNibiAgentServiceOptions extends Omit<
   ) => void;
   /** App-exclusive 会话控制的反向请求处理器（Host 装配注入；缺席按 unavailable 回包）。 */
   appControlExecutor?: IAppControlReverseRpc;
+  /**
+   * Main 推送的实时回复语言（null = 未设置）：`session/readReplyLanguage` 只应答这份内存，
+   * 不做 IO；不注入的宿主一律回答 null（docs/i18n/agent-reply-language.md 的 NIBI 对应语义）。
+   */
+  resolveReplyLanguage?: () => string | null;
 }
 
 function toProtocolAutomation(automation: NibiAutomation) {
@@ -2285,6 +2291,26 @@ export function createNibiAgentService(
                 },
               });
             });
+          return;
+        }
+        // 回复语言是 Host 级的值，不按 workspace 路由；放在路由守卫之前，服务多个 workspace 的
+        // CLI 才不会被误拒。从内存同步应答，不做 IO（docs/i18n/agent-reply-language.md 的 NIBI 对应语义）。
+        if (request.method === nibiProtocolMethods.sessionReadReplyLanguage) {
+          if (!nibiSessionReadReplyLanguageParamsSchema.safeParse(request.params).success) {
+            void client
+              .respondError(request.id, {
+                code: -32602,
+                message: "Invalid reply language request",
+              })
+              .catch(() => {});
+            return;
+          }
+          // 注入的值已在 Host 收消息时按 replyLanguageSchema 校验，这里不再重复。
+          void client
+            .respond(request.id, {
+              language: options?.resolveReplyLanguage?.() ?? null,
+            })
+            .catch(() => {});
           return;
         }
         if (request.method === nibiProtocolMethods.subagentsReadRuntimeConfig) {

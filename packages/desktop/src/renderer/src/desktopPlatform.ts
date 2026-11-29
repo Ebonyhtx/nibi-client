@@ -216,6 +216,8 @@ export function createDesktopPlatform(options: {
       window.nibi.openInEditor(editorId, path, editorOptions),
     executeDesktopCommand: (command) => window.nibi.executeDesktopCommand(command),
     setApplicationLocale: (locale) => window.nibi.setApplicationLocale(locale),
+    // 只有 Desktop 本机有这个平台方法；写盘成功由 Main 广播 settings-changed 刷新快照。
+    setReplyLanguage: (language) => window.nibi.setReplyLanguage(language),
     getSystemLocale: () =>
       window.nibi.getSystemLocale?.() ??
       Promise.resolve(resolveLocaleFromLanguageTag(navigator.language)),

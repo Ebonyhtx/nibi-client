@@ -570,6 +570,8 @@ export const PlatformChannels = {
   ExecuteDesktopCommand: "nibi:execute-desktop-command",
   /** Renderer → Main：同步应用菜单语言，用于重建原生菜单 */
   SetApplicationLocale: "nibi:set-application-locale",
+  /** Renderer → Main：保存 Agent 回复语言设置（空串表示清除） */
+  SetReplyLanguage: "nibi:set-reply-language",
   /** Renderer → Main：同步标题栏亮暗色，用于原生窗口控制按钮配色 */
   SetTitleBarTheme: "nibi:set-title-bar-theme",
   /** Renderer → Main：迁移旧版 Common MCP 配置 */
@@ -729,6 +731,8 @@ export const HostMessageTypes = {
   NetworkCapture: "network-capture",
   /** main → host：Main 的实时界面语言变化（Host 用于 Nibi endpoint 的 X-Client-Language） */
   ApplicationLocaleChanged: "application-locale-changed",
+  /** main → host：Main 的实时回复语言变化（Host 内存是内核反向请求的唯一应答来源） */
+  ReplyLanguageChanged: "reply-language-changed",
 } as const;
 
 /** host process → main process 的反馈消息类型 */
@@ -1414,6 +1418,11 @@ export interface PlatformChannelMap {
   };
   [PlatformChannels.SetApplicationLocale]: {
     request: Locale;
+    response: void;
+  };
+  /** Renderer → Main：保存 Agent 回复语言（空串=清除；Main 写盘成功后广播 Host 与 Renderer）。 */
+  [PlatformChannels.SetReplyLanguage]: {
+    request: string;
     response: void;
   };
   [PlatformChannels.SetTitleBarTheme]: {

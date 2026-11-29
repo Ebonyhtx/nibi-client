@@ -73,6 +73,8 @@ export function registerPlatformIpcHandlers(options: {
     warn: (...args: unknown[]) => void;
   };
   applyApplicationLocale: (locale: Locale) => Promise<void>;
+  /** Renderer 保存 Agent 回复语言；空串=清除。写盘成功才更新内存并广播（失败抛错给设置页恢复）。 */
+  applyReplyLanguage: (language: string) => Promise<void>;
   resolveSystemLocale: () => Locale;
   focusWorkspaceInExistingWindow: (
     path: string,
@@ -293,6 +295,15 @@ export function registerPlatformIpcHandlers(options: {
     }
 
     return options.applyApplicationLocale(result.data);
+  });
+
+  ipcMain.handle(PlatformChannels.SetReplyLanguage, (_event, language: unknown) => {
+    // 空串表示清除；长度由 applyReplyLanguage 按 replyLanguageSchema 校验。
+    // 非法值要让设置页收到失败并恢复原值。
+    if (typeof language !== "string") {
+      return Promise.reject(new Error("Reply language must be a string"));
+    }
+    return options.applyReplyLanguage(language);
   });
 
   ipcMain.handle(PlatformChannels.GetSystemLocale, () => options.resolveSystemLocale());

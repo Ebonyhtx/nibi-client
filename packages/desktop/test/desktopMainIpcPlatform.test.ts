@@ -113,6 +113,7 @@ describe("registerPlatformIpcHandlers", () => {
     registerPlatformIpcHandlers({
       logger: { info: vi.fn(), warn: vi.fn() },
       applyApplicationLocale: vi.fn(async () => {}),
+      applyReplyLanguage: vi.fn(async () => {}),
       focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
       windowWorkspaceMap: new Map(),
       windowUnreadCountMap: new Map(),
@@ -158,6 +159,7 @@ describe("registerPlatformIpcHandlers", () => {
     registerPlatformIpcHandlers({
       logger: { info: vi.fn(), warn: vi.fn() },
       applyApplicationLocale: vi.fn(async () => {}),
+      applyReplyLanguage: vi.fn(async () => {}),
       focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
       windowWorkspaceMap,
       windowUnreadCountMap: new Map(),
@@ -184,6 +186,7 @@ describe("registerPlatformIpcHandlers", () => {
     registerPlatformIpcHandlers({
       logger: { info: vi.fn(), warn: vi.fn() },
       applyApplicationLocale: vi.fn(async () => {}),
+      applyReplyLanguage: vi.fn(async () => {}),
       focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
       windowWorkspaceMap: new Map(),
       windowUnreadCountMap: new Map(),
@@ -222,6 +225,7 @@ describe("registerPlatformIpcHandlers", () => {
     registerPlatformIpcHandlers({
       logger: { info: vi.fn(), warn: vi.fn() },
       applyApplicationLocale: vi.fn(async () => {}),
+      applyReplyLanguage: vi.fn(async () => {}),
       focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
       windowWorkspaceMap: new Map(),
       windowUnreadCountMap: new Map(),
@@ -256,6 +260,7 @@ describe("registerPlatformIpcHandlers", () => {
     registerPlatformIpcHandlers({
       logger: { info: vi.fn(), warn: vi.fn() },
       applyApplicationLocale: vi.fn(async () => {}),
+      applyReplyLanguage: vi.fn(async () => {}),
       focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
       windowWorkspaceMap: new Map(),
       windowUnreadCountMap: new Map(),
@@ -302,6 +307,7 @@ describe("registerPlatformIpcHandlers", () => {
     registerPlatformIpcHandlers({
       logger: { info: vi.fn(), warn: vi.fn() },
       applyApplicationLocale: vi.fn(async () => {}),
+      applyReplyLanguage: vi.fn(async () => {}),
       focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
       windowWorkspaceMap: new Map(),
       windowUnreadCountMap: new Map(),
@@ -358,6 +364,7 @@ describe("registerPlatformIpcHandlers", () => {
     registerPlatformIpcHandlers({
       logger: { info: vi.fn(), warn: vi.fn() },
       applyApplicationLocale: vi.fn(async () => {}),
+      applyReplyLanguage: vi.fn(async () => {}),
       focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
       windowWorkspaceMap: new Map(),
       windowUnreadCountMap: new Map(),
@@ -377,5 +384,38 @@ describe("registerPlatformIpcHandlers", () => {
       kind: "supported",
     });
     expect(executeDesktopCommand).toHaveBeenCalledWith(DesktopCommandIds.GetCuaOsSupport, null);
+  });
+
+  it("forwards SetReplyLanguage to applyReplyLanguage and rejects non-string payloads", async () => {
+    const { registerPlatformIpcHandlers } = await import("../src/main/desktopMainIpcPlatform.js");
+    const applyReplyLanguage = vi.fn(async () => {});
+
+    registerPlatformIpcHandlers({
+      logger: { info: vi.fn(), warn: vi.fn() },
+      applyApplicationLocale: vi.fn(async () => {}),
+      applyReplyLanguage,
+      focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
+      windowWorkspaceMap: new Map(),
+      windowUnreadCountMap: new Map(),
+      currentApplicationLocale: () => "en-US",
+      executeDesktopCommand: vi.fn(async () => {}),
+      acknowledgePostUpdateReleaseNotes: vi.fn(async () => {}),
+      syncTaskRealtimeWorkspaceKeys: vi.fn(),
+      getUpdateState: vi.fn(() => ({ status: "idle" })),
+      syncWebRemoteControlWorkspaces: vi.fn(),
+      deviceMid: "test-device-mid",
+    });
+
+    const handler = electronMocks.handlers.get(PlatformChannels.SetReplyLanguage);
+    expect(handler).toBeDefined();
+
+    // 空串也原样转发：清除语义由 applyReplyLanguage（trim→null）归一。
+    await handler?.({ sender: {} }, "  简体中文  ");
+    expect(applyReplyLanguage).toHaveBeenCalledWith("  简体中文  ");
+
+    await expect(handler?.({ sender: {} }, 42)).rejects.toThrow(
+      "Reply language must be a string",
+    );
+    expect(applyReplyLanguage).toHaveBeenCalledTimes(1);
   });
 });

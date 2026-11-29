@@ -457,4 +457,9 @@ export interface AppSettings {
   };
   /** 设置页里的临时 endpoint override；正式/测试默认 base url 由 NIBI_BASE_URL env 管理。 */
   nibiEndpointOrigin?: string;
+  /**
+   * Agent 回复语言：Main 持有实时值并在写盘成功后广播，setting.json 只是持久化投影；
+   * 字段缺席 = 未设置（内核对已公告的语言发一次清除公告）。
+   */
+  replyLanguage?: string;
 }

@@ -5870,6 +5870,13 @@ const ruRU: Record<string, string> = {
   "settings.agentBehavior.group.toolsDesc": "Настройка поиска инструментов и расширенного встроенного поиска агента.",
   "settings.agentBehavior.group.interaction": "Взаимодействие и сценарии",
   "settings.agentBehavior.group.interactionDesc": "Поведение очереди сообщений, автопродолжение после вопросов и динамические сценарии.",
+  "settings.replyLanguage": "Язык ответов",
+  "settings.replyLanguageDescription":
+    "Агент отвечает на этом языке. Оставьте пустым, чтобы следовать языку беседы.",
+  "settings.replyLanguagePlaceholder": "Например: Русский, English, 日本語",
+  "settings.replyLanguageSaveError": "Не удалось сохранить язык ответов",
+  "settings.replyLanguageLocalOnly":
+    "Язык ответов можно задать только в локальном приложении. Откройте «Настройки → Поведение и инструменты» в настольном приложении.",
   "settings.agentBehavior.group.streamAndLogs": "Поток ответа и журналирование",
   "settings.agentBehavior.group.streamAndLogsDesc": "Отображение хода размышлений, списка задач и сохранение полного ввода-вывода.",
   "settings.sidebar.group.agentCapabilities": "Модели и агент",

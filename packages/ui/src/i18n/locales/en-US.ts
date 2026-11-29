@@ -3527,6 +3527,13 @@ const enUS: Record<string, string> = {
   "settings.agentBehavior.group.toolsDesc": "Tune how the agent discovers tools and uses enhanced native search.",
   "settings.agentBehavior.group.interaction": "Interaction & Workflows",
   "settings.agentBehavior.group.interactionDesc": "Configure message queuing, auto-continuation on prompts, and dynamic workflows.",
+  "settings.replyLanguage": "Reply language",
+  "settings.replyLanguageDescription":
+    "The agent replies in this language. Leave empty to follow the conversation language.",
+  "settings.replyLanguagePlaceholder": "For example: English, 简体中文, 日本語",
+  "settings.replyLanguageSaveError": "Could not save the reply language",
+  "settings.replyLanguageLocalOnly":
+    "The reply language can only be set on the local desktop. Open Settings → Behavior and tools in the desktop app.",
   "settings.agentBehavior.group.streamAndLogs": "Stream Display & Retention",
   "settings.agentBehavior.group.streamAndLogsDesc": "Control reasoning traces, todo list visibility, and full model I/O retention.",
   "settings.nav.generalDescription": "Language and current window experience",

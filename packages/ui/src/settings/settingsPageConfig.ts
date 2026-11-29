@@ -395,6 +395,12 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
         targetId: "agentBehavior.nativeSearchEnhancements",
       },
       {
+        id: "replyLanguage",
+        titleId: "settings.replyLanguage",
+        keywords: ["回复语言", "语言", "reply language", "language"],
+        targetId: "agentBehavior.replyLanguage",
+      },
+      {
         id: "interaction",
         titleId: "settings.nibiInteractionBehavior",
         keywords: ["交互", "队列", "interaction", "queue"],

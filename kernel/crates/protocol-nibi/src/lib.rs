@@ -30,6 +30,7 @@ mod plugin_catalog;
 mod plugin_ui;
 mod skill_catalog;
 mod projection;
+mod reply_language;
 mod row_target;
 mod runtime_preferences;
 mod server;
@@ -60,6 +61,7 @@ pub use context::Context;
 pub use headers::HostHeaders;
 pub use app_control::HostAppControl;
 pub use automation::HostAutomation;
+pub use reply_language::HostReplyLanguage;
 pub use topic::HostTopic;
 pub use server::Defaults;
 

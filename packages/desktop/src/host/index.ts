@@ -1452,6 +1452,11 @@ let activeServices: ServiceCollection | null = null;
  * 也不能代表当前界面，所以只认 Main 的 InitLocal 初值与 application-locale-changed 变更。
  */
 let applicationLocale: Locale | undefined;
+/**
+ * Main 推送的 Agent 回复语言（null = 未设置）：内核收集输入附件时的反向请求只应答这份内存，
+ * 不读 setting.json。初值与变更都只认 Main 的 InitLocal / reply-language-changed。
+ */
+let replyLanguage: string | null = null;
 let activeHostApiNetworkTransport: HostApiNetworkTransport | null = null;
 let sourceServerDirectory: SourceServerDirectory | null = null;
 let sourceServerConnectionManager: SourceServerConnectionManager | null = null;
@@ -2705,6 +2710,13 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
   if (msg.type === HostMessageTypes.InitLocal && msg.locale) {
     applicationLocale = msg.locale;
   }
+  if (msg.type === HostMessageTypes.InitLocal && msg.replyLanguage !== undefined) {
+    replyLanguage = msg.replyLanguage;
+  }
+  if (msg.type === HostMessageTypes.ReplyLanguageChanged) {
+    replyLanguage = msg.replyLanguage;
+    return;
+  }
   if (msg.type === HostMessageTypes.ApplicationLocaleChanged) {
     applicationLocale = msg.locale;
     return;
@@ -3668,6 +3680,8 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
               settingService,
               hostApiNetworkTransport,
               resolveClientLanguage: () => applicationLocale,
+              // 只有 Desktop 本机 Host 注入回复语言；远端/Web 宿主一律由服务层回答 null。
+              resolveReplyLanguage: () => replyLanguage,
               authorizeLocalMediaPreviewPath,
               // launch.md「The user's choice」：本机用户选择变化后，推给本窗口所有在线的远程 Host。
               forwardDynamicWorkflowUserMode: (mode) => {

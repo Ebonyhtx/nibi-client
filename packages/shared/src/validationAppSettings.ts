@@ -43,6 +43,10 @@ const nonEmptyStringSchema = z.string().trim().min(1);
 
 export const localeSchema = z.enum(SUPPORTED_LOCALES);
 export const localePreferenceSchema = z.enum(["system", ...SUPPORTED_LOCALES]);
+/** Agent 回复语言的单行输入上限（设置页 maxLength 与协议 schema 共用同一值）。 */
+export const REPLY_LANGUAGE_MAX_LENGTH = 256;
+/** Agent 回复语言：保存前去首尾空格；空串经 Main 归一成 null（清除），这里只收非空白。 */
+export const replyLanguageSchema = z.string().trim().min(1).max(REPLY_LANGUAGE_MAX_LENGTH);
 const nibiInteractionBehaviorSchema = z.enum(["queue", "guide"]);
 // launch.md「The user's choice」：读文件时未知取值（降级后读到新版本写的值）按「跟随」处理，
 // 不能让一个偏好字段把整份设置读坏。
@@ -586,6 +590,8 @@ const appSettingsObjectSchema = z.object({
   webRemoteControlExternalRelayDevice: webRemoteControlExternalRelayDeviceSchema.optional(),
   webRemoteControlLastEnabledContext: webRemoteControlLastEnabledContextSchema.optional(),
   nibiEndpointOrigin: nibiEndpointOriginSchema.optional(),
+  // Agent 回复语言（Main 持有实时值，setting.json 只是持久化投影）；字段缺席 = 未设置。
+  replyLanguage: replyLanguageSchema.optional(),
 });
 
 export const appSettingsSchema = z.preprocess(
@@ -705,4 +711,6 @@ export const appSettingsPatchSchema = z.object({
   webRemoteControlExternalRelayDevice: webRemoteControlExternalRelayDeviceSchema.optional(),
   webRemoteControlLastEnabledContext: webRemoteControlLastEnabledContextSchema.optional(),
   nibiEndpointOrigin: nibiEndpointOriginSchema.optional(),
+  // IPC 调用方只给 trim 后的值；空串在 Main 归一成 undefined（删除字段），长度由 schema 校验。
+  replyLanguage: replyLanguageSchema.optional(),
 });

@@ -26,6 +26,7 @@ mod nested;
 mod plan_mode;
 mod post_compact;
 mod render;
+pub mod reply_language;
 mod rules;
 mod rules_frontmatter;
 mod rules_load;
@@ -121,6 +122,9 @@ pub struct PromptAssembler {
     directories: Option<Arc<nibi_kernel_api::session_paths::SessionDirectories>>,
     /// 会话级的自动记忆开关（Host 的 `memoryEnabled`）：关闭时不渲染记忆段、不读 `MEMORY.md`。
     memory_settings: Option<Arc<dyn nibi_kernel_api::project_memory::ProjectMemorySettings>>,
+    /// Host 的回复语言读取端口（`session/readReplyLanguage`）：主线程收集当步 attachment 时读；
+    /// 没有端口不读也不公告（读取失败的语义在 [`Self::reply_language_attachment`]）。
+    reply_language: Option<Arc<dyn nibi_kernel_api::reply_language::ReplyLanguageSource>>,
 }
 
 /// 当步 attachment 属于哪个循环（docs/specs/rust-cli/agents.md §4.3）。
@@ -164,6 +168,7 @@ impl PromptAssembler {
             machines: None,
             directories: None,
             memory_settings: None,
+            reply_language: None,
         }
     }
 
@@ -239,6 +244,16 @@ impl PromptAssembler {
         self
     }
 
+    /// 接上 Host 的回复语言读取端口（app-server 入口装上；`None` 时不读也不公告，CLI/TUI 不装）。
+    #[must_use]
+    pub fn with_reply_language(
+        mut self,
+        reply_language: Option<Arc<dyn nibi_kernel_api::reply_language::ReplyLanguageSource>>,
+    ) -> Self {
+        self.reply_language = reply_language;
+        self
+    }
+
     fn scope<'a>(&'a self, request: &'a ContextRequest, facts: &EnvFacts) -> Scope<'a> {
         Scope {
             files: self.ports.files.as_ref(),
@@ -284,6 +299,35 @@ impl PromptAssembler {
             source: source.to_owned(),
             text: reminder::wrap(&text),
             data,
+        }
+    }
+
+    /// 回复语言只对主线程宣告，每次收集都向 Host 读当前设置（不推送、不缓存）。
+    /// 子线程、没有端口或读取失败时不读（收集方跳过本次公告，不影响本轮；
+    /// 读取失败绝不当作没有设置）。docs/i18n/agent-reply-language.md。
+    async fn read_reply_language(
+        &self,
+        request: &ContextRequest,
+        thread: Thread<'_>,
+    ) -> reply_language::ReplyLanguageRead {
+        if thread != Thread::Main {
+            return reply_language::ReplyLanguageRead::Skip;
+        }
+        let Some(port) = self.reply_language.as_ref() else {
+            return reply_language::ReplyLanguageRead::Skip;
+        };
+        match port.read(&request.session).await {
+            Ok(value) => reply_language::ReplyLanguageRead::Value(value),
+            Err(error) => {
+                // 每次收集输入附件都会读一次，与消息流同量级：只记 debug。
+                tracing::debug!(
+                    event = "reply_language.read_skipped",
+                    error = %error,
+                    session = %request.session,
+                    "reply language read skipped"
+                );
+                reply_language::ReplyLanguageRead::Skip
+            }
         }
     }
 
@@ -357,6 +401,8 @@ impl PromptAssembler {
         let input = (thread == Thread::Main)
             .then(|| input_reminders::turn_input(history))
             .flatten();
+        // 回复语言与环境互不依赖，先发出拉取再读环境，两者的等待重叠。
+        let reply_language = self.read_reply_language(request, thread);
         // 输入中间的 skill 提及（工作线 F82）：前端说输入是人类键入的（TUI、App，context.md §15.5）、有 Skill
         // 工具时，排在最前面（提及那一组在 `environment` 之前，context.md §4.4）。会话钉住时读附件那一层
         // （`LivePrompt`，每回合可变）；没有钉住时按进程形态（旧行为）。
@@ -400,6 +446,16 @@ impl PromptAssembler {
             announce::model(history, &request.selection)
                 .map(|found| self.attachment(announce::MODEL, found)),
         );
+        // 回复语言（environment → model → language 的顺序）：门控与环境相同（有环境事实才发）；
+        // 读取失败已在 read_reply_language 消化成 Skip，这里只区分「设置/未设置」。
+        if shown.is_some()
+            && let reply_language::ReplyLanguageRead::Value(current) = reply_language.await
+        {
+            out.extend(
+                reply_language::announce(history, current.as_deref())
+                    .map(|found| self.attachment(reply_language::SOURCE, found)),
+            );
+        }
         // `ultrathink`（工作线 F82）：生产者顺序在模型身份之后、延迟工具清单之前。
         out.extend(
             input

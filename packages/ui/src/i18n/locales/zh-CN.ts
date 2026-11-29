@@ -3304,6 +3304,12 @@ const zhCN: Record<string, string> = {
   "settings.agentBehavior.group.toolsDesc": "调整 Agent 调用工具检索与内置搜索增强的行为开关。",
   "settings.agentBehavior.group.interaction": "交互与工作流",
   "settings.agentBehavior.group.interactionDesc": "配置消息排队、提问自动继续策略以及动态工作流能力。",
+  "settings.replyLanguage": "回复语言",
+  "settings.replyLanguageDescription": "Agent 用这个语言回复。留空时跟随对话语言。",
+  "settings.replyLanguagePlaceholder": "例如：简体中文、English、日本語",
+  "settings.replyLanguageSaveError": "保存回复语言失败",
+  "settings.replyLanguageLocalOnly":
+    "回复语言仅支持在本地桌面端设置，请前往本地桌面端的“行为与工具”设置。",
   "settings.agentBehavior.group.streamAndLogs": "会话展示与记录",
   "settings.agentBehavior.group.streamAndLogsDesc": "控制思考过程、待办列表可见性及完整模型输入输出保留。",
   "settings.nav.generalDescription": "语言与当前窗口体验",

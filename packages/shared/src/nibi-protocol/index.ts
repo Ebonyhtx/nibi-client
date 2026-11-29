@@ -81,7 +81,10 @@ import {
 import { browserClientModeSchema, browserCommandSchema } from "../browser-use/commands.js";
 import { browserCommandResultSchema } from "../browser-use/result.js";
 import { appToolSearchModeSchema } from "../app-runtime-preferences.js";
-import { integratedTerminalShellSelectionSchema } from "../validationAppSettings.js";
+import {
+  integratedTerminalShellSelectionSchema,
+  replyLanguageSchema,
+} from "../validationAppSettings.js";
 import { nibiTaskModeSchema } from "../nibi-task-mode-schema.js";
 import {
   nibiSyntheticUserMessageSourceSchema as legacyNibiSyntheticUserMessageSourceSchema,
@@ -2040,6 +2043,24 @@ export {
 export const nibiSubagentsReadRuntimeConfigParamsSchema = z
   .object({ sessionId: nonEmptyString })
   .strict();
+
+// session/readReplyLanguage：内核收集输入附件时读取 Agent 回复语言设置。
+// Host 从内存同步应答；没有设置或不支持该设置的 Host（远端、Web）回答 null。值是 Host 级的，不带 workspace。
+export const NIBI_REPLY_LANGUAGE_REQUEST_TIMEOUT_MS = 2_000;
+
+export const nibiSessionReadReplyLanguageParamsSchema = z
+  .object({ sessionId: nonEmptyString })
+  .strict();
+export type NibiSessionReadReplyLanguageParams = z.infer<
+  typeof nibiSessionReadReplyLanguageParamsSchema
+>;
+
+export const nibiSessionReadReplyLanguageResultSchema = z
+  .object({ language: replyLanguageSchema.nullable() })
+  .strict();
+export type NibiSessionReadReplyLanguageResult = z.infer<
+  typeof nibiSessionReadReplyLanguageResultSchema
+>;
 
 export const NIBI_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -4199,6 +4220,8 @@ export const nibiProtocolMethods = {
   // 桌面 v4 UI 收口清零）与 setMode 的 auto 值残留（v4 值域刻意排除 auto）。
   sessionSetThoughtLevel: "session/setThoughtLevel",
   sessionSetMode: "session/setMode",
+  // Agent（Rust 内核）→ Host 的反向请求：收集输入附件时读取回复语言（Host 级值，不按 workspace 路由）。
+  sessionReadReplyLanguage: "session/readReplyLanguage",
   workspaceReadPresentation: "workspace/readPresentation",
   workspaceHookTrustGrant: "workspace/hooks/trustGrant",
   // 进程级 Account Provider Config 与 workspace 运行目录分离。

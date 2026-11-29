@@ -602,7 +602,9 @@ impl LocalKernel {
         // 会话的附加工作目录（NIBI createSession.additionalDirectories）。
         .with_session_directories(session_directories.clone())
         // 会话级记忆开关（Host 的 `memoryEnabled`）。
-        .with_memory_settings(memory_prefs.clone());
+        .with_memory_settings(memory_prefs.clone())
+        // Host 的回复语言读取端口（app-server 入口装上；CLI/TUI 不装）：没有端口不读也不公告。
+        .with_reply_language(extensions.reply_language.clone());
         let context = Arc::new(context);
         let assembler = context.clone();
         let parts = QueryParts {

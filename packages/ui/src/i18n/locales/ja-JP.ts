@@ -5905,6 +5905,13 @@ const jaJP: Record<string, string> = {
   "settings.agentBehavior.group.toolsDesc": "エージェントのツール検索と組み込み検索拡張の動作を調整します。",
   "settings.agentBehavior.group.interaction": "対話とワークフロー",
   "settings.agentBehavior.group.interactionDesc": "メッセージキュー、質問後の自動続行、動的ワークフローを設定します。",
+  "settings.replyLanguage": "応答言語",
+  "settings.replyLanguageDescription":
+    "エージェントはこの言語で応答します。空欄の場合は会話の言語に合わせます。",
+  "settings.replyLanguagePlaceholder": "例：日本語、English、简体中文",
+  "settings.replyLanguageSaveError": "応答言語を保存できませんでした",
+  "settings.replyLanguageLocalOnly":
+    "応答言語はローカルのデスクトップでのみ設定できます。デスクトップアプリで 設定 → 動作とツール を開いてください。",
   "settings.agentBehavior.group.streamAndLogs": "表示とログ保持",
   "settings.agentBehavior.group.streamAndLogsDesc": "思考プロセスや TODO の表示、モデル入出力の完全保存を制御します。",
   "settings.sidebar.group.agentCapabilities": "モデルとエージェント",

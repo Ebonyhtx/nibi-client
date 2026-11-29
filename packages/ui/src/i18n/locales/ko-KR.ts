@@ -5788,6 +5788,13 @@ const koKR: Record<string, string> = {
   "settings.agentBehavior.group.toolsDesc": "에이전트의 도구 검색 및 기본 검색 향상 동작을 조정합니다.",
   "settings.agentBehavior.group.interaction": "상호작용 및 워크플로",
   "settings.agentBehavior.group.interactionDesc": "메시지 대기열, 질문 후 자동 계속 및 동적 워크플로를 설정합니다.",
+  "settings.replyLanguage": "응답 언어",
+  "settings.replyLanguageDescription":
+    "에이전트가 이 언어로 응답합니다. 비워 두면 대화 언어를 따릅니다.",
+  "settings.replyLanguagePlaceholder": "예: 한국어, English, 日本語",
+  "settings.replyLanguageSaveError": "응답 언어를 저장할 수 없습니다",
+  "settings.replyLanguageLocalOnly":
+    "응답 언어는 로컬 데스크톱에서만 설정할 수 있습니다. 데스크톱 앱에서 설정 → 동작 및 도구를 여세요.",
   "settings.agentBehavior.group.streamAndLogs": "스트림 표시 및 기록 보관",
   "settings.agentBehavior.group.streamAndLogsDesc": "사고 과정 및 할 일 목록 표시와 전체 모델 입출력 보관을 제어합니다.",
   "settings.sidebar.group.agentCapabilities": "모델 및 에이전트",

@@ -1261,6 +1261,12 @@ export interface IPlatformService {
   /** 同步应用菜单语言，驱动 main 进程重建原生菜单 */
   setApplicationLocale(locale: Locale): Promise<void>;
 
+  /**
+   * 保存 Agent 回复语言（空串表示清除）：值由 Main 持有，Main 写盘成功后广播 settings-changed
+   * 与 reply-language-changed。只有 Desktop 本机注入；Web 远控没有这个平台方法，不发起写入。
+   */
+  setReplyLanguage?(language: string): Promise<void>;
+
   /** 同步桌面标题栏亮/暗色，驱动原生窗口控制按钮配色 */
   setTitleBarTheme(theme: DesktopTitleBarTheme): Promise<void>;
 

@@ -11,7 +11,7 @@ use nibi_kernel_api::message::{AttachmentMessage, Message};
 use nibi_kernel_api::orchestration::{ContextRequest, OrchestrationError};
 
 use crate::system::AGENT_TOOL;
-use crate::{PromptAssembler, announce, environment, invoked, listings, mcp};
+use crate::{PromptAssembler, announce, environment, invoked, listings, mcp, reply_language};
 
 impl PromptAssembler {
     /// 压缩附件；`history` 是压缩前的全部历史（调用过的 skill 从它取），没有时不带 skill。
@@ -67,6 +67,21 @@ impl PromptAssembler {
             announce::model(kept, &request.selection)
                 .map(|found| self.attachment(announce::MODEL, found)),
         );
+        // 回复语言的重述（与 output style 的重置同一形态）：保留段没有同类公告时，按顺序重述
+        // compact 前最近一次；最近一次是清除公告时不重述（清除不需要在新窗口延续）。
+        // 正文照抄历史里的原文（已转义），压缩只换窗口、不改语言。
+        if let Some(history) = history
+            && let Some(latest) = reply_language::latest_attachment(history)
+            && crate::render::attachments(kept, reply_language::SOURCE).next_back().is_none()
+            && !reply_language::latest_is_cleared(latest)
+        {
+            out.push(AttachmentMessage {
+                id: self.ports.ids.message(),
+                source: reply_language::SOURCE.to_owned(),
+                text: latest.text.clone(),
+                data: latest.data.clone(),
+            });
+        }
         Ok(out)
     }
 }

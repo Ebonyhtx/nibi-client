@@ -455,6 +455,11 @@ where
     extensions.automation = Some(Arc::new(nibi_kernel_protocol_nibi::HostAutomation::new(
         context.clone(),
     )));
+    // 回复语言读取（`session/readReplyLanguage`）：只有这个入口在服务 Host 协议时装上；
+    // CLI/TUI 没有可应答的 Host 内存，不装即不公告。
+    extensions.reply_language = Some(Arc::new(
+        nibi_kernel_protocol_nibi::HostReplyLanguage::new(context.clone()),
+    ));
     // App-exclusive 会话控制（ListProjects / OpenSession / SetSessionArchived / SetSessionPinned）：
     // 只有这个入口服务桌面 Host，槽装上后 runtime 才注册这 4 个工具；CLI/TUI 不装即不暴露。
     let app_control_host = Arc::new(nibi_kernel_protocol_nibi::HostAppControl::new(

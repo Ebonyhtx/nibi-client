@@ -42,6 +42,7 @@
 //! | [`persisted_output`] | 大内容落盘的唯一入口与 `<persisted-output>` 预览（工具结果与 hook 输出共用） |
 //! | [`plan`] | 计划文件的位置（ExitPlanMode、计划模式 attachment 与判决链共用） |
 //! | [`provider`] | 模型目录与按选择解析的端点（平台层实现） |
+//! | [`reply_language`] | Agent 回复语言的 Host 读取端口（`session/readReplyLanguage`） |
 //! | [`reminder_fold`] | 提醒并进 user 消息末尾的工具结果（normalize 与 system 消息降级共用） |
 //! | [`tool`] | 工具接口 |
 //! | [`tool_search`] | 延迟工具的公共规则（哪些延迟、哪些已被 `tool_reference` 引用） |
@@ -132,6 +133,7 @@ pub mod process_table;
 pub mod project_memory;
 pub mod prompt_snapshot;
 pub mod provider;
+pub mod reply_language;
 pub mod reminder_fold;
 pub mod residency;
 pub mod session_api;

@@ -1384,6 +1384,7 @@ export function SettingsPage({
         modelIoFullRetentionEnabled={modelIoFullRetentionEnabled}
         messageStreamShowReasoning={messageStreamShowReasoning}
         messageStreamShowTodos={messageStreamShowTodos}
+        replyLanguage={sharedSettings?.replyLanguage ?? ""}
         onNativeSearchEnhancementsEnabledChange={handleNativeSearchEnhancementsEnabledChange}
         onNibiInteractionBehaviorChange={handleNibiInteractionBehaviorChange}
         onAskUserQuestionAutoResolutionEnabledChange={

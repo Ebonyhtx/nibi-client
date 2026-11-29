@@ -65,6 +65,9 @@ pub struct Extensions {
     /// `SetSessionPinned`）：只有 `app-server` 入口在服务 Host 协议时装上；槽为空时 4 个工具
     /// 不注册（CLI/TUI），误调用也按 `unavailable` 失败。
     pub app_control: nibi_kernel_api::app_control::AppSessionControlHostSlot,
+    /// Host 的回复语言读取端口（`session/readReplyLanguage`）：主线程收集当步 attachment 时读，
+    /// 没有端口不读也不公告（CLI/TUI 没有可应答的 Host 内存，因此不装）。
+    pub reply_language: Option<Arc<dyn nibi_kernel_api::reply_language::ReplyLanguageSource>>,
     /// `features.memory`（缺省 true）：false 时不调度项目记忆抽取，会话记忆开关缺省关闭。
     pub memory_enabled: bool,
     /// `memory.use`（缺省 true）：false 时记忆召回不参与上下文。
@@ -90,6 +93,7 @@ impl Extensions {
             topic: None,
             automation: None,
             app_control: std::sync::Arc::new(std::sync::OnceLock::new()),
+            reply_language: None,
             memory_enabled: true,
             memory_use: true,
             subagents_enabled: true,
