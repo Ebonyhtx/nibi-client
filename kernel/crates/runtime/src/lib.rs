@@ -531,6 +531,7 @@ impl LocalKernel {
                 ports.store.clone(),
             ));
         let plugin_loader = extensions.plugin_loader.clone();
+        let session_mcp_source = extensions.session_mcp_source.clone();
         let host_inline_view = extensions.config.host_inline_view;
         let ext = Arc::new(Ext::new(
             ExtPorts {
@@ -559,6 +560,12 @@ impl LocalKernel {
                 loader,
                 include_visualize: host_inline_view,
             }));
+        }
+        // 会话 MCP 配置热更新（P3 配置热重载）：入口装上实时来源后，已打开会话在每步的清单装配
+        // 里做失效探针，改用户/项目配置的 mcpServers、插件启停/安装/卸载在下一次普通模型请求
+        // 对账生效。CLI/TUI 没有 loader（进程级快照随启动装配），不装。
+        if let Some(source) = session_mcp_source {
+            ext.set_session_mcp_config_source(source);
         }
         ext.set_print_session(non_interactive);
         // Elicitation / ElicitationResult hooks（ext.md §3.13.6）：hook 引擎建好之后交给 MCP 的提问通道。

@@ -373,6 +373,95 @@ pub(crate) async fn plugin_snapshot_identity(inputs: &ConfigInputs<'_>) -> Optio
     ))
 }
 
+/// 会话 MCP 配置的失效探针（P3 MCP 配置热重载）：与 [`plugin_snapshot_identity`] 同一输入面，
+/// 指纹额外编入 MCP 配置面——合并后的 `mcp` 段（启用的、停用的与来源文件）与 `features.mcp`
+/// 开关：改用户/项目配置的 mcpServers、启停插件、安装/卸载与更新、开关 MCP 特性，任一变化都
+/// 翻指纹。插件目录内原位改 `.mcp.json` 不进指纹（与技能面同一口径：不在启停/安装/卸载这条
+/// 变更面上，下一次配置或安装变化会重新解析）；项目 MCP 信任记录不进指纹（撤销后新会话生效，
+/// 运行中会话的连接面与创建时同一口径）。读不出时返回 None（内核按「有变化」处理）。
+pub(crate) async fn mcp_snapshot_identity(inputs: &ConfigInputs<'_>) -> Option<String> {
+    let Files {
+        user_path,
+        user,
+        projects,
+    } = read_files(inputs).await;
+    let mut warnings = Vec::new();
+    let empty = Map::new();
+    let user_object = object(&user_path, &user, &mut warnings);
+    let scopes = ProjectScopes::new(&projects, inputs.workspace.root.as_str(), &mut warnings);
+    let mut layers = vec![Layer {
+        source: RuleSource::UserSettings,
+        object: user_object.unwrap_or(&empty),
+        path: &user_path,
+    }];
+    layers.extend(scopes.layers(&projects));
+    let mcp = merge::mcp_layers(&layers, &mut warnings);
+    let mcp_enabled = merge::mcp_enabled(&layers);
+    let section = plugins::merge(&layers, &mut warnings);
+    let storage = StorageLayers::from_layers(&layers, inputs.process_env);
+    let root = inputs.workspace.root.as_str();
+    let plugin_root = inputs
+        .paths
+        .plugin_storage(storage.dir.as_deref(), std::path::Path::new(root));
+    let installed = nibi_kernel_platform::plugin_inventory::installed_plugins(&plugin_root).await;
+    let official =
+        nibi_kernel_platform::plugin_inventory::official_plugin_roots(&plugin_root).await;
+    // Debug 形式在同一进程内是稳定的（BTreeMap 按键序、Vec 保持发现序）；指纹只用于内部比对。
+    Some(format!(
+        "{mcp:?}|{mcp_enabled}|{section:?}|{installed:?}|{:?}",
+        official
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+    ))
+}
+
+/// 会话 MCP 配置的解析面（P3 配置热重载的 `resolve` 前半）：与启动 [`assemble`] 的 MCP 段同一
+/// 输入、同一解析链（用户/项目层按名合并、`features.mcp`、工作区 MCP 信任快照），返回配置面
+/// 的启用集合、开关与信任快照。坏项照常跳过并记警告（与启动一致），不因单个坏项失败。
+pub(crate) async fn mcp_face(
+    inputs: &ConfigInputs<'_>,
+) -> (
+    Vec<McpServer>,
+    bool,
+    nibi_kernel_ext::mcp::ProjectMcpTrust,
+) {
+    let Files {
+        user_path,
+        user,
+        projects,
+    } = read_files(inputs).await;
+    let mut warnings = Vec::new();
+    let empty = Map::new();
+    let user_object = object(&user_path, &user, &mut warnings);
+    let scopes = ProjectScopes::new(&projects, inputs.workspace.root.as_str(), &mut warnings);
+    let mut layers = vec![Layer {
+        source: RuleSource::UserSettings,
+        object: user_object.unwrap_or(&empty),
+        path: &user_path,
+    }];
+    layers.extend(scopes.layers(&projects));
+    let merge::McpLayers { servers, .. } = merge::mcp_layers(&layers, &mut warnings);
+    let mcp_enabled = merge::mcp_enabled(&layers);
+    let root = inputs.workspace.root.as_str();
+    // 工作区身份与启动组装同一判据（优先入口注入的稳定 identity，否则工作区根）。
+    let workspace_identity = inputs
+        .process_env
+        .iter()
+        .rev()
+        .find_map(|(name, value)| {
+            (name == "NIBI_WORKSPACE_IDENTITY" && !value.trim().is_empty())
+                .then(|| value.trim().to_owned())
+        })
+        .unwrap_or_else(|| root.to_owned());
+    let mcp_trust =
+        mcp_trust::load(inputs.paths, user_object, &workspace_identity, &servers).await;
+    for warning in warnings {
+        tracing::warn!(warning, "session mcp face config");
+    }
+    (servers, mcp_enabled, mcp_trust)
+}
+
 /// 读配置文件并组装快照。只在启动时调用一次（没有文件监听，config.md §6 D6）。
 pub(crate) async fn assemble(inputs: &ConfigInputs<'_>) -> ConfigSnapshot {
     let mut warnings = Vec::new();

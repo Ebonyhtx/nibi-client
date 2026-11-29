@@ -214,6 +214,129 @@ async fn the_wait_tool_follows_pending_servers_and_the_declared_session() {
     );
 }
 
+// ---- P3 MCP 配置热重载：清单装配的失效探针挂点 ----
+
+/// 探针与解析都可控的会话 MCP 配置来源（与 sessions_tests 的同形）。
+struct FakeMcpConfigSource {
+    state: std::sync::Mutex<(Option<String>, Vec<nibi_kernel_api::mcp_session::SessionMcpServer>)>,
+    resolves: std::sync::atomic::AtomicUsize,
+}
+
+impl FakeMcpConfigSource {
+    fn new(identity: &str, servers: Vec<nibi_kernel_api::mcp_session::SessionMcpServer>) -> Self {
+        Self {
+            state: std::sync::Mutex::new((Some(identity.to_owned()), servers)),
+            resolves: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn set(&self, identity: &str, servers: Vec<nibi_kernel_api::mcp_session::SessionMcpServer>) {
+        *self.state.lock().unwrap() = (Some(identity.to_owned()), servers);
+    }
+
+    fn resolve_count(&self) -> usize {
+        self.resolves.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl SessionMcpConfigSource for FakeMcpConfigSource {
+    async fn identity(&self, _workspace: &WorkspaceRef) -> Option<String> {
+        self.state.lock().unwrap().0.clone()
+    }
+
+    async fn resolve(
+        &self,
+        _workspace: &WorkspaceRef,
+    ) -> Result<Vec<nibi_kernel_api::mcp_session::SessionMcpServer>, String> {
+        self.resolves
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(self.state.lock().unwrap().1.clone())
+    }
+}
+
+fn session_stdio(name: &str) -> nibi_kernel_api::mcp_session::SessionMcpServer {
+    nibi_kernel_api::mcp_session::SessionMcpServer {
+        name: name.to_owned(),
+        transport: McpTransportConfig::Stdio {
+            command: "node".to_owned(),
+            args: Vec::new(),
+            env: Default::default(),
+            cwd: None,
+        },
+        always_load: false,
+        timeout_ms: None,
+        isolation: Default::default(),
+        oauth: None,
+        protocol_version: Default::default(),
+    }
+}
+
+/// 清单装配（每步的 `listings_for`）就是失效探针的挂点：指纹变了先对账连接，之后工具快照
+/// 反映新的配置面；skill 清单在同一时刻照常装配（目录面的冻结语义不受探针影响——探针只动
+/// SessionMcp 的连接表）。
+#[tokio::test]
+async fn the_listings_assembly_probes_the_session_mcp_config_source() {
+    let fake = Arc::new(
+        FakeMcp::default()
+            .with("files", echo_listing_server("files"))
+            .with("web", echo_listing_server("web")),
+    );
+    let scope = TaskScope::root("test", |_| {});
+    let env = MemoryEnvironment::new(facts()).with_file(
+        &format!("{CWD}/.nibi/skills/greet/SKILL.md"),
+        "---\ndescription: Greet\n---\n",
+    );
+    let ext = ext(env, fake, &scope, Vec::new());
+    let session = SessionId::new("sess_1");
+    ext.start_session_mcp(&session, &workspace(), vec![session_stdio("files")]);
+    ext.note_session_config_mcp(&session, vec![session_stdio("files")]);
+    ext.wait_session_mcp_ready(&session).await;
+    let source = Arc::new(FakeMcpConfigSource::new("v1", vec![session_stdio("files")]));
+    ext.set_session_mcp_config_source(source.clone());
+    let request = request();
+    let before = ext.listings().listings_for(&request, &[]).await.unwrap();
+    assert_eq!(source.resolve_count(), 1, "the first assembly establishes the baseline");
+    assert!(before.skills.iter().any(|entry| entry.line.contains("greet")));
+
+    // 配置面换成 web：下一次清单装配触发对账；再下一次工具快照反映新集合。
+    source.set("v2", vec![session_stdio("web")]);
+    let listings = ext.listings().listings_for(&request, &[]).await.unwrap();
+    assert_eq!(source.resolve_count(), 2);
+    assert!(listings.skills.iter().any(|entry| entry.line.contains("greet")));
+    ext.wait_session_mcp_ready(&session).await;
+    let tools: Vec<String> = ext
+        .registry()
+        .snapshot(&session)
+        .tools
+        .into_iter()
+        .map(|tool| tool.name().to_owned())
+        .collect();
+    assert!(
+        tools.iter().any(|name| name == "mcp__web__read"),
+        "{tools:?}"
+    );
+    assert!(
+        !tools.iter().any(|name| name == "mcp__files__read"),
+        "{tools:?}"
+    );
+}
+
+/// 列出一个 `read` 工具的会话级服务器（清单装配测试用）。
+fn echo_listing_server(
+    name: &'static str,
+) -> Arc<crate::test_support::Handler> {
+    server(json!({"tools": {}}), None, move |method, _| {
+        (method == "tools/list").then(|| {
+            Ok(json!({
+                "tools": [
+                    {"name": "read", "description": name, "inputSchema": {"type": "object"}}
+                ]
+            }))
+        })
+    })
+}
+
 /// Node `filterVisualizeSkillRoots`：TUI / `-p` 没有内联视图宿主，进程级与会话级的 skill 目录都不出现
 /// `visualize:visualize`；Desktop app-server 置 `host_inline_view` 时两处都保留，其他插件不受影响。
 #[tokio::test]

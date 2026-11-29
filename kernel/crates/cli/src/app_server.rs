@@ -44,6 +44,8 @@ struct SessionPluginLoader {
     env: EnvSnapshot,
     paths: nibi_kernel_paths::StoragePaths,
     files: Arc<dyn Files>,
+    /// 会话 MCP 配置的 `resolve` 用（P3 配置热重载）：与启动同一份 `--mcp-config` 旗标。
+    mcp_flags: mcp::McpFlags,
 }
 
 impl SessionPluginLoader {
@@ -71,6 +73,69 @@ impl PluginSnapshotLoader for SessionPluginLoader {
         // 不做全量解析；已打开会话据此在插件启停/安装/卸载后的下一次模型请求换根。
         let inputs = self.inputs(workspace);
         config::plugin_snapshot_identity(&inputs).await
+    }
+}
+
+/// MCP 服务器换协议类型：与 runtime 装会话插件 MCP（`install_session_plugin_mcp`）的映射同一形状。
+fn session_mcp_server(
+    server: nibi_kernel_ext::McpServer,
+) -> nibi_kernel_api::mcp_session::SessionMcpServer {
+    nibi_kernel_api::mcp_session::SessionMcpServer {
+        name: server.name,
+        transport: server.transport,
+        always_load: server.options.always_load,
+        timeout_ms: server.options.timeout_ms,
+        isolation: Default::default(),
+        oauth: server.oauth,
+        protocol_version: server.protocol,
+    }
+}
+
+/// 会话 MCP 配置的实时来源（P3 MCP 配置热重载）：与 [`SessionPluginLoader`] 同一输入面。探针
+/// 算「合并后的 mcp 配置段 + `features.mcp` + 插件段 + 安装清单 + 官方缓存」的指纹；`resolve`
+/// 重跑启动 `assemble` → `mcp::settings` 的同一解析链（用户/项目配置、`--mcp-config`、机器
+/// 绑定、`features.mcp`），再加当前插件快照的 MCP 服务器——与 runtime 给新会话装的配置面
+/// （`install_session_plugin_mcp` 的 base + 插件）同一口径，不含 Host `createSession.mcpServers`
+/// 注入的与内置 `node_repl`。
+#[async_trait]
+impl nibi_kernel_ext::SessionMcpConfigSource for SessionPluginLoader {
+    async fn identity(&self, workspace: &WorkspaceRef) -> Option<String> {
+        let inputs = self.inputs(workspace);
+        config::mcp_snapshot_identity(&inputs).await
+    }
+
+    async fn resolve(
+        &self,
+        workspace: &WorkspaceRef,
+    ) -> Result<Vec<nibi_kernel_api::mcp_session::SessionMcpServer>, String> {
+        let inputs = self.inputs(workspace);
+        let (configured, enabled, trust) = config::mcp_face(&inputs).await;
+        // 机器绑定（R5，remote-exec.md §22.2）：旁路文件每次重读，`/machines` 的变化与配置变化
+        // 在同一批生效。
+        let path = self.paths.mcp_machines();
+        let bindings = &crate::mcp_machines::McpBindings::load(
+            self.files.as_ref(),
+            workspace,
+            &path.as_path().to_string_lossy(),
+        )
+        .await;
+        let settings = crate::mcp::settings(
+            self.files.as_ref(),
+            workspace,
+            (&self.mcp_flags, &[]),
+            (&self.env, bindings),
+            configured,
+            enabled,
+            trust,
+        )
+        .await;
+        let loaded = config::plugin_snapshot(&inputs).await;
+        Ok(settings
+            .servers
+            .into_iter()
+            .chain(loaded.plugins.mcp_servers())
+            .map(session_mcp_server)
+            .collect())
     }
 }
 
@@ -451,12 +516,17 @@ where
     // Desktop 协议前端有内联视图宿主：保留内置 `visualize@nibi-official` 的 skill 根
     // （Node `--stdio` 协议入口传 `includeVisualize: true`；TUI / `-p` 仍按无宿主过滤）。
     extensions.config.host_inline_view = true;
-    extensions.plugin_loader = Some(Arc::new(SessionPluginLoader {
+    let session_loader = Arc::new(SessionPluginLoader {
         home: startup.home.clone(),
         env: startup.env.clone(),
         paths: paths.clone(),
         files: local_machine.files().clone(),
-    }));
+        mcp_flags: mcp_flags.clone(),
+    });
+    extensions.plugin_loader = Some(session_loader.clone());
+    // 会话 MCP 配置热更新（P3 配置热重载）：同一份输入面兼作实时来源——已打开会话在改用户/
+    // 项目配置的 mcpServers、插件启停/安装/卸载后的下一次普通模型请求对账生效。
+    extensions.session_mcp_source = Some(session_loader);
     extensions.monitor = monitor;
     // 话题能力（`ReadTopicResource` 的话题附件与 `ReplyToChannel`）：Host 是数据所有者，
     // 内核经反向请求 `topic/resource/read` 与 `bot/channel/reply` 找它。

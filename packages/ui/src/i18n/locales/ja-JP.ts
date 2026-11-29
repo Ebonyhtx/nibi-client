@@ -5577,7 +5577,7 @@ const jaJP: Record<string, string> = {
   "settings.plugins.detail.update": "更新",
   "settings.plugins.detail.updateAvailable": "アップデートがあります → v{version}",
   "settings.plugins.detail.updateNewSessionsNote": "新しいセッションで有効になります",
-  "settings.plugins.effect.newSession": "プラグインのスキルは次のメッセージから有効になります。MCP ツールとコマンドは新しいセッションで有効になります",
+  "settings.plugins.effect.newSession": "プラグインのスキルと MCP ツールは次のメッセージから有効になります。コマンドは新しいセッションで有効になります",
   // ワークスペースプラグインディレクトリの信頼（plugins/workspaceTrust）：ディレクトリ
   // プラグインは既定で読み込まれず、ユーザーが個別に「信頼」するとローカルのユーザー領域に
   // 記録され、その後に作成されるセッションで有効になります。宣言が変わると信頼待ちに戻ります。

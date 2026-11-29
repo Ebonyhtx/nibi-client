@@ -237,6 +237,10 @@ impl LocalKernel {
                 protocol_version: server.protocol,
             })
             .collect();
+        // 配置面基线（P3 MCP 配置热重载）：失效对账只管这份集合里的名字（进程级配置 + 插件快照，
+        // 与入口实时来源 `resolve` 的同一口径）；内置 `node_repl` 不归配置面管（随创建时的快照
+        // 形态固定，对账不碰它的连接）。
+        let config_servers = servers.clone();
         // Browser Use / Computer Use 的模型面是共享的 `node_repl` MCP 服务器，不是内核原生工具。
         // Host 声明提供执行面时按 Node bootstrap 的同一形状装上；插件快照里没有
         // `node-repl-host`（未声明或未启用）时这里是 None。
@@ -249,6 +253,7 @@ impl LocalKernel {
             return false;
         }
         self.ext.start_session_mcp(session, workspace, servers);
+        self.ext.note_session_config_mcp(session, config_servers);
         true
     }
 }

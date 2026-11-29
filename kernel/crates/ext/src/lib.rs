@@ -50,6 +50,7 @@ use nibi_kernel_policy::PolicyGate;
 pub use commands::{CommandSet, CustomCommand, CustomCommands, PluginCommandRoot};
 pub use mcp::{McpManager, McpScope, McpServer, McpServers, McpSettings};
 pub use mcp::{McpTelemetry, McpTelemetrySetup, McpTelemetrySlot};
+pub use mcp::SessionMcpConfigSource;
 pub use plugins::{Plugin, PluginAgentFile, PluginSources, Plugins};
 pub use skills::{
     PluginSkillRoot, SessionSkillRootSource, Skill, SkillCatalog, SkillCommands, SkillSource,
@@ -341,6 +342,7 @@ impl Ext {
         Arc::new(ExtListings {
             skills: self.skills.clone(),
             mcp: self.mcp.clone(),
+            sessions: self.session_mcp.clone(),
         })
     }
 
@@ -814,6 +816,24 @@ impl Ext {
         self.session_mcp.start(session, workspace, servers);
     }
 
+    /// 会话 MCP 配置的实时来源（P3 MCP 配置热重载，与 [`Self::set_session_skill_root_source`]
+    /// 同一模式）：入口装上后，已打开会话在每步的清单装配里先做失效探针，指纹变了按当前配置
+    /// 重算服务器集合并与连接对账——改用户/项目配置的 mcpServers、插件启停/安装/卸载在下一次
+    /// 普通模型请求生效，不需要新会话。CLI/TUI 与测试不装：会话保持创建时装入的集合。
+    pub fn set_session_mcp_config_source(&self, source: Arc<dyn mcp::SessionMcpConfigSource>) {
+        self.session_mcp.set_config_source(source);
+    }
+
+    /// 记录会话的配置面服务器集合（runtime 装会话插件 MCP 时调）：失效对账只管这份基线里的名字，
+    /// Host `createSession.mcpServers` 等其他来源的连接不参与对账。
+    pub fn note_session_config_mcp(
+        &self,
+        session: &SessionId,
+        servers: Vec<nibi_kernel_api::mcp_session::SessionMcpServer>,
+    ) {
+        self.session_mcp.note_config_servers(session, servers);
+    }
+
     /// 这个会话是否已经有了自己的 MCP 集合（草稿懒连接的判据）。
     pub fn has_session_mcp(&self, session: &SessionId) -> bool {
         self.session_mcp.manager_of(session).is_some()
@@ -1232,6 +1252,8 @@ impl ToolRegistry for ExtRegistry {
 struct ExtListings {
     skills: Arc<SkillCatalog>,
     mcp: Arc<McpManager>,
+    /// 会话级 MCP（P3 配置热重载的失效探针挂点）。
+    sessions: Arc<SessionMcp>,
 }
 
 #[async_trait]
@@ -1245,6 +1267,12 @@ impl ListingSource for ExtListings {
         request: &ContextRequest,
         history: &[Message],
     ) -> Result<Listings, OrchestrationError> {
+        // 会话 MCP 配置的失效探针（P3 配置热重载）：与技能根的探针同一时机——每步的清单装配先
+        // 做探针，指纹变了才对账连接。对账在后台换代/建连，对账后的工具表随下一个工具批的
+        // `ToolRegistry::snapshot`（下一次普通模型请求）生效。
+        self.sessions
+            .refresh_config(&request.session, &request.workspace)
+            .await;
         let skills = self
             .skills
             .listing_for(

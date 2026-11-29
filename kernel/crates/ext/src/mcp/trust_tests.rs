@@ -205,6 +205,37 @@ async fn manager_does_not_connect_untrusted_project_servers() {
     assert!(fake.roots().is_empty());
 }
 
+/// 失效对账（P3 MCP 配置热重载）走同一道闸门：`reconcile` 对未信任的项目服务器同样拒绝，
+/// 不经别路绕过装载闸门。
+#[tokio::test]
+async fn reconcile_does_not_bypass_the_project_trust_gate() {
+    let fake = Arc::new(FakeMcp::default());
+    let scope = TaskScope::root("trust", |_| {});
+    let server = stdio("probe", "node");
+    let identity = workspace().root.as_str().to_owned();
+    let trust =
+        ProjectMcpTrust::from_records(&identity, std::slice::from_ref(&server), Vec::new(), false);
+    let manager = McpManager::new(
+        fake.clone(),
+        scope.spawner(),
+        McpSettings {
+            project_trust: trust,
+            ..McpSettings::default()
+        },
+        crate::clock_tests::TokioClock::new(),
+    );
+    manager.start(workspace(), Vec::new());
+    // 对账给的是完整集合：未信任的项目服务器在收敛面里同样被拒。
+    manager.reconcile(workspace(), vec![server.clone()]);
+    assert_eq!(
+        manager.untrusted_project_servers().get("probe"),
+        Some(&ProjectMcpRejection::PendingTrust)
+    );
+    manager.wait_ready().await;
+    assert!(fake.received().is_empty());
+    assert!(fake.roots().is_empty());
+}
+
 /// 已信任的项目服务器照常连接（闸门不是全局禁用）。
 #[tokio::test]
 async fn manager_connects_trusted_project_servers() {

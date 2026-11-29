@@ -114,6 +114,7 @@ async fn plugin_agents_reach_the_agent_listing() {
                 ..ExtConfig::default()
             },
             plugin_loader: None,
+            session_mcp_source: None,
             cron_store: None,
             peers: nibi_kernel_session::PeerDeps::off(),
             streaming_input: false,

@@ -62,6 +62,9 @@ pub struct Extensions {
     pub config: ExtConfig,
     /// 会话创建时重新读插件快照的入口；None 时用 `config.plugins` 的启动快照（CLI/TUI）。
     pub plugin_loader: Option<Arc<dyn PluginSnapshotLoader>>,
+    /// 会话 MCP 配置的实时来源（P3 配置热重载；NIBI app-server 装上）：入口按当前配置重新解析
+    /// 会话的配置面服务器集合。None 时（CLI/TUI、测试）会话保持创建时装入的集合。
+    pub session_mcp_source: Option<Arc<dyn nibi_kernel_ext::SessionMcpConfigSource>>,
     /// 持久定时任务的存储（入口给本地的 `LocalCronStore`，第二阶段在 App 下换成 App 的实现；tools-more.md
     /// §16.2）。随任务表一起建好（F11，审查 R1-13：原来内核建好后再经 `with_cron_store` 装上）；None 时没有
     /// 持久任务（测试、嵌入）。`-p` 也给：CronCreate `durable: true` 照常写文件，只是不调度。
@@ -115,6 +118,7 @@ impl Extensions {
         Self {
             config: ExtConfig::default(),
             plugin_loader: None,
+            session_mcp_source: None,
             cron_store: None,
             peers: nibi_kernel_session::PeerDeps::off(),
             streaming_input: false,

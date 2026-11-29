@@ -29,6 +29,35 @@ use nibi_kernel_base::Spawner;
 use super::telemetry::{McpTelemetry, McpTelemetrySlot};
 use super::{McpManager, McpScope, McpServer, McpServerOptions, McpSettings};
 
+/// 会话 MCP 配置的实时来源（P3 MCP 配置热重载；上游 skills-live-catalog.md 的同一合同落在 MCP
+/// 配置面——改用户/项目配置的 mcpServers、插件启停/安装/卸载，在运行中会话的下一次普通模型请求
+/// 生效，不需要新会话）：实现方按**当前**配置重新解析会话要连的完整配置面集合。
+///
+/// `identity` 是便宜的失效探针（合并后的 mcp 配置段 + 插件安装清单 + 官方缓存的指纹），与技能根
+/// 的 `SessionSkillRootSource` 同一模式——不引入文件监视：每次装配清单只做探针，指纹没变就复用
+/// 当前连接，变了才做一次全量解析并对账。`identity` 返回 None 表示探针不可用：按「有变化」处理，
+/// 宁可多解析一次，也不把旧连接冻结在会话里。
+#[async_trait]
+pub trait SessionMcpConfigSource: Send + Sync {
+    /// 当前 MCP 配置的版本身份；与上次解析时相同表示没有已知变化。
+    async fn identity(&self, workspace: &WorkspaceRef) -> Option<String>;
+
+    /// 按当前配置解析完整的配置面服务器集合（用户/项目配置的 MCP + 插件；不含 Host
+    /// `createSession.mcpServers` 注入的与内置 `node_repl`，这两类在会话里不归配置面管）。
+    /// 失败时会话保持上次解析的集合。
+    async fn resolve(&self, workspace: &WorkspaceRef) -> Result<Vec<SessionMcpServer>, String>;
+}
+
+/// 会话配置面的失效状态：上次解析对应的身份与配置面服务器集合。
+#[derive(Clone, Default)]
+struct SessionConfigState {
+    /// 上次解析对应的配置身份；None 表示还没经来源解析过（创建时装入的那份）。
+    identity: Option<String>,
+    /// 上次解析（或创建时装入）的配置面服务器，按名字。Host 注入的、内置 `node_repl` 等其他
+    /// 来源的名字不在这里，对账不碰它们的连接。
+    servers: BTreeMap<String, SessionMcpServer>,
+}
+
 /// 一个会话看到的连接面：自己的连接 + 从工作区共享表借来的连接。
 pub(crate) struct SessionConnections {
     session: Arc<McpManager>,
@@ -274,6 +303,9 @@ struct Entry {
     servers: Vec<SessionMcpServer>,
     /// 从共享表借来的键（`owned` 时关闭要归还引用）。
     borrowed: Vec<SharedKey>,
+    /// 配置面的失效状态（装了 [`SessionMcpConfigSource`] 时 [`Self::refresh_config`] 用它做
+    /// 失效对账）；None 表示还没有基线（Host 先装、配置面还没记录）。
+    config: Option<SessionConfigState>,
 }
 
 /// 工作区共享连接的键：Node `connectionKey()` 的 `[serverName, scope, stableStringify(config)]`
@@ -313,6 +345,8 @@ pub(crate) struct SessionMcp {
     sessions: Mutex<BTreeMap<SessionId, Entry>>,
     /// 工作区共享的连接（`isolation: "workspace"`）。
     shared: Mutex<BTreeMap<SharedKey, SharedEntry>>,
+    /// 会话 MCP 配置的实时来源（入口装上，CLI/TUI 与测试没有）：None 时会话保持创建时装入的集合。
+    config_source: Mutex<Option<Arc<dyn SessionMcpConfigSource>>>,
 }
 
 impl SessionMcp {
@@ -339,7 +373,23 @@ impl SessionMcp {
             paid_owners: std::sync::OnceLock::new(),
             sessions: Mutex::default(),
             shared: Mutex::default(),
+            config_source: Mutex::new(None),
         }
+    }
+
+    /// 装上会话 MCP 配置的实时来源（入口装上；None——CLI/TUI 与测试——保持创建时装入的集合）。
+    pub(crate) fn set_config_source(&self, source: Arc<dyn SessionMcpConfigSource>) {
+        *self
+            .config_source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(source);
+    }
+
+    fn config_source(&self) -> Option<Arc<dyn SessionMcpConfigSource>> {
+        self.config_source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// 装上付费插件执行期门禁：之后新建的会话/共享 manager 都会带上。
@@ -504,6 +554,7 @@ impl SessionMcp {
                 owned: true,
                 servers: merged,
                 borrowed,
+                config: None,
             },
         );
         if let Some(previous) = previous.filter(|entry| entry.owned) {
@@ -601,6 +652,8 @@ impl SessionMcp {
             owned: false,
             servers: entry.servers.clone(),
             borrowed: Vec::new(),
+            // 继承的条目不参与失效对账：父会话刷新它自己的连接面，子会话跟着同一套。
+            config: None,
         });
         if let Some(inherited) = inherited {
             self.sessions().insert(child.clone(), inherited);
@@ -620,13 +673,18 @@ impl SessionMcp {
     /// 释放一套连接：会话自己的 manager 停掉；共享的引用计数减一，减到 0 才停。
     fn release(&self, entry: Entry) {
         self.spawn_stop(entry.connections.session.clone());
-        if entry.borrowed.is_empty() {
+        self.release_shared(entry.borrowed);
+    }
+
+    /// 归还一批共享连接的引用（失效对账与整个条目的释放共用）：引用计数减一，减到 0 才停。
+    fn release_shared(&self, keys: Vec<SharedKey>) {
+        if keys.is_empty() {
             return;
         }
         let mut stopping = Vec::new();
         {
             let mut table = self.shared();
-            for key in entry.borrowed {
+            for key in keys {
                 let unused = match table.get_mut(&key) {
                     Some(shared) => {
                         shared.refs = shared.refs.saturating_sub(1);
@@ -644,6 +702,153 @@ impl SessionMcp {
         }
     }
 
+    /// 记录会话的配置面服务器集合（runtime 装会话插件 MCP 时调，[`SessionMcpConfigSource`] 装上后
+    /// 这是失效对账的基线）：只有这里记录过的名字归配置面管；Host `createSession.mcpServers` 等
+    /// 其他来源的名字不参与对账。
+    pub(crate) fn note_config_servers(&self, session: &SessionId, servers: Vec<SessionMcpServer>) {
+        let mut sessions = self.sessions();
+        let Some(entry) = sessions.get_mut(session) else {
+            return;
+        };
+        let state = entry.config.get_or_insert_with(SessionConfigState::default);
+        for server in servers {
+            state.servers.insert(server.name.clone(), server);
+        }
+    }
+
+    /// 会话 MCP 配置的失效刷新（P3 配置热重载）：装了 [`SessionMcpConfigSource`] 的会话在每步的
+    /// 清单装配时先做探针——指纹没变直接复用当前连接（普通请求路径上只有这次探针）；指纹变了按
+    /// 当前配置重算服务器集合并与连接对账：新增的启动、移除的退役、配置变化的换代 restart
+    /// （[`McpManager::reconcile`] 的完整集合语义，工作区信任闸门在 manager 里照走）。解析失败
+    /// 保持上次集合、不前移身份（fail-soft，下次请求再试）；探针给不出身份（None）按「有变化」
+    /// 处理（fail-open 向正确性）。
+    pub(crate) async fn refresh_config(&self, session: &SessionId, workspace: &WorkspaceRef) {
+        let Some(source) = self.config_source() else {
+            return;
+        };
+        // 探针不持锁：取一份基线快照就放（继承来的条目不是自己的连接——父会话刷新它自己的
+        // 连接面，子会话跟着同一套）。没有条目的会话（创建时零服务器）按「可以补装」处理。
+        let (had_entry, owned, state) = {
+            let sessions = self.sessions();
+            match sessions.get(session) {
+                Some(entry) => (true, entry.owned, entry.config.clone()),
+                None => (false, true, None),
+            }
+        };
+        if !owned {
+            return;
+        }
+        let identity = source.identity(workspace).await;
+        // 探针给出身份且与上次解析一致：配置没有已知变化，直接复用当前连接。
+        if let Some(state) = &state
+            && identity.is_some()
+            && state.identity == identity
+        {
+            return;
+        }
+        let resolved = match source.resolve(workspace).await {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                tracing::warn!(
+                    session = %session,
+                    error,
+                    "session mcp config refresh failed; keeping the previous servers"
+                );
+                return;
+            }
+        };
+        // 探针期间会话可能已关闭：只更新还活着的条目（clear_session 与刷新并发时不插回已关闭的
+        // 会话）。本来就没有条目的会话（创建时零服务器）在配置面出现服务器时按当前配置补装
+        // （新增语义），与 [`Self::install`] 给新会话装的形状一致；解析为空就不建。
+        let mut sessions = self.sessions();
+        let Some(entry) = sessions.get_mut(session) else {
+            drop(sessions);
+            if had_entry || resolved.is_empty() {
+                return;
+            }
+            self.start(session, workspace, resolved.clone());
+            self.note_config_servers(session, resolved);
+            return;
+        };
+        if !entry.owned {
+            return;
+        }
+        let previous = entry.config.clone().unwrap_or_default();
+        let desired: BTreeMap<String, SessionMcpServer> = resolved
+            .into_iter()
+            .map(|server| (server.name.clone(), server))
+            .collect();
+        // 不归配置面管的连接（Host `createSession.mcpServers` 注入的、内置 `node_repl`）：
+        // 集合里保留、对账不主动动它们。
+        let mut merged: Vec<SessionMcpServer> = entry
+            .servers
+            .iter()
+            .filter(|server| !previous.servers.contains_key(&server.name))
+            .cloned()
+            .collect();
+        for (name, server) in &desired {
+            // 配置面与外部来源同名时以配置面为准（它按当前配置重算过）。
+            match merged.iter_mut().find(|known| known.name == *name) {
+                Some(known) => *known = server.clone(),
+                None => merged.push(server.clone()),
+            }
+        }
+        // 工作区共享连接的 scope：与 install 同一判据（Host 注入的工作区身份优先，缺失回退根路径）。
+        let scope = self
+            .settings
+            .workspace_identity()
+            .unwrap_or_else(|| workspace.root.as_str())
+            .to_owned();
+        let shared_key = |server: &SessionMcpServer| SharedKey {
+            workspace: scope.clone(),
+            name: server.name.clone(),
+            config: config_fingerprint(server),
+        };
+        let (shared_servers, session_servers): (Vec<_>, Vec<_>) = merged
+            .iter()
+            .cloned()
+            .partition(|server| server.isolation == McpIsolation::Workspace);
+        // 会话级：完整集合收敛到会话 manager（缺席退役、新名连接、配置变化换代；`reconcile`
+        // 同步返回，连接在后台任务里进行）。
+        entry
+            .connections
+            .session
+            .reconcile(workspace.clone(), to_servers(session_servers));
+        // 工作区共享：按 (工作区, 名字, 配置指纹) 的键对账——缺席的键归还引用（减到 0 才停），
+        // 新增的键借入；没变的键不动（连接保持，引用数不变）。连接面的 `shared` 列表在 install
+        // 里是固定的：键有变化时照 install 的形状重建一个 [`SessionConnections`]。
+        let next_keys: Vec<SharedKey> = shared_servers.iter().map(shared_key).collect();
+        let stale: Vec<SharedKey> = entry
+            .borrowed
+            .iter()
+            .filter(|key| !next_keys.contains(key))
+            .cloned()
+            .collect();
+        self.release_shared(stale);
+        let mut borrowed = Vec::new();
+        let mut shared_managers = Vec::new();
+        for (key, server) in next_keys.into_iter().zip(shared_servers) {
+            // 外部来源借过的键（同名同配置）不再重复借：引用数会翻倍。
+            if !entry.borrowed.contains(&key) {
+                self.borrow_shared(key.clone(), workspace, &server);
+            }
+            if let Some(shared) = self.shared().get(&key) {
+                shared_managers.push(shared.manager.clone());
+            }
+            borrowed.push(key);
+        }
+        entry.borrowed = borrowed;
+        entry.connections = Arc::new(SessionConnections {
+            session: entry.connections.session.clone(),
+            shared: shared_managers,
+        });
+        entry.servers = merged;
+        entry.config = Some(SessionConfigState {
+            identity,
+            servers: desired,
+        });
+    }
+
     fn spawn_stop(&self, manager: Arc<McpManager>) {
         let task = async move { manager.stop_all().await };
         self.spawner.spawn_resident("mcp-session-stop", task);
@@ -652,21 +857,23 @@ impl SessionMcp {
 
 /// 协议的类型换成 ext 的配置快照：作用域是 `Dynamic`（`--mcp-config` 那一档），不绑定远端机器。
 fn to_servers(servers: Vec<SessionMcpServer>) -> Vec<McpServer> {
-    servers
-        .into_iter()
-        .map(|server| McpServer {
-            name: server.name,
-            scope: McpScope::Dynamic,
-            transport: server.transport,
-            options: McpServerOptions {
-                timeout_ms: server.timeout_ms,
-                always_load: server.always_load,
-            },
-            machine: None,
-            oauth: server.oauth,
-            protocol: server.protocol_version,
-        })
-        .collect()
+    servers.into_iter().map(to_server).collect()
+}
+
+/// 单个协议服务器换 ext 的配置快照（失效对账与整套安装共用）。
+fn to_server(server: SessionMcpServer) -> McpServer {
+    McpServer {
+        name: server.name,
+        scope: McpScope::Dynamic,
+        transport: server.transport,
+        options: McpServerOptions {
+            timeout_ms: server.timeout_ms,
+            always_load: server.always_load,
+        },
+        machine: None,
+        oauth: server.oauth,
+        protocol: server.protocol_version,
+    }
 }
 
 /// 共享连接的配置指纹（Node `stableStringify(config)` 的同一用法）：配置变了就是另一条连接。
