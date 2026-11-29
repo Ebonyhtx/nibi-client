@@ -28,8 +28,10 @@ import { usePreinstalledToolsDialogStore } from "@/preinstalledToolsDialogStore.
  * 预装工具管理页（帮助 → 预装工具）。
  *
  * 信息架构照上游 PreinstalledToolsDialog 适配 NIBI 视觉语言；规模按 NIBI 现状收敛：
- * - 当前阶段没有 CDN 下载与清单签名（待运营者拍板，接口留位），所以没有下载/更新按钮，
- *   也没有自动预装开关；安装引导指向 env_doctor / 手动安装，不做假下载按钮。
+ * - 「下载/更新」按钮只在 CDN 基址已配置（NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL）且清单为
+ *   该工具声明了 download 归档元数据时出现（真桶 URL 占位：两者任一缺席按钮就不出现，
+ *   不做假下载按钮）；下载走 Main 的 CDN 下载事务（sha256 校验 + 原子发布）。
+ * - 当前没有自动预装开关；安装引导指向 env_doctor / 手动安装。
  * - 数据源 = Main 装配的本地清单 + bin 实扫（清单缺失/损坏时 catalogAvailable=false，
  *   tools=null：fail-safe，UI 只读展示且不提供任何移除操作）。
  * - 「移除入口」只撤清单归属该工具的入口文件；Main 拒绝时错误如实呈现。
@@ -64,21 +66,25 @@ function usePreinstalledToolsState(open: boolean) {
 
 function PreinstalledToolCard({
   tool,
+  cdnConfigured,
   onRemoved,
 }: {
   tool: PreinstalledToolViewState;
+  cdnConfigured: boolean;
   onRemoved: () => void;
 }) {
   const platform = usePlatform();
   const { intl } = useNibiIntl();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, setPending] = useState(false);
-  const [commandError, setCommandError] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
+  const [commandError, setCommandError] = useState<"remove" | "download" | null>(null);
   const text = (key: string) => intl.formatMessage({ id: `preinstalledTools.${key}` });
   const handleRemove = async () => {
     setConfirmOpen(false);
     setPending(true);
-    setCommandError(false);
+    setCommandError(null);
     try {
       if (!platform.removePreinstalledToolEntry) throw new Error("预装工具命令不可用");
       await platform.removePreinstalledToolEntry(tool.toolId);
@@ -86,9 +92,26 @@ function PreinstalledToolCard({
       onRemoved();
     } catch (error) {
       logger.warn("[PreinstalledTools] 移除入口失败", error);
-      setCommandError(true);
+      setCommandError("remove");
     } finally {
       setPending(false);
+    }
+  };
+  const handleDownload = async () => {
+    setDownloading(true);
+    setCommandError(null);
+    setDownloadedPath(null);
+    try {
+      if (!platform.downloadPreinstalledTool) throw new Error("预装工具命令不可用");
+      const result = await platform.downloadPreinstalledTool(tool.toolId);
+      setDownloadedPath(result.archivePath);
+      // 回执只结束本次控件请求；卡片列表以重新拉取的完整快照为准（上游同款语义）。
+      onRemoved();
+    } catch (error) {
+      logger.warn("[PreinstalledTools] 下载归档失败", error);
+      setCommandError("download");
+    } finally {
+      setDownloading(false);
     }
   };
   return (
@@ -113,15 +136,30 @@ function PreinstalledToolCard({
             </Badge>
           ) : null}
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          data-testid="preinstalled-tools-remove"
-          onClick={() => setConfirmOpen(true)}
-        >
-          {text("removeEntry")}
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* CDN 未配置时按钮不出现（真桶 URL 占位：配置 NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL 后
+              且清单为该工具声明了 download 元数据才可见）。 */}
+          {cdnConfigured && tool.downloadable ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={downloading || pending}
+              data-testid="preinstalled-tools-download"
+              onClick={() => void handleDownload()}
+            >
+              {downloading ? text("downloading") : text("download")}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            data-testid="preinstalled-tools-remove"
+            onClick={() => setConfirmOpen(true)}
+          >
+            {text("removeEntry")}
+          </Button>
+        </div>
       </div>
       <p className="truncate text-ui-caption text-foreground-subtle" title={tool.installDir}>
         {intl.formatMessage({ id: "preinstalledTools.installDir" }, { dir: tool.installDir })}
@@ -143,13 +181,21 @@ function PreinstalledToolCard({
           </li>
         ))}
       </ul>
+      {downloadedPath && !commandError ? (
+        <p
+          className="text-ui-sm text-foreground-subtle"
+          data-testid="preinstalled-tools-download-done"
+        >
+          {intl.formatMessage({ id: "preinstalledTools.downloadDone" }, { path: downloadedPath })}
+        </p>
+      ) : null}
       {commandError ? (
         <p
           role="alert"
           className="text-ui-sm text-destructive"
           data-testid="preinstalled-tools-command-error"
         >
-          {text("commandFailed")}
+          {text(commandError === "download" ? "downloadFailed" : "commandFailed")}
         </p>
       ) : null}
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -230,7 +276,12 @@ export function PreinstalledToolsDialogView({
               state.tools.length > 0 ? (
                 <div className="space-y-3">
                   {state.tools.map((tool) => (
-                    <PreinstalledToolCard key={tool.toolId} tool={tool} onRemoved={handleRemoved} />
+                    <PreinstalledToolCard
+                      key={tool.toolId}
+                      tool={tool}
+                      cdnConfigured={state.cdnConfigured}
+                      onRemoved={handleRemoved}
+                    />
                   ))}
                 </div>
               ) : (
@@ -274,8 +325,8 @@ export function PreinstalledToolsDialogView({
             {text("loading")}
           </p>
         )}
-        {/* 当前阶段没有内置下载源（CDN 与清单签名待运营者拍板）：安装引导指向 env_doctor
-            / 手动安装并登记，不做假下载按钮；登记成功后入口自动出现在本页。 */}
+        {/* 安装引导指向 env_doctor / 手动安装并登记；CDN 归档下载只对声明了 download 元数据
+            的工具开放按钮（CDN 未配置时不出现），登记成功后入口自动出现在本页。 */}
         <div className="rounded-xl border border-card-border bg-card p-3 text-ui-sm text-foreground-subtle">
           <p className="font-medium text-foreground">{text("installGuideTitle")}</p>
           <p className="mt-1 whitespace-pre-line">{text("installGuideBody")}</p>

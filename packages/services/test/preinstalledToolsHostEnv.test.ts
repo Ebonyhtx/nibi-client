@@ -46,6 +46,30 @@ describe("buildPreinstalledToolsHostEnv", () => {
     expect("NIBI_PREINSTALLED_TOOLS_AVAILABLE" in env).toBe(true);
     expect(env.PATH).toBeUndefined();
     expect("PATH" in env).toBe(false);
+    // Windows 入口 shim 同属哨兵纪律：未注入时显式清除继承的同名值。
+    expect(env.NIBI_PREINSTALLED_ENTRY_SHIM).toBeUndefined();
+    expect("NIBI_PREINSTALLED_ENTRY_SHIM" in env).toBe(true);
+  });
+
+  it("注入 Windows 入口 shim：NIBI_PREINSTALLED_ENTRY_SHIM 原样透传；缺席时显式清除", () => {
+    const injected = buildPreinstalledToolsHostEnv({
+      preinstalledToolsBinDir: "C:\\data\\.nibi\\preinstalled-tools\\production\\bin",
+      preinstalledEntryShimPath:
+        "C:\\app\\resources\\preinstalled-entry-shim\\nibi-preinstalled-entry-shim.exe",
+      processEnv: { PATH: "C:\\Windows\\System32" },
+      platform: "win32",
+    });
+    expect(injected.NIBI_PREINSTALLED_ENTRY_SHIM).toBe(
+      "C:\\app\\resources\\preinstalled-entry-shim\\nibi-preinstalled-entry-shim.exe",
+    );
+    const absent = buildPreinstalledToolsHostEnv({
+      preinstalledToolsBinDir: "C:\\data\\.nibi\\preinstalled-tools\\production\\bin",
+      processEnv: { PATH: "C:\\Windows\\System32" },
+      platform: "win32",
+    });
+    // shim 未构建/未分发：键显式置 undefined，登记链回退 sh 脚本形态。
+    expect(absent.NIBI_PREINSTALLED_ENTRY_SHIM).toBeUndefined();
+    expect("NIBI_PREINSTALLED_ENTRY_SHIM" in absent).toBe(true);
   });
 });
 

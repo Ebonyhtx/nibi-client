@@ -21,3 +21,20 @@ import { z } from "zod";
 export const NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV = "NIBI_PREINSTALLED_TOOLS_AVAILABLE";
 export const preinstalledToolsReleaseSchema = z.enum(["production", "preview", "development"]);
 export type PreinstalledToolsRelease = z.infer<typeof preinstalledToolsReleaseSchema>;
+
+/**
+ * CDN 下载基址（Main 进程 env；逗号分隔多个候选，按书写顺序逐个尝试，照上游
+ * `ZCODE_PREINSTALLED_TOOLS_CDN_BASE_URL` 的 override 语义）。
+ *
+ * NIBI 当前**没有默认官方 CDN**（真桶 URL 占位，等运营者拍板桶地址后在此补默认常量）：
+ * 变量未设置 = CDN 未配置，管理面不出现「下载/更新」按钮，也不产生任何下载事务。
+ * 基址不合法（无法解析出至少一个 http/https URL）时视为未配置并记录，不回退。
+ */
+export const NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL_ENV = "NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL";
+
+/**
+ * Windows 原生入口 shim 的绝对路径（Desktop Host → Agent spawn env 注入，仅 win32）。
+ * 预装登记链（nibi_kit/preinstalled.py）用它把 `<name>.exe` shim 副本 + `<name>.shim`
+ * 配置写进 bin 目录；未注入或文件缺席时回退无扩展名 sh 脚本入口（既有已验证形态）。
+ */
+export const NIBI_PREINSTALLED_ENTRY_SHIM_ENV = "NIBI_PREINSTALLED_ENTRY_SHIM";

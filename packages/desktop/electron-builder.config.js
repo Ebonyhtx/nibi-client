@@ -22,7 +22,10 @@ import {
   resolveDesktopProductIdentity,
 } from "./scripts/desktop-product-identity.mjs";
 import { createWindowsPowerShellSecurityArgs } from "./scripts/powershell-command.mjs";
-import { isSharpRequiredByComputerUse, verifyStagedSharp } from "./scripts/sharp-package-assets.mjs";
+import {
+  isSharpRequiredByComputerUse,
+  verifyStagedSharp,
+} from "./scripts/sharp-package-assets.mjs";
 import { isRealComputerUseProducerInstalled } from "./scripts/computer-use-producer.mjs";
 import { verifyStagedKoffi } from "./scripts/koffi-package-assets.mjs";
 import {
@@ -55,6 +58,12 @@ const nativeSearchReleasePlan = resolveNativeSearchReleasePlan({
   platform: targetPlatform.os,
   arch: targetPlatform.arch,
 });
+// 预装工具 Windows 入口 shim 的构建产物（gitignored；没构建过就不进包，主进程与
+// Python 登记链都按缺席回退 sh 脚本入口，见 docs/preinstalled-tools/windows-entry-shim.md）。
+const preinstalledEntryShimSource = join(
+  import.meta.dirname,
+  `bundled-tools/win32-${targetPlatform.arch}/preinstalled-entry-shim/nibi-preinstalled-entry-shim.exe`,
+);
 const rawMacSigningIdentity = process.env.APPLE_SIGNING_IDENTITY || process.env.CSC_NAME;
 const macSigningIdentity =
   rawMacSigningIdentity?.replace(/^Developer ID Application:\s*/, "") ?? null;
@@ -768,6 +777,20 @@ export default {
             // 签名断言不覆盖它——灰度期不买证书。
             from: resolve(workspaceRoot, ".staging/rust-kernel"),
             to: "rust-kernel",
+          },
+        ]
+      : []),
+    ...(targetPlatform.os === "win32" && existsSync(preinstalledEntryShimSource)
+      ? [
+          {
+            // TODO(打包链收尾)：预装工具 Windows 入口 shim（构建：pnpm --filter @nibi/desktop
+            // prepare:preinstalled-entry-shim）。本批只落独立构建脚本与占位接入：
+            // 1) 打包前先跑 prepare:preinstalled-entry-shim（正式应挂 beforePack 或打包流水线）；
+            // 2) 上游对 shim 显式签名并校验签名者与主程序一致（electron-builder afterSign），
+            //    NIBI 接证书后补同款断言；
+            // 3) arm64 包带 arm64 shim（构建脚本已按 arch 预留，打包按 targetPlatform.arch 分派）。
+            from: preinstalledEntryShimSource,
+            to: "preinstalled-entry-shim/nibi-preinstalled-entry-shim.exe",
           },
         ]
       : []),

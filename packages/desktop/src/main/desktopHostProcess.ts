@@ -1,5 +1,6 @@
 import { ingestToolExecResource } from "./desktopResourceTelemetry.js";
 import { ingestMcpResourceSamples } from "./processResourceMcpTelemetrySource.js";
+import { NIBI_PREINSTALLED_ENTRY_SHIM_ENV } from "@nibi/shared/preinstalled-tools";
 /* eslint-disable max-lines -- host process 统一处理 main↔host 生命周期、日志、Nibi Agent，拆分前先保持跨进程消息收口。 */
 import {
   type HostAgentProcessErrorResponse,
@@ -49,6 +50,7 @@ import {
   hostModulePath,
   resolveBundledNibiAgentBinaryPath,
   resolveBundledNibiAgentNodeBundlePath,
+  resolvePreinstalledEntryShimPath,
 } from "./desktopRuntimeEnv.js";
 import { ingestHostNetworkCapture } from "./resourceManagerNetwork.js";
 import { buildHostE2ECoverageEnv } from "./e2eCoverage.js";
@@ -248,35 +250,47 @@ export function spawnHostProcess(
     ...(RUNTIME_NIBI_DEBUG ? [`--inspect-brk=${RUNTIME_NIBI_DEBUG}`] : []),
     "--no-warnings",
   ];
+  const hostEnv: Record<string, string> = {
+    ...buildHostProcessEnv(dependencies.hostProcessLocalEnv),
+    ...buildHostE2ECoverageEnv(),
+    NIBI_PROCESS_LABEL: label,
+    // Host 的入口不是 resources/nibi/nibi.cjs；插件 seed 与缓存清单重写需要随包资源目录和真正的插件宿主 bundle。
+    ...(bundledAgentEntryPath
+      ? {
+          NIBI_BUNDLED_AGENT_BINARY_PATH: bundledAgentEntryPath,
+          NIBI_BUNDLED_AGENT_RESOURCE_DIR: dirname(bundledAgentEntryPath),
+        }
+      : {}),
+    // macOS-only: the Computer Use Helper launcher runs inside this forked host utilityProcess, whose
+    // code-signing identity is a nested Electron helper (NOT the signed launcher bundle). Publish THIS (main
+    // Electron) process's pid — which IS the signed launcher bundle — so helperLauncher passes it as
+    // `--launcher-pid` and the Helper's signature/peer verification succeeds instead of
+    // health-timing out. Env-name mirror of services' LAUNCHER_PID_ENV. Not set on
+    // Windows/Linux (CUA is macOS-only; nothing reads it there) to keep the host env pristine.
+    ...(process.platform === "darwin" ? { NIBI_CUA_LAUNCHER_PID: String(process.pid) } : {}),
+    ...(dependencies.desktopContextPromptEnabled
+      ? {
+          [NIBI_DESKTOP_CONTEXT_PROMPT_ENABLED_ENV]: dependencies.desktopContextPromptEnabled()
+            ? "1"
+            : "0",
+        }
+      : {}),
+  };
+  // 预装工具 Windows 入口 shim 的绝对路径：Main 是唯一来源（与预装哨兵同一纪律）。
+  // buildHostProcessEnv 整体继承 Main 的 process.env，继承来的同名值在这里覆盖或删除——
+  // 解析到随包/开发产物就注入，未构建/未分发（或非 win32）就不让任何值漏给 Host；
+  // 登记链（nibi_kit/preinstalled.py）拿不到它时回退 sh 脚本入口。
+  const preinstalledEntryShimPath =
+    process.platform === "win32" ? resolvePreinstalledEntryShimPath() : undefined;
+  if (preinstalledEntryShimPath) {
+    hostEnv[NIBI_PREINSTALLED_ENTRY_SHIM_ENV] = preinstalledEntryShimPath;
+  } else {
+    delete hostEnv[NIBI_PREINSTALLED_ENTRY_SHIM_ENV];
+  }
   const child = electronUtilityProcess.fork(hostModulePath, [], {
     serviceName: formatNibiHostProcessName(label),
     execArgv,
-    env: {
-      ...buildHostProcessEnv(dependencies.hostProcessLocalEnv),
-      ...buildHostE2ECoverageEnv(),
-      NIBI_PROCESS_LABEL: label,
-      // Host 的入口不是 resources/nibi/nibi.cjs；插件 seed 与缓存清单重写需要随包资源目录和真正的插件宿主 bundle。
-      ...(bundledAgentEntryPath
-        ? {
-            NIBI_BUNDLED_AGENT_BINARY_PATH: bundledAgentEntryPath,
-            NIBI_BUNDLED_AGENT_RESOURCE_DIR: dirname(bundledAgentEntryPath),
-          }
-        : {}),
-      // macOS-only: the Computer Use Helper launcher runs inside this forked host utilityProcess, whose
-      // code-signing identity is a nested Electron helper (NOT the signed launcher bundle). Publish THIS (main
-      // Electron) process's pid — which IS the signed launcher bundle — so helperLauncher passes it as
-      // `--launcher-pid` and the Helper's signature/peer verification succeeds instead of
-      // health-timing out. Env-name mirror of services' LAUNCHER_PID_ENV. Not set on
-      // Windows/Linux (CUA is macOS-only; nothing reads it there) to keep the host env pristine.
-      ...(process.platform === "darwin" ? { NIBI_CUA_LAUNCHER_PID: String(process.pid) } : {}),
-      ...(dependencies.desktopContextPromptEnabled
-        ? {
-            [NIBI_DESKTOP_CONTEXT_PROMPT_ENABLED_ENV]: dependencies.desktopContextPromptEnabled()
-              ? "1"
-              : "0",
-          }
-        : {}),
-    },
+    env: hostEnv,
   });
 
   dependencies.logger.info(

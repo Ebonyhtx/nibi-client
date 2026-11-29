@@ -13,7 +13,7 @@
 各平台常见安装位置。探测不到就如实返回 None，由调用方决定降级或报错。
 
 登记链路（与桌面预装工具管理面对齐）：`record_engine` / `--install-engine` 成功后，
-`preinstalled.register_soffice` 还会把入口 sh 脚本写进固定目录
+`preinstalled.register_soffice` 还会把入口文件（Windows：原生 .exe shim + .shim 配置；POSIX：sh 脚本）写进固定目录
 `<数据根>/preinstalled-tools/<release>/bin`（Agent PATH 最前），所以 PATH 一级命中的
 就是登记入口；登记文件（office-engine.json）仍是**插件进程**探测的次位事实源
 （插件不走 PATH 时也找得到）。

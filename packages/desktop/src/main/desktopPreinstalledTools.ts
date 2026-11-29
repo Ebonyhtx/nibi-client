@@ -2,10 +2,12 @@
  * 预装工具管理面（帮助 → 预装工具）的 Main 侧数据源。
  *
  * 拆层（与上游 desktop/src/preinstalled-tools 对齐的职责切分，规模按 NIBI 现状收敛）：
- * - Main 只读取并装配**本地清单**（`<数据根>/preinstalled-tools/<release>/catalog.json`），
- *   不保存工具状态，不做下载/安装事务（CDN 下载与清单签名待运营者拍板，接口留位）。
- * - 清单由本地安装链路（env_doctor 等）登记写入；入口是记录的派生文件，写盘方负责生成，
- *   本模块只负责**按清单撤下归属入口**。
+ * - Main 读取并装配**本地清单**（`<数据根>/preinstalled-tools/<release>/catalog.json`）；
+ *   CDN 下载事务在 desktopPreinstalledToolsDownload.ts（同进程），本模块只装配状态。
+ * - 清单由本地安装链路（env_doctor 等）登记写入；入口是记录的派生文件，写盘方负责生成
+ *   （script 或 shim 形态按清单记录的 form），本模块只负责**按清单撤下归属入口**。
+ * - 清单完整性（sha256 sidecar）：写方每次更新 catalog.json 后同步写 `catalog.json.sha256`；
+ *   本模块读取时校验，不匹配按清单不可用（fail-safe），sidecar 缺席按无签名清单接受。
  * - fail-safe（照上游 catalog.ts 逐字语义）：清单装配失败返回 null —— 工具归属未知，
  *   管理面不得按清单回收任何入口或目录，也不把无主文件当作可清理对象。
  */
@@ -13,17 +15,27 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
+  computePreinstalledToolsCatalogChecksum,
+  PREINSTALLED_TOOLS_CATALOG_CHECKSUM_SUFFIX,
+  PREINSTALLED_TOOLS_CATALOG_SIGNATURE_SUFFIX,
   preinstalledToolsCatalogFileSchema,
   preinstalledToolEntryFiles,
+  preinstalledToolEntryRemovalFiles,
   resolvePreinstalledToolsPaths,
+  verifyPreinstalledToolsCatalogIntegrity,
+  verifyPreinstalledToolsCatalogSignature,
   type PreinstalledToolsCatalogFile,
   type PreinstalledToolsViewState,
   type PreinstalledToolRemovalResult,
   type PreinstalledToolsRelease,
 } from "@nibi/shared/preinstalled-tools";
+import { resolvePreinstalledToolsCdnBaseUrls } from "./desktopPreinstalledToolsDownload.js";
 
 /** 单条清单登记在本发布身份目录里的文件名（与 shared 契约同源）。 */
 const CATALOG_FILE_NAME = "catalog.json";
+
+/** 被撤下但仍在运行、暂时删不掉的 shim 副本（上游 RETIRED_DIR 同名语义）。 */
+const RETIRED_DIR = ".retired";
 
 async function writeAtomically(directory: string, name: string, content: string): Promise<void> {
   await mkdir(directory, { recursive: true });
@@ -36,11 +48,124 @@ async function writeAtomically(directory: string, name: string, content: string)
   }
 }
 
+/** 尽力删除已撤下的 shim 副本；仍在运行的留给下次入口维护，失败不影响入口状态。 */
+async function cleanRetiredPreinstalledEntries(binDir: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(join(binDir, RETIRED_DIR));
+  } catch {
+    return;
+  }
+  await Promise.all(
+    names.map((name) => rm(join(binDir, RETIRED_DIR, name), { force: true }).catch(() => {})),
+  );
+}
+
+/**
+ * Windows 上运行中的 .exe 不能删除也不能被 rename 覆盖，但可以改名移走（本机实测与
+ * 上游 13 号票一致）。改名后新调用立即找不到入口；正在运行的调用照常跑完并返回目标
+ * 的退出码。改名后立即尝试删除（多数入口并未在运行）；删不掉的留给下次维护。
+ */
+async function retirePreinstalledExecutable(binDir: string, file: string): Promise<void> {
+  const retired = join(binDir, RETIRED_DIR, `${file.replace(/\.exe$/i, "")}-${randomUUID()}.exe`);
+  await mkdir(join(binDir, RETIRED_DIR), { recursive: true });
+  try {
+    await rename(join(binDir, file), retired);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  await rm(retired, { force: true }).catch(() => {});
+}
+
+/** 撤下一个 bin 文件；Windows 上的 .exe 先改名移走，其他文件（.shim 配置、sh 脚本）直接删除。 */
+async function removePreinstalledEntryFile(binDir: string, file: string): Promise<void> {
+  if (process.platform === "win32" && /\.exe$/i.test(file))
+    return retirePreinstalledExecutable(binDir, file);
+  await rm(join(binDir, file), { force: true });
+}
+
+/**
+ * 写清单 + 同步维护 sha256 sidecar。sidecar 写失败时**删掉**旧 sidecar：本地清单的
+ * 降级语义是「无 sidecar 接受」，宁可降级也不留一个与新内容不符的旧校验值把读取方
+ * 锁死在清单不可用状态。
+ */
+async function writeCatalogWithIntegrity(
+  rootDir: string,
+  content: string,
+  log: { error(...args: unknown[]): void },
+): Promise<void> {
+  await writeAtomically(rootDir, CATALOG_FILE_NAME, content);
+  try {
+    await writeAtomically(
+      rootDir,
+      `${CATALOG_FILE_NAME}${PREINSTALLED_TOOLS_CATALOG_CHECKSUM_SUFFIX}`,
+      `${computePreinstalledToolsCatalogChecksum(content)}\n`,
+    );
+  } catch (error) {
+    log.error("[preinstalled-tools] failed to write catalog checksum sidecar; degrading", error);
+    await rm(join(rootDir, `${CATALOG_FILE_NAME}${PREINSTALLED_TOOLS_CATALOG_CHECKSUM_SUFFIX}`), {
+      force: true,
+    });
+  }
+}
+
+/**
+ * 完整性/签名校验：sidecar 与签名文件的读取按 errno 分流——ENOENT = 该保护层缺席，
+ * 按降级语义接受；其他读错误（EPERM 等）按清单不可用处理（fail-closed，归属未知）。
+ * writer 先写 catalog.json 再写 sidecar/sig，两文件无法原子同换；校验不匹配时整体
+ * 重读一次再下结论，吸收跨文件更新的竞态窗口（仍不匹配才是真篡改/真错位）。
+ */
+async function readCatalogGuard(
+  rootDir: string,
+  raw: string,
+): Promise<{ status: "ok" | "degraded" | "rejected"; reason?: string }> {
+  const readGuardFile = async (suffix: string): Promise<string | null> => {
+    try {
+      return await readFile(join(rootDir, `${CATALOG_FILE_NAME}${suffix}`), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  };
+  const verifyOnce = async () => {
+    const checksumSidecar = await readGuardFile(PREINSTALLED_TOOLS_CATALOG_CHECKSUM_SUFFIX);
+    if (checksumSidecar !== null) {
+      const rejected = verifyPreinstalledToolsCatalogIntegrity(raw, checksumSidecar);
+      if (rejected) return { status: "rejected" as const, reason: rejected };
+    }
+    const signature = await readGuardFile(PREINSTALLED_TOOLS_CATALOG_SIGNATURE_SUFFIX);
+    if (signature !== null) {
+      const outcome = verifyPreinstalledToolsCatalogSignature(raw, signature);
+      if (outcome.status === "rejected")
+        return { status: "rejected" as const, reason: outcome.reason };
+      if (outcome.status === "unavailable")
+        // 签名在场但公钥未配置（运营面未接入）：不假称通过，按无签名清单降级并记录。
+        return {
+          status: "degraded" as const,
+          reason: "catalog signature present but public key not configured",
+        };
+    }
+    return checksumSidecar === null && signature === null
+      ? ({ status: "degraded" as const, reason: "no integrity guard files present" } as const)
+      : ({ status: "ok" as const } as const);
+  };
+  const first = await verifyOnce();
+  if (first.status !== "rejected") return first;
+  const second = await verifyOnce();
+  return second;
+}
+
 /**
  * 装配本地清单；任何读取/解析/校验失败都返回 null。
  * 修复原因（照上游 catalog.ts）：装配失败绝不能在调用方变成空列表 —— 空列表会被当成
  * 「全部工具已移出清单」，进而撤销入口、删除已装资源。这里在源头返回 null，调用方全部
  * 走 fail-safe 分支。
+ *
+ * 完整性语义：`catalog.json.sha256` 在场就校验，不匹配（重读一次确认）返回 null；
+ * sidecar 缺席按「无签名清单」降级接受（上游无清单签名语义，查证后按此实现）。
+ * `catalog.json.sig` 在场且公钥已配置时验签，拒绝同样返回 null；公钥未配置按降级接受
+ * 并记录（骨架期常态）。
  */
 export async function loadPreinstalledToolsCatalogFile(input: {
   dataRoot: string;
@@ -54,6 +179,19 @@ export async function loadPreinstalledToolsCatalogFile(input: {
     // 清单不存在 = 尚未登记过任何工具，是正常空态；与「损坏不可装配」一样按 null 走。
     return null;
   }
+  let guard: { status: "ok" | "degraded" | "rejected"; reason?: string };
+  try {
+    guard = await readCatalogGuard(rootDir, raw);
+  } catch (error) {
+    console.error("[preinstalled-tools] catalog guard file unreadable; ownership unknown", error);
+    return null;
+  }
+  if (guard.status === "rejected") {
+    console.error(`[preinstalled-tools] catalog integrity check failed: ${guard.reason}`);
+    return null;
+  }
+  if (guard.status === "degraded")
+    console.warn(`[preinstalled-tools] catalog integrity degraded: ${guard.reason}`);
   try {
     return preinstalledToolsCatalogFileSchema.parse(JSON.parse(raw));
   } catch (error) {
@@ -81,6 +219,7 @@ async function scanBinEntryNames(binDir: string): Promise<Set<string>> {
 export async function readPreinstalledToolsState(input: {
   dataRoot: string;
   release: PreinstalledToolsRelease;
+  env?: NodeJS.ProcessEnv;
 }): Promise<PreinstalledToolsViewState> {
   const { binDir } = resolvePreinstalledToolsPaths(input);
   const [catalog, binEntryNames] = await Promise.all([
@@ -89,12 +228,18 @@ export async function readPreinstalledToolsState(input: {
   ]);
   if (!catalog) {
     // fail-safe：归属未知时不标注任何无主文件（不知道它们属于谁，也就不提供任何操作）。
-    return { binDir, catalogAvailable: false, tools: null, unmanagedEntryNames: [] };
+    return {
+      binDir,
+      catalogAvailable: false,
+      cdnConfigured: false,
+      tools: null,
+      unmanagedEntryNames: [],
+    };
   }
   const claimed = new Set<string>();
   const tools = catalog.tools.map((tool) => {
     const entries = tool.entries.map((entry) => {
-      const files = preinstalledToolEntryFiles(entry.name);
+      const files = preinstalledToolEntryFiles(entry.name, entry.form);
       for (const file of files) claimed.add(file);
       return {
         name: entry.name,
@@ -109,11 +254,13 @@ export async function readPreinstalledToolsState(input: {
       installDir: tool.installDir,
       entries,
       entryOutOfSync: entries.some((entry) => !entry.present),
+      downloadable: tool.download !== undefined,
     };
   });
   return {
     binDir,
     catalogAvailable: true,
+    cdnConfigured: resolvePreinstalledToolsCdnBaseUrls(input.env ?? process.env).length > 0,
     tools,
     unmanagedEntryNames: [...binEntryNames].filter((name) => !claimed.has(name)).sort(),
   };
@@ -130,10 +277,10 @@ export class PreinstalledToolsCatalogUnavailableError extends Error {
 /**
  * 撤下一个工具的全部入口（管理面「移除入口」）。
  * - 清单不可用 → 抛 PreinstalledToolsCatalogUnavailableError，磁盘零改动；
- * - 只删清单归属本工具的入口文件（`preinstalledToolEntryFiles`），不碰其他文件、
- *   不删 bin 目录本身；
- * - 入口撤下后从清单里去掉该工具（原子写）；清单写失败时入口已撤但记录仍在，
- *   状态如实显示 entryOutOfSync，可重试（移除与清单过滤都是幂等的）。
+ * - 只删清单归属本工具的入口文件（各形态并集 `preinstalledToolEntryRemovalFiles`），
+ *   不碰其他文件、不删 bin 目录本身；
+ * - 入口撤下后从清单里去掉该工具（原子写 + 同步维护 sha256 sidecar）；清单写失败时
+ *   入口已撤但记录仍在，状态如实显示 entryOutOfSync，可重试（移除与清单过滤都是幂等的）。
  */
 export async function removePreinstalledToolEntries(input: {
   dataRoot: string;
@@ -148,18 +295,22 @@ export async function removePreinstalledToolEntries(input: {
 
   const removedEntryNames: string[] = [];
   for (const entry of tool.entries) {
-    for (const file of preinstalledToolEntryFiles(entry.name)) {
-      await rm(join(binDir, file), { force: true });
+    for (const file of preinstalledToolEntryRemovalFiles(entry.name)) {
+      // Windows 运行中的 .exe 改名移走（.retired），新调用立即找不到入口；正在运行的
+      // 调用照常跑完。配置与 sh 脚本不被锁定，直接删。
+      await removePreinstalledEntryFile(binDir, file);
     }
     removedEntryNames.push(entry.name);
   }
+  // 尽力清理 .retired：失败不影响本次移除结果（仍在运行的副本留给下次入口维护）。
+  await cleanRetiredPreinstalledEntries(binDir);
 
   const remaining = catalog.tools.filter((candidate) => candidate.toolId !== input.toolId);
   try {
-    await writeAtomically(
+    await writeCatalogWithIntegrity(
       rootDir,
-      CATALOG_FILE_NAME,
       `${JSON.stringify({ ...catalog, tools: remaining }, null, 2)}\n`,
+      console,
     );
   } catch (error) {
     // 记录写失败不回滚已撤入口（入口是记录的派生文件，撤下即生效）；

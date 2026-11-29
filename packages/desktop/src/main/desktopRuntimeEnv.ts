@@ -100,10 +100,7 @@ export function resolveDevProfileDirs(
   // 入口既可能是绝对路径，也可能是相对 cwd 的 "."（`pnpm dev` 从 packages/desktop 起）。
   // 向上找 `<client>/packages/desktop` 这个组合，避免 cwd 恰好是仓库根时把根算错。
   for (let depth = 0; depth < 4; depth += 1) {
-    if (
-      basename(candidate) === "desktop" &&
-      basename(resolve(candidate, "..")) === "packages"
-    ) {
+    if (basename(candidate) === "desktop" && basename(resolve(candidate, "..")) === "packages") {
       break;
     }
     const parent = resolve(candidate, "..");
@@ -142,9 +139,9 @@ export const runtimeUserDataPath =
 export const runtimeSessionDataPath =
   envSessionDataPath ??
   (runtimeUserDataPath
-    ? (devProfileDirs && !envUserDataPath
-        ? devProfileDirs.sessionData
-        : join(runtimeUserDataPath, "session"))
+    ? devProfileDirs && !envUserDataPath
+      ? devProfileDirs.sessionData
+      : join(runtimeUserDataPath, "session")
     : undefined);
 // Chromedriver 会注入临时 --user-data-dir，并在该目录等待 DevToolsActivePort。
 // e2e 如果再用 app.setPath 覆盖 userData/sessionData，端口文件会被写到另一个目录，
@@ -500,6 +497,31 @@ function resolveBundledRuntimeToolBinaryPath(
 
 function resolveBundledLarkCliBinaryPath(): string | undefined {
   return resolveBundledRuntimeToolBinaryPath("lark-cli", "lark-cli");
+}
+
+/**
+ * 预装工具 Windows 入口 shim（随包 resources/preinstalled-entry-shim/…；开发用
+ * bundled-tools/win32-<arch>/preinstalled-entry-shim/…，构建见
+ * scripts/build-windows-preinstalled-entry-shim.mjs）。仅 win32 有意义；
+ * 未构建/未分发时返回 undefined，Host 不注入，登记链回退 sh 脚本入口
+ * （规格见 docs/preinstalled-tools/windows-entry-shim.md）。
+ */
+export function resolvePreinstalledEntryShimPath(): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  const binaryName = "nibi-preinstalled-entry-shim.exe";
+  const candidates = [
+    isElectronAppPackaged()
+      ? join(process.resourcesPath, "preinstalled-entry-shim", binaryName)
+      : null,
+    join(
+      import.meta.dirname,
+      "../../bundled-tools",
+      resolvePlatformKeyForPackagedApp(),
+      "preinstalled-entry-shim",
+      binaryName,
+    ),
+  ].filter((candidate): candidate is string => Boolean(candidate));
+  return candidates.find((candidate) => existsSync(candidate));
 }
 
 function resolveHostProcessBinaryEnv(

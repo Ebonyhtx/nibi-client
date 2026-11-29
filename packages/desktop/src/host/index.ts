@@ -93,6 +93,7 @@ import {
   type HostApiNetworkTransport,
 } from "@nibi/services/node";
 import {
+  NIBI_PREINSTALLED_ENTRY_SHIM_ENV,
   resolvePreinstalledToolsBinDir,
   resolvePreinstalledToolsRelease,
 } from "@nibi/shared/preinstalled-tools";
@@ -1011,9 +1012,7 @@ function isNibiTaskMeta(value: unknown): value is NibiTaskMeta {
   );
 }
 
-function isRemoteMirrorableStreamEvent(
-  event: NibiStreamEvent,
-): event is TaskStreamMirrorableEvent {
+function isRemoteMirrorableStreamEvent(event: NibiStreamEvent): event is TaskStreamMirrorableEvent {
   return event.type !== "task_stream_mirror_batch" && event.type !== "task_snapshot_updated";
 }
 
@@ -1178,16 +1177,13 @@ function createReportingRemoteNibiTaskService<T extends object>(
     const dynamicTaskEvent = Reflect.get(target, "onDynamicTaskEvent");
     const streamDisposable =
       typeof dynamicTaskEvent === "function"
-        ? dynamicTaskEvent.call(
-            target,
-            {
-              workspacePath: meta.workspacePath,
-              workspaceIdentity: meta.workspaceIdentity,
-              taskId: params.taskId,
-              // observer 是跨 Host 的镜像订阅：首帧要能补上运行中回合的现状。
-              deliveryKind: "replayable",
-            },
-          )((event: NibiStreamEvent) => {
+        ? dynamicTaskEvent.call(target, {
+            workspacePath: meta.workspacePath,
+            workspaceIdentity: meta.workspaceIdentity,
+            taskId: params.taskId,
+            // observer 是跨 Host 的镜像订阅：首帧要能补上运行中回合的现状。
+            deliveryKind: "replayable",
+          })((event: NibiStreamEvent) => {
             if (isRemoteMirrorableStreamEvent(event)) {
               taskRealtimePort.publishStreamOp(mirrorTarget, {
                 kind: "stream_event",
@@ -2259,9 +2255,7 @@ function createControllerRoutedTaskService(
           });
       }
       if (property === "previewArchivedTaskDeletion") {
-        return async (
-          params: Parameters<INibiTaskService["previewArchivedTaskDeletion"]>[0],
-        ) =>
+        return async (params: Parameters<INibiTaskService["previewArchivedTaskDeletion"]>[0]) =>
           windowHostControllerRuntime.service.previewArchivedTaskDeletion({
             address: await windowHostControllerRuntime.resolveTaskAddress({
               ...params,
@@ -2271,9 +2265,7 @@ function createControllerRoutedTaskService(
           });
       }
       if (property === "permanentlyDeleteArchivedTask") {
-        return async (
-          params: Parameters<INibiTaskService["permanentlyDeleteArchivedTask"]>[0],
-        ) =>
+        return async (params: Parameters<INibiTaskService["permanentlyDeleteArchivedTask"]>[0]) =>
           windowHostControllerRuntime.service.permanentlyDeleteArchivedTask({
             address: await windowHostControllerRuntime.resolveTaskAddress({
               ...params,
@@ -3499,11 +3491,23 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
                   productFlavor: NIBI_PRODUCT_FLAVOR,
                 }),
               }),
+              // Windows 入口 shim 绝对路径：Main spawn Host 时已放进本进程 env
+              // （NIBI_PREINSTALLED_ENTRY_SHIM）；未构建/未分发时为空，登记链回退 sh 脚本入口。
+              ...(process.env[NIBI_PREINSTALLED_ENTRY_SHIM_ENV]?.trim()
+                ? {
+                    preinstalledEntryShimPath:
+                      process.env[NIBI_PREINSTALLED_ENTRY_SHIM_ENV]!.trim(),
+                  }
+                : {}),
               // 插件管理下沉 Host：17 条工作区级方法直答，不再依赖 agent 内核；
               // 2 条会话权威 catalog 与 suggested 进度仍转发给持有 session 的内核。
               ...(useHostPluginManagement
                 ? {
-                    pluginManagementFactory: ({ nibiAgentService }: { nibiAgentService: INibiAgentService }) =>
+                    pluginManagementFactory: ({
+                      nibiAgentService,
+                    }: {
+                      nibiAgentService: INibiAgentService;
+                    }) =>
                       createLocalPluginManagementBackend({
                         fallback: nibiAgentService,
                         env: process.env,
@@ -3757,12 +3761,9 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         });
         const nibiTaskService = services.getOptional(INibiTaskService);
         if (nibiTaskService) {
-          const reportingNibiTaskService = createReportingRemoteNibiTaskService(
-            nibiTaskService,
-            {
-              reportRunningPromptCount: false,
-            },
-          );
+          const reportingNibiTaskService = createReportingRemoteNibiTaskService(nibiTaskService, {
+            reportRunningPromptCount: false,
+          });
           services.register(INibiTaskService, reportingNibiTaskService);
         }
         sourceServerDirectory = new SourceServerDirectory({

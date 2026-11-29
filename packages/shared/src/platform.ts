@@ -895,7 +895,9 @@ export interface IPlatformService {
   openInFileManager(path: string): Promise<{ success: boolean; error?: string }>;
 
   /** 使用系统默认应用打开本地文件；普通 Web 平台返回 unsupported。可执行类文件被用户取消打开时返回 cancelled: true，不算失败。 */
-  openExternalFile?(path: string): Promise<{ success: boolean; error?: string; cancelled?: boolean }>;
+  openExternalFile?(
+    path: string,
+  ): Promise<{ success: boolean; error?: string; cancelled?: boolean }>;
 
   /** 打开 Nibi Computer Use 的完整权限引导。Desktop only。 */
   openCuaPermissionOnboarding?(
@@ -1265,7 +1267,9 @@ export interface IPlatformService {
    * - 状态快照：清单可用时给出已登记工具列表 + 入口在位情况；清单不可用
    *   （catalogAvailable=false）时 tools 为 null，UI 只读展示，不提供移除操作。
    */
-  getPreinstalledToolsState?(): Promise<import("./preinstalled-tools/index.js").PreinstalledToolsViewState>;
+  getPreinstalledToolsState?(): Promise<
+    import("./preinstalled-tools/index.js").PreinstalledToolsViewState
+  >;
 
   /**
    * 撤下一个已登记工具的全部入口（只删清单归属该工具的入口文件）。清单不可用时 Main
@@ -1274,6 +1278,15 @@ export interface IPlatformService {
   removePreinstalledToolEntry?(
     toolId: string,
   ): Promise<import("./preinstalled-tools/index.js").PreinstalledToolRemovalResult>;
+
+  /**
+   * 下载/更新一个已登记工具的 CDN 归档。只在清单声明 download 元数据且 CDN 基址已
+   * 配置时由 UI 触发；失败（清单不可用、未声明归档、网络/校验失败）以错误结束，
+   * Main 保证失败不回收任何入口、不改清单。
+   */
+  downloadPreinstalledTool?(
+    toolId: string,
+  ): Promise<import("./preinstalled-tools/index.js").PreinstalledToolDownloadResult>;
 
   /** 订阅原生菜单「预装工具」打开请求，返回 disposer；旧 preload 可不实现。 */
   onOpenPreinstalledToolsDialog?(handler: () => void): () => void;

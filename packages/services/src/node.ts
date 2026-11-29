@@ -1,10 +1,7 @@
 import { createAppControlService } from "./app-control/index.js";
 import { createAppControlNavigationService } from "./app-control/navigation.js";
 import { createAppControlReverseRpc } from "./app-control/reverseRpc.js";
-import type {
-  AppControlHostReply,
-  IAppControlReverseRpc,
-} from "./app-control/contract.js";
+import type { AppControlHostReply, IAppControlReverseRpc } from "./app-control/contract.js";
 import { IAppControlNavigationService } from "./app-control/contract.js";
 import type { IWindowControllerService } from "./window-controller/windowController.js";
 import {
@@ -35,7 +32,11 @@ import { getAppConfigDir, getDataBaseDir, getWorkspaceHash } from "./paths.js";
 import { createTaskGroupService, ITaskGroupService, groupTaskKey } from "#src/task-groups/index.js";
 import { IGenUiService } from "./gen-ui/contract.js";
 import { createGenUiService } from "./gen-ui/node.js";
-import { mergeImplicitNoProxy, resolveSystemProxyUrl, withEffectiveEgressProxy } from "@nibi/shared/node";
+import {
+  mergeImplicitNoProxy,
+  resolveSystemProxyUrl,
+  withEffectiveEgressProxy,
+} from "@nibi/shared/node";
 import { channelReplyHostRequestSchema, channelReplyResultSchema } from "@nibi/shared";
 /* eslint-disable max-lines -- host process 服务注册和启动装配需要集中维护，拆散后会更难追踪依赖注入顺序 */
 // Node.js service implementations — NOT safe to import in browser code
@@ -745,8 +746,10 @@ const cloudProjectBrokers = new WeakMap<ServiceCollection, { dispose(): Promise<
 const quitBlockerReporterDisposers = new WeakMap<ServiceCollection, () => void>();
 // 扩展代码宿主（子进程）不是 IPC 服务：Host 正常退出时必须显式 dispose，
 // 否则 Windows 上父进程被杀后会留下孤儿 Node 子进程。
-const localPluginManagementBackends = new WeakMap<ServiceCollection, LocalPluginManagementBackend>();
-
+const localPluginManagementBackends = new WeakMap<
+  ServiceCollection,
+  LocalPluginManagementBackend
+>();
 
 /** Local Host 进程内能力；不会随 ServiceCollection 暴露到通用 RPC Channel。 */
 export function getAccountRequestAuthService(
@@ -1293,6 +1296,11 @@ export function createLocalServices(options: {
    * 远端/非桌面宿主不注入——即使继承到同名变量也会在 spawn 边界被清除。
    */
   preinstalledToolsBinDir?: string;
+  /**
+   * 预装工具 Windows 入口 shim 的绝对路径（Main → Host env → Agent spawn env 原样转发，
+   * 即 NIBI_PREINSTALLED_ENTRY_SHIM）。未构建/未分发/远端宿主不注入，登记链回退 sh 脚本。
+   */
+  preinstalledEntryShimPath?: string;
   /** 本地桌面上次 workspace 缺失时，仅用于 Agent 子进程 spawn.cwd 兜底。 */
   nibiAgentSpawnFallbackCwd?: string;
   /** desktop-attached remote server 从 Desktop Host 收到的一次性 Agent 网络配置。 */
@@ -1431,7 +1439,10 @@ export function createLocalServices(options: {
       }
       // 登录写入 NIBI 令牌后立刻换一份设备 license；退出时清掉本地凭证。
       if (key === "oauth:nibi:access_token") {
-        console.log(formatLogPrefix("nibiLicense", process.pid), "access token saved, syncing license");
+        console.log(
+          formatLogPrefix("nibiLicense", process.pid),
+          "access token saved, syncing license",
+        );
         void nibiLicenseSyncRef.current?.sync(true).catch((error: unknown) => {
           // 网络/服务端失败按"暂不同步"处理（下次启动会再试），但必须留下可诊断的原因：
           // 以前这里静默吞掉，登录后 license 不落盘时没有任何线索。
@@ -2351,8 +2362,7 @@ export function createLocalServices(options: {
         (await terminalService.listTerminalIdsUnderPath({ path })).length > 0,
       releaseSessionsUnder: async (target) => {
         const agent = nibiAgentServiceRef;
-        if (!agent?.releaseSessionsUnderDirectory)
-          throw new Error("worktree.release-unsupported");
+        if (!agent?.releaseSessionsUnderDirectory) throw new Error("worktree.release-unsupported");
         return await agent.releaseSessionsUnderDirectory(target);
       },
     },
@@ -2418,8 +2428,7 @@ export function createLocalServices(options: {
       // 远端 Host 例外：reserveCreatedTask 还承担 remote-project-required 校验，
       // 不能因为跳过写行而放过无项目归属的远端会话。
       const remoteOwner =
-        options?.projectStorageHostId !== undefined &&
-        options.projectStorageHostId !== "local";
+        options?.projectStorageHostId !== undefined && options.projectStorageHostId !== "local";
       if (!remoteOwner && !shouldReserveCreatedTask(target)) return [];
       const inspection =
         !remoteOwner && !target.workspaceIdentity?.trim()
@@ -2638,6 +2647,11 @@ export function createLocalServices(options: {
           // 远端 Host 不注入（options 不带 preinstalledToolsBinDir 时返回清除补丁）。
           ...(!isDesktopAttachedRemote && options?.preinstalledToolsBinDir
             ? { preinstalledToolsBinDir: options.preinstalledToolsBinDir }
+            : {}),
+          // Windows 入口 shim 的绝对路径（Main → Host env 原样转发；未构建/远端时不注入，
+          // 清除继承的同名值，登记链回退 sh 脚本入口）。
+          ...(!isDesktopAttachedRemote && options?.preinstalledEntryShimPath
+            ? { preinstalledEntryShimPath: options.preinstalledEntryShimPath }
             : {}),
         }),
         ...buildAgentTelemetrySpawnEnv({
@@ -3346,14 +3360,7 @@ export async function migrateApplicationStorage(
   const automations = new AutomationRepo();
   // 应用启动屏障也要清历史 draft 占位行；CLI 会话库路径无法确定时只按 orphan 证据清理。
   const agentSessionDbPath = await resolveAgentSessionDbPath().catch(() => null);
-  const tasks = new TaskIndexRepo(
-    settings,
-    hostId,
-    undefined,
-    undefined,
-    true,
-    agentSessionDbPath,
-  );
+  const tasks = new TaskIndexRepo(settings, hostId, undefined, undefined, true, agentSessionDbPath);
   try {
     await automations.ensureReady();
     await tasks.ensureReady();

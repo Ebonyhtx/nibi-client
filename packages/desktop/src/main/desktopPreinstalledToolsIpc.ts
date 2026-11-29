@@ -17,6 +17,10 @@ import {
   removePreinstalledToolEntries,
   PreinstalledToolsCatalogUnavailableError,
 } from "./desktopPreinstalledTools.js";
+import {
+  preparePreinstalledToolDownload,
+  PreinstalledToolDownloadFailure,
+} from "./desktopPreinstalledToolsDownload.js";
 
 export function registerPreinstalledToolsIpcHandlers(options: {
   logger: {
@@ -36,7 +40,7 @@ export function registerPreinstalledToolsIpcHandlers(options: {
       release,
     });
     options.logger.info(
-      `[preinstalled-tools] state: release=${release} catalogAvailable=${state.catalogAvailable} tools=${state.tools?.length ?? "unknown"}`,
+      `[preinstalled-tools] state: release=${release} catalogAvailable=${state.catalogAvailable} cdnConfigured=${state.cdnConfigured} tools=${state.tools?.length ?? "unknown"}`,
     );
     return state;
   });
@@ -58,11 +62,43 @@ export function registerPreinstalledToolsIpcHandlers(options: {
     } catch (error) {
       if (error instanceof PreinstalledToolsCatalogUnavailableError) {
         // fail-safe 有意为之的拒绝：清单不可用时不回收任何入口/目录，原样报给 UI 呈现。
-        options.logger.warn(
-          `[preinstalled-tools] removal refused for ${toolId}: ${error.message}`,
-        );
+        options.logger.warn(`[preinstalled-tools] removal refused for ${toolId}: ${error.message}`);
       } else {
         options.logger.warn(`[preinstalled-tools] removal failed for ${toolId}`, error);
+      }
+      throw error;
+    }
+  });
+  ipcMain.handle(PlatformChannels.DownloadPreinstalledTool, async (_event, toolId: string) => {
+    if (typeof toolId !== "string" || toolId.length === 0) {
+      throw new Error("下载归档需要非空 toolId");
+    }
+    const release = resolveRelease();
+    try {
+      const result = await preparePreinstalledToolDownload({
+        dataRoot: getNibiDataRootDir(),
+        release,
+        toolId,
+        log: {
+          warn: (message, details) =>
+            options.logger.warn(`[preinstalled-tools] ${message}`, details),
+        },
+      });
+      options.logger.info(
+        `[preinstalled-tools] downloaded archive for ${toolId}: ${result.archivePath} (${result.sizeBytes} bytes)`,
+      );
+      return result;
+    } catch (error) {
+      if (error instanceof PreinstalledToolsCatalogUnavailableError) {
+        options.logger.warn(
+          `[preinstalled-tools] download refused for ${toolId}: ${error.message}`,
+        );
+      } else if (error instanceof PreinstalledToolDownloadFailure) {
+        options.logger.warn(
+          `[preinstalled-tools] download failed for ${toolId} (${error.kind}): ${error.message}`,
+        );
+      } else {
+        options.logger.warn(`[preinstalled-tools] download failed for ${toolId}`, error);
       }
       throw error;
     }

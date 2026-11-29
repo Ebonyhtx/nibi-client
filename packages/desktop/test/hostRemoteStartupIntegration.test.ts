@@ -239,6 +239,9 @@ describe("Window Host 的 Source 重连与数据库启动整合", () => {
         // ReferenceError 炸掉整段 InitLocal 流程（实测），不能依赖"参数求值惰性"。
         resolvePreinstalledToolsBinDir: () => "C:\\nibi-preinstalled-bin-stub",
         resolvePreinstalledToolsRelease: () => "development",
+        // Windows 入口 shim 路径的 env 键名常量（establishOwner 里读 process.env[它]）；
+        // 同理必须注入，否则 ReferenceError 炸掉 InitLocal。沙箱 env 未设该变量 → 不注入 shim。
+        NIBI_PREINSTALLED_ENTRY_SHIM_ENV: "NIBI_PREINSTALLED_ENTRY_SHIM",
         getNibiDataRootDir: () => "C:\\nibi-data-root-stub",
         resolveNibiRuntimeEnv: () => "production",
         NIBI_PRODUCT_FLAVOR: "production",

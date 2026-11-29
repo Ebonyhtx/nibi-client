@@ -21,7 +21,10 @@ vi.mock("@/i18n/IntlProvider.js", () => ({
 
 const platformStub = {
   getPreinstalledToolsState: vi.fn(async () => null),
-  removePreinstalledToolEntry: vi.fn(async () => ({ toolId: "libreoffice", removedEntryNames: [] })),
+  removePreinstalledToolEntry: vi.fn(async () => ({
+    toolId: "libreoffice",
+    removedEntryNames: [],
+  })),
 };
 
 vi.mock("@/hooks/usePlatform.js", () => ({
@@ -67,6 +70,7 @@ vi.mock("@/components/ui/alert-dialog.js", () => fakeDialogModules.alertDialog);
 const loadedState: PreinstalledToolsViewState = {
   binDir: "C:/d/.nibi/preinstalled-tools/production/bin",
   catalogAvailable: true,
+  cdnConfigured: false,
   tools: [
     {
       toolId: "libreoffice",
@@ -81,6 +85,7 @@ const loadedState: PreinstalledToolsViewState = {
         },
       ],
       entryOutOfSync: false,
+      downloadable: false,
     },
   ],
   unmanagedEntryNames: ["stray"],
@@ -104,7 +109,7 @@ describe("PreinstalledToolsDialogView", () => {
     expect(html).toContain("preinstalled-tools-card");
     expect(html).toContain("LibreOffice");
     expect(html).toContain("25.8.2");
-    expect(html).toContain("data-entry-name=\"soffice\"");
+    expect(html).toContain('data-entry-name="soffice"');
     expect(html).toContain('data-entry-present="true"');
     expect(html).toContain("preinstalledTools.installDir");
     expect(html).toContain("preinstalledTools.unmanagedEntries");
@@ -112,6 +117,48 @@ describe("PreinstalledToolsDialogView", () => {
     // CDN 未接入：不得出现任何「下载/更新」动作按钮（照规格不做假下载按钮）。
     expect(html).not.toContain("preinstalledTools.download");
     expect(html).not.toContain("preinstalledTools.update");
+  });
+
+  it("CDN 已配置 + 工具声明 download 元数据：「下载/更新」按钮出现；未配置或不声明则不出现", () => {
+    const configured: PreinstalledToolsViewState = {
+      ...loadedState,
+      cdnConfigured: true,
+      tools: [
+        {
+          ...loadedState.tools[0]!,
+          downloadable: true,
+        },
+        {
+          ...loadedState.tools[0]!,
+          toolId: "no-download-meta",
+          displayName: "NoMeta",
+          downloadable: false,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      createElement(PreinstalledToolsDialogView, {
+        state: configured,
+        loadFailed: false,
+        onClose: () => {},
+        onRefresh: () => {},
+      }),
+    );
+    // 有 download 元数据的工具出现按钮；无元数据的工具没有。
+    expect(html).toContain("preinstalled-tools-download");
+    expect(html).toContain("preinstalledTools.download");
+    expect(html).toContain('data-tool-id="no-download-meta"');
+
+    // CDN 未配置：按钮不出现（真桶 URL 占位：配置 NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL 后才可见）。
+    const unconfigured = renderToStaticMarkup(
+      createElement(PreinstalledToolsDialogView, {
+        state: { ...configured, cdnConfigured: false },
+        loadFailed: false,
+        onClose: () => {},
+        onRefresh: () => {},
+      }),
+    );
+    expect(unconfigured).not.toContain("preinstalled-tools-download");
   });
 
   it("清单不可用（fail-safe）：只读告警，不渲染任何工具卡与移除入口", () => {

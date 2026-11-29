@@ -384,6 +384,11 @@ export const PlatformChannels = {
   GetPreinstalledToolsState: "nibi:get-preinstalled-tools-state",
   /** Renderer → Main：撤下一个已登记工具的全部入口（清单不可用时零改动） */
   RemovePreinstalledToolEntry: "nibi:remove-preinstalled-tool-entry",
+  /**
+   * Renderer → Main：下载/更新一个已登记工具的 CDN 归档（清单声明 download 元数据且
+   * CDN 基址已配置时按钮才出现；sha256 校验通过后原子发布到 tools 目录）。
+   */
+  DownloadPreinstalledTool: "nibi:download-preinstalled-tool",
   /** Main → Renderer：打开我的工单面板 */
   OpenTicketsPanel: "nibi:open-tickets-panel",
   /** Main → Renderer：窗口全屏状态变化 */
@@ -1413,6 +1418,11 @@ export interface PlatformChannelMap {
   [PlatformChannels.RemovePreinstalledToolEntry]: {
     request: string;
     response: import("./preinstalled-tools/index.js").PreinstalledToolRemovalResult;
+  };
+  /** Renderer → Main：下载/更新一个已登记工具的 CDN 归档；失败以错误结束，入口与清单零改动。 */
+  [PlatformChannels.DownloadPreinstalledTool]: {
+    request: string;
+    response: import("./preinstalled-tools/index.js").PreinstalledToolDownloadResult;
   };
   [PlatformChannels.GetApplicationIcon]: {
     request: string | import("./platform.js").ApplicationIconRequest;

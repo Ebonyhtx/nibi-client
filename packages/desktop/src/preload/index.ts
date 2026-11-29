@@ -103,6 +103,7 @@ import type {
   ConfigureFinalArmsCustomEventE2ERequest,
   FinalArmsCustomEventE2EEntry,
   PreinstalledToolRemovalResult,
+  PreinstalledToolDownloadResult,
   PreinstalledToolsViewState,
 } from "@nibi/shared";
 import { unwrapRemoteWorkspaceBindResult } from "./remoteWorkspaceBindBridge.js";
@@ -658,6 +659,9 @@ contextBridge.exposeInMainWorld("nibi", {
   /** 撤下一个已登记工具的全部入口（清单不可用时 Main 拒绝并报错，零改动） */
   removePreinstalledToolEntry: (toolId: string): Promise<PreinstalledToolRemovalResult> =>
     ipcRenderer.invoke(PlatformChannels.RemovePreinstalledToolEntry, toolId),
+  /** 下载/更新一个已登记工具的 CDN 归档（sha256 校验通过后原子发布；失败零改动） */
+  downloadPreinstalledTool: (toolId: string): Promise<PreinstalledToolDownloadResult> =>
+    ipcRenderer.invoke(PlatformChannels.DownloadPreinstalledTool, toolId),
   onOpenTicketsPanel: (callback: () => void): (() => void) => {
     const handler = () => callback();
     ipcRenderer.on(PlatformChannels.OpenTicketsPanel, handler);
