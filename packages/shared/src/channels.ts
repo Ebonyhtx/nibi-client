@@ -378,6 +378,12 @@ export const PlatformChannels = {
   OpenWorkspacePath: "nibi:open-workspace-path",
   /** Main → Renderer：打开内置反馈对话框 */
   OpenFeedbackDialog: "nibi:open-feedback-dialog",
+  /** Main → Renderer：打开预装工具管理页（帮助 → 预装工具） */
+  OpenPreinstalledToolsDialog: "nibi:open-preinstalled-tools-dialog",
+  /** Renderer → Main：读取预装工具管理面状态快照（清单 + bin 实扫） */
+  GetPreinstalledToolsState: "nibi:get-preinstalled-tools-state",
+  /** Renderer → Main：撤下一个已登记工具的全部入口（清单不可用时零改动） */
+  RemovePreinstalledToolEntry: "nibi:remove-preinstalled-tool-entry",
   /** Main → Renderer：打开我的工单面板 */
   OpenTicketsPanel: "nibi:open-tickets-panel",
   /** Main → Renderer：窗口全屏状态变化 */
@@ -1397,6 +1403,16 @@ export interface PlatformChannelMap {
   [PlatformChannels.GetInstalledEditors]: {
     request: string | undefined;
     response: EditorInfo[];
+  };
+  /** Renderer → Main：预装工具管理面状态快照；清单不可用时 catalogAvailable=false 且 tools=null。 */
+  [PlatformChannels.GetPreinstalledToolsState]: {
+    request: void;
+    response: import("./preinstalled-tools/index.js").PreinstalledToolsViewState;
+  };
+  /** Renderer → Main：撤下一个已登记工具的全部入口；失败（清单不可用等）以错误结束。 */
+  [PlatformChannels.RemovePreinstalledToolEntry]: {
+    request: string;
+    response: import("./preinstalled-tools/index.js").PreinstalledToolRemovalResult;
   };
   [PlatformChannels.GetApplicationIcon]: {
     request: string | import("./platform.js").ApplicationIconRequest;

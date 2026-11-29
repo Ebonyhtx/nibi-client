@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AlertDialogHost } from "@/AlertDialogHost.js";
 import { ConfirmDialogHost } from "@/ConfirmDialog.js";
+import { PreinstalledToolsDialog } from "@/PreinstalledToolsDialog.js";
 import { CuaPermissionObservationAttachment } from "@/cua-permission/CuaPermissionObservationAttachment.js";
 import { PluginUiBackgroundHost, PluginUiFollowUpDialogHost } from "@/plugin-ui/index.js";
 
@@ -13,6 +14,9 @@ export function RootShell({ children }: { children: ReactNode }) {
       <CuaPermissionObservationAttachment />
       <AlertDialogHost />
       <ConfirmDialogHost />
+      {/* 预装工具管理页（帮助 → 预装工具）：入口只在桌面端（应用内帮助菜单/原生菜单），
+          Web 没有打开路径；Dialog 自身按 open 渲染，挂载零成本。 */}
+      <PreinstalledToolsDialog />
       <PluginUiFollowUpDialogHost />
       <PluginUiBackgroundHost />
     </div>

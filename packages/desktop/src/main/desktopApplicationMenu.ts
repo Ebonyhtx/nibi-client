@@ -343,6 +343,10 @@ function buildApplicationMenuTemplate(options: {
           label: getLabel(desktopMenuMessageIds.helpResourceManager),
           click: () => void options.executeDesktopCommand(DesktopCommandIds.OpenResourceManager),
         },
+        {
+          label: getLabel(desktopMenuMessageIds.helpPreinstalledTools),
+          click: () => void options.executeDesktopCommand(DesktopCommandIds.ShowPreinstalledTools),
+        },
         { type: "separator" as const },
         {
           label: getLabel(desktopMenuMessageIds.helpFeedback),

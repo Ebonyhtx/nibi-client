@@ -165,6 +165,10 @@ export function createDesktopPlatform(options: {
     },
     onOpenWorkspacePath: (handler) => window.nibi.onOpenWorkspacePath?.(handler) ?? (() => {}),
     onOpenFeedbackDialog: (handler) => window.nibi.onOpenFeedbackDialog?.(handler) ?? (() => {}),
+    onOpenPreinstalledToolsDialog: (handler) =>
+      window.nibi.onOpenPreinstalledToolsDialog?.(handler) ?? (() => {}),
+    getPreinstalledToolsState: () => window.nibi.getPreinstalledToolsState(),
+    removePreinstalledToolEntry: (toolId) => window.nibi.removePreinstalledToolEntry(toolId),
     onOpenTicketsPanel: (handler) => window.nibi.onOpenTicketsPanel?.(handler) ?? (() => {}),
     onWindowFullscreenChanged: (handler) => window.nibi.onWindowFullscreenChanged(handler),
     getDesktopWindowChromeState: window.nibi.getDesktopWindowChromeState

@@ -666,6 +666,7 @@ export const DesktopCommandIds = {
   ExportLogs: "exportLogs",
   ToggleDevTools: "toggleDevTools",
   OpenResourceManager: "openResourceManager",
+  ShowPreinstalledTools: "showPreinstalledTools",
   ToggleNibiStdioTapDevProxy: "toggleNibiStdioTapDevProxy",
   SetNibiEndpointProduction: "setNibiEndpointProduction",
   SetNibiEndpointTest: "setNibiEndpointTest",
@@ -1257,6 +1258,25 @@ export interface IPlatformService {
    *  返回值直通 main 进程 handler 的 return（大多数命令无返回值；
    *  GetCuaOsSupport 返回 CuaOsSupport），因此放宽为 unknown。 */
   executeDesktopCommand(command: DesktopCommandId): Promise<unknown>;
+
+  /**
+   * 预装工具管理面（帮助 → 预装工具）。只有 Desktop Main 实现；Web / 手机远控为
+   * undefined，UI 按能力检测决定是否展示入口。
+   * - 状态快照：清单可用时给出已登记工具列表 + 入口在位情况；清单不可用
+   *   （catalogAvailable=false）时 tools 为 null，UI 只读展示，不提供移除操作。
+   */
+  getPreinstalledToolsState?(): Promise<import("./preinstalled-tools/index.js").PreinstalledToolsViewState>;
+
+  /**
+   * 撤下一个已登记工具的全部入口（只删清单归属该工具的入口文件）。清单不可用时 Main
+   * 拒绝操作（错误信息说明归属未知、未回收任何入口），UI 需把失败如实呈现给用户。
+   */
+  removePreinstalledToolEntry?(
+    toolId: string,
+  ): Promise<import("./preinstalled-tools/index.js").PreinstalledToolRemovalResult>;
+
+  /** 订阅原生菜单「预装工具」打开请求，返回 disposer；旧 preload 可不实现。 */
+  onOpenPreinstalledToolsDialog?(handler: () => void): () => void;
 
   /** 同步应用菜单语言，驱动 main 进程重建原生菜单 */
   setApplicationLocale(locale: Locale): Promise<void>;

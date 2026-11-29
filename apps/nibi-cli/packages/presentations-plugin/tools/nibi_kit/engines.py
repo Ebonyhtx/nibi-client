@@ -12,6 +12,12 @@
 （`env_doctor --office-home <路径>` 写入，避免把开发机路径烘进插件）→ PATH →
 各平台常见安装位置。探测不到就如实返回 None，由调用方决定降级或报错。
 
+登记链路（与桌面预装工具管理面对齐）：`record_engine` / `--install-engine` 成功后，
+`preinstalled.register_soffice` 还会把入口 sh 脚本写进固定目录
+`<数据根>/preinstalled-tools/<release>/bin`（Agent PATH 最前），所以 PATH 一级命中的
+就是登记入口；登记文件（office-engine.json）仍是**插件进程**探测的次位事实源
+（插件不走 PATH 时也找得到）。
+
 ## 隔离
 
 每次转换都用独立的 `-env:UserInstallation=file:///<临时目录>` 配置档：既避免
@@ -30,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import env as env_mod
+from . import preinstalled as preinstalled_mod
 
 # Windows 上从 agent 的 shell 里起 soffice.exe，它会**自己新开一个控制台窗口**（黑框）并把
 # --version 的输出与 "Press Enter to continue" 留在那里 —— 既打扰用户，也让版本号读不到。
@@ -209,8 +216,13 @@ def _convert(src: Path, outdir: Path, target: str, soffice: Path | None = None,
     """通用转换：`target` 形如 `pdf` 或 `pdf:calc_pdf_Export`。返回产出文件路径。"""
     engine = soffice or find_soffice()
     if engine is None:
-        raise ConvertError("没有找到 LibreOffice（soffice）。"
-                           "安装后可用 env_doctor --office-home <安装目录> 登记，或设 NIBI_SOFFICE。")
+        message = ("没有找到 LibreOffice（soffice）。"
+                   "安装后可用 env_doctor --office-home <安装目录> 登记，或设 NIBI_SOFFICE。")
+        # 哨兵变量只作提示判定：本机桌面有它 → 指向管理页；远端/CLI 保持原安装引导。
+        hint = preinstalled_mod.sentinel_hint()
+        if hint:
+            message += f"；{hint}"
+        raise ConvertError(message)
     if not src.is_file():
         raise ConvertError(f"找不到源文件：{src}")
     outdir.mkdir(parents=True, exist_ok=True)

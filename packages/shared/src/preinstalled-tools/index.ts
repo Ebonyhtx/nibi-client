@@ -8,3 +8,25 @@ export {
   resolvePreinstalledToolsPaths,
   resolvePreinstalledToolsRelease,
 } from "./node.js";
+export {
+  preinstalledToolEntryEnvActionSchema,
+  preinstalledToolEntryEnvSchema,
+  preinstalledToolCatalogEntrySchema,
+  preinstalledToolsCatalogToolSchema,
+  preinstalledToolsCatalogFileSchema,
+  preinstalledToolViewStateSchema,
+  preinstalledToolsViewStateSchema,
+  preinstalledToolRemovalResultSchema,
+  preinstalledToolsCatalogSchemaVersion,
+  preinstalledToolEntryFiles,
+} from "./catalog.js";
+export type {
+  PreinstalledToolEntryEnvAction,
+  PreinstalledToolEntryEnv,
+  PreinstalledToolCatalogEntry,
+  PreinstalledToolsCatalogTool,
+  PreinstalledToolsCatalogFile,
+  PreinstalledToolViewState,
+  PreinstalledToolsViewState,
+  PreinstalledToolRemovalResult,
+} from "./catalog.js";

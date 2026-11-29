@@ -3,7 +3,11 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DesktopCommandIds } from "@nibi/shared";
-import { TID_WORKSPACE_HELP_MENU_RESOURCE_MANAGER } from "@nibi/shared/test-ids";
+import {
+  TID_WORKSPACE_HELP_MENU_PREINSTALLED_TOOLS,
+  TID_WORKSPACE_HELP_MENU_RESOURCE_MANAGER,
+} from "@nibi/shared/test-ids";
+import { usePreinstalledToolsDialogStore } from "@/preinstalledToolsDialogStore.js";
 
 vi.mock("@/i18n/IntlProvider.js", () => ({
   useNibiIntl: () => ({
@@ -163,13 +167,25 @@ describe("WorkspaceHelpMenuButton", () => {
     }
   });
 
-  it("资源管理器之后显示检查更新，点击执行已有命令", async () => {
+  it("资源管理器之后显示预装工具与检查更新，预装工具打开管理页 store", async () => {
     await render(true);
+    const preinstalledIndex = captured.menuItems.findIndex(
+      (entry) => entry.testId === TID_WORKSPACE_HELP_MENU_PREINSTALLED_TOOLS,
+    );
+    expect(preinstalledIndex).toBeGreaterThan(0);
+    expect(captured.menuItems[preinstalledIndex - 1]?.testId).toBe(
+      TID_WORKSPACE_HELP_MENU_RESOURCE_MANAGER,
+    );
+    // 打开管理页走 store，不发桌面命令（Dialog 由 RootShell 挂载）。
+    expect(usePreinstalledToolsDialogStore.getState().open).toBe(false);
+    await captured.menuItems[preinstalledIndex]?.onSelect?.();
+    expect(usePreinstalledToolsDialogStore.getState().open).toBe(true);
+    expect(captured.executeDesktopCommand).not.toHaveBeenCalled();
+    usePreinstalledToolsDialogStore.getState().closeDialog();
     const index = captured.menuItems.findIndex(
       (entry) => entry.label === "titleBar.menu.help.checkForUpdates",
     );
-    expect(index).toBeGreaterThan(0);
-    expect(captured.menuItems[index - 1]?.testId).toBe(TID_WORKSPACE_HELP_MENU_RESOURCE_MANAGER);
+    expect(index).toBe(preinstalledIndex + 1);
     await captured.menuItems[index]?.onSelect?.();
     expect(captured.executeDesktopCommand).toHaveBeenCalledExactlyOnceWith(
       DesktopCommandIds.CheckForUpdates,
@@ -243,6 +259,7 @@ describe("WorkspaceHelpMenuButton", () => {
           ? [
               "titleBar.menu.help.exportLogs",
               "titleBar.menu.help.resourceManager",
+              "titleBar.menu.help.preinstalledTools",
               "titleBar.menu.help.checkForUpdates",
               "titleBar.menu.help.copyDeviceId",
               "titleBar.menu.help.about",

@@ -601,6 +601,8 @@ export const TID_WORKSPACE_MORE_BUTTON = "workspace-more-button";
 export const TID_WORKSPACE_HELP_MENU_TRIGGER = "workspace-help-menu-trigger";
 /** 问号帮助菜单里的「资源管理器」项（仅桌面端） */
 export const TID_WORKSPACE_HELP_MENU_RESOURCE_MANAGER = "workspace-help-menu-resource-manager";
+/** 问号帮助菜单里的「预装工具」项（仅桌面端；打开预装工具管理页） */
+export const TID_WORKSPACE_HELP_MENU_PREINSTALLED_TOOLS = "workspace-help-menu-preinstalled-tools";
 /** 工作区文件树面板 */
 export const TID_WORKSPACE_FILE_TREE_PANEL = "workspace-file-tree-panel";
 /** 工作区文件树刷新按钮 */

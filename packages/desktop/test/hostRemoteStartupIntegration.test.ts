@@ -234,6 +234,14 @@ describe("Window Host 的 Source 重连与数据库启动整合", () => {
         initializeHostApiNetworkTransportOwner: async (params: { establishOwner(): unknown }) =>
           params.establishOwner(),
         createLocalServices,
+        // 69e0573d 起 establishOwner 的 createLocalServices 参数要解析预装工具固定 bin 目录
+        //（纯路径计算，无副作用）。VM 沙箱没有模块导入，按同语义注入桩；漏注入会以
+        // ReferenceError 炸掉整段 InitLocal 流程（实测），不能依赖"参数求值惰性"。
+        resolvePreinstalledToolsBinDir: () => "C:\\nibi-preinstalled-bin-stub",
+        resolvePreinstalledToolsRelease: () => "development",
+        getNibiDataRootDir: () => "C:\\nibi-data-root-stub",
+        resolveNibiRuntimeEnv: () => "production",
+        NIBI_PRODUCT_FLAVOR: "production",
         resolveBotProjectConnection() {},
         authorizeLocalMediaPreviewPath() {},
         runtimeProcessLifecycleReporter: {},

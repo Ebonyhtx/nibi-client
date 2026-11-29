@@ -2129,6 +2129,30 @@ const zhCN: Record<string, string> = {
   "titleBar.menu.help.copyDeviceId": "复制设备号",
   "titleBar.menu.help.toggleDevTools": "切换开发者工具",
   "titleBar.menu.help.resourceManager": "资源管理器",
+  "titleBar.menu.help.preinstalledTools": "预装工具",
+  "preinstalledTools.title": "预装工具",
+  "preinstalledTools.description":
+    "这些工具的启动入口放在应用的固定预装目录（并注入 Agent PATH 最前）。本地安装登记过的入口在这里管理。",
+  "preinstalledTools.catalogUnavailable":
+    "本地清单缺失或无法读取，无法确认工具归属。本页已转为只读：没有改动任何入口或目录。",
+  "preinstalledTools.empty": "还没有登记任何预装工具。",
+  "preinstalledTools.unmanagedEntries":
+    "入口目录里有 {count} 个文件不属于任何已登记工具（仅展示，不做操作）。",
+  "preinstalledTools.binDir": "入口目录：",
+  "preinstalledTools.installDir": "安装位置：{dir}",
+  "preinstalledTools.installGuideTitle": "安装工具",
+  "preinstalledTools.installGuideBody":
+    "当前版本暂无内置下载源（CDN 待运营者接入）。需要 LibreOffice 等引擎时，按 env_doctor 引导安装：在文档插件目录运行 `python tools/env_doctor.py --engine-guide`，Windows 免管理员可用 `--install-engine --yes`，装完用 `--office-home <安装目录>` 登记。登记成功后入口会自动出现在本页。",
+  "preinstalledTools.loadFailed": "读取预装工具状态失败。",
+  "preinstalledTools.loading": "正在读取预装工具状态…",
+  "preinstalledTools.removeEntry": "移除入口",
+  "preinstalledTools.removeTitle": "移除 {name} 的入口？",
+  "preinstalledTools.removeDescription":
+    "只删除入口目录里归属该工具的入口文件；真实安装不受影响，随时可以重新登记。",
+  "preinstalledTools.removeCancel": "取消",
+  "preinstalledTools.commandFailed": "操作失败。除已报告的范围外没有其他改动。",
+  "preinstalledTools.entryOutOfSync": "入口缺失",
+  "preinstalledTools.entryMissing": "缺失",
   "titleBar.menu.help.toggleNIBIStdioTap": "抓取 Agent stdio 通信",
   "titleBar.menu.help.clearAllData": "清除所有数据",
   "titleBar.menu.help.nibiEndpoint": "服务端点（仅测试构建）",

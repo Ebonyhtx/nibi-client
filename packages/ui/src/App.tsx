@@ -41,6 +41,7 @@ import { createQuickPickCommands } from "@/quickpick/quickPickCommands.js";
 import { CommandCenterDialog } from "@/command-center/CommandCenterDialog.js";
 import { FeedbackHost } from "@/feedback/FeedbackHost.js";
 import { useFeedbackStore } from "@/feedback/feedbackStore.js";
+import { usePreinstalledToolsDialogStore } from "@/preinstalledToolsDialogStore.js";
 import {
   resolveQuickPickConversationNavigation,
   selectQuickPickConversationTaskIds,
@@ -699,9 +700,14 @@ export function App({
     const disposeTicketsPanel = platform.onOpenTicketsPanel?.(() => {
       openFeedbackTickets();
     });
+    // 原生菜单「预装工具」命令（ShowPreinstalledTools）→ Main 转发事件 → 打开管理页 Dialog。
+    const disposePreinstalledTools = platform.onOpenPreinstalledToolsDialog?.(() => {
+      usePreinstalledToolsDialogStore.getState().openDialog();
+    });
     return () => {
       disposeFeedbackDialog?.();
       disposeTicketsPanel?.();
+      disposePreinstalledTools?.();
     };
   }, [openFeedbackSubmit, openFeedbackTickets, platform]);
   const handleOpenCommunity = useCallback(() => platform.openCommunity(), [platform]);

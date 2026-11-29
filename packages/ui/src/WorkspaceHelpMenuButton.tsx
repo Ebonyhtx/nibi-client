@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { DesktopCommandIds } from "@nibi/shared";
 import {
+  TID_WORKSPACE_HELP_MENU_PREINSTALLED_TOOLS,
   TID_WORKSPACE_HELP_MENU_RESOURCE_MANAGER,
   TID_WORKSPACE_HELP_MENU_TRIGGER,
 } from "@nibi/shared/test-ids";
@@ -13,6 +14,7 @@ import {
   LightbulbIcon,
   InfoIcon,
   MessageSquareIcon,
+  PackageIcon,
   UsersIcon,
   RefreshCwIcon,
 } from "lucide-react";
@@ -32,6 +34,7 @@ import { useDesktopUpdateMenu } from "@/hooks/useDesktopUpdateMenu.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { createHelpMenuActionHandlers } from "@/lib/helpMenuActions.js";
+import { usePreinstalledToolsDialogStore } from "@/preinstalledToolsDialogStore.js";
 
 export function WorkspaceHelpMenuButton({
   className,
@@ -66,6 +69,9 @@ export function WorkspaceHelpMenuButton({
   const handleShowAbout = () => {
     void platform.executeDesktopCommand(DesktopCommandIds.ShowAbout);
   };
+  // 哨兵变量 NIBI_PREINSTALLED_TOOLS_AVAILABLE 的提示语义就是「帮助 → 预装工具」：
+  // 这里是应用内的那一级帮助菜单（原生菜单的 ShowPreinstalledTools 命令也落到同一 Dialog）。
+  const openPreinstalledTools = usePreinstalledToolsDialogStore((store) => store.openDialog);
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -124,6 +130,13 @@ export function WorkspaceHelpMenuButton({
             >
               <ActivityIcon className="size-4" />
               {intl.formatMessage({ id: "titleBar.menu.help.resourceManager" })}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid={TID_WORKSPACE_HELP_MENU_PREINSTALLED_TOOLS}
+              onSelect={openPreinstalledTools}
+            >
+              <PackageIcon className="size-4" />
+              {intl.formatMessage({ id: "titleBar.menu.help.preinstalledTools" })}
             </DropdownMenuItem>
             {updateMenu.visible ? (
               <DropdownMenuItem

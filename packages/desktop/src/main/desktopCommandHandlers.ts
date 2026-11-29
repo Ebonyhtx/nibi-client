@@ -775,6 +775,13 @@ export async function executeDesktopCommand(options: {
     case DesktopCommandIds.OpenResourceManager:
       openResourceManager();
       return;
+    case DesktopCommandIds.ShowPreinstalledTools:
+      // 预装工具管理页是 renderer 内的 Dialog（与内置反馈中心同型）：Main 只把打开意图
+      // 发给目标窗口，Dialog 的数据走 GetPreinstalledToolsState / RemovePreinstalledToolEntry。
+      resolveTargetWindow(targetWindow)?.webContents.send(
+        PlatformChannels.OpenPreinstalledToolsDialog,
+      );
+      return;
     case DesktopCommandIds.ToggleNibiStdioTapDevProxy:
       toggleNibiStdioTapDevProxy({
         logger: options.logger,

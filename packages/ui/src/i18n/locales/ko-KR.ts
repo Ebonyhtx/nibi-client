@@ -6902,6 +6902,30 @@ const koKR: Record<string, string> = {
   "titleBar.menu.help.exportLogs": "로그 내보내기",
   "titleBar.menu.help.feedback": "피드백",
   "titleBar.menu.help.resourceManager": "리소스 관리자",
+  "titleBar.menu.help.preinstalledTools": "Preinstalled tools",
+  "preinstalledTools.title": "Preinstalled tools",
+  "preinstalledTools.description":
+    "Tools whose launch entries live in the app's fixed preinstalled bin directory (prepended to the agent PATH). Entries registered by local installs are managed here.",
+  "preinstalledTools.catalogUnavailable":
+    "The local manifest is missing or unreadable, so tool ownership cannot be verified. This page is read-only: no entries or directories were touched.",
+  "preinstalledTools.empty": "No preinstalled tools are registered yet.",
+  "preinstalledTools.unmanagedEntries":
+    "{count} file(s) in the bin directory do not belong to any registered tool (display only).",
+  "preinstalledTools.binDir": "Entry directory:",
+  "preinstalledTools.installDir": "Installed at: {dir}",
+  "preinstalledTools.installGuideTitle": "Installing tools",
+  "preinstalledTools.installGuideBody":
+    "This build ships no download source yet (CDN release pending). To install LibreOffice or other engines, follow env_doctor: run `python tools/env_doctor.py --engine-guide` in a document plugin, or `--install-engine --yes` (Windows, admin-free), then register the install directory with `--office-home <dir>`. Registered entries appear here automatically.",
+  "preinstalledTools.loadFailed": "Failed to read preinstalled tool state.",
+  "preinstalledTools.loading": "Reading preinstalled tool state…",
+  "preinstalledTools.removeEntry": "Remove entries",
+  "preinstalledTools.removeTitle": "Remove {name} entries?",
+  "preinstalledTools.removeDescription":
+    "Only the entry files attributed to this tool are removed from the bin directory. The real installation is left untouched and can be re-registered at any time.",
+  "preinstalledTools.removeCancel": "Cancel",
+  "preinstalledTools.commandFailed": "The operation failed. Nothing beyond the reported scope was changed.",
+  "preinstalledTools.entryOutOfSync": "Entry missing",
+  "preinstalledTools.entryMissing": "missing",
   "titleBar.menu.help.toggleDevTools": "개발자 도구 전환",
   "titleBar.menu.view": "보기",
   "titleBar.menu.view.actualSize": "실제 크기",

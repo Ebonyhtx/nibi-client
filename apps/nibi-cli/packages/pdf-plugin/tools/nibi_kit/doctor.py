@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import cli, engines, fonts
 from . import env as env_mod
+from . import preinstalled
 
 # PyPI 包名 → import 名（读 requirements 时用）。
 IMPORT_NAMES = {
@@ -126,8 +127,14 @@ def ready(payload: dict, layer: str) -> tuple[bool, list[str]]:
         gaps.append(f"缺 Python 依赖 {name}")
     if layer == "render":
         if not payload["engine"]["canConvert"]:
-            gaps.append("缺渲染引擎 LibreOffice（装完后用 --office-home <安装目录> 登记；"
-                        "没有它就没有真渲染与逐页出图，只能跑静态判据）")
+            gap = ("缺渲染引擎 LibreOffice（装完后用 --office-home <安装目录> 登记；"
+                   "没有它就没有真渲染与逐页出图，只能跑静态判据）")
+            # 哨兵变量的合同用途：有 NIBI_PREINSTALLED_TOOLS_AVAILABLE 时提示管理页入口；
+            # 没有（远端/CLI 等非受管环境）保持原有安装引导，不改措辞。
+            hint = preinstalled.sentinel_hint()
+            if hint:
+                gap += f"；{hint}"
+            gaps.append(gap)
         if not modules.get("pypdfium2") and not payload["engine"]["pdfRenderer"]:
             gaps.append("缺 PDF 读回能力（pypdfium2 或 PyMuPDF），引擎转出的 PDF 读不回来")
     return not gaps, gaps
@@ -153,6 +160,7 @@ def engine_guide() -> list[str]:
     else:
         platform_hint = ["  Linux：解包 tar -xzf 后 dpkg -i */DEBS/*.deb（Debian/Ubuntu）或 rpm 安装",
                          "  兜底：sudo apt install libreoffice-core"]
+    hint = preinstalled.sentinel_hint()
     return [
         "渲染引擎（LibreOffice）按需安装，且在需要它的任务上**不可替代**：",
         "  出逐页图 / 转 PDF / 公式重算都需要它；用系统里其它办公软件顶替是不行的。",
@@ -161,6 +169,7 @@ def engine_guide() -> list[str]:
         "  装在 PATH 外会被当成没装（下次又提示缺失）：装完确认能 `soffice --version`；",
         "  登记一次即可，四个文档插件共用：",
         "    python tools/env_doctor.py --office-home \"<LibreOffice 安装目录>\"",
+        *( [f"  {hint}"] if hint else [] ),
     ]
 
 
@@ -230,6 +239,14 @@ def install_engine_windows(root: Path, assume_yes: bool) -> int:
         print(f"安装失败（msiexec 退出码 {completed.returncode}）；可改用 --engine-guide 手动安装。")
         return 1
     engines.record_engine(soffice, root)
+    # 登记固定入口目录（帮助 → 预装工具 的数据面）：入口 shim 指向真实安装位置，
+    # 真实程序仍在这个用户数据目录里。登记失败不推翻安装本身，但要如实报出来。
+    try:
+        written = preinstalled.register_soffice(soffice)
+        for path in written:
+            print(f"  已写入预装入口：{path}")
+    except OSError as error:
+        print(f"  预装入口登记失败（引擎本身已装好、已登记）：{error}")
     print(f"已安装并登记：{soffice}")
     print("复验：python tools/env_doctor.py --layer render")
     return 0
@@ -267,6 +284,14 @@ def main() -> int:
             print(f"登记失败：{error}")
         else:
             print(f"已登记渲染引擎 → {target}")
+            # 手动登记同样写入固定入口目录（与 --install-engine 同一数据面）。
+            resolved = engines.find_soffice()
+            if resolved is not None:
+                try:
+                    for path in preinstalled.register_soffice(resolved):
+                        print(f"  已写入预装入口：{path}")
+                except OSError as error:
+                    print(f"  预装入口登记失败（引擎登记本身已完成）：{error}")
 
     payload = collect()
     ok, gaps = ready(payload, args.layer)

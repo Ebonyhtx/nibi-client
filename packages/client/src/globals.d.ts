@@ -442,6 +442,15 @@ declare global {
       /** main 请求关闭当前上下文 */
       onCloseActiveContextRequest(callback: () => void): () => void;
       onOpenFeedbackDialog(callback: () => void): () => void;
+      onOpenPreinstalledToolsDialog(callback: () => void): () => void;
+      /** 预装工具管理面（帮助 → 预装工具）：清单 + bin 实扫的只读快照 */
+      getPreinstalledToolsState(): Promise<
+        import("@nibi/shared/preinstalled-tools").PreinstalledToolsViewState
+      >;
+      /** 撤下一个已登记工具的全部入口（清单不可用时 Main 拒绝并报错，零改动） */
+      removePreinstalledToolEntry(
+        toolId: string,
+      ): Promise<import("@nibi/shared/preinstalled-tools").PreinstalledToolRemovalResult>;
       onOpenTicketsPanel(callback: () => void): () => void;
       /** 原生窗口控制区安全边距（同步读取） */
       getWindowControlsOverlayMetrics(): WindowControlsOverlayMetrics;

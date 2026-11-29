@@ -102,6 +102,8 @@ import type {
   OpenCuaPermissionOnboardingOptions,
   ConfigureFinalArmsCustomEventE2ERequest,
   FinalArmsCustomEventE2EEntry,
+  PreinstalledToolRemovalResult,
+  PreinstalledToolsViewState,
 } from "@nibi/shared";
 import { unwrapRemoteWorkspaceBindResult } from "./remoteWorkspaceBindBridge.js";
 import {
@@ -645,6 +647,17 @@ contextBridge.exposeInMainWorld("nibi", {
     ipcRenderer.on(PlatformChannels.OpenFeedbackDialog, handler);
     return () => ipcRenderer.removeListener(PlatformChannels.OpenFeedbackDialog, handler);
   },
+  onOpenPreinstalledToolsDialog: (callback: () => void): (() => void) => {
+    const handler = () => callback();
+    ipcRenderer.on(PlatformChannels.OpenPreinstalledToolsDialog, handler);
+    return () => ipcRenderer.removeListener(PlatformChannels.OpenPreinstalledToolsDialog, handler);
+  },
+  /** 预装工具管理面（帮助 → 预装工具）：清单 + bin 实扫的只读快照 */
+  getPreinstalledToolsState: (): Promise<PreinstalledToolsViewState> =>
+    ipcRenderer.invoke(PlatformChannels.GetPreinstalledToolsState),
+  /** 撤下一个已登记工具的全部入口（清单不可用时 Main 拒绝并报错，零改动） */
+  removePreinstalledToolEntry: (toolId: string): Promise<PreinstalledToolRemovalResult> =>
+    ipcRenderer.invoke(PlatformChannels.RemovePreinstalledToolEntry, toolId),
   onOpenTicketsPanel: (callback: () => void): (() => void) => {
     const handler = () => callback();
     ipcRenderer.on(PlatformChannels.OpenTicketsPanel, handler);
