@@ -107,7 +107,9 @@ impl LocalKernel {
                 .map_err(|error| failed(&error))?;
         }
         // 会话级插件快照：NIBI 一个 app-server 承载多个会话，新装/启用的插件必须在
-        // 新会话（以及冷恢复）里可见，而不改已有会话。快照只活在这个会话里，不落库。
+        // 新会话（以及冷恢复）里可见；MCP/命令/agent/hooks 的会话快照不热更新。技能根是
+        // 例外：入口装了实时来源后，已打开会话的技能根随每次模型请求失效刷新（P3 技能实时
+        // 目录）。快照只活在这个会话里，不落库。
         // CLI/TUI 没有 loader（单会话进程），继续用 `ext.start()` 的进程级快照。
         self.apply_session_plugin_snapshot(&id, &workspace, meta.parent.as_ref(), !draft)
             .await;

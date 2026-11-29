@@ -4810,7 +4810,7 @@ const zhCN: Record<string, string> = {
   "settings.plugins.detail.updateAvailable": "有可用更新 → v{version}",
   "settings.plugins.detail.versionChanged": "有不同版本可用",
   "settings.plugins.detail.updateNewSessionsNote": "将在新会话中生效",
-  "settings.plugins.effect.newSession": "插件变更将在新会话中生效",
+  "settings.plugins.effect.newSession": "插件的技能将随下一条消息生效；插件的 MCP 工具与命令将在新会话生效",
   // 工作区目录插件信任（plugins/workspaceTrust）：目录插件默认不加载，用户逐个「信任」后
   // 写入本机用户域存储，之后新建的会话才生效；声明变化（如 git pull）后回到待信任。
   "settings.plugins.workspaceTrust.pending": "待信任",

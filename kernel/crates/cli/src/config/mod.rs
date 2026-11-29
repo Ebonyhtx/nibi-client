@@ -332,6 +332,47 @@ pub(crate) async fn plugin_snapshot(
     nibi_kernel_ext::plugins::load_all(inputs.files, inputs.workspace, &[], &sources).await
 }
 
+/// 会话插件快照的失效探针（P3 技能实时目录）：与 [`plugin_snapshot`] 同一输入面，但只算「插件
+/// 配置的身份指纹」，不做全量解析。指纹由合并后的 `plugins` 段、安装清单与官方缓存目录列表组成：
+/// 启停改 `enabledPlugins`、安装/卸载与更新改 `installed_plugins.json`、内置缓存随应用更新——
+/// 任一变化都翻指纹。插件目录内原位改 manifest 不进指纹（不在启停/安装/卸载这条变更面上），
+/// 下一次配置或安装变化会重新解析；付费 license 同样不进指纹（`plugin_snapshot` 的既有口径：
+/// 会员刷新后新会话生效，老会话保持原快照）。读不出时返回 None（内核按「有变化」处理）。
+pub(crate) async fn plugin_snapshot_identity(inputs: &ConfigInputs<'_>) -> Option<String> {
+    let Files {
+        user_path,
+        user,
+        projects,
+    } = read_files(inputs).await;
+    let mut warnings = Vec::new();
+    let empty = Map::new();
+    let user_object = object(&user_path, &user, &mut warnings);
+    let scopes = ProjectScopes::new(&projects, inputs.workspace.root.as_str(), &mut warnings);
+    let mut layers = vec![Layer {
+        source: RuleSource::UserSettings,
+        object: user_object.unwrap_or(&empty),
+        path: &user_path,
+    }];
+    layers.extend(scopes.layers(&projects));
+    let section = plugins::merge(&layers, &mut warnings);
+    let storage = StorageLayers::from_layers(&layers, inputs.process_env);
+    let root = inputs.workspace.root.as_str();
+    let plugin_root = inputs
+        .paths
+        .plugin_storage(storage.dir.as_deref(), std::path::Path::new(root));
+    let installed = nibi_kernel_platform::plugin_inventory::installed_plugins(&plugin_root).await;
+    let official =
+        nibi_kernel_platform::plugin_inventory::official_plugin_roots(&plugin_root).await;
+    // Debug 形式在同一进程内是稳定的（BTreeMap 按键序、Vec 保持发现序）；指纹只用于内部比对。
+    Some(format!(
+        "{section:?}|{installed:?}|{:?}",
+        official
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+    ))
+}
+
 /// 读配置文件并组装快照。只在启动时调用一次（没有文件监听，config.md §6 D6）。
 pub(crate) async fn assemble(inputs: &ConfigInputs<'_>) -> ConfigSnapshot {
     let mut warnings = Vec::new();
@@ -483,17 +524,21 @@ fn project_allow(
     scopes: &ProjectScopes,
     root: &str,
 ) -> Option<(String, Vec<String>)> {
-    projects.iter().enumerate().rev().find_map(|(index, project)| {
-        let rules = scopes
-            .object(index)?
-            .get("permission")?
-            .get("allowedTools")?
-            .as_array()?
-            .iter()
-            .map(|rule| rule.as_str().map(str::to_owned))
-            .collect::<Option<Vec<_>>>()?;
-        Some((files::relative(root, &project.path), rules))
-    })
+    projects
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, project)| {
+            let rules = scopes
+                .object(index)?
+                .get("permission")?
+                .get("allowedTools")?
+                .as_array()?
+                .iter()
+                .map(|rule| rule.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?;
+            Some((files::relative(root, &project.path), rules))
+        })
 }
 
 #[cfg(test)]

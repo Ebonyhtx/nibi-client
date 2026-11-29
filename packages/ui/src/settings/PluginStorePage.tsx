@@ -475,8 +475,9 @@ export function PluginStorePage({
       workspaceIdentity: normalizedWorkspaceIdentity,
       skillsService,
     });
-    // 生效边界：内核在建会话时取插件快照，当前会话的工具/命令集合不会热更新。
-    // 不提示的话，用户装完插件回到旧会话敲 `/命令` 会得到「没有匹配」。
+    // 生效边界：插件的技能根在内核随每次模型请求失效刷新（P3 技能实时目录），已打开会话在
+    // 下一条消息就能看到新插件的技能；但插件的 MCP 工具与自定义命令仍在会话创建时装配，
+    // 不会热更新。不提示的话，用户装完插件回到旧会话敲 `/命令` 会得到「没有匹配」。
     toast(intl.formatMessage({ id: "settings.plugins.effect.newSession" }));
   }, [intl, normalizedWorkspaceIdentity, skillsService, workspacePath]);
 
@@ -658,7 +659,8 @@ export function PluginStorePage({
         void (async () => {
           if (enabled && (await requireMembership(itemById.get(pluginId)))) return;
           const succeeded = await setEnabled(pluginId, enabled, operationService, enableScope);
-          // 启停只对新会话生效：当前会话仍拿着旧快照，需要把边界讲清楚。
+          // 生效边界要讲清楚：插件的技能已随下一次模型请求热更新，但 MCP 工具与命令仍只在
+          // 新会话装配（内核的会话级 MCP/命令快照不热更新），所以沿用「新会话生效」的提示。
           // 当前项目覆盖禁用导致打不开时，到插件管理的 Workspace 视图处理该覆盖；
           // 市场卡片始终读写 User 层，不在这里回写 workspace。
           if (succeeded) {

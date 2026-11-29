@@ -189,3 +189,281 @@ async fn disabled_skills_and_the_global_switch_hide_skills() {
     catalog.set_enabled(false);
     assert!(catalog.find(&workspace(), "greet").await.is_none());
 }
+
+/// 探针与根集合都可控的实时来源：`set` 模拟入口侧的插件启停/安装/卸载，`resolves` 给
+/// memoize 断言用（指纹没变时目录不做全量解析）。
+struct FakeSource {
+    state: std::sync::Mutex<FakeState>,
+    resolves: std::sync::atomic::AtomicUsize,
+}
+
+#[derive(Default)]
+struct FakeState {
+    identity: Option<String>,
+    roots: Vec<PluginSkillRoot>,
+    fail: bool,
+}
+
+impl FakeSource {
+    fn new(identity: &str, roots: Vec<PluginSkillRoot>) -> Self {
+        Self {
+            state: std::sync::Mutex::new(FakeState {
+                identity: Some(identity.to_owned()),
+                roots,
+                fail: false,
+            }),
+            resolves: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn set(&self, identity: &str, roots: Vec<PluginSkillRoot>) {
+        let mut state = self.state.lock().unwrap();
+        state.identity = Some(identity.to_owned());
+        state.roots = roots;
+    }
+
+    fn fail_resolutions(&self) {
+        self.state.lock().unwrap().fail = true;
+    }
+
+    fn resolve_count(&self) -> usize {
+        self.resolves.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl SessionSkillRootSource for FakeSource {
+    async fn identity(&self, _workspace: &WorkspaceRef) -> Option<String> {
+        self.state.lock().unwrap().identity.clone()
+    }
+
+    async fn skill_roots(&self, _workspace: &WorkspaceRef) -> Result<Vec<PluginSkillRoot>, String> {
+        self.resolves
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let state = self.state.lock().unwrap();
+        if state.fail {
+            return Err("fake source failure".to_owned());
+        }
+        Ok(state.roots.clone())
+    }
+}
+
+fn root(plugin: &str, dir: &str) -> PluginSkillRoot {
+    PluginSkillRoot {
+        plugin: plugin.to_owned(),
+        dir: dir.to_owned(),
+    }
+}
+
+const ALPHA_DIR: &str = "/Users/dev/plugins/a/skills";
+const BETA_DIR: &str = "/Users/dev/plugins/b/skills";
+
+/// 会话运行中插件根集合变化：探针翻指纹后，下一次 `skills_for` 直接反映插件启停
+/// （新增插件的技能出现、撤下插件的技能消失），不需要新会话（上游 skills-live-catalog.md）。
+#[tokio::test]
+async fn session_skill_roots_follow_plugin_changes_without_a_new_session() {
+    let env = Arc::new(
+        MemoryEnvironment::new(facts())
+            .with_file(
+                &format!("{ALPHA_DIR}/alpha/SKILL.md"),
+                "---\ndescription: Alpha\n---\n",
+            )
+            .with_file(
+                &format!("{BETA_DIR}/beta/SKILL.md"),
+                "---\ndescription: Beta\n---\n",
+            ),
+    );
+    let catalog = SkillCatalog::new(env.clone(), env);
+    let source = Arc::new(FakeSource::new("v1", vec![root("alpha-kit", ALPHA_DIR)]));
+    catalog.set_session_skill_root_source(source.clone());
+    let session = SessionId::new("session-a");
+    catalog.set_session_plugin_roots(session.clone(), vec![root("alpha-kit", ALPHA_DIR)]);
+
+    let names = |skills: Vec<Arc<Skill>>| -> Vec<String> {
+        skills
+            .into_iter()
+            .map(|skill| skill.name.clone())
+            .filter(|name| name.contains(':'))
+            .collect()
+    };
+    assert_eq!(
+        names(catalog.skills_for(Some(&session), &workspace()).await),
+        ["alpha-kit:alpha"]
+    );
+
+    // 启用另一个插件：探针翻指纹，下一次请求就看到它的技能。
+    source.set(
+        "v2",
+        vec![root("alpha-kit", ALPHA_DIR), root("beta-kit", BETA_DIR)],
+    );
+    assert_eq!(
+        names(catalog.skills_for(Some(&session), &workspace()).await),
+        ["alpha-kit:alpha", "beta-kit:beta"]
+    );
+
+    // 撤下第一个插件：它的技能消失，清单不再发它的行。
+    source.set("v3", vec![root("beta-kit", BETA_DIR)]);
+    assert_eq!(
+        names(catalog.skills_for(Some(&session), &workspace()).await),
+        ["beta-kit:beta"]
+    );
+
+    // 没有会话快照的会话不经过实时来源：进程级根口径不变（这里是空的）。
+    assert!(names(catalog.skills(&workspace()).await).is_empty());
+    catalog.clear_session(&session);
+    assert!(names(catalog.skills_for(Some(&session), &workspace()).await).is_empty());
+}
+
+/// 指纹没变就不做全量解析（普通请求路径上只有探针）；指纹变了恰好解析一次。
+#[tokio::test]
+async fn unchanged_probe_identity_reuses_the_last_roots() {
+    let env = Arc::new(MemoryEnvironment::new(facts()).with_file(
+        &format!("{ALPHA_DIR}/alpha/SKILL.md"),
+        "---\ndescription: Alpha\n---\n",
+    ));
+    let catalog = SkillCatalog::new(env.clone(), env);
+    let source = Arc::new(FakeSource::new("v1", vec![root("alpha-kit", ALPHA_DIR)]));
+    catalog.set_session_skill_root_source(source.clone());
+    let session = SessionId::new("session-a");
+    catalog.set_session_plugin_roots(session.clone(), vec![root("alpha-kit", ALPHA_DIR)]);
+
+    // 创建时装入的快照没有身份（None），第一次请求探针后才 memoize。
+    assert_eq!(source.resolve_count(), 0);
+    catalog.skills_for(Some(&session), &workspace()).await;
+    assert_eq!(source.resolve_count(), 1);
+    catalog.skills_for(Some(&session), &workspace()).await;
+    catalog
+        .listing_for(Some(&session), &workspace(), &[], "")
+        .await;
+    assert_eq!(source.resolve_count(), 1);
+
+    // 指纹变化（哪怕根集合相同）恰好再解析一次。
+    source.set("v2", vec![root("alpha-kit", ALPHA_DIR)]);
+    catalog.skills_for(Some(&session), &workspace()).await;
+    assert_eq!(source.resolve_count(), 2);
+}
+
+/// 探针不可用（None）按「有变化」处理：宁可多解析，也不把旧根冻结在会话里。
+#[tokio::test]
+async fn a_missing_probe_identity_resolves_every_time() {
+    let env = Arc::new(MemoryEnvironment::new(facts()).with_file(
+        &format!("{ALPHA_DIR}/alpha/SKILL.md"),
+        "---\ndescription: Alpha\n---\n",
+    ));
+    let catalog = SkillCatalog::new(env.clone(), env);
+    let source = Arc::new(FakeSource::new("v1", vec![root("alpha-kit", ALPHA_DIR)]));
+    catalog.set_session_skill_root_source(source.clone());
+    let session = SessionId::new("session-a");
+    catalog.set_session_plugin_roots(session.clone(), vec![root("alpha-kit", ALPHA_DIR)]);
+    catalog.skills_for(Some(&session), &workspace()).await;
+    assert_eq!(source.resolve_count(), 1);
+
+    // 探针从此返回 None：每次请求都重新解析，结果仍然正确。
+    source.state.lock().unwrap().identity = None;
+    catalog.skills_for(Some(&session), &workspace()).await;
+    assert_eq!(source.resolve_count(), 2);
+    let names: Vec<String> = catalog
+        .skills_for(Some(&session), &workspace())
+        .await
+        .into_iter()
+        .map(|skill| skill.name.clone())
+        .filter(|name| name.contains(':'))
+        .collect();
+    assert_eq!(names, ["alpha-kit:alpha"]);
+}
+
+/// 解析失败保持上次根（技能面不断），探针身份也不前移：恢复后下一次请求拿到新根。
+#[tokio::test]
+async fn a_failed_resolution_keeps_the_previous_roots() {
+    let env = Arc::new(
+        MemoryEnvironment::new(facts())
+            .with_file(
+                &format!("{ALPHA_DIR}/alpha/SKILL.md"),
+                "---\ndescription: Alpha\n---\n",
+            )
+            .with_file(
+                &format!("{BETA_DIR}/beta/SKILL.md"),
+                "---\ndescription: Beta\n---\n",
+            ),
+    );
+    let catalog = SkillCatalog::new(env.clone(), env);
+    let source = Arc::new(FakeSource::new("v1", vec![root("alpha-kit", ALPHA_DIR)]));
+    catalog.set_session_skill_root_source(source.clone());
+    let session = SessionId::new("session-a");
+    catalog.set_session_plugin_roots(session.clone(), vec![root("alpha-kit", ALPHA_DIR)]);
+    catalog.skills_for(Some(&session), &workspace()).await;
+
+    source.set("v2", vec![root("beta-kit", BETA_DIR)]);
+    source.fail_resolutions();
+    let names: Vec<String> = catalog
+        .skills_for(Some(&session), &workspace())
+        .await
+        .into_iter()
+        .map(|skill| skill.name.clone())
+        .filter(|name| name.contains(':'))
+        .collect();
+    assert_eq!(names, ["alpha-kit:alpha"]);
+
+    // 来源恢复后，同一次失效窗口的下一次请求直接拿到新根。
+    source.state.lock().unwrap().fail = false;
+    let names: Vec<String> = catalog
+        .skills_for(Some(&session), &workspace())
+        .await
+        .into_iter()
+        .map(|skill| skill.name.clone())
+        .filter(|name| name.contains(':'))
+        .collect();
+    assert_eq!(names, ["beta-kit:beta"]);
+}
+
+/// 热更新后的技能自然走既有清单面：新插件的技能作为一行追加，撤下插件的行不再出现。
+#[tokio::test]
+async fn the_listing_follows_refreshed_session_roots() {
+    let env = Arc::new(
+        MemoryEnvironment::new(facts())
+            .with_file(
+                &format!("{ALPHA_DIR}/alpha/SKILL.md"),
+                "---\ndescription: Alpha\n---\n",
+            )
+            .with_file(
+                &format!("{BETA_DIR}/beta/SKILL.md"),
+                "---\ndescription: Beta\n---\n",
+            ),
+    );
+    let catalog = SkillCatalog::new(env.clone(), env);
+    let source = Arc::new(FakeSource::new("v1", vec![root("alpha-kit", ALPHA_DIR)]));
+    catalog.set_session_skill_root_source(source.clone());
+    let session = SessionId::new("session-a");
+    catalog.set_session_plugin_roots(session.clone(), vec![root("alpha-kit", ALPHA_DIR)]);
+
+    let lines = |entries: Vec<ListingEntry>| -> Vec<String> {
+        let mut lines: Vec<String> = entries.into_iter().map(|entry| entry.line).collect();
+        lines.retain(|line| {
+            !["- loop: ", "- init: ", "- security-review: "]
+                .iter()
+                .any(|builtin| line.starts_with(builtin))
+        });
+        lines
+    };
+    assert_eq!(
+        lines(
+            catalog
+                .listing_for(Some(&session), &workspace(), &[], "")
+                .await
+        ),
+        ["- alpha-kit:alpha: Alpha"]
+    );
+
+    source.set(
+        "v2",
+        vec![root("alpha-kit", ALPHA_DIR), root("beta-kit", BETA_DIR)],
+    );
+    assert_eq!(
+        lines(
+            catalog
+                .listing_for(Some(&session), &workspace(), &[], "")
+                .await
+        ),
+        ["- alpha-kit:alpha: Alpha", "- beta-kit:beta: Beta"]
+    );
+}

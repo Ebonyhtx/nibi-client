@@ -20,6 +20,39 @@ pub use nibi_kernel_ext::ExtConfig;
 #[async_trait]
 pub trait PluginSnapshotLoader: Send + Sync {
     async fn load(&self, workspace: &WorkspaceRef) -> nibi_kernel_ext::plugins::Loaded;
+
+    /// 插件配置的版本身份（P3 技能实时目录的失效探针）：与上次解析相同的值表示配置没有已知
+    /// 变化，已打开会话的技能根复用上次解析结果、不做全量解析；不同（或 None=探针不可用）时
+    /// 内核重新调 [`Self::load`]。实现必须是 stat/读取少量配置文件的便宜检查——普通模型请求
+    /// 的每一步都会调它。
+    async fn identity(&self, workspace: &WorkspaceRef) -> Option<String>;
+}
+
+/// 把会话插件快照的 [`PluginSnapshotLoader`] 适配成 skill 目录的实时来源（`Ext` 的
+/// `SessionSkillRootSource`）：探针转发给 loader 的 `identity`，全量解析经 `load` 取当前
+/// 快照的 skill 根（visualize 过滤口径随入口的 `host_inline_view`）。
+pub(crate) struct SessionSkillRoots {
+    pub(crate) loader: Arc<dyn PluginSnapshotLoader>,
+    pub(crate) include_visualize: bool,
+}
+
+#[async_trait]
+impl nibi_kernel_ext::SessionSkillRootSource for SessionSkillRoots {
+    async fn identity(&self, workspace: &WorkspaceRef) -> Option<String> {
+        self.loader.identity(workspace).await
+    }
+
+    async fn skill_roots(
+        &self,
+        workspace: &WorkspaceRef,
+    ) -> Result<Vec<nibi_kernel_ext::PluginSkillRoot>, String> {
+        Ok(self
+            .loader
+            .load(workspace)
+            .await
+            .plugins
+            .skill_roots(self.include_visualize))
+    }
 }
 
 /// 入口层给内核的扩展配置：配置快照与持久定时任务的存储。MCP 传输在机器上（`MachineEnv::mcp()`，经 `Ports` 的注册表，

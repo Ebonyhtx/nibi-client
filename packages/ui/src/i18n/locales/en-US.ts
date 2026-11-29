@@ -5146,7 +5146,7 @@ const enUS: Record<string, string> = {
   "settings.plugins.detail.updateAvailable": "Update available → v{version}",
   "settings.plugins.detail.versionChanged": "A different version is available",
   "settings.plugins.detail.updateNewSessionsNote": "Takes effect in new sessions",
-  "settings.plugins.effect.newSession": "Plugin changes take effect in new sessions",
+  "settings.plugins.effect.newSession": "Plugin skills take effect with the next message; plugin MCP tools and commands take effect in new sessions",
   // Workspace plugin directory trust (plugins/workspaceTrust): directory plugins stay unloaded
   // until the user trusts them one by one; the decision is stored in the local user-domain store
   // and applies to new sessions only. A changed declaration goes back to pending.

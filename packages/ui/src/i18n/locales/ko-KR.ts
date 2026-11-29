@@ -5480,7 +5480,7 @@ const koKR: Record<string, string> = {
   "settings.plugins.detail.update": "업데이트",
   "settings.plugins.detail.updateAvailable": "업데이트 가능 → v{version}",
   "settings.plugins.detail.updateNewSessionsNote": "새 세션에서 적용됩니다",
-  "settings.plugins.effect.newSession": "플러그인 변경 사항은 새 세션에서 적용됩니다",
+  "settings.plugins.effect.newSession": "플러그인 스킬은 다음 메시지부터 적용됩니다. MCP 도구와 명령은 새 세션에서 적용됩니다",
   // 작업 공간 플러그인 디렉터리 신뢰(plugins/workspaceTrust): 디렉터리 플러그인은 기본으로
   // 로드되지 않고, 사용자가 하나씩「신뢰」하면 로컬 사용자 영역에 기록되어 이후 새 세션에
   // 적용됩니다. 선언이 변경되면 다시 신뢰 대기로 돌아갑니다.

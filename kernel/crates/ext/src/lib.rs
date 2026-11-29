@@ -51,7 +51,10 @@ pub use commands::{CommandSet, CustomCommand, CustomCommands, PluginCommandRoot}
 pub use mcp::{McpManager, McpScope, McpServer, McpServers, McpSettings};
 pub use mcp::{McpTelemetry, McpTelemetrySetup, McpTelemetrySlot};
 pub use plugins::{Plugin, PluginAgentFile, PluginSources, Plugins};
-pub use skills::{Skill, SkillCatalog, SkillCommands, SkillSource, SkillTool};
+pub use skills::{
+    PluginSkillRoot, SessionSkillRootSource, Skill, SkillCatalog, SkillCommands, SkillSource,
+    SkillTool,
+};
 
 use mcp::SessionMcp;
 
@@ -989,6 +992,14 @@ impl Ext {
         );
         self.commands
             .set_session_plugin_roots(session, plugins.command_roots());
+    }
+
+    /// 会话技能根的实时来源（上游 skills-live-catalog.md：插件启用、停用、安装、卸载在下一次
+    /// 普通模型请求生效，不需要新会话）。入口把「按当前配置重新解析」的实现装上后，已打开
+    /// 会话的 `skills_for`/`listing_for` 每次先做失效探针、指纹变了才重解析。CLI/TUI 与测试
+    /// 不装：会话保持创建时装入的快照（进程级根本就随 `set_plugin_roots` 更新）。
+    pub fn set_session_skill_root_source(&self, source: Arc<dyn skills::SessionSkillRootSource>) {
+        self.skills.set_session_skill_root_source(source);
     }
 
     /// 把这份插件快照的 MCP 服务器放进 `mcp/list` 的状态页种子（工作区级，取最近一次会话快照）。

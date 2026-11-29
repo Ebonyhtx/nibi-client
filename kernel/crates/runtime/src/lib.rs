@@ -531,6 +531,7 @@ impl LocalKernel {
                 ports.store.clone(),
             ));
         let plugin_loader = extensions.plugin_loader.clone();
+        let host_inline_view = extensions.config.host_inline_view;
         let ext = Arc::new(Ext::new(
             ExtPorts {
                 info: machine.info().clone(),
@@ -550,6 +551,15 @@ impl LocalKernel {
             base,
             extensions.config,
         ));
+        // 会话插件根热更新（P3 技能实时目录）：入口给了会话快照 loader 时，把它适配成 skill
+        // 目录的实时来源——已打开会话的插件启停/安装/卸载在下一次普通模型请求生效。CLI/TUI
+        // 没有 loader（进程级快照随启动装配），不装。
+        if let Some(loader) = plugin_loader.clone() {
+            ext.set_session_skill_root_source(Arc::new(ext::SessionSkillRoots {
+                loader,
+                include_visualize: host_inline_view,
+            }));
+        }
         ext.set_print_session(non_interactive);
         // Elicitation / ElicitationResult hooks（ext.md §3.13.6）：hook 引擎建好之后交给 MCP 的提问通道。
         ext.attach_hooks(hooks.clone());

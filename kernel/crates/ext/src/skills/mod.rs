@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use async_trait::async_trait;
 use nibi_kernel_api::env::{EnvFacts, FileVersion, WorkspaceRef};
 use nibi_kernel_api::ids::SessionId;
 use nibi_kernel_api::listing::ListingEntry;
@@ -121,6 +122,29 @@ pub struct PluginSkillRoot {
     pub dir: String,
 }
 
+/// 会话插件根的实时来源（上游 skills-live-catalog.md 的「插件启用、停用、安装、卸载都在下一次
+/// 普通模型请求生效」）：实现方按**当前**插件配置重新解析根集合。
+///
+/// `identity` 是便宜的失效探针（配置文件与安装清单的版本指纹），与 skill 文件的 `FileVersion`
+/// memoize 同一模式——不引入文件监视：每次 `skills_for` 只做探针，指纹没变就复用上次解析的根，
+/// 变了才做一次全量解析并 memoize。`identity` 返回 None 表示探针不可用：按「有变化」处理，
+/// 宁可多解析一次，也不把旧根冻结在会话里。
+#[async_trait]
+pub trait SessionSkillRootSource: Send + Sync {
+    /// 当前插件配置的版本身份；与上次解析时相同表示没有已知变化。
+    async fn identity(&self, workspace: &WorkspaceRef) -> Option<String>;
+    /// 按当前配置解析全部插件的 skill 根；失败时目录保持上次解析的根。
+    async fn skill_roots(&self, workspace: &WorkspaceRef) -> Result<Vec<PluginSkillRoot>, String>;
+}
+
+/// 会话的插件根：创建时装入一份，运行中经 [`SessionSkillRootSource`] 失效刷新。
+#[derive(Debug, Clone)]
+struct SessionRoots {
+    /// 上次解析对应的配置身份；None 表示还没经来源解析过（创建时装入的那份）。
+    identity: Option<String>,
+    roots: Vec<PluginSkillRoot>,
+}
+
 #[derive(Default)]
 struct Cache {
     /// SKILL.md 路径 → 解析时的版本与结果。
@@ -133,8 +157,11 @@ pub struct SkillCatalog {
     info: Arc<dyn EnvInfo>,
     files: Arc<dyn Files>,
     plugins: Mutex<Vec<PluginSkillRoot>>,
-    /// 会话级插件根（NIBI 一个 app-server 承载多个会话）：有会话快照时覆盖进程级根。
-    session_plugins: Mutex<HashMap<SessionId, Vec<PluginSkillRoot>>>,
+    /// 会话级插件根（NIBI 一个 app-server 承载多个会话）：有会话快照时覆盖进程级根；
+    /// 装了 [`SessionSkillRootSource`] 时运行中经探针失效刷新（插件启停在下次请求生效）。
+    session_plugins: Mutex<HashMap<SessionId, SessionRoots>>,
+    /// 会话插件根的实时来源（入口装上，CLI/TUI 与测试没有）：None 时会话保持创建时装入的根。
+    source: Mutex<Option<Arc<dyn SessionSkillRootSource>>>,
     /// 随包内置技能包的根（`<root>/<名字>/SKILL.md`）；进程级，不随会话变化。
     extra: Mutex<Vec<String>>,
     /// `features.skill` / `skills.enabled`：为假时整层 skill 不出（Node 同一判据）。
@@ -153,6 +180,7 @@ impl SkillCatalog {
             files,
             plugins: Mutex::default(),
             session_plugins: Mutex::default(),
+            source: Mutex::default(),
             extra: Mutex::default(),
             enabled: AtomicBool::new(true),
             disabled: Mutex::default(),
@@ -197,12 +225,39 @@ impl SkillCatalog {
             .clone()
     }
 
-    /// 会话级插件根（NIBI 每个会话创建时解析一次；运行中不热更新）。
+    /// 会话级插件根（NIBI 会话创建时装入；装了实时来源时运行中经 [`Self::plugin_roots_for`]
+    /// 失效刷新——插件启停/安装/卸载在下一次普通模型请求生效）。
     pub fn set_session_plugin_roots(&self, session: SessionId, roots: Vec<PluginSkillRoot>) {
         self.session_plugins
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(session, roots);
+            .insert(
+                session,
+                SessionRoots {
+                    identity: None,
+                    roots,
+                },
+            );
+    }
+
+    /// 会话插件根的实时来源（入口装上；None——CLI/TUI 与测试——保持创建时装入的快照）。
+    pub(crate) fn set_session_skill_root_source(&self, source: Arc<dyn SessionSkillRootSource>) {
+        *self.source.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
+    }
+
+    fn session_skill_root_source(&self) -> Option<Arc<dyn SessionSkillRootSource>> {
+        self.source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn session_roots(&self, session: &SessionId) -> Option<SessionRoots> {
+        self.session_plugins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .cloned()
     }
 
     /// 会话关闭时释放它的插件根。
@@ -222,7 +277,10 @@ impl SkillCatalog {
             .get(from)
             .cloned();
         if let Some(roots) = roots {
-            self.set_session_plugin_roots(to, roots);
+            self.session_plugins
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(to, roots);
         }
     }
 
@@ -233,16 +291,52 @@ impl SkillCatalog {
             .clone()
     }
 
-    fn plugin_roots_for(&self, session: Option<&SessionId>) -> Vec<PluginSkillRoot> {
+    /// 这个会话现在的插件根：没有快照时回落到进程级根；有快照且装了实时来源时先做失效探针
+    /// （指纹没变复用上次解析的根），指纹变了（或探针不可用）就重新解析一次并 memoize。
+    /// 解析失败保持上次根（技能面不断），下次请求再试。并发请求最多重复解析，结果一致。
+    async fn plugin_roots_for(
+        &self,
+        session: Option<&SessionId>,
+        workspace: &WorkspaceRef,
+    ) -> Vec<PluginSkillRoot> {
         let Some(session) = session else {
             return self.plugin_roots();
         };
-        self.session_plugins
+        let Some(current) = self.session_roots(session) else {
+            return self.plugin_roots();
+        };
+        let Some(source) = self.session_skill_root_source() else {
+            return current.roots;
+        };
+        let identity = source.identity(workspace).await;
+        // 探针给出身份且与上次解析一致：配置没有已知变化，直接复用（普通请求路径上只有这次探针）。
+        if identity.is_some() && current.identity == identity {
+            return current.roots;
+        }
+        let roots = match source.skill_roots(workspace).await {
+            Ok(roots) => roots,
+            Err(error) => {
+                tracing::warn!(
+                    session = %session,
+                    error,
+                    "session skill roots refresh failed; keeping the previous roots"
+                );
+                return current.roots;
+            }
+        };
+        // 只更新还活着的会话：clear_session 与刷新并发时不把已关闭的会话重新插回来。
+        if let Some(slot) = self
+            .session_plugins
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(session)
-            .cloned()
-            .unwrap_or_else(|| self.plugin_roots())
+            .get_mut(session)
+        {
+            *slot = SessionRoots {
+                identity: identity.clone(),
+                roots: roots.clone(),
+            };
+        }
+        roots
     }
 
     pub(crate) fn cached(&self, path: &str, version: &FileVersion) -> Option<Arc<Skill>> {
@@ -264,7 +358,7 @@ impl SkillCatalog {
         self.skills_for(None, workspace).await
     }
 
-    /// 会话级版本：有该会话的插件快照时用它，否则回落到进程级根（CLI/TUI）。
+    /// 会话级版本：有该会话的插件快照时用它（装了实时来源时先失效刷新），否则回落到进程级根（CLI/TUI）。
     pub async fn skills_for(
         &self,
         session: Option<&SessionId>,
@@ -277,13 +371,9 @@ impl SkillCatalog {
                 return Vec::new();
             }
         };
-        self.skills_with(
-            workspace,
-            &facts,
-            &self.plugin_roots_for(session),
-            &self.extra_roots(),
-        )
-        .await
+        let roots = self.plugin_roots_for(session, workspace).await;
+        self.skills_with(workspace, &facts, &roots, &self.extra_roots())
+            .await
     }
 
     fn extra_roots(&self) -> Vec<String> {
@@ -336,7 +426,8 @@ impl SkillCatalog {
         workspace: &WorkspaceRef,
         history: &[Message],
     ) -> Vec<nibi_kernel_api::listing::InvokedSkill> {
-        invoked::invoked(self, workspace, history, &self.plugin_roots_for(session)).await
+        let roots = self.plugin_roots_for(session, workspace).await;
+        invoked::invoked(self, workspace, history, &roots).await
     }
 
     /// 按名字找（Skill 工具用）。
@@ -391,13 +482,9 @@ impl SkillCatalog {
         let Ok(facts) = self.info.facts(workspace).await else {
             return Vec::new();
         };
+        let roots = self.plugin_roots_for(session, workspace).await;
         let skills = self
-            .skills_with(
-                workspace,
-                &facts,
-                &self.plugin_roots_for(session),
-                &self.extra_roots(),
-            )
+            .skills_with(workspace, &facts, &roots, &self.extra_roots())
             .await;
         let touched = paths::touched(history, facts.cwd.as_str());
         let visible: Vec<Arc<Skill>> = skills

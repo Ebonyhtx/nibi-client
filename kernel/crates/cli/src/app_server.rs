@@ -46,18 +46,31 @@ struct SessionPluginLoader {
     files: Arc<dyn Files>,
 }
 
-#[async_trait]
-impl PluginSnapshotLoader for SessionPluginLoader {
-    async fn load(&self, workspace: &WorkspaceRef) -> nibi_kernel_ext::plugins::Loaded {
-        let inputs = config::ConfigInputs {
+impl SessionPluginLoader {
+    fn inputs<'a>(&'a self, workspace: &'a WorkspaceRef) -> config::ConfigInputs<'a> {
+        config::ConfigInputs {
             files: self.files.as_ref(),
             workspace,
             paths: &self.paths,
             process_env: &self.env,
             flag: None,
             paid_license: Some(crate::read_paid_license_from(&self.home, &self.env)),
-        };
+        }
+    }
+}
+
+#[async_trait]
+impl PluginSnapshotLoader for SessionPluginLoader {
+    async fn load(&self, workspace: &WorkspaceRef) -> nibi_kernel_ext::plugins::Loaded {
+        let inputs = self.inputs(workspace);
         config::plugin_snapshot(&inputs).await
+    }
+
+    async fn identity(&self, workspace: &WorkspaceRef) -> Option<String> {
+        // 便宜的失效探针（P3 技能实时目录）：合并插件段 + 安装清单 + 官方缓存的指纹，
+        // 不做全量解析；已打开会话据此在插件启停/安装/卸载后的下一次模型请求换根。
+        let inputs = self.inputs(workspace);
+        config::plugin_snapshot_identity(&inputs).await
     }
 }
 
