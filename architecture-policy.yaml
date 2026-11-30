@@ -1215,6 +1215,30 @@ exceptions:
       - packages/desktop/src/main/membershipWebviewPolicy.ts
       - packages/shared/src/node/credentialInstallKey.ts
     reason: 均为 NIBI 换肤的展示层实现（思考羽迹/伴侣/空状态/飘羽）与付费门禁/凭据加密的实现细节文件；不引入新的跨模块依赖，也不改变现有模块边界。接管 ui/adapters/desktop/shared 的整目录模块化需要单独的边界重构，不在本次范围内。
+  - id: upstream-absorption-unmanaged-new-files
+    rule: unmanaged-new-file
+    paths:
+      - apps/nibi-cli/packages/adapters/src/fs/symlink-guard.ts
+      - apps/nibi-cli/packages/adapters/src/plugins/workspace-plugin-declaration/index.ts
+      - apps/nibi-cli/packages/bootstrap/src/nibi-protocol/workspace-plugin-trust.ts
+      - apps/nibi-cli/packages/bootstrap/src/workspace-plugin-trust.ts
+      - packages/desktop/src/main/desktopPreinstalledTools.ts
+      - packages/desktop/src/main/desktopPreinstalledToolsIpc.ts
+      - packages/desktop/src/main/desktopPreinstalledToolsInstall.ts
+      - packages/desktop/src/main/desktopPreinstalledToolsBuiltin.ts
+      - packages/desktop/src/main/desktopPreinstalledToolsDownload.ts
+      - packages/desktop/src/main/executableOpenGuard.ts
+      - packages/services/src/nibi-agent/preinstalledToolsHostEnv.ts
+      - packages/shared/src/node/windowsGitBashDiscovery/contract.ts
+      - packages/shared/src/node/windowsGitBashDiscovery/discovery.ts
+      - packages/shared/src/node/windowsGitBashDiscovery/types.ts
+      - packages/shared/src/preinstalled-tools/catalog.ts
+      - packages/shared/src/preinstalled-tools/contract.ts
+      - packages/shared/src/preinstalled-tools/index.ts
+      - packages/shared/src/preinstalled-tools/node.ts
+      - packages/ui/src/PreinstalledToolsDialog.tsx
+      - packages/ui/src/preinstalledToolsDialogStore.ts
+    reason: 3.18.2→4.0.0 吸收批次（P0 符号链接防护、#15 Git Bash 发现、#25 可执行打开确认、#27 插件信任、路线 A 预装工具子系统）新增的实现文件；横跨 adapters/bootstrap/shared/services/desktop/ui 六个包面，接管为模块需要按子系统做整目录边界重构（上游同面即独立子系统），不在本批范围。
   - id: settings-machine-unmanaged-edit
     rule: unmanaged-new-file
     paths: [ packages/ui/src/settings/SettingsMachine.tsx ]
