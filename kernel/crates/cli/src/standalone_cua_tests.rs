@@ -16,8 +16,12 @@ fn snapshot(pairs: &[(&str, &str)]) -> EnvSnapshot {
 #[test]
 fn eligibility_follows_the_upstream_shape_rules() {
     // 交互会话入口（TUI / -p）才自签；version/help 不建会话。
-    assert!(eligible(&Mode::Tui));
-    assert!(eligible(&Mode::Print));
+    // 自签还要求本机桌面平台（Windows/macOS）才有 CUA 宿主面：Linux 一律不自签。
+    let desktop_platform = cfg!(windows) || cfg!(target_os = "macos");
+    assert_eq!(eligible(&Mode::Tui), desktop_platform);
+    assert_eq!(eligible(&Mode::Print), desktop_platform);
+    assert!(!eligible(&Mode::Version));
+    assert!(!eligible(&Mode::Help));
 }
 
 #[test]
