@@ -16,7 +16,7 @@ export type { PreinstalledToolsRelease } from "./contract.js";
  * 发布根与 catalog 无关，Host 在资源准备前即可注入固定目录（bin 暂不存在或为空同样合法）。
  * 目录形状不可变：`<数据根>/preinstalled-tools/<release>/bin|tools`。
  * NIBI 数据根由调用方取存储根单源（Host 侧 `getNibiDataRootDir()`：NIBI_DATA_BASE_DIR
- * → homedir 的 `.nibi`），不要照抄上游的 `.zcode` 路径。
+ * → homedir 的 `.nibi`），不要照抄上游的安装根路径写法。
  */
 export function resolvePreinstalledToolsPaths(input: {
   dataRoot: string;
