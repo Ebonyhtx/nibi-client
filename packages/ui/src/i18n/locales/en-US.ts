@@ -2322,6 +2322,7 @@ const enUS: Record<string, string> = {
   "preinstalledTools.entryMissing": "missing",
   "preinstalledTools.downloadFailed": "Download or verification failed. No entries or catalog changes were made.",
   "preinstalledTools.installPhaseDownloading": "Downloading {received} / {total} MB…",
+  "preinstalledTools.installPhaseDownloadingUnknown": "Downloading…",
   "preinstalledTools.installPhaseVerifying": "Verifying…",
   "preinstalledTools.installPhaseUnpacking": "Unpacking…",
   "preinstalledTools.installPhasePublishing": "Placing files…",

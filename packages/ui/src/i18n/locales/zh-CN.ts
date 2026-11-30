@@ -2152,6 +2152,7 @@ const zhCN: Record<string, string> = {
   "preinstalledTools.entryMissing": "缺失",
   "preinstalledTools.downloadFailed": "下载或校验未通过。入口与清单没有任何改动。",
   "preinstalledTools.installPhaseDownloading": "正在下载 {received} / {total} MB…",
+  "preinstalledTools.installPhaseDownloadingUnknown": "正在下载…",
   "preinstalledTools.installPhaseVerifying": "正在校验…",
   "preinstalledTools.installPhaseUnpacking": "正在解包…",
   "preinstalledTools.installPhasePublishing": "正在就位…",

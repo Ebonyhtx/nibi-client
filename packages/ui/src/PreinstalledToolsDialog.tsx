@@ -385,10 +385,12 @@ function BundleCard({
               data-testid="preinstalled-tools-install-progress"
             >
               {progress && progress.phase === "downloading"
-                ? text("installPhaseDownloading", {
-                    received: formatMegabytes(progress.bytes ?? 0),
-                    total: formatMegabytes(progress.totalBytes ?? 0),
-                  })
+                ? (progress.totalBytes ?? 0) > 0
+                  ? text("installPhaseDownloading", {
+                      received: formatMegabytes(progress.bytes ?? 0),
+                      total: formatMegabytes(progress.totalBytes ?? 0),
+                    })
+                  : text("installPhaseDownloadingUnknown")
                 : `${currentName} · ${text(INSTALL_PROGRESS_MESSAGE_KEYS[progress?.phase ?? "downloading"])}`}
             </p>
           ) : null}
