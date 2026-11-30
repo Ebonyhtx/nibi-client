@@ -52,6 +52,10 @@ const localRuntimeScripts = [
   // Windows Job helper：CLI 以 suspended 创建并归入 KILL_ON_JOB_CLOSE Job，Host 崩溃时
   // 整棵树不残留。脚本自身在非 Windows 宿主上跳过，target 判定保证不进其他平台包。
   ...(target.os === "win32" ? ["prepare:windows-runtime-host"] : []),
+  // 预装工具的 Windows 原生入口 shim（通用启动器 exe + <name>.shim 配置）。此前只在
+  // 手工跑脚本时才进包：打包链漏挂会让正式包静默缺 shim、回退到无扩展名 sh 脚本入口。
+  // 脚本自带 --ensure 缓存与 MSVC/MinGW 双编译器分派，非 Windows 目标不进入本列表。
+  ...(target.os === "win32" ? ["prepare:preinstalled-entry-shim"] : []),
   ...(shouldPrepareWindowsBrowserImportHelper ? ["prepare:browser-import-helper"] : []),
   ...(shouldPrepareMacosWindowBounds ? ["prepare:macos-window-bounds"] : []),
 ];
