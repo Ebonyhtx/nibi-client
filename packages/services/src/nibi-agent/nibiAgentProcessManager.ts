@@ -1303,6 +1303,9 @@ export class NibiAgentProcessManager {
           } catch {
             // 诊断解析或日志失败不得中断原 stderr/tail 路径。
           }
+          // 这是 helper 的宿主诊断行，不是 agent 输出：无论校验是否通过都不进 stderr 尾部
+          // （否则会虚增 lineCount、污染诊断分类；2026-11-30 由 windows-only 测试抓出）。
+          return;
         }
         const diagnostic = parseNibiProcessDiagnostic(line);
         if (diagnostic && typeof runtimePid === "number") {
