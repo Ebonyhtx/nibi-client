@@ -40,7 +40,7 @@ export function resolvePreinstalledToolsBinDir(input: {
 
 /**
  * 发布身份：runtimeEnv 决定轴（development/test → development），生产 runtime 按
- * 安装包身份分 preview / production。与上游 resolveZCodeRuntimeEnv+ZCODE_PRODUCT_FLAVOR
+ * 安装包身份分 preview / production。与上游 resolveRuntimeEnv+产品身份常量
  * 的组合语义对齐，函数名按 NIBI 身份（resolveNibiRuntimeEnv + NIBI_PRODUCT_FLAVOR）。
  */
 export function resolvePreinstalledToolsRelease(input: {

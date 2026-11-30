@@ -24,7 +24,7 @@ export type PreinstalledToolsRelease = z.infer<typeof preinstalledToolsReleaseSc
 
 /**
  * CDN 下载基址（Main 进程 env；逗号分隔多个候选，按书写顺序逐个尝试，照上游
- * `ZCODE_PREINSTALLED_TOOLS_CDN_BASE_URL` 的 override 语义）。
+ * 同名环境变量的 override 语义（变量名按 NIBI 身份前缀））。
  *
  * Main 侧有内置默认分发域名（`https://dl.nibistudio.cn`，见 desktopPreinstalledToolsDownload.ts
  * 的 `NIBI_PREINSTALLED_TOOLS_DEFAULT_CDN_BASE_URL`）：变量未设置 = 用默认域名；设置了合法
