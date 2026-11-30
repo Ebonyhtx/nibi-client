@@ -289,7 +289,8 @@ function BundleCard({
 
   const status = groupStatus(group.tools);
   const pendingTools = group.tools.filter((tool) => tool.status !== "upToDate");
-  const downloadBytes = group.tools.reduce((sum, tool) => sum + tool.downloadSizeBytes, 0);
+  // 下载量只算还要装的条目（已就绪的不会重下）；占用按整组算（用户关心磁盘）。
+  const downloadBytes = pendingTools.reduce((sum, tool) => sum + tool.downloadSizeBytes, 0);
   const installedBytes = group.tools.reduce((sum, tool) => sum + tool.installedSizeBytes, 0);
   const actionLabel =
     status.kind === "update"
