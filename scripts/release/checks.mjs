@@ -20,6 +20,21 @@ import {
 } from "./http.mjs";
 import { checkPluginMarket, checkWebRelease } from "./checks-web.mjs";
 
+/**
+ * 摘要格式校验：库存里的 sha512 是 **base64(64 字节)**（electron-updater 的格式），
+ * sha256 是 64 位 hex。只查“非空”会让手抄错的 base64 混过去（2026-11-30 实测：
+ * 长度对、内容错，客户端检查通过、服务端逐字节自检才抓到）。
+ */
+export function isSha512Base64(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9+/]{86}==$/u.test(value)) return false;
+  return Buffer.from(value, "base64").length === 64;
+}
+
+export function isSha256Hex(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/iu.test(value);
+}
+
+
 export function npmRegistryUrl(packageName) {
   return `https://registry.npmjs.org/${packageName.replace("/", "%2F")}`;
 }
@@ -307,8 +322,7 @@ export async function checkDesktop(artifact, { version, fetchImpl, retries, time
             (file) =>
               isRecord(file) &&
               typeof file.url === "string" &&
-              typeof file.sha512 === "string" &&
-              file.sha512.length > 0,
+              isSha512Base64(file.sha512),
           );
 
         let downloadsComplete = false;
@@ -328,7 +342,13 @@ export async function checkDesktop(artifact, { version, fetchImpl, retries, time
             downloadsComplete =
               downloadsVersion === version &&
               downloads.length > 0 &&
-              downloads.every((item) => isRecord(item) && typeof item.url === "string");
+              downloads.every(
+                (item) =>
+                  isRecord(item) &&
+                  typeof item.url === "string" &&
+                  isSha256Hex(item.sha256) &&
+                  isSha512Base64(item.sha512),
+              );
           } else if (downloadsResponse.status !== 404) {
             throw new Error(`下载库存 HTTP ${downloadsResponse.status}`);
           }

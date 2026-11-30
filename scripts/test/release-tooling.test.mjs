@@ -509,15 +509,19 @@ test("checkDesktop requires both update manifest and download inventory per plat
     const isDownloads = parsed.pathname.endsWith("/downloads");
     if (!platform) return jsonResponse({}, 400);
     if (isDownloads && platform === "linux-x86_64") return jsonResponse({}, 404);
+    const sha512 = `${"A".repeat(86)}==`;
+    const sha256 = "0".repeat(64);
     return jsonResponse(
       isDownloads
         ? {
             version,
-            downloads: [{ kind: "installer", name: "NIBI", url: "https://dl.example.test/app" }],
+            downloads: [
+              { kind: "installer", name: "NIBI", url: "https://dl.example.test/app", sha256, sha512 },
+            ],
           }
         : {
             version,
-            files: [{ url: "https://dl.example.test/app", sha512: "abc", size: 1 }],
+            files: [{ url: "https://dl.example.test/app", sha512, size: 1 }],
           },
     );
   };
@@ -546,6 +550,9 @@ test("checkDesktop requires a reachable Windows blockmap for differential update
       return headResponse(200, 1);
     }
     const isDownloads = parsed.pathname.endsWith("/downloads");
+    // 摘要按真实格式给：sha512 是 base64(64 字节)，sha256 是 hex；校验会验格式。
+    const sha512 = `${"A".repeat(86)}==`;
+    const sha256 = "0".repeat(64);
     return jsonResponse(
       isDownloads
         ? {
@@ -555,6 +562,8 @@ test("checkDesktop requires a reachable Windows blockmap for differential update
                 kind: "installer",
                 name: "NIBI",
                 url: "https://dl.example.test/NIBI-4.1.0-win-x64.exe",
+                sha256,
+                sha512,
               },
             ],
           }
@@ -563,7 +572,7 @@ test("checkDesktop requires a reachable Windows blockmap for differential update
             files: [
               {
                 url: "https://dl.example.test/NIBI-4.1.0-win-x64.exe",
-                sha512: "abc",
+                sha512,
                 size: 1,
               },
             ],
