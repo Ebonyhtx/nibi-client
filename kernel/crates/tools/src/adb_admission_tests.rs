@@ -568,37 +568,50 @@ async fn unsupported_syntax_is_still_checked_where_it_parses() {
 #[cfg(unix)]
 #[tokio::test]
 async fn workspace_symlinks_are_rejected_in_both_directions() {
-    let workspace = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let outside_adb = outside.path().join("adb");
     plant(&outside_adb);
-    let facts = facts(workspace.path(), workspace.path());
-    // 工作区内的符号链接指向外部 SDK：字面在工作区内就是 workspace 控制，仍拒（点 3）。
-    link(&outside_adb, &workspace.path().join("adb"));
-    let outcome = admit_with_env("./adb devices", &facts, &env_of(&[])).await;
-    assert_eq!(outcome, Outcome::WorkspaceBlocked);
-    // 外部符号链接进工作区：realpath 落在工作区内，拒。
-    let into_workspace = outside.path().join("into-workspace");
-    link(&workspace.path().join("adb"), &into_workspace);
-    let outcome = admit_with_env(
-        &format!("{} devices", word(&into_workspace)),
-        &facts,
-        &env_of(&[]),
-    )
-    .await;
-    assert_eq!(outcome, Outcome::WorkspaceBlocked);
-    // 工作区外的 PATH 项是符号链接、指进工作区：realpath 检查兜住。
-    let linked_dir = outside.path().join("linked-bin");
-    link(&workspace.path(), &linked_dir);
-    let env = env_of(&[(
-        "PATH",
-        path_env(
-            &[linked_dir.to_string_lossy().into_owned()],
-            facts.style,
-        ),
-    )]);
-    let outcome = admit_with_env("adb devices", &facts, &env).await;
-    assert_eq!(outcome, Outcome::WorkspaceBlocked);
+    {
+        // 工作区内的符号链接指向外部 SDK：字面在工作区内就是 workspace 控制，仍拒（点 3）。
+        let workspace = tempfile::tempdir().unwrap();
+        let facts = facts(workspace.path(), workspace.path());
+        link(&outside_adb, &workspace.path().join("adb"));
+        let outcome = admit_with_env("./adb devices", &facts, &env_of(&[])).await;
+        assert_eq!(outcome, Outcome::WorkspaceBlocked);
+    }
+    {
+        // 外部符号链接进工作区：realpath 落在工作区内，拒。指向工作区里的**真实文件**——
+        // 若指向上面那条符号链接，realpath 会追到工作区外，就不是这条要验的情形了。
+        // 链接本身也必须以 adb 命名（命令词识别看 basename），放在外部子目录里避开已用的 outside/adb。
+        let workspace = tempfile::tempdir().unwrap();
+        let facts = facts(workspace.path(), workspace.path());
+        plant(&workspace.path().join("adb"));
+        let into_workspace = outside.path().join("linked").join("adb");
+        std::fs::create_dir_all(into_workspace.parent().unwrap()).unwrap();
+        link(&workspace.path().join("adb"), &into_workspace);
+        let outcome = admit_with_env(
+            &format!("{} devices", word(&into_workspace)),
+            &facts,
+            &env_of(&[]),
+        )
+        .await;
+        assert_eq!(outcome, Outcome::WorkspaceBlocked);
+    }
+    {
+        // 工作区外的 PATH 项是符号链接、指进工作区：realpath 检查兜住（工作区里放真实 adb，
+        // 让裸名搜索命中的是它而不是追到外面的链接）。
+        let workspace = tempfile::tempdir().unwrap();
+        let facts = facts(workspace.path(), workspace.path());
+        plant(&workspace.path().join("adb"));
+        let linked_dir = outside.path().join("linked-bin");
+        link(workspace.path(), &linked_dir);
+        let env = env_of(&[(
+            "PATH",
+            path_env(&[linked_dir.to_string_lossy().into_owned()], facts.style),
+        )]);
+        let outcome = admit_with_env("adb devices", &facts, &env).await;
+        assert_eq!(outcome, Outcome::WorkspaceBlocked);
+    }
 }
 
 #[cfg(unix)]
@@ -614,10 +627,14 @@ async fn dangling_candidates_are_skipped() {
     );
     let good = tempfile::tempdir().unwrap();
     plant(&good.path().join("adb"));
+    // PATH 先给悬空链接目录、再给好目录：悬空候选被跳过，继续找到后面的真 adb。
     let env = env_of(&[(
         "PATH",
         path_env(
-            &[outside.path().to_string_lossy().into_owned()],
+            &[
+                outside.path().to_string_lossy().into_owned(),
+                good.path().to_string_lossy().into_owned(),
+            ],
             facts.style,
         ),
     )]);
