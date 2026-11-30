@@ -32,19 +32,16 @@ import { usePreinstalledToolsDialogStore } from "@/preinstalledToolsDialogStore.
 /**
  * 预装工具管理页（帮助 → 预装工具）。
  *
- * 信息架构照上游 PreinstalledToolsDialog 适配 NIBI 视觉语言；规模按 NIBI 现状收敛：
- * - **可装区**：内置 catalog（随主包分发）里有当前平台资源的条目全部列出。未装显示
- *   「安装」、已装但版本不同显示「更新」、版本一致显示「已是最新」。安装走 Main 的
- *   安装事务（CDN 下载 → 解包 → 占位改写 → 发布 → 运行检查验收 → 入口 → 登记），
- *   进度经 PreinstalledToolInstallProgress 事件展示；失败按阶段分类
- *   （download 复用归档下载失败文案，其余用安装失败文案）。
- * - **已装区**：维持既有移除面。「移除入口」只撤清单归属该工具的入口文件；
- *   Main 拒绝时错误如实呈现。
- * - 「下载/更新」（仅归档）与「安装/更新」（完整安装）是两个动作：前者只在清单已登记
- *   工具声明了 download 元数据时出现（既有按钮）；后者来自内置 catalog 比对。
+ * 用户口径（2026-11-30 运营者反馈后重做）：
+ * - **按能力分包，不按制品罗列**。用户看到的是「文档工具」「数学建模环境」两组；
+ *   组内制品（Python / qpdf / Pandoc / Poppler / LibreOffice；数学建模 Python 环境 /
+ *   TeX Live）是内部拆分，默认折叠，只在需要时展开。
+ * - **一键准备**：每组一个按钮，按顺序装完组内缺的/可更新的条目；进度显示当前条目
+ *   与相位。不再让用户逐条判断先装哪个。
+ * - **工程细节不进主视图**：入口目录、入口文件、无主文件、手动登记命令都收进
+ *   「诊断信息」折叠区；许可与源码指针保留一行。
  * - 数据源 = Main 装配的本地清单 + bin 实扫 + 内置 catalog 比对（清单缺失/损坏时
- *   catalogAvailable=false，tools=null：fail-safe，已装区只读展示且不提供移除操作；
- *   可装区照常展示，点安装会被 Main 以 local-catalog 失败拒绝）。
+ *   catalogAvailable=false，已装区只读且不提供移除；分组照常展示，但按钮禁用）。
  * - 回执只结束本次控件请求；显示状态始终来自重新拉取的完整快照（上游同款语义）。
  */
 
@@ -73,6 +70,48 @@ export function installFailureMessageKey(
   return phase === "download" ? "downloadFailed" : "installFailed";
 }
 
+/**
+ * 能力分组（用户可见的「包」）。toolId 必须与内置 catalog 一致；不在任何组里的工具
+ * 落到「其它工具」组，行为不变（向后兼容新条目）。
+ */
+export const PREINSTALLED_TOOL_GROUPS = [
+  {
+    id: "documents",
+    titleKey: "bundleDocumentsTitle",
+    descriptionKey: "bundleDocumentsDescription",
+    toolIds: ["python", "qpdf", "pandoc", "poppler", "libreoffice"],
+  },
+  {
+    id: "math",
+    titleKey: "bundleMathTitle",
+    descriptionKey: "bundleMathDescription",
+    toolIds: ["nibi-math-venv", "nibi-math-tex"],
+  },
+] as const;
+
+/** 单条工具的展示名/说明（i18n key；缺省回退 catalog 的 displayName）。 */
+const TOOL_PRESENTATION: Record<string, { nameKey: string; descriptionKey: string }> = {
+  python: {
+    nameKey: "toolPythonName",
+    descriptionKey: "toolPythonDescription",
+  },
+  qpdf: { nameKey: "toolQpdfName", descriptionKey: "toolQpdfDescription" },
+  pandoc: { nameKey: "toolPandocName", descriptionKey: "toolPandocDescription" },
+  poppler: { nameKey: "toolPopplerName", descriptionKey: "toolPopplerDescription" },
+  libreoffice: {
+    nameKey: "toolLibreOfficeName",
+    descriptionKey: "toolLibreOfficeDescription",
+  },
+  "nibi-math-venv": {
+    nameKey: "toolMathVenvName",
+    descriptionKey: "toolMathVenvDescription",
+  },
+  "nibi-math-tex": {
+    nameKey: "toolMathTexName",
+    descriptionKey: "toolMathTexDescription",
+  },
+};
+
 function usePreinstalledToolsState(open: boolean) {
   const platform = usePlatform();
   const [state, setState] = useState<PreinstalledToolsViewState | null>(null);
@@ -99,278 +138,376 @@ function usePreinstalledToolsState(open: boolean) {
   return { state, loadFailed, refresh };
 }
 
-/** 可装区卡片：安装 / 更新 / 已是最新；安装进度（下载字节/相位）与失败分类展示。 */
-function PreinstalledToolInstallableCard({
+type GroupTools = {
+  groupId: string;
+  titleKey: string;
+  descriptionKey: string;
+  tools: PreinstalledToolInstallableViewState[];
+};
+
+/** 把可装区按能力分组；未登记组的工具进「其它」。空组不展示。 */
+export function groupInstallableTools(
+  installable: PreinstalledToolInstallableViewState[],
+): GroupTools[] {
+  const groups: GroupTools[] = PREINSTALLED_TOOL_GROUPS.map((group) => ({
+    groupId: group.id,
+    titleKey: group.titleKey,
+    descriptionKey: group.descriptionKey,
+    tools: installable.filter((tool) => (group.toolIds as readonly string[]).includes(tool.toolId)),
+  }));
+  const known = new Set<string>(PREINSTALLED_TOOL_GROUPS.flatMap((g) => [...g.toolIds]));
+  const others = installable.filter((tool) => !known.has(tool.toolId));
+  if (others.length > 0) {
+    groups.push({
+      groupId: "other",
+      titleKey: "bundleOtherTitle",
+      descriptionKey: "bundleOtherDescription",
+      tools: others,
+    });
+  }
+  return groups.filter((group) => group.tools.length > 0);
+}
+
+/** 组状态：可更新数 > 0 → 更新；全部就绪 → ready；全未装 → 未安装；否则部分。 */
+export function groupStatus(tools: PreinstalledToolInstallableViewState[]):
+  | { kind: "ready" }
+  | { kind: "notInstalled" }
+  | { kind: "partial"; installed: number; total: number }
+  | { kind: "update"; count: number } {
+  const total = tools.length;
+  const ready = tools.filter((tool) => tool.status === "upToDate").length;
+  const updatable = tools.filter((tool) => tool.status === "update").length;
+  if (updatable > 0) return { kind: "update", count: updatable };
+  if (ready === total) return { kind: "ready" };
+  if (ready === 0) return { kind: "notInstalled" };
+  return { kind: "partial", installed: ready, total };
+}
+
+/** 单条工具行：名称/版本/状态 + 单条安装按钮（组内批量失败后可单独重试）。 */
+function ToolRow({
   tool,
   cdnConfigured,
   onInstalled,
+  disabled,
 }: {
   tool: PreinstalledToolInstallableViewState;
   cdnConfigured: boolean;
   onInstalled: () => void;
+  disabled: boolean;
 }) {
   const platform = usePlatform();
   const { intl } = useNibiIntl();
   const text = (key: string, values?: Record<string, string | number>) =>
     intl.formatMessage({ id: `preinstalledTools.${key}` }, values);
+  const presentation = TOOL_PRESENTATION[tool.toolId];
+  const name = presentation ? text(presentation.nameKey) : tool.displayName;
   const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const handleInstall = async () => {
+    setPending(true);
+    setFailed(false);
+    try {
+      if (!platform.installPreinstalledTool) throw new Error("预装工具命令不可用");
+      const outcome = await platform.installPreinstalledTool(tool.toolId);
+      if (outcome.status === "ok") onInstalled();
+      else setFailed(true);
+    } catch (error) {
+      logger.warn("[PreinstalledTools] 安装失败", error);
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <li
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-card-border/60 py-2 first:border-t-0"
+      data-testid="preinstalled-tools-tool-row"
+      data-tool-id={tool.toolId}
+      data-install-status={tool.status}
+    >
+      <div className="min-w-0">
+        <p className="text-ui-sm text-foreground">
+          {name}
+          <span className="ml-2 text-ui-caption text-foreground-subtle">{tool.version}</span>
+        </p>
+        {presentation ? (
+          <p className="text-ui-caption text-foreground-subtle">
+            {text(presentation.descriptionKey)}
+          </p>
+        ) : null}
+        {failed ? (
+          <p role="alert" className="text-ui-caption text-destructive">
+            {text("installFailed")}
+          </p>
+        ) : null}
+      </div>
+      {tool.status === "upToDate" ? (
+        <span className="text-ui-caption text-foreground-subtle">{text("upToDate")}</span>
+      ) : cdnConfigured ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={pending || disabled}
+          data-testid="preinstalled-tools-tool-install"
+          data-action={tool.status}
+          onClick={() => void handleInstall()}
+        >
+          {pending ? text("installing") : text(tool.status === "update" ? "update" : "install")}
+        </Button>
+      ) : null}
+    </li>
+  );
+}
+
+/** 能力包卡片：状态 + 一键准备 + 折叠的组内条目。 */
+function BundleCard({
+  group,
+  state,
+  onChanged,
+}: {
+  group: GroupTools;
+  state: PreinstalledToolsViewState;
+  onChanged: () => void;
+}) {
+  const platform = usePlatform();
+  const { intl } = useNibiIntl();
+  const text = (key: string, values?: Record<string, string | number>) =>
+    intl.formatMessage({ id: `preinstalledTools.${key}` }, values);
+  const [expanded, setExpanded] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [currentToolId, setCurrentToolId] = useState<string | null>(null);
   const [progress, setProgress] = useState<PreinstalledToolInstallProgress | null>(null);
-  const [installedVersion, setInstalledVersion] = useState<string | null>(null);
-  const [commandError, setCommandError] = useState<"download" | "install" | null>(null);
+  const [error, setError] = useState<{ toolId: string; phase: string } | null>(null);
   useEffect(() => {
     const subscribe = platform.onPreinstalledToolInstallProgress;
     if (!subscribe) return;
     return subscribe((update) => {
-      if (update.toolId === tool.toolId) setProgress(update);
+      if (update.toolId === currentToolId) setProgress(update);
     });
-  }, [platform, tool.toolId]);
-  const handleInstall = async () => {
+  }, [platform, currentToolId]);
+
+  const status = groupStatus(group.tools);
+  const pendingTools = group.tools.filter((tool) => tool.status !== "upToDate");
+  const downloadBytes = group.tools.reduce((sum, tool) => sum + tool.downloadSizeBytes, 0);
+  const installedBytes = group.tools.reduce((sum, tool) => sum + tool.installedSizeBytes, 0);
+  const actionLabel =
+    status.kind === "update"
+      ? text("bundleUpdate", { count: status.count })
+      : status.kind === "notInstalled"
+        ? text("bundlePrepare")
+        : text("bundleComplete", { count: pendingTools.length });
+
+  const currentTool = group.tools.find((tool) => tool.toolId === currentToolId);
+  const currentPresentation = currentTool ? TOOL_PRESENTATION[currentTool.toolId] : undefined;
+  const currentName = currentTool
+    ? currentPresentation
+      ? text(currentPresentation.nameKey)
+      : currentTool.displayName
+    : null;
+
+  const handlePrepare = async () => {
+    if (!platform.installPreinstalledTool) return;
     setPending(true);
-    setCommandError(null);
-    setInstalledVersion(null);
-    setProgress({ toolId: tool.toolId, phase: "downloading" });
+    setError(null);
     try {
-      if (!platform.installPreinstalledTool) throw new Error("预装工具命令不可用");
-      const outcome = await platform.installPreinstalledTool(tool.toolId);
-      if (outcome.status === "ok") {
-        setInstalledVersion(outcome.result.version);
-        // 回执只结束本次控件请求；卡片列表以重新拉取的完整快照为准（上游同款语义）。
-        onInstalled();
-      } else {
-        // download 阶段复用归档下载失败文案；其余阶段用安装失败文案（phase 分类）。
-        setCommandError(
-          installFailureMessageKey(outcome.failure.phase) === "downloadFailed"
-            ? "download"
-            : "install",
-        );
+      for (const tool of pendingTools) {
+        setCurrentToolId(tool.toolId);
+        setProgress({ toolId: tool.toolId, phase: "downloading" });
+        const outcome = await platform.installPreinstalledTool(tool.toolId);
+        if (outcome.status !== "ok") {
+          setError({ toolId: tool.toolId, phase: outcome.failure.phase });
+          break;
+        }
       }
     } catch (error) {
-      logger.warn("[PreinstalledTools] 安装失败", error);
-      setCommandError("install");
+      logger.warn("[PreinstalledTools] 批量准备失败", error);
+      setError({ toolId: currentToolId ?? group.tools[0]?.toolId ?? "", phase: "unknown" });
     } finally {
       setPending(false);
+      setCurrentToolId(null);
+      onChanged();
     }
   };
-  const actionLabel = tool.status === "install" ? text("install") : text("update");
+
   return (
-    <div
-      className="space-y-3 rounded-xl border border-card-border bg-card p-4"
-      data-testid="preinstalled-tools-install-card"
-      data-tool-id={tool.toolId}
-      data-install-status={tool.status}
+    <section
+      className="rounded-xl border border-card-border bg-card p-4"
+      data-testid="preinstalled-tools-bundle"
+      data-bundle-id={group.groupId}
+      data-bundle-status={status.kind}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="text-ui-base font-medium">{tool.displayName}</span>
-          <Badge variant="secondary" data-testid="preinstalled-tools-installable-version">
-            {tool.version}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-ui-base font-medium text-foreground">{text(group.titleKey)}</p>
+          <p className="mt-0.5 text-ui-caption text-foreground-subtle">
+            {text(group.descriptionKey)}
+          </p>
+        </div>
+        {status.kind === "ready" ? (
+          <Badge variant="secondary" data-testid="preinstalled-tools-bundle-ready">
+            {text("bundleReady")}
           </Badge>
-        </div>
-        <div className="flex items-center gap-2">
-          {/* CDN 未配置时按钮不出现（照既有下载按钮同一门）；已是最新不给动作按钮。 */}
-          {tool.status !== "upToDate" && cdnConfigured ? (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending}
-              data-testid="preinstalled-tools-install"
-              data-action={tool.status}
-              onClick={() => void handleInstall()}
-            >
-              {pending ? text("installing") : actionLabel}
-            </Button>
-          ) : null}
-          {tool.status === "upToDate" ? (
-            <span
-              className="text-ui-caption text-foreground-subtle"
-              data-testid="preinstalled-tools-up-to-date"
-            >
-              {text("upToDate")}
-            </span>
-          ) : null}
-        </div>
+        ) : status.kind === "partial" ? (
+          <Badge variant="secondary">
+            {text("bundlePartial", { installed: status.installed, total: status.total })}
+          </Badge>
+        ) : status.kind === "update" ? (
+          <Badge variant="outline" className="border-warning/40 text-warning">
+            {text("bundleUpdateBadge", { count: status.count })}
+          </Badge>
+        ) : (
+          <Badge variant="secondary">{text("bundleNotInstalled")}</Badge>
+        )}
       </div>
-      <p className="text-ui-caption text-foreground-subtle">
-        {text("installableSize", {
-          download: formatMegabytes(tool.downloadSizeBytes),
-          installed: formatMegabytes(tool.installedSizeBytes),
+      <p className="mt-2 text-ui-caption text-foreground-subtle">
+        {text("bundleSize", {
+          download: formatMegabytes(downloadBytes),
+          installed: formatMegabytes(installedBytes),
         })}
       </p>
-      {pending && progress ? (
-        <p
-          className="text-ui-sm text-foreground-subtle"
-          data-testid="preinstalled-tools-install-progress"
-        >
-          {progress.phase === "downloading"
-            ? text(INSTALL_PROGRESS_MESSAGE_KEYS.downloading, {
-                received: formatMegabytes(progress.bytes ?? 0),
-                total: formatMegabytes(progress.totalBytes ?? 0),
-              })
-            : text(INSTALL_PROGRESS_MESSAGE_KEYS[progress.phase])}
-        </p>
+      {status.kind !== "ready" && state.cdnConfigured ? (
+        <div className="mt-3">
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            disabled={pending || !state.catalogAvailable}
+            data-testid="preinstalled-tools-bundle-install"
+            data-action={status.kind}
+            onClick={() => void handlePrepare()}
+          >
+            {pending ? text("bundleInstalling") : actionLabel}
+          </Button>
+          {pending && currentName ? (
+            <p
+              className="mt-2 text-ui-caption text-foreground-subtle"
+              data-testid="preinstalled-tools-install-progress"
+            >
+              {progress && progress.phase === "downloading"
+                ? text("installPhaseDownloading", {
+                    received: formatMegabytes(progress.bytes ?? 0),
+                    total: formatMegabytes(progress.totalBytes ?? 0),
+                  })
+                : `${currentName} · ${text(INSTALL_PROGRESS_MESSAGE_KEYS[progress?.phase ?? "downloading"])}`}
+            </p>
+          ) : null}
+          {error ? (
+            <p
+              role="alert"
+              className="mt-2 text-ui-caption text-destructive"
+              data-testid="preinstalled-tools-install-error"
+            >
+              {installFailureMessageKey(error.phase as never) === "downloadFailed"
+                ? text("downloadFailed")
+                : text("installFailed")}
+            </p>
+          ) : null}
+        </div>
       ) : null}
-      {installedVersion && !commandError ? (
-        <p
-          className="text-ui-sm text-foreground-subtle"
-          data-testid="preinstalled-tools-install-done"
-        >
-          {text("installDone", { version: installedVersion })}
-        </p>
+      <button
+        type="button"
+        className="mt-3 text-ui-caption text-foreground-subtle underline-offset-2 hover:underline"
+        data-testid="preinstalled-tools-bundle-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        {expanded
+          ? text("bundleHideTools")
+          : text("bundleShowTools", { count: group.tools.length })}
+      </button>
+      {expanded ? (
+        <ul className="mt-2" data-testid="preinstalled-tools-bundle-tools">
+          {group.tools.map((tool) => (
+            <ToolRow
+              key={tool.toolId}
+              tool={tool}
+              cdnConfigured={state.cdnConfigured}
+              disabled={pending || !state.catalogAvailable}
+              onInstalled={onChanged}
+            />
+          ))}
+        </ul>
       ) : null}
-      {commandError ? (
-        <p
-          role="alert"
-          className="text-ui-sm text-destructive"
-          data-testid="preinstalled-tools-install-error"
-        >
-          {text(commandError === "download" ? "downloadFailed" : "installFailed")}
-        </p>
-      ) : null}
-    </div>
+    </section>
   );
 }
 
-function PreinstalledToolCard({
+/** 已装条目行：名称/版本 + 移除；工程细节（入口、安装位置）收进诊断区。 */
+function InstalledRow({
   tool,
-  cdnConfigured,
+  readOnly,
   onRemoved,
 }: {
   tool: PreinstalledToolViewState;
-  cdnConfigured: boolean;
+  readOnly: boolean;
   onRemoved: () => void;
 }) {
   const platform = usePlatform();
   const { intl } = useNibiIntl();
+  const text = (key: string, values?: Record<string, string | number>) =>
+    intl.formatMessage({ id: `preinstalledTools.${key}` }, values);
+  const presentation = TOOL_PRESENTATION[tool.toolId];
+  const name = presentation ? text(presentation.nameKey) : tool.displayName;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, setPending] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
-  const [commandError, setCommandError] = useState<"remove" | "download" | null>(null);
-  const text = (key: string) => intl.formatMessage({ id: `preinstalledTools.${key}` });
+  const [failed, setFailed] = useState(false);
   const handleRemove = async () => {
     setConfirmOpen(false);
     setPending(true);
-    setCommandError(null);
+    setFailed(false);
     try {
       if (!platform.removePreinstalledToolEntry) throw new Error("预装工具命令不可用");
       await platform.removePreinstalledToolEntry(tool.toolId);
-      // 回执只结束本次控件请求；卡片列表以重新拉取的完整快照为准（上游同款语义）。
       onRemoved();
     } catch (error) {
       logger.warn("[PreinstalledTools] 移除入口失败", error);
-      setCommandError("remove");
+      setFailed(true);
     } finally {
       setPending(false);
     }
   };
-  const handleDownload = async () => {
-    setDownloading(true);
-    setCommandError(null);
-    setDownloadedPath(null);
-    try {
-      if (!platform.downloadPreinstalledTool) throw new Error("预装工具命令不可用");
-      const result = await platform.downloadPreinstalledTool(tool.toolId);
-      setDownloadedPath(result.archivePath);
-      // 回执只结束本次控件请求；卡片列表以重新拉取的完整快照为准（上游同款语义）。
-      onRemoved();
-    } catch (error) {
-      logger.warn("[PreinstalledTools] 下载归档失败", error);
-      setCommandError("download");
-    } finally {
-      setDownloading(false);
-    }
-  };
   return (
-    <div
-      className="space-y-3 rounded-xl border border-card-border bg-card p-4"
+    <li
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-card-border/60 py-2 first:border-t-0"
       data-testid="preinstalled-tools-card"
       data-tool-id={tool.toolId}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="text-ui-base font-medium">{tool.displayName}</span>
-          <Badge variant="secondary" data-testid="preinstalled-tools-version">
-            {tool.version}
-          </Badge>
+      <div className="min-w-0">
+        <p className="text-ui-sm text-foreground">
+          {name}
+          <span className="ml-2 text-ui-caption text-foreground-subtle">{tool.version}</span>
           {tool.entryOutOfSync ? (
             <Badge
               variant="outline"
-              className="border-warning/40 text-warning"
+              className="ml-2 border-warning/40 text-warning"
               data-testid="preinstalled-tools-entry-out-of-sync"
             >
               {text("entryOutOfSync")}
             </Badge>
           ) : null}
-        </div>
-        <div className="flex items-center gap-2">
-          {/* CDN 未配置时按钮不出现（默认分发域名在场时可见；仅归档，不写入口与清单）。 */}
-          {cdnConfigured && tool.downloadable ? (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={downloading || pending}
-              data-testid="preinstalled-tools-download"
-              onClick={() => void handleDownload()}
-            >
-              {downloading ? text("downloading") : text("download")}
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending}
-            data-testid="preinstalled-tools-remove"
-            onClick={() => setConfirmOpen(true)}
-          >
-            {text("removeEntry")}
-          </Button>
-        </div>
+        </p>
+        {failed ? (
+          <p role="alert" className="text-ui-caption text-destructive">
+            {text("commandFailed")}
+          </p>
+        ) : null}
       </div>
-      <p className="truncate text-ui-caption text-foreground-subtle" title={tool.installDir}>
-        {intl.formatMessage({ id: "preinstalledTools.installDir" }, { dir: tool.installDir })}
-      </p>
-      <ul className="space-y-1" data-testid="preinstalled-tools-entries">
-        {tool.entries.map((entry) => (
-          <li
-            key={entry.name}
-            className="flex min-w-0 items-center gap-2 text-ui-caption text-foreground-subtle"
-            data-testid="preinstalled-tools-entry"
-            data-entry-name={entry.name}
-            data-entry-present={entry.present}
-          >
-            <span className="font-mono">{entry.name}</span>
-            <span className="min-w-0 truncate" title={entry.target}>
-              → {entry.target}
-            </span>
-            {!entry.present ? <span className="text-warning">({text("entryMissing")})</span> : null}
-          </li>
-        ))}
-      </ul>
-      {downloadedPath && !commandError ? (
-        <p
-          className="text-ui-sm text-foreground-subtle"
-          data-testid="preinstalled-tools-download-done"
-        >
-          {intl.formatMessage({ id: "preinstalledTools.downloadDone" }, { path: downloadedPath })}
-        </p>
-      ) : null}
-      {commandError ? (
-        <p
-          role="alert"
-          className="text-ui-sm text-destructive"
-          data-testid="preinstalled-tools-command-error"
-        >
-          {text(commandError === "download" ? "downloadFailed" : "commandFailed")}
-        </p>
-      ) : null}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={pending || readOnly}
+        data-testid="preinstalled-tools-remove"
+        onClick={() => setConfirmOpen(true)}
+      >
+        {text("remove")}
+      </Button>
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent data-testid="preinstalled-tools-remove-confirm">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {intl.formatMessage(
-                { id: "preinstalledTools.removeTitle" },
-                { name: tool.displayName },
-              )}
+              {intl.formatMessage({ id: "preinstalledTools.removeTitle" }, { name })}
             </AlertDialogTitle>
             <AlertDialogDescription>{text("removeDescription")}</AlertDialogDescription>
           </AlertDialogHeader>
@@ -383,11 +520,63 @@ function PreinstalledToolCard({
               data-testid="preinstalled-tools-remove-confirm-accept"
               onClick={() => void handleRemove()}
             >
-              {text("removeEntry")}
+              {text("remove")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </li>
+  );
+}
+
+/** 诊断信息：入口目录、无主文件、每个工具的入口文件（默认折叠）。 */
+function Diagnostics({ state }: { state: PreinstalledToolsViewState }) {
+  const { intl } = useNibiIntl();
+  const text = (key: string, values?: Record<string, string | number>) =>
+    intl.formatMessage({ id: `preinstalledTools.${key}` }, values);
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-testid="preinstalled-tools-advanced">
+      <button
+        type="button"
+        className="text-ui-caption text-foreground-subtle underline-offset-2 hover:underline"
+        aria-expanded={open}
+        data-testid="preinstalled-tools-advanced-toggle"
+        onClick={() => setOpen((value) => !value)}
+      >
+        {open ? text("advancedHide") : text("advancedShow")}
+      </button>
+      {open ? (
+        <div className="mt-2 space-y-2 rounded-lg bg-surface p-3 text-ui-caption text-foreground-subtle">
+          <p className="break-all font-mono" data-testid="preinstalled-tools-bin-dir">
+            {text("advancedBinDir", { dir: state.binDir })}
+          </p>
+          {state.unmanagedEntryNames.length > 0 ? (
+            <p data-testid="preinstalled-tools-unmanaged">
+              {text("advancedUnmanaged", { count: state.unmanagedEntryNames.length })}
+            </p>
+          ) : null}
+          {state.tools?.map((tool) => (
+            <div key={tool.toolId} data-testid="preinstalled-tools-entries" data-tool-id={tool.toolId}>
+              <p className="text-foreground">{tool.displayName}</p>
+              <ul className="space-y-0.5">
+                {tool.entries.map((entry) => (
+                  <li
+                    key={entry.name}
+                    className="break-all font-mono"
+                    data-testid="preinstalled-tools-entry"
+                    data-entry-name={entry.name}
+                    data-entry-present={entry.present}
+                  >
+                    {entry.name} → {entry.target}
+                    {!entry.present ? ` (${text("entryMissing")})` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -412,6 +601,7 @@ export function PreinstalledToolsDialogView({
     onRefresh();
   }, [onRefresh]);
   const text = (key: string) => intl.formatMessage({ id: `preinstalledTools.${key}` });
+  const groups = state ? groupInstallableTools(state.installable) : [];
   return (
     <Dialog open onOpenChange={(next) => (next ? undefined : onClose())}>
       <DialogContent
@@ -437,23 +627,12 @@ export function PreinstalledToolsDialogView({
                 {text("catalogUnavailable")}
               </p>
             ) : null}
-            {state.installable.length > 0 ? (
-              <section className="space-y-3">
-                <p
-                  className="text-ui-sm font-medium text-foreground"
-                  data-testid="preinstalled-tools-installable-section"
-                >
-                  {text("installableSection")}
-                </p>
-                {state.installable.map((tool) => (
-                  <PreinstalledToolInstallableCard
-                    key={tool.toolId}
-                    tool={tool}
-                    cdnConfigured={state.cdnConfigured}
-                    onInstalled={refresh}
-                  />
+            {groups.length > 0 ? (
+              <div className="space-y-3" data-testid="preinstalled-tools-installable-section">
+                {groups.map((group) => (
+                  <BundleCard key={group.groupId} group={group} state={state} onChanged={refresh} />
                 ))}
-              </section>
+              </div>
             ) : null}
             <section className="space-y-3">
               <p
@@ -464,16 +643,16 @@ export function PreinstalledToolsDialogView({
               </p>
               {state.catalogAvailable && state.tools ? (
                 state.tools.length > 0 ? (
-                  <div className="space-y-3">
+                  <ul className="rounded-xl border border-card-border bg-card px-4 py-1">
                     {state.tools.map((tool) => (
-                      <PreinstalledToolCard
+                      <InstalledRow
                         key={tool.toolId}
                         tool={tool}
-                        cdnConfigured={state.cdnConfigured}
+                        readOnly={!state.catalogAvailable}
                         onRemoved={refresh}
                       />
                     ))}
-                  </div>
+                  </ul>
                 ) : (
                   <p
                     className="text-ui-sm text-foreground-subtle"
@@ -484,24 +663,7 @@ export function PreinstalledToolsDialogView({
                 )
               ) : null}
             </section>
-            {state.unmanagedEntryNames.length > 0 ? (
-              <p
-                className="rounded-lg bg-surface p-3 text-ui-caption text-foreground-subtle"
-                data-testid="preinstalled-tools-unmanaged"
-              >
-                {intl.formatMessage(
-                  { id: "preinstalledTools.unmanagedEntries" },
-                  { count: state.unmanagedEntryNames.length },
-                )}
-              </p>
-            ) : null}
-            <p
-              className="truncate rounded-lg bg-surface p-3 font-mono text-ui-caption text-foreground-subtle"
-              title={state.binDir}
-              data-testid="preinstalled-tools-bin-dir"
-            >
-              {text("binDir")} {state.binDir}
-            </p>
+            <Diagnostics state={state} />
           </>
         ) : loadFailed ? (
           <p
@@ -516,12 +678,6 @@ export function PreinstalledToolsDialogView({
             {text("loading")}
           </p>
         )}
-        {/* 工具优先在本页从分发 CDN 直接安装；本地登记链（env_doctor）仍是替代路径，
-            登记成功后入口自动出现在已装区。 */}
-        <div className="rounded-xl border border-card-border bg-card p-3 text-ui-sm text-foreground-subtle">
-          <p className="font-medium text-foreground">{text("installGuideTitle")}</p>
-          <p className="mt-1 whitespace-pre-line">{text("installGuideBody")}</p>
-        </div>
         {/* 开源致谢：各工具许可与源码指针见 docs/preinstalled-tools/licenses.md（分销义务清单）。 */}
         <p className="px-1 text-ui-xs text-foreground-subtlest">{text("openSourceAcknowledgement")}</p>
       </DialogContent>
