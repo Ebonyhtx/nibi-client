@@ -15,8 +15,9 @@
  */
 import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCommand } from "../common/exec.mjs";
 import { checkRequiredFiles, collectWheelLicenses, measureInstalledSizeBytes, packageResource, writeBuildState, writeResourceManifest, writeSourcesManifest } from "../common/assembly.mjs";
 import { compileallUncheckedHash, removeScriptsExe, removeTestsDirs, removeFromRecords } from "../common/python-tree.mjs";
@@ -26,14 +27,29 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TUNA_PYPI = "https://pypi.tuna.tsinghua.edu.cn/simple";
 /** 数模插件 environment-manifest.json L1.modules 的 import 名快照（只读参照，2026-11-30）。 */
 const L1_MODULES = "numpy, pandas, scipy, sklearn, statsmodels, networkx, matplotlib, seaborn, scienceplots, adjustText, openpyxl, xlrd, docx, PIL, pypdf, sympy, pymoo";
-/** 数模插件 tools/requirements-3.12.lock（只读参照）。 */
-const MATH_LOCK_PATH = "D:/NIBI/NIBI-Plugins/plugins/math-modeling/tools/requirements-3.12.lock";
+/**
+ * 数模插件 tools/requirements-3.12.lock 的路径（只读参照）。
+ * 锁属于数模插件仓、不在本仓，所以不写死本机路径：由 NIBI_MATH_LOCK 指定，缺失即 fail-closed
+ * （避免误用别的锁，或静默跳过 --require-hashes 的逐 wheel 哈希核对）。
+ */
+const MATH_LOCK_ENV = "NIBI_MATH_LOCK";
+
+function resolveMathLockPath() {
+  const configured = process.env[MATH_LOCK_ENV]?.trim();
+  if (!configured) {
+    throw new Error(
+      `未配置数模锁文件：设置 ${MATH_LOCK_ENV} 指向数模插件 tools/requirements-3.12.lock（依赖按 --require-hashes 安装）`,
+    );
+  }
+  return resolve(configured);
+}
 
 export const toolId = "nibi-math-venv";
 
 export async function build(context, log) {
   const recipePath = join(HERE, "..", "recipes", "nibi-math-venv-win32-x64.json");
   const recipe = await loadRecipe(recipePath);
+  const mathLockPath = resolveMathLockPath();
   const installer = await ensureRecipeInput({ recipe, recipePath, inputId: "python-org-3.12.10-amd64-exe", cacheDir: context.cacheDir, log });
 
   const workDir = await freshDir(join(context.workDir, toolId));
@@ -43,11 +59,12 @@ export async function build(context, log) {
 
   // python.org 官方解释器 3.12.10：树用官方安装器的内嵌 MSI 管理解包拼装（msiexec /a）。
   // MSI 来源：官方安装器按用户安装时 Burn 写入的 Package Cache 副本
-  //（C:\Users\ebony\AppData\Local\Package Cache\{GUID}v3.12.10150.0\*.msi，与安装器 sha256
+  //（%LOCALAPPDATA%\Package Cache\{GUID}v3.12.10150.0\*.msi，与安装器 sha256
   // 已核对版本 3.12.10150.0 同源）。原因（2026-11-30 实测）：本机注册表里有一个 3.12.10 的
   // per-user 安装记录（TargetDir 已被清理成空），同版本再跑 /quiet 全量安装会撞维护模式
   // 1603；管理解包不查安装状态、不需要管理员、不写注册表，也不动既有注册记录。
-  const packageCacheRoot = "C:/Users/ebony/AppData/Local/Package Cache";
+  const localAppData = process.env.LOCALAPPDATA?.trim() || join(homedir(), "AppData", "Local");
+  const packageCacheRoot = join(localAppData, "Package Cache");
   const msiSources = [
     { msiName: "core.msi", guid: "9D09C9EF-A57C-422A-B79A-CC922079653A", required: true },
     { msiName: "exe.msi", guid: "0158093D-F809-455B-9429-6D16A4B5D118", required: true },
@@ -111,13 +128,13 @@ export async function build(context, log) {
   );
   const venvPython = join(venvDir, "Scripts", "python.exe");
   // venv python.exe 会从 base site-packages 解析 pip，并把包装进 venv 的 site-packages。
-  const lockContent = await readFile(MATH_LOCK_PATH, "utf8");
+  const lockContent = await readFile(mathLockPath, "utf8");
   if (!/生成解释器：CPython 3\.12\.10/.test(lockContent)) {
-    throw new Error(`数模 3.12 锁不是 CPython 3.12.10 生成（解释器对齐失败）: ${MATH_LOCK_PATH}`);
+    throw new Error(`数模 3.12 锁不是 CPython 3.12.10 生成（解释器对齐失败）: ${mathLockPath}`);
   }
   await runCommand(
     venvPython,
-    ["-m", "pip", "install", "--require-hashes", "-r", MATH_LOCK_PATH, "--index-url", TUNA_PYPI, "--no-warn-script-location"],
+    ["-m", "pip", "install", "--require-hashes", "-r", mathLockPath, "--index-url", TUNA_PYPI, "--no-warn-script-location"],
     { log, env: baseEnv, label: "pip-math-lock", timeout: 1800000 },
   );
   const venvScripts = join(venvDir, "Scripts");
@@ -236,11 +253,11 @@ export async function build(context, log) {
     {
       component: "cpython-msi-payloads",
       msiPayloads: msiRecords,
-      note: "官方安装器（版本 3.12.10150.0，安装器 sha256 见上一条）按用户安装时 Burn 缓存的官方 MSI 副本（C:\\Users\\ebony\\AppData\\Local\\Package Cache\\{GUID}v3.12.10150.0\\）",
+      note: "官方安装器（版本 3.12.10150.0，安装器 sha256 见上一条）按用户安装时 Burn 缓存的官方 MSI 副本（%LOCALAPPDATA%\\Package Cache\\{GUID}v3.12.10150.0\\）",
     },
     {
       component: "math-modeling-requirements-3.12.lock",
-      url: "file://" + MATH_LOCK_PATH,
+      url: pathToFileURL(mathLockPath).href,
       licenses: wheelLicenses.slice(0, 40),
       note: "数模插件 tools/requirements-3.12.lock（--require-hashes 安装，TUNA PyPI；锁内每个 wheel 的 sha256 由 pip 逐字节核对）",
     },

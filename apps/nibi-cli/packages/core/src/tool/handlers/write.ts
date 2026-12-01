@@ -124,7 +124,7 @@ export const writeHandler: ToolHandler = async (input, context) => {
   });
   const writeStartedAt = Date.now();
   // 草稿免确认只看字符串（permission/workflow-draft-path.ts）；字符串在草稿目录内时，真实落点
-  // 由适配器在写入执行点逐级核验，防止 `.zcode/workflow-drafts` 被链接到项目外（ZP-20261110-04）。
+  // 由适配器在写入执行点逐级核验，防止 `.nibi/workflow-drafts` 被链接到项目外（ZP-20261110-04）。
   const symlinkFreeBase = isWorkflowDraftPath({
     filePath,
     workingDirectory: context.workingDirectory,

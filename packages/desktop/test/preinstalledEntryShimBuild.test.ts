@@ -88,7 +88,9 @@ if (!building) {
   return { root, source, output, run, counts };
 }
 
-describe("preinstalled entry shim build lifecycle", () => {
+// 构建脚本在非 Windows 上直接跳过（只产出 Windows PE 入口 shim），整组生命周期用例也只对
+// win32 有意义；其余平台跑会得到空事件流，不是脚本行为差异。
+describe.skipIf(process.platform !== "win32")("preinstalled entry shim build lifecycle", () => {
   it("源指纹缓存命中：不重跑 CMake，产物字节不变；产物损坏后 --ensure 重建、--check 拒绝陈旧缓存", async () => {
     const f = await fixture();
     await f.run(["--ensure"]);

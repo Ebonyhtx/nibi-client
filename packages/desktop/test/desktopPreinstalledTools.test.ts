@@ -261,7 +261,9 @@ describe("清单完整性（sha256 sidecar）与入口形态", () => {
     expect(updated?.tools.map((tool) => tool.toolId)).toEqual(["other-tool"]);
   });
 
-  it("shim 形态入口：在位 = .exe 与 .shim 同时存在；移除撤全部形态文件", async () => {
+  // .exe + .shim 是 Windows 打包形态；撤下时的多形态清理也只发生在 win32（见
+  // preinstalledToolEntryRemovalFiles 的平台参数），其他平台没有这个入口形态可测。
+  it.skipIf(process.platform !== "win32")("shim 形态入口：在位 = .exe 与 .shim 同时存在；移除撤全部形态文件", async () => {
     const root = await makeDataRoot();
     const binDir = join(root, "preinstalled-tools", release, "bin");
     await mkdir(binDir, { recursive: true });
@@ -371,7 +373,14 @@ describe("CDN 配置与可下载视图", () => {
         },
       ],
     });
-    const state = await readPreinstalledToolsState({ dataRoot: root, release, env: {} });
+    // 内置 catalog 当前只随 win32-x64 资源：显式给平台视角，避免测试在 linux/macOS CI 上取主机平台。
+    const state = await readPreinstalledToolsState({
+      dataRoot: root,
+      release,
+      env: {},
+      platform: "win32",
+      arch: "x64",
+    });
     expect(state.installable.length).toBe(7);
     const statuses = new Map(state.installable.map((tool) => [tool.toolId, tool.status]));
     expect(statuses.get("qpdf")).toBe("update");
@@ -386,7 +395,13 @@ describe("CDN 配置与可下载视图", () => {
 
     // fail-safe（清单损坏）：tools=null 但可装区照常给出（内置 catalog 是随包静态数据）。
     await writeFile(join(root, "preinstalled-tools", release, "catalog.json"), "{ not json", "utf8");
-    const failSafe = await readPreinstalledToolsState({ dataRoot: root, release, env: {} });
+    const failSafe = await readPreinstalledToolsState({
+      dataRoot: root,
+      release,
+      env: {},
+      platform: "win32",
+      arch: "x64",
+    });
     expect(failSafe.catalogAvailable).toBe(false);
     expect(failSafe.tools).toBeNull();
     expect(failSafe.installable.length).toBe(7);

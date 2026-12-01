@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -54,7 +54,9 @@ const workspaceRef = (identity?: string) => ({
 });
 
 beforeEach(() => {
-  tempRoot = mkdtempSync(join(tmpdir(), "nibi-plugin-trust-store-"));
+  // 取 realpath：CI Windows 的 TEMP 可能带 8.3 短名（RUNNER~1），而配置层/发现层按真实路径
+  // 解析工作区；不统一会让期望根与发现根一边短名一边长名（纯路径表示差异，不是行为差异）。
+  tempRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "nibi-plugin-trust-store-")));
   workspaceRoot = join(tempRoot, "workspace");
   mkdirSync(workspaceRoot, { recursive: true });
   seedWorkspacePlugin();

@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV } from "@nibi/shared";
@@ -46,10 +46,15 @@ afterEach(() => {
 });
 
 it("Host 注入：子进程看到哨兵=1 且 PATH 第一项是 <bin>", async () => {
-  const binDir = join("C:\\preinstalled", "bin");
+  // 用当前平台的合法路径：Windows 的 `C:\...` 在 POSIX 上按 `:` 切分会变成 "C"，
+  // 那是路径写法差异，不是 Host 注入行为差异。
+  const binDir =
+    process.platform === "win32"
+      ? join("C:\\preinstalled", "bin")
+      : join(tmpdir(), "nibi-preinstalled", "bin");
   const child = await probeChildEnv({
     [NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV]: "1",
-    PATH: `${binDir}${process.platform === "win32" ? ";" : ":"}C:\\Windows\\System32`,
+    PATH: `${binDir}${delimiter}${process.platform === "win32" ? "C:\\Windows\\System32" : "/usr/bin"}`,
   });
   expect(child.sentinel).toBe("1");
   expect(child.firstPathEntry).toBe(binDir);

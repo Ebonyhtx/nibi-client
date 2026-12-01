@@ -39,6 +39,9 @@ node scripts/preinstalled-tools/build.mjs --prefetch            # 只预热下�
 pnpm vitest run scripts/preinstalled-tools/common/pipeline.test.mjs
 ```
 
+`nibi-math-venv` 的依赖锁（数模插件 `tools/requirements-3.12.lock`）不属于本仓，
+运行时用 `NIBI_MATH_LOCK` 指向它；未设置时该件 fail-closed（不会静默跳过哈希核对）。
+
 产物与下载缓存默认放仓库外（`%TEMP%/nibi-preinstall-artifacts`、`%TEMP%/nibi-preinstall-cache`），
 **制品大文件不留仓**；catalog JSON 由 build.mjs 汇总写进
 `packages/desktop/src/preinstalled-tools/catalog.json`（进仓，供后续内置进包与 CDN 上传波次消费）。

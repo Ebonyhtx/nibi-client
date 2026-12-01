@@ -161,6 +161,7 @@ const install = (input: {
   baseUrl: string;
   shimSource?: string | null;
   platform?: NodeJS.Platform;
+  arch?: string;
   onProgress?: (progress: PreinstalledToolInstallProgress) => void;
 }) =>
   installPreinstalledTool({
@@ -171,6 +172,7 @@ const install = (input: {
     builtinCatalog: builtinCatalogFixture(input.resource),
     shimSource: input.shimSource ?? null,
     platform: input.platform,
+    arch: input.arch,
     onProgress: input.onProgress,
   });
 
@@ -323,7 +325,9 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
     expect(catalog.tools[0]?.version).toBe("1.0.0");
   });
 
-  it("升级：新版本目录/入口/清单全量替换，旧 .exe 按 retire 语义移走后清理", async () => {
+  // 升级替换断言的是 Windows shim 形态（.exe 字节 + .shim 配置 + retire 清理）；POSIX 装的是
+  // sh 脚本入口，由下一条「回退 sh 脚本形态」用例覆盖。
+  it.skipIf(process.platform !== "win32")("升级：新版本目录/入口/清单全量替换，旧 .exe 按 retire 语义移走后清理", async () => {
     const root = await makeDataRoot();
     const shimV1 = join(root, "shim-v1.exe");
     const shimV2 = join(root, "shim-v2.exe");
@@ -419,6 +423,8 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
       baseUrl: cdn.baseUrl,
       shimSource: posixShim,
       platform: "linux",
+      // 资源只声明 linux-x64：显式给 arch，避免 macOS arm64 CI 解析成 linux-arm64 而找不到资源。
+      arch: "x64",
     });
     expect(resultPosix.entryForm).toBe("script");
     await expect(
