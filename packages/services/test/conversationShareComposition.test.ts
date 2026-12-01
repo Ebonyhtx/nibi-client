@@ -46,7 +46,10 @@ describe("conversation share service composition", () => {
 
   afterEach(async () => {
     try {
-      for (const home of tempHomes.splice(0)) await rm(home, { recursive: true, force: true });
+      // Windows 上 provider 刷新锁的句柄释放可能晚于用例结束（EPERM rmdir .lock）；
+      // 临时目录清理用有界重试，别让清理决定用例成败。
+      for (const home of tempHomes.splice(0))
+        await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       expect(console.error).not.toHaveBeenCalled();
     } finally {
       if (originalHome === undefined) delete process.env.HOME;
