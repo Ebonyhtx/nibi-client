@@ -190,6 +190,8 @@ describe("NodeExecutionAdapter.resolveAdbExecutable", () => {
       await writeFile(join(external, "adb"), "trusted");
       await chmod(join(external, "adb"), 0o755);
       await writeFile(join(root, "sdk", "platform-tools", "adb"), "sdk");
+      // Unix 上可执行位是准入条件（DrvFs/WSL 下所有文件都像可执行，只有 ext4 CI 会暴露漏设）。
+      await chmod(join(root, "sdk", "platform-tools", "adb"), 0o755);
       // SDK 位置先于 PATH。
       const expected = { status: "resolved", path: await realpath(join(root, "sdk/platform-tools/adb")) };
       expect(await adapter.resolveAdbExecutable(input)).toEqual(expected);
@@ -227,13 +229,21 @@ describe("NodeExecutionAdapter.resolveAdbExecutable", () => {
     const workspace = join(root, "project");
     const external = join(root, "bin");
     const trusted = join(root, "sdk", "adb");
+    const outside = join(root, "elsewhere");
     await mkdir(join(root, "sdk"), { recursive: true });
     await mkdir(workspace);
     await mkdir(external);
+    await mkdir(outside);
     await writeFile(trusted, "#!/bin/sh\n");
     await chmod(trusted, 0o755);
+    // 裸名只搜 SDK 与绝对 PATH 项：把三个目录都放进 PATH，符号链接才进入解析面
+    // （工作区项会被标成 workspace 候选、不执行）。
     const adapter = new NodeExecutionAdapter({
-      processEnv: { HOME: root, USERPROFILE: root, PATH: external },
+      processEnv: {
+        HOME: root,
+        USERPROFILE: root,
+        PATH: [workspace, external, outside].join(delimiter),
+      },
     });
     try {
       await symlink(trusted, join(workspace, "adb"));
@@ -254,8 +264,6 @@ describe("NodeExecutionAdapter.resolveAdbExecutable", () => {
         }),
       ).toEqual({ status: "resolved", path: await realpath(trusted) });
       // 外部符号链接指回工作区：拒。
-      const outside = join(root, "elsewhere");
-      await mkdir(outside);
       await symlink(workspace, join(outside, "adb-link"));
       expect(
         await adapter.resolveAdbExecutable({

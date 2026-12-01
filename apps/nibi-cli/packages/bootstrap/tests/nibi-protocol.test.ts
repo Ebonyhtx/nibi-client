@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createSqliteSessionStore } from "@nibi/adapters/storage";
 import {
   computeWorkspacePluginDeclarationDigest,
@@ -1749,7 +1749,9 @@ describe("NibiProtocolAgentServer", () => {
   });
 
   it("refreshes MCP list statuses through the protocol process MCP port", async () => {
-    const root = await mkdtemp(join(tmpdir(), "nibi-protocol-mcp-list-"));
+    // 取 realpath：Windows CI 的 TEMP 可能带 8.3 短名（RUNNER~1），配置层按真实路径解析
+    // plugins.dirs；不统一会让信任记录的插件根键与发现链不一致，插件 MCP 会被当未信任丢掉。
+    const root = realpathSync.native(await mkdtemp(join(tmpdir(), "nibi-protocol-mcp-list-")));
     const workspacePath = join(root, "workspace");
     // PROJECT-CONFIG：项目 plugins.dirs 必须是工作区内路径。
     const pluginRoot = join(workspacePath, "plugins", "status-plugin");
@@ -4509,12 +4511,14 @@ describe("NibiProtocolAgentServer", () => {
     });
 
     expect(createdAppOptions[0]?.runtimeConfig?.bashShellSelection).toBeUndefined();
-    expect(shellInitializations[0]).toMatchObject({
-      source: expect.not.stringMatching(/^user-config$/u),
-    });
-    expect((shellInitializations[0] as { path?: string } | undefined)?.path).not.toBe(
-      unavailablePath,
-    );
+    // 契约是「绝不把不可用的配置路径当成有效 shell」：Linux/macOS 宿主能回退到绝对路径 bash，
+    // Windows 宿主在 PATH 为空时没有可发现的 shell（legacy 选择）因而不初始化入口 shell；
+    // 两种结果都满足契约，唯一不允许的是 source=user-config / path=不可用路径。
+    const initializedShell = shellInitializations[0] as
+      | { path?: string; source?: string }
+      | undefined;
+    expect(initializedShell?.path).not.toBe(unavailablePath);
+    expect(initializedShell?.source ?? "no-shell").not.toBe("user-config");
   });
 
   it("keeps an existing session on its first prompt shell when later sends carry a newer shell setting", async () => {

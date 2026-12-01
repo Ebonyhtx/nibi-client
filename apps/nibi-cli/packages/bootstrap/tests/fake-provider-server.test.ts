@@ -244,7 +244,11 @@ describe.each(FORMATS)("fake provider server — %s", (apiFormat) => {
         event.type === "model_retry_scheduled",
     );
     expect(scheduled).toHaveLength(1);
-    expect(scheduled[0]?.delayMs).toBe(20);
+    // retry-after 原值会被采用，但同刻限流的一批请求会叠加最多 20% 的向后抖动（防同毫秒一起醒）：
+    // 20ms → [20, 24]，永不早于 provider 要求的时间。
+    const delayMs = scheduled[0]?.delayMs ?? 0;
+    expect(delayMs).toBeGreaterThanOrEqual(20);
+    expect(delayMs).toBeLessThanOrEqual(24);
     expect(scheduled[0]?.reason).toBe("rate_limited");
     expect(server.requests.map((entry) => entry.servedStatus)).toEqual([429, 200]);
   });
