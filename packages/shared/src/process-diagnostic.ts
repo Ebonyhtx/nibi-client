@@ -672,6 +672,16 @@ function isSqliteDiagnostic(value: string, errorCode: string): boolean {
   return /^SQLITE_/i.test(errorCode) || SQLITE_DIAGNOSTIC_PATTERN.test(value);
 }
 
+/** Node 的 `(Use `node --trace-warnings ...` ...)` 提示行；手写判定，避免正则多项式回溯。 */
+function isTraceWarningsHint(line: string): boolean {
+  const normalized = line.toLowerCase();
+  return (
+    normalized.startsWith("(use `") &&
+    normalized.includes("--trace-warnings") &&
+    normalized.endsWith(")")
+  );
+}
+
 function isDiagnosticNoise(line: string): boolean {
   return (
     /\[Object\]/i.test(line) ||
@@ -682,7 +692,7 @@ function isDiagnosticNoise(line: string): boolean {
     /^<---.*--->$/.test(line) ||
     /^-+\s*(?:Native stack trace|JS stacktrace)\s*-+$/i.test(line) ||
     /^\(node:\d+\)\s*ExperimentalWarning:/i.test(line) ||
-    /^\(Use `[^`]*--trace-warnings[^`]*`[^)]*\)$/i.test(line) ||
+    isTraceWarningsHint(line) ||
     /^(?:throw er;|Emitted ['"]error['"] event on .* instance at:)$/i.test(line) ||
     /^[}\]]\s*,?$/.test(line) ||
     /^(?:\{|\[)$/.test(line) ||
