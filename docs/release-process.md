@@ -9,7 +9,7 @@
 
 规则：**`dev` 可以随便绿着前进，`main` 必须是"已发布/可发布"的状态。** 两者允许暂时不一致；发版时把 `main` 快进到 `dev` 的某个 commit，在那上面打标签。
 
-> 4.1.5 已发布并 verified（2026-11-26），标签 `v4.1.5` = `bd24db09`，台账提交 `a9f31e8e`（main/dev 同点）；`release:status` 6/6 ready。发布动作一律从 `main` 的标签出发；下一版先 bump。
+> 4.1.7 已发布并 verified（2026-11-30），标签 `v4.1.7` = `6555abf0`，台账提交 `d7bcaf2e`，`release:status` 7/7 ready。发布动作一律从 `main` 的标签出发；下一版先 bump（发版后 main/dev 继续前进，不一致时以台账为准）。
 
 ## 发布台账与发布闸门
 
