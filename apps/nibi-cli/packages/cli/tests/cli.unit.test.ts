@@ -6157,7 +6157,9 @@ test("continues managed browser cleanup when app close never settles", async () 
   assert.equal(exitCode, 0);
   assert.equal(appCloseCount, 1);
   assert.equal(browserCloseCount, 1);
-  assert.ok(Date.now() - startedAt < 200);
+  // 语义是「受 shutdownCleanupTimeoutMs 约束、不无限等」：200ms 在负载高的 runner 上会被
+  // 整体调度挤爆（macOS CI 实测 449ms），用宽上界证明没有挂死即可。
+  assert.ok(Date.now() - startedAt < 2000);
 });
 
 test("returns from a headless prompt when managed browser close never settles", async () => {
@@ -6197,7 +6199,9 @@ test("returns from a headless prompt when managed browser close never settles", 
   assert.equal(exitCode, 0);
   assert.equal(appCloseCount, 1);
   assert.equal(browserCloseCount, 1);
-  assert.ok(Date.now() - startedAt < 200);
+  // 语义是「受 shutdownCleanupTimeoutMs 约束、不无限等」：200ms 在负载高的 runner 上会被
+  // 整体调度挤爆（macOS CI 实测 449ms），用宽上界证明没有挂死即可。
+  assert.ok(Date.now() - startedAt < 2000);
 });
 
 test("forces the existing exit code when the CLI watchdog deadline is reached", async () => {
