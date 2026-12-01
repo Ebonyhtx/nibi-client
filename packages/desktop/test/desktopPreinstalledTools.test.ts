@@ -1,9 +1,8 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, readdir, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { promisify } from "node:util";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -13,7 +12,6 @@ import {
   PreinstalledToolsCatalogUnavailableError,
 } from "../src/main/desktopPreinstalledTools.js";
 
-const execFileAsync = promisify(execFile);
 /** 真实构建的 shim（存在时才跑 retire 实测；构建见 prepare:preinstalled-entry-shim）。 */
 const builtShim = resolve(
   import.meta.dirname,
@@ -501,9 +499,7 @@ describe("retire 语义（Windows 运行中的 .exe）", () => {
 
   async function copyShim(binDir: string, name: string): Promise<void> {
     await writeFile(join(binDir, `${name}.shim`), "{}", "utf8");
-    await execFileAsync("cmd.exe", ["/c", "copy", "/y", builtShim, join(binDir, `${name}.exe`)], {
-      windowsHide: true,
-    });
+    await copyFile(builtShim, join(binDir, `${name}.exe`));
     await rm(join(binDir, `${name}.shim`), { force: true });
   }
 });

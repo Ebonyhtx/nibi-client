@@ -64,7 +64,9 @@ export function toHexColor(color: Rgb): string {
     .join("")}`;
 }
 
-const NUMERIC_VALUE_RE = /^(-?(?:\d+\.?\d*|\.\d+))(px|rem|em|%|vh|vw)?$/u;
+// `\d+\.?\d*` 在无小数点时会让 \d+ 与 \d* 争抢同一段数字（CodeQL polynomial-redos）；
+// 把小数部分收进可选组后两次扫描即可，语义不变。
+const NUMERIC_VALUE_RE = /^(-?(?:\d+(?:\.\d*)?|\.\d+))(px|rem|em|%|vh|vw)?$/u;
 
 /** 数字框 ↑↓ 一步的大小：rem / em / 小的无单位数按小数走 */
 function numberStep(value: number, unit: string | undefined) {

@@ -89,9 +89,15 @@ export function normalizeManagedWorktreePathKey(
   // Windows 侧的记录），此时不能交给 host 的 resolve() 拼到当前目录上。盘符路径只做
   // 分隔符归一与去尾斜杠；大小写折叠仍只由目标 platform 决定。
   const windowsAbsolute = /^[A-Za-z]:[\\/]/u.test(path);
+  // 去尾斜杠用 while 而不是 `/\/+$/`：长串下 CodeQL 判 polynomial-redos。
+  const trimTrailingSlashes = (value: string): string => {
+    let end = value.length;
+    while (end > 0 && value[end - 1] === "/") end -= 1;
+    return value.slice(0, end);
+  };
   const absolute = windowsAbsolute
-    ? path.replace(/\\/g, "/").replace(/\/+$/, "")
-    : resolve(path).replace(/\\/g, "/").replace(/\/+$/, "");
+    ? trimTrailingSlashes(path.replaceAll("\\", "/"))
+    : trimTrailingSlashes(resolve(path).replaceAll("\\", "/"));
   return platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 

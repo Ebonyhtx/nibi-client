@@ -83,7 +83,7 @@ const EXPLICIT_ERROR_CODE_PATTERN = /\bcode:\s*["']?([A-Z][A-Z0-9_]+)\b/i;
 const ERROR_CODE_TOKEN_PATTERN =
   /\b(?:[A-Z]+_ERR_[A-Z0-9_]+|ERR_[A-Z0-9_]+|SQLITE_[A-Z0-9_]+|E[A-Z0-9_]{2,})\b/g;
 const ERROR_NAME_PATTERN = /^(?:[A-Za-z_$][\w$]*Error|Error):\s*/;
-const ERROR_NAME_CAPTURE_PATTERN = /^([A-Za-z_$][\w$]*Error|Error):\s*(.*)$/;
+const ERROR_NAME_CAPTURE_PATTERN = /^([A-Za-z_$][\w$]*Error|Error):([\s\S]*)$/;
 const EXCEPTION_SUMMARY_PATTERN = /\b(?:Exception|fatal|panic|process exited)\b/i;
 
 const KILLED_SIGNALS = new Set(["SIGTERM", "SIGINT", "SIGKILL", "SIGHUP", "SIGQUIT"]);
@@ -682,7 +682,7 @@ function isDiagnosticNoise(line: string): boolean {
     /^<---.*--->$/.test(line) ||
     /^-+\s*(?:Native stack trace|JS stacktrace)\s*-+$/i.test(line) ||
     /^\(node:\d+\)\s*ExperimentalWarning:/i.test(line) ||
-    /^\(Use `.*--trace-warnings.*\)$/i.test(line) ||
+    /^\(Use `[^`]*--trace-warnings[^`]*`[^)]*\)$/i.test(line) ||
     /^(?:throw er;|Emitted ['"]error['"] event on .* instance at:)$/i.test(line) ||
     /^[}\]]\s*,?$/.test(line) ||
     /^(?:\{|\[)$/.test(line) ||

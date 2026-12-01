@@ -168,6 +168,13 @@ export async function probeHelperHealth(socketPath, options = {}) {
  * 隔离：名字带**数据根指纹**——`-default` 只属于默认实例（`~/.nibi`），换根部署/dev 实例各自
  * 一个名字，互不串台（正是我们一直在修的那类跨实例缺陷）。
  */
+/** 去掉末尾的 `/` 或 `\`（不用 `[\\/]+$` 正则：长串下 CodeQL 判 polynomial-redos）。 */
+function trimTrailingSeparators(value) {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === "/" || value[end - 1] === "\\")) end -= 1;
+  return value.slice(0, end);
+}
+
 export function resolveStableBrokerSocketPath(env = process.env) {
   const explicit = env[BROKER_SOCKET_ENV];
   if (typeof explicit === "string" && explicit.trim()) return explicit.trim();
@@ -176,7 +183,7 @@ export function resolveStableBrokerSocketPath(env = process.env) {
   // 指纹前先归一化：启动器拼出的根可能带 `plugins\..` 这类未折叠段（实测：
   // run-desktop-dev.cmd 用 %CONTAINER%\.. 派生路径），归一化前后必须哈希出同一个名字，
   // 否则"宿主铸造的名字"和"agent 侧回落解析的名字"会分叉。
-  const storageRoot = storageRootRaw ? normalize(storageRootRaw).replace(/[\\/]+$/, "") : "";
+  const storageRoot = storageRootRaw ? trimTrailingSeparators(normalize(storageRootRaw)) : "";
   const suffix = storageRoot
     ? createHash("sha256").update(storageRoot.replaceAll("\\", "/").toLowerCase()).digest("hex").slice(0, 8)
     : "default";

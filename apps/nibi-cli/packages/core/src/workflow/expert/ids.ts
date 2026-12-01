@@ -15,13 +15,22 @@ export function executableNodeIdsForPhase(graph: WorkflowGraph, phase: string): 
   return taskIds.length > 0 ? taskIds : [phaseNodeId(phase)];
 }
 
+/** 去掉首尾连续的 `char`；不用 `^-+|-+$`：长串下 CodeQL 判 polynomial-redos。 */
+function trimRuns(value: string, char: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === char) start += 1;
+  while (end > start && value[end - 1] === char) end -= 1;
+  return value.slice(start, end);
+}
+
 export function safeArtifactName(value: string): string {
-  const safe = value.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  const safe = trimRuns(value.replace(/[^a-zA-Z0-9._-]+/g, "-"), "-");
   return safe.length > 0 ? safe : "workflow";
 }
 
 export function safeRunIdSegment(value: string): string {
-  return safeArtifactName(value).replace(/[.]/g, "-");
+  return safeArtifactName(value).replaceAll(".", "-");
 }
 
 export function isTerminalStatus(status: WorkflowRunStatus): boolean {
