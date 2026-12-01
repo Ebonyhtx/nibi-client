@@ -471,7 +471,11 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
     const hitsAfterFirst = cdn.hits();
 
     // 模拟安装目录丢失（重装场景）：只删资源目录，保留已发布归档。
-    await rm(join(toolDir(root), TOOL_ID, resource.resourceId), { recursive: true, force: true });
+    // 验收刚执行过 bin/tool.exe，Windows 上进程句柄释放有延迟（负载高的 runner 实测 EBUSY），
+    // 用有界重试等句柄释放。
+    const removeInstalledTree = (path: string) =>
+      rm(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    await removeInstalledTree(join(toolDir(root), TOOL_ID, resource.resourceId));
     const second = await install({ root, resource, baseUrl: cdn.baseUrl });
     expect(second.version).toBe("1.0.0");
     expect(cdn.hits()).toBe(hitsAfterFirst); // 归档复用：CDN 零请求
@@ -481,7 +485,7 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
 
     // 归档被改坏（字节不符）→ 回源重新下载。
     await writeFile(join(toolDir(root), TOOL_ID, "1.0.0.tar.gz"), Buffer.from("corrupted"), "utf8");
-    await rm(join(toolDir(root), TOOL_ID, resource.resourceId), { recursive: true, force: true });
+    await removeInstalledTree(join(toolDir(root), TOOL_ID, resource.resourceId));
     const third = await install({ root, resource, baseUrl: cdn.baseUrl });
     expect(third.version).toBe("1.0.0");
     expect(cdn.hits()).toBeGreaterThan(hitsAfterFirst);
