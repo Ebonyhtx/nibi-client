@@ -37,6 +37,9 @@ async function disposeAllAndWaitWithRetry(service: {
       return;
     } catch (error) {
       if (attempt >= 3 || !/cleanup incomplete/.test(String(error))) throw error;
+      // 负载高的 Windows runner 上 taskkill/进程树回收可能晚于前一次调用；连续三次无间隔重试
+      // 会读到同一个残留 pid，给一点退避再试。
+      await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
     }
   }
 }

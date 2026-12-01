@@ -76,10 +76,16 @@ interface GatedChildHarness {
   childGate: ReturnType<typeof createDeferred<void>>;
   notifications: string[];
   ready: Promise<void>;
+  releaseSessionReady: () => void;
 }
 
-function createGatedPort(agentId: string, inactivityTimeoutMs?: number): GatedChildHarness {
+function createGatedPort(
+  agentId: string,
+  inactivityTimeoutMs?: number,
+  gateOptions?: { holdSessionReady?: boolean },
+): GatedChildHarness {
   const childGate = createDeferred<void>();
+  const sessionReadyGate = createDeferred<void>();
   const readyDeferred = createDeferred<void>();
   const notifications: string[] = [];
   const portOptions: ExploreSubagentPortOptions = {
@@ -90,6 +96,9 @@ function createGatedPort(agentId: string, inactivityTimeoutMs?: number): GatedCh
     },
     ...(inactivityTimeoutMs !== undefined ? { inactivityTimeoutMs } : {}),
     runExploreAgent: async (request) => {
+      // holdSessionReady：child 在报告 session ready 之前停住，让「启动阶段取消」用例
+      // 不依赖 readyGate 武装与 abort 谁先发生的调度时序。
+      if (gateOptions?.holdSessionReady) await sessionReadyGate.promise;
       await request.onSessionReady?.();
       readyDeferred.resolve();
       await childGate.promise;
@@ -101,6 +110,7 @@ function createGatedPort(agentId: string, inactivityTimeoutMs?: number): GatedCh
     childGate,
     notifications,
     ready: readyDeferred.promise,
+    releaseSessionReady: () => sessionReadyGate.resolve(),
   };
 }
 
@@ -279,7 +289,11 @@ describe("subagent runner send-now background", () => {
   it("cancels when the child is not ready yet", async () => {
     const agentId = "agent_send_now_not_ready";
     const sessionId = createSessionId("send-now-not-ready");
-    const { port, childGate, notifications } = createGatedPort(agentId);
+    const { port, childGate, notifications, releaseSessionReady } = createGatedPort(
+      agentId,
+      undefined,
+      { holdSessionReady: true },
+    );
     const parentAbort = new AbortController();
     const slot = createInputPreemptionSlot();
     try {
@@ -297,7 +311,10 @@ describe("subagent runner send-now background", () => {
       expect(slot.decide()).toBe("cancel");
       expect(notifications).toEqual([]);
     } finally {
+      // 放行被刻意停在启动阶段的 child，让挂起的 runExploreAgent 收尾后再结束用例。
+      releaseSessionReady();
       childGate.resolve();
+      await waitForMacrotask();
     }
   });
 
