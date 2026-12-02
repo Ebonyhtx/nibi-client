@@ -22,9 +22,7 @@ const args = process.argv.slice(2);
 const keep = args.includes("--keep");
 const kernel = (args.find((a) => a.startsWith("--kernel")) ?? "--kernel=rust").split("=")[1];
 const isNode = kernel === "node";
-const bin = isNode
-  ? process.execPath
-  : join(repo, "kernel/target/debug/nibi-rs.exe");
+const bin = isNode ? process.execPath : join(repo, "kernel/target/debug/nibi-rs.exe");
 const binArgs = isNode
   ? [join(repo, "apps/nibi-cli/packages/cli/dist/nibi.cjs"), "app-server", "--stdio"]
   : ["app-server", "--stdio"];
@@ -35,16 +33,26 @@ const dotDir = ".nibi";
 // - `NIBI_DRIVE_SHELL=git-bash` 让 user-execution 档给 Git Bash（默认给 cmd），
 // - `NIBI_DRIVE_NATIVE_SEARCH=off` 让 materialization 档关掉增强 Find/Grep。
 const shellDialect = process.env.NIBI_DRIVE_SHELL === "git-bash" ? "git-bash" : "cmd";
-const gitBashPath =
-  process.env.NIBI_DRIVE_GIT_BASH || "C:\\Program Files\\Git\\bin\\bash.exe";
+const gitBashPath = process.env.NIBI_DRIVE_GIT_BASH || "C:\\Program Files\\Git\\bin\\bash.exe";
 const nativeSearchEnabled = process.env.NIBI_DRIVE_NATIVE_SEARCH !== "off";
-const phases = (args.find((a) => a.startsWith("--phases")) ?? "--phases=create,hookReview,rename,discardSharedContext,switchModel,switchMode,fork,edit,retry,compact,rejections,storagePrepare,permission,question,planApproval,permissionScope")
+const phases = (
+  args.find((a) => a.startsWith("--phases")) ??
+  "--phases=create,hookReview,rename,discardSharedContext,switchModel,switchMode,fork,edit,retry,compact,rejections,storagePrepare,permission,question,planApproval,permissionScope"
+)
   .split("=")[1]
   .split(",");
 // 冷恢复模式：`--resume=<sessionId>` 配上 `--home=<上一次的隔离目录>`，起一个新进程只做
 // subscribe（带 additionalDirectories/resumeThoughtLevel）+ sendText，验证冷打开的恢复提示。
-const resumeSession = args.find((a) => a.startsWith("--resume="))?.split("=").slice(1).join("=");
-const fixedHome = args.find((a) => a.startsWith("--home="))?.split("=").slice(1).join("=");
+const resumeSession = args
+  .find((a) => a.startsWith("--resume="))
+  ?.split("=")
+  .slice(1)
+  .join("=");
+const fixedHome = args
+  .find((a) => a.startsWith("--home="))
+  ?.split("=")
+  .slice(1)
+  .join("=");
 // 会话级的 MCP 服务器（NIBI createSession.mcpServers）：一个只提供 echo 的 stdio 服务器。两边内核都
 // 用同一个脚本，工具名 mcp__fake__echo；它出现在 provider 请求的 tools 里就证明"建会话 → 连上 → 进工具表"整链通。
 const fakeMcpScript = join(import.meta.dirname, "fake-mcp-server.mjs");
@@ -148,9 +156,7 @@ let holeFillCompileFailed = null;
 const textOf = (content) => {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
-    return content
-      .map((part) => (typeof part === "string" ? part : (part?.text ?? "")))
-      .join("");
+    return content.map((part) => (typeof part === "string" ? part : (part?.text ?? ""))).join("");
   }
   return content === undefined || content === null ? "" : JSON.stringify(content);
 };
@@ -533,11 +539,7 @@ const server = createServer((req, res) => {
     }
     // 集成终端 Shell 探针（`user-execution` 给了 cmd）：让模型跑一条 Bash 工具命令。
     // cmd 的 echo 不需要 POSIX 语法；结果里的 CMD-PROBE 证明命令确实由会话选的 shell 执行。
-    if (
-      toolResult === null &&
-      lastUserText.includes("SHELL-PROBE") &&
-      tools.includes("Bash")
-    ) {
+    if (toolResult === null && lastUserText.includes("SHELL-PROBE") && tools.includes("Bash")) {
       res.write(
         `data: ${JSON.stringify({
           choices: [
@@ -779,10 +781,13 @@ function send(method, params) {
       pending.delete(id);
       reject(new Error(`timeout waiting for ${method} (id=${id})`));
     }, 60_000);
-    pending.set(id, { resolve: (value) => {
-      clearTimeout(timer);
-      resolve(value);
-    }, method });
+    pending.set(id, {
+      resolve: (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      method,
+    });
   });
 }
 
@@ -870,7 +875,9 @@ async function waitFor(predicate, label, timeoutMs = 30_000) {
     const found = await predicate();
     if (found !== undefined && found !== false) return found;
     if (Date.now() > deadline) {
-      throw new Error(`timeout waiting for ${label}; frames=${frames.length} notifications=${notifications.length}`);
+      throw new Error(
+        `timeout waiting for ${label}; frames=${frames.length} notifications=${notifications.length}`,
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -889,7 +896,8 @@ const journalDbPath = join(home, dotDir, "cli", "db", "db.sqlite");
 try {
   // 1) startup/storageState：等 ready（先来的是 checking）
   const startup = await waitFor(
-    () => notifications.find((n) => n.method === "startup/storageState" && n.params.phase === "ready"),
+    () =>
+      notifications.find((n) => n.method === "startup/storageState" && n.params.phase === "ready"),
     "startup/storageState ready",
   );
   checks.startupMs = startup.params.elapsedMs;
@@ -956,7 +964,9 @@ try {
       );
     }
 
-  console.log(`RESULT:${JSON.stringify({ kernel, checks, metrics: { providerRequests: REQUESTS.length } })}`);
+    console.log(
+      `RESULT:${JSON.stringify({ kernel, checks, metrics: { providerRequests: REQUESTS.length } })}`,
+    );
     console.log("PHASES OK");
     throw { done: true };
   }
@@ -989,7 +999,8 @@ try {
     "createSession",
   );
   const sessionId = ack1.result?.sessionId;
-  if (!sessionId) throw new Error(`createSession result missing sessionId: ${JSON.stringify(ack1)}`);
+  if (!sessionId)
+    throw new Error(`createSession result missing sessionId: ${JSON.stringify(ack1)}`);
   checks.createSessionPrefix = sessionId.slice(0, 5);
   console.log(`createSession: ${sessionId}`);
 
@@ -1029,16 +1040,14 @@ try {
       for (const delta of payload.deltas ?? []) {
         if (delta.op === "row.removed") {
           const from = delta.fromRowId ?? 0;
-          for (const key of [...rowsById.keys()]) if (key >= from) rowsById.delete(key);
+          for (const key of Array.from(rowsById.keys())) if (key >= from) rowsById.delete(key);
         } else if (delta.op === "row.appended" || delta.op === "row.upserted") {
           rowsById.set(delta.row.rowId, { ...rowsById.get(delta.row.rowId), ...delta.row });
         }
       }
     }
     return [...rowsById.values()].find(
-      (row) =>
-        row.kind === "assistantText" &&
-        String(row.text ?? "").includes("RUST-DRIVE-REPLY"),
+      (row) => row.kind === "assistantText" && String(row.text ?? "").includes("RUST-DRIVE-REPLY"),
     );
   };
   await waitFor(() => assistantReplyRow(), "assistant reply row", 60_000);
@@ -1152,13 +1161,6 @@ try {
     }
   }
 
-
-  const currentCommittedCount = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    const legacy = await send("session/read", { sessionId });
-    return (legacy.result?.messages ?? []).length;
-  };
-
   // 轻量回放：snapshot.rows + deltas（row.appended / row.upserted / state.updated.patch）。
   // topic 给定时只回放该会话主题的帧（多会话的行 rowId 各自从头编号，不能混进一张 Map）。
   const buildState = (topic = null) => {
@@ -1187,12 +1189,13 @@ try {
         for (const delta of payload.deltas ?? []) {
           if (delta.op === "row.removed") {
             const from = delta.fromRowId ?? 0;
-            for (const key of [...rows.keys()]) {
+            for (const key of Array.from(rows.keys())) {
               if (key >= from) rows.delete(key);
             }
           }
           if (delta.patch?.control?.stopState) stopState = delta.patch.control.stopState;
-          if (delta.patch?.availability) stopState = delta.patch.availability?.stopState ?? stopState;
+          if (delta.patch?.availability)
+            stopState = delta.patch.availability?.stopState ?? stopState;
           if (delta.op === "row.appended") {
             rows.set(delta.row.rowId, { ...rows.get(delta.row.rowId), ...delta.row });
           } else if (delta.op === "row.upserted") {
@@ -1223,17 +1226,16 @@ try {
       sharedContextImport,
     };
   };
-  const targetRowOf = (state) =>
-
-    [...state.rows].reverse().find((row) => row.assistantResponseId) ?? null;
-
-
   // 4) compact
   if (phases.includes("compact") && (editResubmitted || !phases.includes("edit"))) {
-    await waitFor(() => {
-      const built = buildState();
-      return built.stopState === "idle" ? true : undefined;
-    }, "phase idle before compact", 60_000);
+    await waitFor(
+      () => {
+        const built = buildState();
+        return built.stopState === "idle" ? true : undefined;
+      },
+      "phase idle before compact",
+      60_000,
+    );
     const ack2 = ack(
       await send("v4/command", {
         commandId: "0197d3f0-0000-7000-8000-000000000002",
@@ -1245,7 +1247,8 @@ try {
       }),
       "compact",
     );
-    if (ack2.status !== "accepted") throw new Error(`compact status=${ack2.status}: ${ack2.reasonCode} ${ack2.message}`);
+    if (ack2.status !== "accepted")
+      throw new Error(`compact status=${ack2.status}: ${ack2.reasonCode} ${ack2.message}`);
     console.log(`compact: accepted`);
   }
 
@@ -1259,9 +1262,6 @@ try {
       // 已在 transcript 里的最后一行——rewind 切掉的旧行/流式中未结算的行都不选。
       await new Promise((resolve) => setTimeout(resolve, 200));
       const legacy = await send("session/read", { sessionId });
-      const committed = new Set(
-        (legacy.result?.messages ?? []).map((message) => message.info?.messageId),
-      );
       // Node 同构：目标行从 transcript 的消息列表直接解析（不经投影 rows），
       // 因为 rewind 后投影可能还没重放（HistoryRewritten → 新 snapshot 的链路未通）。
       const messages = legacy.result?.messages ?? [];
@@ -1279,9 +1279,13 @@ try {
       // 从投影行里找 entityId（rowId 用于 CAS envelope）；
       // 找不到就合成一个（kernel 的 retry_target 按消息 id 定位，rowId 只过 schema 校验）。
       const state = buildState();
-      const row = [...state.rows].reverse().find(
-        (candidate) => candidate.assistantResponseId === assistantId,
-      ) ?? { rowId: 9999, entityId: assistantId, assistantResponseId: assistantId };
+      const row = [...state.rows]
+        .reverse()
+        .find((candidate) => candidate.assistantResponseId === assistantId) ?? {
+        rowId: 9999,
+        entityId: assistantId,
+        assistantResponseId: assistantId,
+      };
       const ackResult = ack(
         await send("v4/command", {
           commandId,
@@ -1300,7 +1304,9 @@ try {
         continue;
       }
       if (ackResult.status !== "accepted") {
-        throw new Error(`${type} ${ackResult.status}: ${ackResult.reasonCode} ${ackResult.message} raw=${JSON.stringify(ackResult)}`);
+        throw new Error(
+          `${type} ${ackResult.status}: ${ackResult.reasonCode} ${ackResult.message} raw=${JSON.stringify(ackResult)}`,
+        );
       }
       return ackResult;
     }
@@ -1504,9 +1510,7 @@ try {
     // 信任记录落盘（每个内核自己的存储根），字段名与 Node 的 schema 一致。
     const trustFile = join(home, dotDir, "security", "workspace-hook-trust-v1.json");
     const store = JSON.parse(readFileSync(trustFile, "utf8"));
-    const record = store.records?.find(
-      (candidate) => candidate.eventAtGrant === "PreToolUse",
-    );
+    const record = store.records?.find((candidate) => candidate.eventAtGrant === "PreToolUse");
     if (!record) throw new Error(`no PreToolUse record in ${trustFile}`);
     if (record.decision !== "trusted" || record.digestAlgorithm !== "sha256") {
       throw new Error(`trust record decision=${record.decision}`);
@@ -1645,9 +1649,11 @@ try {
         originMeta: info.metadata?.originMeta ?? null,
       });
     };
-    await waitFor(() => (noticeTextOf() ? true : undefined), "terminal notification text", 30_000).catch(
-      () => {},
-    );
+    await waitFor(
+      () => (noticeTextOf() ? true : undefined),
+      "terminal notification text",
+      30_000,
+    ).catch(() => {});
     checks.dwfNoticeText = (() => {
       const raw = noticeTextOf();
       if (!raw) return "absent";
@@ -1657,7 +1663,12 @@ try {
         .replace(/<\/?system-reminder>\n?/g, "")
         .replace(/(dwfrun|launch|resume)-[0-9a-f-]+/g, "$1-X")
         .trim();
-      const originMeta = { ...payload.originMeta, workId: "dwfrun-X", title: payload.originMeta?.title?.replace(/(dwfrun|launch|resume)-[0-9a-f-]+/g, "$1-X") ?? null };
+      const originMeta = {
+        ...payload.originMeta,
+        workId: "dwfrun-X",
+        title:
+          payload.originMeta?.title?.replace(/(dwfrun|launch|resume)-[0-9a-f-]+/g, "$1-X") ?? null,
+      };
       // durationMs 是每 run 现测的墙钟值（两边各自测量），归一遮掉。
       if (originMeta?.workflowNotification?.durationMs !== undefined) {
         originMeta.workflowNotification.durationMs = "D";
@@ -1967,7 +1978,9 @@ try {
     const [launchTurn, retuneTurn, successorTurn] = turns;
     const launchText = launchTurn?.text ?? "";
     checks.dwfLaunchTurnText =
-      launchText.startsWith('Started the saved workflow "amend" (project) from the workflows hub as run ') &&
+      launchText.startsWith(
+        'Started the saved workflow "amend" (project) from the workflows hub as run ',
+      ) &&
       launchText.endsWith(
         "Progress and results arrive as background notifications; do not start it again.",
       )
@@ -2197,8 +2210,7 @@ try {
         typeof raised.payload.actor?.ordinal === "number" &&
         typeof raised.payload.question === "string" &&
         typeof raised.payload.askedAt === "number" &&
-        (raised.payload.actorName === undefined ||
-          typeof raised.payload.actorName === "string") &&
+        (raised.payload.actorName === undefined || typeof raised.payload.actorName === "string") &&
         (raised.payload.context === undefined || typeof raised.payload.context === "string");
       checks.dwfEscalateJournalRaisedQuestion = raised?.payload.question ?? null;
       checks.dwfEscalateJournalQidPrefix =
@@ -2293,7 +2305,9 @@ try {
       }
       for (let attempt = 0; attempt < 300; attempt += 1) {
         const fresh = TOOL_RESULTS.slice(seen);
-        if (fresh.some((result) => result.includes("<status>") || result.includes("run_not_found"))) {
+        if (
+          fresh.some((result) => result.includes("<status>") || result.includes("run_not_found"))
+        ) {
           return fresh;
         }
         await new Promise((r) => setTimeout(r, 100));
@@ -2306,7 +2320,9 @@ try {
     checks.dwfRunToolStatus = statusTag;
     checks.dwfRunToolCompletedSummary = /<summary>Completed in /.test(detailText);
     checks.dwfRunToolUsage = /<usage>spent_tokens=\d+ nodes_observed=\d+ /.test(detailText);
-    checks.dwfRunToolOwned = detailText.includes("<owned_by_this_session>true</owned_by_this_session>");
+    checks.dwfRunToolOwned = detailText.includes(
+      "<owned_by_this_session>true</owned_by_this_session>",
+    );
     checks.dwfRunToolAmendable = detailText.includes("<amendable>");
     // 已结算的 run 没有在等问题：pending 区整字段缺席（空节读起来像「问过、已答完」）。
     checks.dwfRunToolPendingAbsent = !detailText.includes("<pending_questions>");
@@ -2322,11 +2338,13 @@ try {
       // 终态 run 不带 stalled（它只对活着的 run 有意义）。
       !healthText.includes("stalled=")
         ? "ok"
-        : healthText?.trim().slice(0, 90) ?? null;
+        : (healthText?.trim().slice(0, 90) ?? null);
     const subagentsText = /<subagents>([\s\S]*?)<\/subagents>/u.exec(detailText)?.[1] ?? "";
     const rosterRow = subagentsText.split("\n").find((line) => line.includes("@1"));
     checks.dwfRunToolSubagentRow = rosterRow
-      ? (/(done|failed|unfinished) /.test(rosterRow) ? "ok" : rosterRow.slice(0, 90))
+      ? /(done|failed|unfinished) /.test(rosterRow)
+        ? "ok"
+        : rosterRow.slice(0, 90)
       : subagentsText.includes("No subagents created yet.")
         ? "empty"
         : subagentsText.slice(0, 90);
@@ -2335,9 +2353,7 @@ try {
     const journalRow = (() => {
       const db = new DatabaseSync(dbPath);
       const nodes = db
-        .prepare(
-          "select count(*) as total from dwf_node where run_id = ? and status != 'running'",
-        )
+        .prepare("select count(*) as total from dwf_node where run_id = ? and status != 'running'")
         .get(runId);
       const phases = db
         .prepare(
@@ -2345,12 +2361,14 @@ try {
         )
         .get(runId);
       const reports = db
-        .prepare(
-          "select count(*) as total from dwf_node where run_id = ? and kind='report'",
-        )
+        .prepare("select count(*) as total from dwf_node where run_id = ? and kind='report'")
         .get(runId);
       db.close();
-      return { settled: Number(nodes?.total ?? 0), phases: Number(phases?.total ?? 0), reports: Number(reports?.total ?? 0) };
+      return {
+        settled: Number(nodes?.total ?? 0),
+        phases: Number(phases?.total ?? 0),
+        reports: Number(reports?.total ?? 0),
+      };
     })();
     const phasesText = /<phases>([\s\S]*?)<\/phases>/u.exec(detailText)?.[1] ?? null;
     checks.dwfRunToolPhases =
@@ -2362,7 +2380,7 @@ try {
             /^\s*1\. /.test(phasesText) &&
             / (done|current|ahead|unfinished) /.test(phasesText)
           ? "ok"
-          : phasesText?.slice(0, 90) ?? "missing";
+          : (phasesText?.slice(0, 90) ?? "missing");
     // 产物清单与 report 行的对应（脚本没发 report / artifact 时块缺席）。
     const artifactsText = /<artifacts count="(\d+)">([\s\S]*?)<\/artifacts>/u.exec(detailText);
     checks.dwfRunToolArtifacts =
@@ -2374,16 +2392,14 @@ try {
             Number(artifactsText[1]) >= 1 &&
             artifactsText[2].includes("items")
           ? "ok"
-          : artifactsText?.[2]?.slice(0, 90) ?? "missing";
+          : (artifactsText?.[2]?.slice(0, 90) ?? "missing");
     // 坏 id：同一口令再来一次。前一次探针的轮次可能还没完全收尾（迟到的 `<status>` 结果会让
     // inspectProbe 提前返回），所以这里对着「这次发送之后」的增量专门等 run_not_found 本尊。
     const beforeMissing = TOOL_RESULTS.length;
     await inspectProbe("dwfrun-does-not-exist");
     checks.dwfRunToolNotFound = await waitFor(
       () =>
-        TOOL_RESULTS
-          .slice(beforeMissing)
-          .some((result) => result.includes("run_not_found"))
+        TOOL_RESULTS.slice(beforeMissing).some((result) => result.includes("run_not_found"))
           ? true
           : undefined,
       "the not-found probe's run_not_found result",
@@ -2409,23 +2425,19 @@ try {
   }
 
   if (phases.includes("rename")) {
-    const ackR = await simpleCommand(
-      "0197d3f0-0000-7000-8000-000000000010",
-      "renameSession",
-      { title: "drive-renamed" },
-    );
+    const ackR = await simpleCommand("0197d3f0-0000-7000-8000-000000000010", "renameSession", {
+      title: "drive-renamed",
+    });
     checks.renameStatus = ackR.status;
-    if (ackR.status !== "accepted") throw new Error(`renameSession ${ackR.status}: ${ackR.reasonCode}`);
-    const title = await waitFor(
-      () => {
-        const state = buildState();
-        return JSON.stringify(state.rows).includes("drive-renamed") ||
-          JSON.stringify(frames).includes("drive-renamed")
-          ? true
-          : undefined;
-      },
-      "renamed title in projection",
-    );
+    if (ackR.status !== "accepted")
+      throw new Error(`renameSession ${ackR.status}: ${ackR.reasonCode}`);
+    const title = await waitFor(() => {
+      const state = buildState();
+      return JSON.stringify(state.rows).includes("drive-renamed") ||
+        JSON.stringify(frames).includes("drive-renamed")
+        ? true
+        : undefined;
+    }, "renamed title in projection");
     console.log(`renameSession: accepted, title visible=${title}`);
   }
 
@@ -2484,7 +2496,12 @@ try {
     if (!session) throw new Error("createSession(dwfHole) returned no sessionId");
     // 父会话先有一轮真实用户输入（通知轮的 assistant 锚点规则，与 escalate 探针同一条）。
     const seeded = REQUESTS.length;
-    await simpleCommand("0197d3f0-0000-7000-8000-0000000000e2", "sendText", { text: "hello hole probe" }, session);
+    await simpleCommand(
+      "0197d3f0-0000-7000-8000-0000000000e2",
+      "sendText",
+      { text: "hello hole probe" },
+      session,
+    );
     for (let attempt = 0; attempt < 800 && REQUESTS.length === seeded; attempt += 1) {
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -2530,7 +2547,11 @@ try {
       if (!String(part.text ?? "").includes("<workflow-hole>")) return null;
       return { text: part.text, originMeta: info.metadata?.originMeta ?? null };
     };
-    await waitFor(() => (holeNoticeOf() ? true : undefined), "workflow-hole notification", 60_000).catch(() => {});
+    await waitFor(
+      () => (holeNoticeOf() ? true : undefined),
+      "workflow-hole notification",
+      60_000,
+    ).catch(() => {});
     checks.dwfHoleNotice = (() => {
       const notice = holeNoticeOf();
       if (!notice) return "absent";
@@ -2559,7 +2580,8 @@ try {
         name: wf.name,
         type: wf.type,
         prompt: wf.prompt,
-        draftPath: typeof wf.draftPath === "string" ? wf.draftPath.replaceAll(workspace, "<ws>") : null,
+        draftPath:
+          typeof wf.draftPath === "string" ? wf.draftPath.replaceAll(workspace, "<ws>") : null,
         line: wf.line,
         before: wf.before ?? null,
         after: wf.after ?? null,
@@ -2594,9 +2616,11 @@ try {
       }
       return null;
     };
-    await waitFor(() => (settleNoticeOf() ? true : undefined), "settled notice after fill", 90_000).catch(
-      () => {},
-    );
+    await waitFor(
+      () => (settleNoticeOf() ? true : undefined),
+      "settled notice after fill",
+      90_000,
+    ).catch(() => {});
     const normalizeFillText = (text) =>
       (text ?? "")
         .replace(/<\/?system-reminder>\n?/g, "")
@@ -2614,7 +2638,12 @@ try {
         ? "compile_failed"
         : "absent";
     // fill 文件（「The fill file」）：内联函数体逐字节落盘，`<run-slug>.<hole-slug>.dwf.ts`。
-    const fillFilePath = join(workspace, ".nibi", "workflow-drafts", "holeprobe.fill-the-verdict.dwf.ts");
+    const fillFilePath = join(
+      workspace,
+      ".nibi",
+      "workflow-drafts",
+      "holeprobe.fill-the-verdict.dwf.ts",
+    );
     checks.dwfHoleFillFile = existsSync(fillFilePath)
       ? readFileSync(fillFilePath, "utf8") === 'return "probe-verdict";'
         ? "ok"
@@ -2624,7 +2653,7 @@ try {
     const draftPath = join(workspace, ".nibi", "workflow-drafts", "holeprobe.dwf.ts");
     checks.dwfHoleDraftRewritten = existsSync(draftPath)
       ? readFileSync(draftPath, "utf8").includes('return "probe-verdict";') &&
-          readFileSync(draftPath, "utf8").includes("hole<string>")
+        readFileSync(draftPath, "utf8").includes("hole<string>")
         ? "ok"
         : "unspliced"
       : "missing";
@@ -2639,7 +2668,9 @@ try {
           "select sequence, type, payload_json from dwf_event where run_id = ? order by sequence, rowid",
         )
         .all(runId);
-      const run = db.prepare("select status, script_text, name from dwf_run where id = ?").get(runId);
+      const run = db
+        .prepare("select status, script_text, name from dwf_run where id = ?")
+        .get(runId);
       db.close();
       const holes = rows
         .map((row) => {
@@ -2673,7 +2704,9 @@ try {
             });
     }
     checks.dwfHoleSettled = settleNoticeOf()
-      ? fingerprint(normalizeFillText(settleNoticeOf()).replace(/"durationMs":\d+/g, '"durationMs":"D"'))
+      ? fingerprint(
+          normalizeFillText(settleNoticeOf()).replace(/"durationMs":\d+/g, '"durationMs":"D"'),
+        )
       : "absent";
     console.log(
       `dwf hole: run=${runId.slice(0, 16)} notice=${checks.dwfHoleNotice} meta=${checks.dwfHoleMeta} ` +
@@ -2894,8 +2927,7 @@ try {
       ok: hubGet?.ok === true,
       name: hubGet?.name ?? null,
       scope: hubGet?.scope ?? null,
-      scriptHasHole:
-        typeof hubGet?.script === "string" && hubGet.script.includes("hole<string>"),
+      scriptHasHole: typeof hubGet?.script === "string" && hubGet.script.includes("hole<string>"),
       hasMeta: hubGet?.meta !== undefined && typeof hubGet.meta === "object",
     });
     const hubMissing = await send("workflows/get", {
@@ -3195,7 +3227,9 @@ try {
       `dwf hub writes: save=${checks.dwfSaveOk} update=${checks.dwfUpdateMetaApplied} ` +
         `move=${checks.dwfMoveOk} delete=${checks.dwfDeleteOk}`,
     );
-    console.log(`dwf hub forRun: script=${checks.dwfForRunScript} candidate=${checks.dwfForRunCandidate}`);
+    console.log(
+      `dwf hub forRun: script=${checks.dwfForRunScript} candidate=${checks.dwfForRunCandidate}`,
+    );
   }
 
   // 流程本来就在协议层之外），再让两个内核各丢一次。
@@ -3332,7 +3366,9 @@ try {
       thought: "disabled",
     });
     if (changed.status !== "accepted") {
-      throw new Error(`switchModelConfig ${changed.status}: ${changed.reasonCode} ${changed.message}`);
+      throw new Error(
+        `switchModelConfig ${changed.status}: ${changed.reasonCode} ${changed.message}`,
+      );
     }
     // 同值再发：Node/Rust 都回 noop + config.unchanged（driver 层对照点）。
     const noop = await casCommand("switchModelConfig", {
@@ -3405,7 +3441,9 @@ try {
   } else if (phases.includes("retry")) {
     // 已知 kernel 行为问题：rewind 后 actor 不响应后续请求。
     // skip compact/retry（它们需要 actor 存活）。
-    console.log(`retryTurn: skipped; compact: skipped (kernel unresponsive after rewind+queued Submit)`);
+    console.log(
+      `retryTurn: skipped; compact: skipped (kernel unresponsive after rewind+queued Submit)`,
+    );
   }
 
   // 拒绝路径 1：cancelBackgroundWork 指向不存在的任务 → 明确 fault（不是假装成功）。
@@ -3415,8 +3453,13 @@ try {
       "cancelBackgroundWork",
       { workId: "no-such-task" },
     );
-    if (ackC.status !== "failed" || ackC.reasonCode !== "fault.command.backgroundWorkCancelRejected.not_found") {
-      throw new Error(`cancelBackgroundWork(missing) ${ackC.status}/${ackC.reasonCode}: ${ackC.message}`);
+    if (
+      ackC.status !== "failed" ||
+      ackC.reasonCode !== "fault.command.backgroundWorkCancelRejected.not_found"
+    ) {
+      throw new Error(
+        `cancelBackgroundWork(missing) ${ackC.status}/${ackC.reasonCode}: ${ackC.message}`,
+      );
     }
     checks.cancelStatus = ackC.status;
     checks.cancelCode = ackC.reasonCode;
@@ -3426,21 +3469,17 @@ try {
   // 附件回放：sendText 带一张真实图片（本机路径），两个内核都该接受、把图片送进模型请求，并在
   // userInput 行上留下附件引用（UI 预览入口）。
   if (phases.includes("rejections")) {
-    const ackA = await simpleCommand(
-      "0197d3f0-0000-7000-8000-000000000031",
-      "sendText",
-      {
-        text: "what is in this image",
-        attachments: [
-          {
-            ref: attachmentPath,
-            fileName: "attachment.png",
-            mime: "image/png",
-            bytes: attachmentBytes.length,
-          },
-        ],
-      },
-    );
+    const ackA = await simpleCommand("0197d3f0-0000-7000-8000-000000000031", "sendText", {
+      text: "what is in this image",
+      attachments: [
+        {
+          ref: attachmentPath,
+          fileName: "attachment.png",
+          mime: "image/png",
+          bytes: attachmentBytes.length,
+        },
+      ],
+    });
     checks.attachmentStatus = ackA.status;
     checks.attachmentCode = ackA.reasonCode ?? null;
     console.log(`sendText(attachments): ${JSON.stringify(ackA)}`);
@@ -3460,7 +3499,8 @@ try {
     console.log(
       `sendText(attachments): id=${ackA.result?.inputId ?? "?"} image-in-request=${checks.attachmentReplayed} row-refs=${checks.attachmentRowRefs}`,
     );
-    if (checks.attachmentRowRefs !== 1) throw new Error(`userInput row carries ${checks.attachmentRowRefs} attachments`);
+    if (checks.attachmentRowRefs !== 1)
+      throw new Error(`userInput row carries ${checks.attachmentRowRefs} attachments`);
     // 模型侧：Rust 读本机路径并把图片内联进请求；Node 在 OpenAI-compatible 的本地路径分支降级成
     // `[Attached image/png: <path>]` 文本（附件 URI 形态才会回读 data URL）。这里只对 Rust 硬断言，
     // Node 的结果作为已知差异记录。
@@ -3498,7 +3538,7 @@ try {
     throw new Error(`session MCP tool did not run: ${JSON.stringify(checks.mcpToolResult)}`);
   }
 
-    // 侧聊会话：从当前对话派生一个子会话并带首条输入；返回的会话 id 与父会话不同。
+  // 侧聊会话：从当前对话派生一个子会话并带首条输入；返回的会话 id 与父会话不同。
   if (phases.includes("rejections")) {
     const side = await casCommand("createSelectionSideSession", {
       firstInput: { text: "side chat question" },
@@ -3565,7 +3605,9 @@ try {
     checks.snoozeStatus = snoozed.status;
     console.log(`feedback=${checks.feedbackStatus} snooze=${checks.snoozeStatus}`);
     if (checks.feedbackStatus !== "accepted" || checks.snoozeStatus !== "accepted") {
-      throw new Error(`feedback/snooze expected accepted, got ${checks.feedbackStatus}/${checks.snoozeStatus}`);
+      throw new Error(
+        `feedback/snooze expected accepted, got ${checks.feedbackStatus}/${checks.snoozeStatus}`,
+      );
     }
   }
 
@@ -3596,34 +3638,29 @@ try {
     };
 
     const beforeHold = REQUESTS.length;
-    const holdAck = await simpleCommand(
-      "0197d3f0-0000-7000-8000-000000000051",
-      "sendText",
-      { text: HOLD_TEXT, requestedDelivery: "startNow" },
-    );
-    if (holdAck.status !== "accepted") throw new Error(`hold turn was not accepted: ${JSON.stringify(holdAck)}`);
+    const holdAck = await simpleCommand("0197d3f0-0000-7000-8000-000000000051", "sendText", {
+      text: HOLD_TEXT,
+      requestedDelivery: "startNow",
+    });
+    if (holdAck.status !== "accepted")
+      throw new Error(`hold turn was not accepted: ${JSON.stringify(holdAck)}`);
     // 等这一轮真的进到 provider（才开始"忙"）：要比发送前多一次请求，不能只看总数。
     await waitFor(
       () => (REQUESTS.length > beforeHold ? true : undefined),
       "held turn request",
       30_000,
     );
-    const first = await simpleCommand(
-      "0197d3f0-0000-7000-8000-000000000052",
-      "sendText",
-      { text: "queued one" },
-    );
-    const second = await simpleCommand(
-      "0197d3f0-0000-7000-8000-000000000053",
-      "sendText",
-      { text: "queued two" },
-    );
+    const first = await simpleCommand("0197d3f0-0000-7000-8000-000000000052", "sendText", {
+      text: "queued one",
+    });
+    const second = await simpleCommand("0197d3f0-0000-7000-8000-000000000053", "sendText", {
+      text: "queued two",
+    });
     checks.queueEnqueued = first.status === "accepted" && second.status === "accepted";
-    const editAck = await queueCommand(
-      "0197d3f0-0000-7000-8000-000000000054",
-      "editQueueItem",
-      { queueItemId: "queue_0197d3f0-0000-7000-8000-000000000052", newText: "queued one edited" },
-    );
+    const editAck = await queueCommand("0197d3f0-0000-7000-8000-000000000054", "editQueueItem", {
+      queueItemId: "queue_0197d3f0-0000-7000-8000-000000000052",
+      newText: "queued one edited",
+    });
     checks.queueEditStatus = editAck.status;
     const reorderAck = await queueCommand(
       "0197d3f0-0000-7000-8000-000000000055",
@@ -3647,11 +3684,9 @@ try {
     );
     checks.queueDeleteMissingStatus = missingDelete.status;
     checks.queueDeleteMissingCode = missingDelete.reasonCode ?? null;
-    const autoDrain = await queueCommand(
-      "0197d3f0-0000-7000-8000-000000000058",
-      "setAutoDrain",
-      { autoDrain: false },
-    );
+    const autoDrain = await queueCommand("0197d3f0-0000-7000-8000-000000000058", "setAutoDrain", {
+      autoDrain: false,
+    });
     checks.queueAutoDrainStatus = autoDrain.status;
     // 先放行被挂住的回合（自动排空已关，排队的项留着），等会话空闲后再提升被编辑过的那一条：
     // 两端都走"空闲时立刻开"，不依赖各自的抢占实现。
@@ -3661,11 +3696,9 @@ try {
       "idle before promotion",
       60_000,
     );
-    const promote = await queueCommand(
-      "0197d3f0-0000-7000-8000-000000000059",
-      "sendQueuedNow",
-      { queueItemId: "queue_0197d3f0-0000-7000-8000-000000000052" },
-    );
+    const promote = await queueCommand("0197d3f0-0000-7000-8000-000000000059", "sendQueuedNow", {
+      queueItemId: "queue_0197d3f0-0000-7000-8000-000000000052",
+    });
     checks.queuePromoteStatus = promote.status;
     await waitFor(
       () =>
@@ -3682,13 +3715,20 @@ try {
       `queue commands: enqueued=${checks.queueEnqueued} edit=${checks.queueEditStatus} reorder=${checks.queueReorderStatus} delete=${checks.queueDeleteStatus}/${checks.queueDeleteMissingCode} autoDrain=${checks.queueAutoDrainStatus} promote=${checks.queuePromoteStatus} promoted-ran=${checks.queuePromotedInRequest}`,
     );
     if (!checks.queueEnqueued) throw new Error("queued inputs were not accepted");
-    if (checks.queueDeleteMissingStatus !== "noop" || checks.queueDeleteMissingCode !== "queue.itemMissing") {
-      throw new Error(`deleteQueueItem(missing) expected noop queue.itemMissing, got ${checks.queueDeleteMissingStatus}/${checks.queueDeleteMissingCode}`);
+    if (
+      checks.queueDeleteMissingStatus !== "noop" ||
+      checks.queueDeleteMissingCode !== "queue.itemMissing"
+    ) {
+      throw new Error(
+        `deleteQueueItem(missing) expected noop queue.itemMissing, got ${checks.queueDeleteMissingStatus}/${checks.queueDeleteMissingCode}`,
+      );
     }
     if (!checks.queuePromotedInRequest) {
       console.log(
         `queued request texts: ${JSON.stringify(
-          REQUESTS.map((request) => request.lastUserText ?? "").filter((text) => text.includes("queued")),
+          REQUESTS.map((request) => request.lastUserText ?? "").filter((text) =>
+            text.includes("queued"),
+          ),
         )}`,
       );
       throw new Error("the promoted queued input never reached the provider");
@@ -3860,9 +3900,7 @@ try {
     checks.questionResolveStatus = resolved.status;
     await waitFor(
       () =>
-        TOOL_RESULTS.slice(seen).some((text) => text.includes(QUESTION_ANSWER))
-          ? true
-          : undefined,
+        TOOL_RESULTS.slice(seen).some((text) => text.includes(QUESTION_ANSWER)) ? true : undefined,
       "question answer reaches the tool result",
       60_000,
     );
@@ -3946,10 +3984,7 @@ try {
     );
     checks.planResolveStatus = resolved.status;
     await waitFor(
-      () =>
-        TOOL_RESULTS.slice(seen).some((text) => /approved/iu.test(text))
-          ? true
-          : undefined,
+      () => (TOOL_RESULTS.slice(seen).some((text) => /approved/iu.test(text)) ? true : undefined),
       "plan approval reaches the tool result",
       60_000,
     );
@@ -4018,8 +4053,7 @@ try {
       "scoped session permission row",
       30_000,
     );
-    checks.permissionScopeRow =
-      `${permission.version}:${permission.scope}:${permission.mode}`;
+    checks.permissionScopeRow = `${permission.version}:${permission.scope}:${permission.mode}`;
     // 订阅的 snapshot 到了才有 revision/logEpoch；CAS 的 epoch 必须是字符串。
     await waitFor(
       () => (buildState(topic).logEpoch ? true : undefined),
@@ -4060,39 +4094,64 @@ try {
       30_000,
     );
     checks.permissionScopedMode = persisted.mode;
-    checks.permissionScopedProjectModeUnchanged =
-      readProjectMode() === beforeProjectMode;
+    checks.permissionScopedProjectModeUnchanged = readProjectMode() === beforeProjectMode;
     console.log(
       `permissionScope: row=${checks.permissionScopeRow} switch=${checks.permissionScopeSwitchStatus} mode=${checks.permissionScopedMode} project-untouched=${checks.permissionScopedProjectModeUnchanged}`,
     );
   }
 
-  console.log(`RESULT:${JSON.stringify({
-    kernel,
-    checks,
-    metrics: {
-      providerRequests: REQUESTS.length,
-      frames: frames.length,
-      notifications: notifications.length,
-    },
-  })}`);
+  console.log(
+    `RESULT:${JSON.stringify({
+      kernel,
+      checks,
+      metrics: {
+        providerRequests: REQUESTS.length,
+        frames: frames.length,
+        notifications: notifications.length,
+      },
+    })}`,
+  );
   console.log(`provider requests: ${REQUESTS.length}`);
   if (process.env.NIBI_DRIVE_DUMP_STDERR === "1") {
     console.error(`stderr:\n${stderr}`);
     console.error(`notifications: ${notifications.map((n) => n.method).join(", ")}`);
   }
-  console.log(`final state: ${JSON.stringify((() => { const st = buildState(); return { logEpoch: st.logEpoch, revision: st.revision, stopState: st.stopState, rows: st.rows.map((r) => ({ rowId: r.rowId, kind: r.kind, state: r.state, assistantResponseId: r.assistantResponseId })) }; })())}`);
+  console.log(
+    `final state: ${JSON.stringify(
+      (() => {
+        const st = buildState();
+        return {
+          logEpoch: st.logEpoch,
+          revision: st.revision,
+          stopState: st.stopState,
+          rows: st.rows.map((r) => ({
+            rowId: r.rowId,
+            kind: r.kind,
+            state: r.state,
+            assistantResponseId: r.assistantResponseId,
+          })),
+        };
+      })(),
+    )}`,
+  );
   console.log("PHASES OK");
 } catch (error) {
   // 冷恢复分支用 `{ done: true }` 提前结束，不算失败。
   if (error?.done === true) {
     // 正常收尾（finally 负责关子进程）。
   } else {
-  console.error("FAILED: " + error.message + String(error.stack ?? "").split(String.fromCharCode(10)).slice(0, 8).join(String.fromCharCode(10)));
+    console.error(
+      "FAILED: " +
+        error.message +
+        String(error.stack ?? "")
+          .split(String.fromCharCode(10))
+          .slice(0, 8)
+          .join(String.fromCharCode(10)),
+    );
 
-  console.error(`stderr tail:\n${stderr.split(/\r?\n/).slice(-12).join("\n")}`);
-  console.error(`notifications: ${notifications.map((n) => n.method).join(", ")}`);
-  process.exitCode = 1;
+    console.error(`stderr tail:\n${stderr.split(/\r?\n/).slice(-12).join("\n")}`);
+    console.error(`notifications: ${notifications.map((n) => n.method).join(", ")}`);
+    process.exitCode = 1;
   }
 } finally {
   child.stdin.end();

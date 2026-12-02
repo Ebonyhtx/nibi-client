@@ -13,7 +13,6 @@ import {
   buildBigModelApiUrl,
   buildRuntimeNibiApiUrl,
   buildRuntimeZaiBusinessUrl,
-  buildRuntimeNibiEndpointUrls,
   buildNibiEndpointUrls,
   normalizeNibiEndpointOrigin,
   resolveBigModelApiOrigin,

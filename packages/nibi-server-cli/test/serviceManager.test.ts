@@ -51,6 +51,7 @@ describe("service manager adapters", () => {
         settled = true;
         return available;
       });
+      let unexpectedKillError: unknown;
       try {
         await exited;
         expect(descendantPid).toBeGreaterThan(0);
@@ -64,11 +65,12 @@ describe("service manager adapters", () => {
           try {
             process.kill(descendantPid, "SIGKILL");
           } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") unexpectedKillError = error;
           }
         }
         await probe;
       }
+      if (unexpectedKillError) throw unexpectedKillError;
     },
   );
 

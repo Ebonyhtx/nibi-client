@@ -43,11 +43,15 @@ export async function checkRequiredFiles(stagingDir, requiredFiles) {
   const missing = [];
   for (const relativePath of requiredFiles) {
     const target = join(stagingDir, ...relativePath.split("/"));
-    const exists = await stat(target).then((s) => s.isFile() || s.isDirectory()).catch(() => false);
+    const exists = await stat(target)
+      .then((s) => s.isFile() || s.isDirectory())
+      .catch(() => false);
     if (!exists) missing.push(relativePath);
   }
   if (missing.length) {
-    throw new Error(`必备文件缺失 (${missing.length}/${requiredFiles.length}):\n  ${missing.join("\n  ")}`);
+    throw new Error(
+      `必备文件缺失 (${missing.length}/${requiredFiles.length}):\n  ${missing.join("\n  ")}`,
+    );
   }
 }
 
@@ -65,7 +69,9 @@ export async function collectWheelLicenses(sitePackagesDir, licensesDir) {
     const candidates = [];
     // licenses/ 子树整体 + 顶层 LICENSE*/COPYING*/NOTICE*/AUTHORS* 文件。
     const licensesSubdir = join(sourceDir, "licenses");
-    const licensesSubdirEntries = await readdir(licensesSubdir, { withFileTypes: true }).catch(() => []);
+    const licensesSubdirEntries = await readdir(licensesSubdir, { withFileTypes: true }).catch(
+      () => [],
+    );
     for (const entry of licensesSubdirEntries) {
       // 只收普通文件（个别 wheel 的 licenses/ 里有符号链接，PBS 环境里目标可能不存在）。
       if (!entry.isFile()) continue;
@@ -103,21 +109,35 @@ function dirnameOf(path) {
  */
 export async function packageResource({ stagingDir, outputDir, resource, log = () => {} }) {
   // 先过 schema（不含 download：download 由本函数实测产出）。
-  const parsed = parseResourceEntry({ ...resource, download: { format: "tar.gz", sizeBytes: 1, sha256: "0".repeat(64), path: archiveCdnPath(resource.toolId, resource.resourceId) } });
+  parseResourceEntry({
+    ...resource,
+    download: {
+      format: "tar.gz",
+      sizeBytes: 1,
+      sha256: "0".repeat(64),
+      path: archiveCdnPath(resource.toolId, resource.resourceId),
+    },
+  });
   const archiveDir = join(outputDir, "preinstalled-tools", resource.toolId);
   await mkdir(archiveDir, { recursive: true });
   const archivePath = join(archiveDir, `${resource.resourceId}.tar.gz`);
-  const existing = await stat(archivePath).then((s) => s.isFile()).catch(() => false);
+  const existing = await stat(archivePath)
+    .then((s) => s.isFile())
+    .catch(() => false);
   if (existing) {
     if (process.env.NIBI_PREINSTALLED_ALLOW_OVERWRITE === "1") {
       await rm(archivePath, { force: true });
     } else {
-      throw new Error(`归档已存在，拒绝覆盖（重跑请清输出目录或设 NIBI_PREINSTALLED_ALLOW_OVERWRITE=1）: ${archivePath}`);
+      throw new Error(
+        `归档已存在，拒绝覆盖（重跑请清输出目录或设 NIBI_PREINSTALLED_ALLOW_OVERWRITE=1）: ${archivePath}`,
+      );
     }
   }
   log.info(`开始打包归档: ${archivePath}`);
   const archive = await packTarGz({ sourcePath: stagingDir, outputPath: archivePath, log });
-  log.info(`归档完成: ${archive.sizeBytes} bytes sha256=${archive.sha256} entries=${archive.entryCount}`);
+  log.info(
+    `归档完成: ${archive.sizeBytes} bytes sha256=${archive.sha256} entries=${archive.entryCount}`,
+  );
 
   const download = {
     format: "tar.gz",
@@ -127,7 +147,10 @@ export async function packageResource({ stagingDir, outputDir, resource, log = (
   };
   const entry = parseResourceEntry({ ...resource, download });
   const entryPath = join(archiveDir, "entry.json");
-  await writeFile(entryPath, JSON.stringify({ ...entry, provenance: resource.provenance ?? null }, null, 2) + "\n");
+  await writeFile(
+    entryPath,
+    JSON.stringify({ ...entry, provenance: resource.provenance ?? null }, null, 2) + "\n",
+  );
   return { entry, entryPath, archivePath, archive };
 }
 
@@ -149,7 +172,10 @@ export async function writeSourcesManifest(stagingDir, components) {
 export async function writeBuildState(outputDir, toolId, state) {
   const path = join(outputDir, "preinstalled-tools", toolId, "build-state.json");
   await mkdir(dirnameOf(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ ...state, writtenAt: new Date().toISOString() }, null, 2) + "\n");
+  await writeFile(
+    path,
+    JSON.stringify({ ...state, writtenAt: new Date().toISOString() }, null, 2) + "\n",
+  );
   return path;
 }
 

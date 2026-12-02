@@ -21,14 +21,27 @@
  * 占位符 /__zcode_python_install__ → /__nibi_python_install__。
  */
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream } from "node:fs";
 import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "../common/exec.mjs";
-import { checkRequiredFiles, collectWheelLicenses, measureInstalledSizeBytes, packageResource, writeBuildState, writeResourceManifest, writeSourcesManifest } from "../common/assembly.mjs";
-import { compileallUncheckedHash, removeScriptsExe, removeTestsDirs, removeFromRecords, writeExternallyManaged } from "../common/python-tree.mjs";
+import {
+  checkRequiredFiles,
+  collectWheelLicenses,
+  measureInstalledSizeBytes,
+  packageResource,
+  writeBuildState,
+  writeResourceManifest,
+  writeSourcesManifest,
+} from "../common/assembly.mjs";
+import {
+  compileallUncheckedHash,
+  removeScriptsExe,
+  removeTestsDirs,
+  removeFromRecords,
+  writeExternallyManaged,
+} from "../common/python-tree.mjs";
 import { ensureRecipeInput, extractTarGz, freshDir, loadRecipe } from "../common/toolkit.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -54,7 +67,8 @@ const PREINSTALLED_PACKAGES = [
   "numpy",
 ];
 
-const RUNTIME_IMPORT_MODULES = "openpyxl, xlsxwriter, defusedxml, docx, lxml, reportlab, pypdf, pikepdf, pdfplumber, pypdfium2, pdf2image, PIL, pptx, matplotlib, pandas, numpy";
+const RUNTIME_IMPORT_MODULES =
+  "openpyxl, xlsxwriter, defusedxml, docx, lxml, reportlab, pypdf, pikepdf, pdfplumber, pypdfium2, pdf2image, PIL, pptx, matplotlib, pandas, numpy";
 
 export const toolId = "python";
 
@@ -71,15 +85,31 @@ function sha256File(path) {
 export async function build(context, log) {
   const recipePath = join(HERE, "..", "recipes", "python-win32-x64.json");
   const recipe = await loadRecipe(recipePath);
-  const interpreter = await ensureRecipeInput({ recipe, recipePath, inputId: "python-build-standalone-install-only-stripped", cacheDir: context.cacheDir, log });
-  const fullBuild = await ensureRecipeInput({ recipe, recipePath, inputId: "python-build-standalone-full", cacheDir: context.cacheDir, log });
+  const interpreter = await ensureRecipeInput({
+    recipe,
+    recipePath,
+    inputId: "python-build-standalone-install-only-stripped",
+    cacheDir: context.cacheDir,
+    log,
+  });
+  const fullBuild = await ensureRecipeInput({
+    recipe,
+    recipePath,
+    inputId: "python-build-standalone-full",
+    cacheDir: context.cacheDir,
+    log,
+  });
 
   const workDir = await freshDir(join(context.workDir, toolId));
   const treeDir = join(workDir, "interpreter");
   await extractTarGz(interpreter.path, treeDir, log);
   // install_only tar 根就是 python/ 目录。
   const pythonRoot = join(treeDir, "python");
-  if (!(await stat(join(pythonRoot, "python.exe")).then((s) => s.isFile()).catch(() => false))) {
+  if (
+    !(await stat(join(pythonRoot, "python.exe"))
+      .then((s) => s.isFile())
+      .catch(() => false))
+  ) {
     throw new Error(`解包结果缺少 python.exe: ${treeDir}`);
   }
 
@@ -101,7 +131,18 @@ export async function build(context, log) {
   };
   await runCommand(
     stagingPythonExe,
-    ["-m", "pip", "download", "--only-binary", ":all:", "--dest", wheelhouse, "--index-url", TUNA_PYPI, ...PREINSTALLED_PACKAGES],
+    [
+      "-m",
+      "pip",
+      "download",
+      "--only-binary",
+      ":all:",
+      "--dest",
+      wheelhouse,
+      "--index-url",
+      TUNA_PYPI,
+      ...PREINSTALLED_PACKAGES,
+    ],
     { log, env: pipEnv, label: "pip-download-wheelhouse", timeout: 900000 },
   );
   const wheelFiles = (await readdir(wheelhouse)).filter((name) => name.endsWith(".whl"));
@@ -112,15 +153,29 @@ export async function build(context, log) {
   log.info(`wheelhouse: ${wheelHashes.length} 个 wheel，全部 sha256 已记录`);
   await runCommand(
     stagingPythonExe,
-    ["-m", "pip", "install", "--no-index", "--find-links", wheelhouse, "--no-warn-script-location", ...PREINSTALLED_PACKAGES],
+    [
+      "-m",
+      "pip",
+      "install",
+      "--no-index",
+      "--find-links",
+      wheelhouse,
+      "--no-warn-script-location",
+      ...PREINSTALLED_PACKAGES,
+    ],
     { log, env: pipEnv, label: "pip-install-preinstalled", timeout: 900000 },
   );
 
   // ---- 上游转化：删命令脚本、删 tests、EXTERNALLY-MANAGED ----
   const removedScripts = await removeScriptsExe(join(stagingPython, "Scripts"));
   const removedTests = await removeTestsDirs(sitePackages);
-  const recordsRemoved = await removeFromRecords(sitePackages, [...removedScripts, ...removedTests]);
-  log.info(`删除命令脚本 ${removedScripts.length} 个、tests 目录 ${removedTests.length} 个（RECORD 同步移除 ${recordsRemoved} 条）`);
+  const recordsRemoved = await removeFromRecords(sitePackages, [
+    ...removedScripts,
+    ...removedTests,
+  ]);
+  log.info(
+    `删除命令脚本 ${removedScripts.length} 个、tests 目录 ${removedTests.length} 个（RECORD 同步移除 ${recordsRemoved} 条）`,
+  );
   await writeExternallyManaged(
     stagingPython,
     "这是 NIBI 预装的 Python（文档插件专用）。请用附加区安装包：入口 nibi-python -m pip install <包>，包会写进附加区而不是预装区；直接向预装解释器安装会被拒绝（可加 --break-system-packages 绕过，不属于受支持的用法）。",
@@ -139,7 +194,8 @@ export async function build(context, log) {
   // 全量重生成比逐行替换干净）：Windows venv 启动器只需要 home（+ executable）。
   const overlayCfgPath = join(stagingDir, "overlay", "pyvenv.cfg");
   const originalCfg = await readFile(overlayCfgPath, "utf8");
-  const pyVersion = originalCfg.match(/^version\s*=\s*(.+)$/mu)?.[1]?.trim() ?? recipe.python.version;
+  const pyVersion =
+    originalCfg.match(/^version\s*=\s*(.+)$/mu)?.[1]?.trim() ?? recipe.python.version;
   const placeholderCfg = [
     "home = /__nibi_python_install__/python",
     `include-system-site-packages = true`,
@@ -148,11 +204,25 @@ export async function build(context, log) {
     "",
   ].join("\n");
   await writeFile(overlayCfgPath, placeholderCfg);
-  log.info(`overlay/pyvenv.cfg 占位改写完成:\n${placeholderCfg.trim().split("\n").map((line) => `  ${line}`).join("\n")}`);
+  log.info(
+    `overlay/pyvenv.cfg 占位改写完成:\n${placeholderCfg
+      .trim()
+      .split("\n")
+      .map((line) => `  ${line}`)
+      .join("\n")}`,
+  );
 
   // ---- constraints（全部安装包 name==version，上游语义）----
-  const freeze = await runCommand(stagingPythonExe, ["-m", "pip", "freeze", "--all"], { log, env: pipEnv, label: "pip-freeze" });
-  const constraints = freeze.stdout.trim().split(/\r?\n/).filter((line) => line.trim() && !line.startsWith("-e")).sort();
+  const freeze = await runCommand(stagingPythonExe, ["-m", "pip", "freeze", "--all"], {
+    log,
+    env: pipEnv,
+    label: "pip-freeze",
+  });
+  const constraints = freeze.stdout
+    .trim()
+    .split(/\r?\n/)
+    .filter((line) => line.trim() && !line.startsWith("-e"))
+    .sort();
   await mkdir(join(stagingDir, "nibi"), { recursive: true });
   await writeFile(join(stagingDir, "nibi", "constraints.txt"), constraints.join("\n") + "\n");
 
@@ -164,21 +234,34 @@ export async function build(context, log) {
     // Node zstd 流式解压 → bsdtar 从 stdin 只取 python/licenses/ 子树（不整包展开）。
     const { spawn } = await import("node:child_process");
     await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [join(HERE, "..", "common", "zstdcat.mjs"), fullBuild.path]);
-      const tar = spawn("C:/Windows/System32/tar.exe", ["-xf", "-", "-C", pbsLicenseDir, "python/licenses/*"], { stdio: ["pipe", "ignore", "pipe"] });
+      const child = spawn(process.execPath, [
+        join(HERE, "..", "common", "zstdcat.mjs"),
+        fullBuild.path,
+      ]);
+      const tar = spawn(
+        "C:/Windows/System32/tar.exe",
+        ["-xf", "-", "-C", pbsLicenseDir, "python/licenses/*"],
+        { stdio: ["pipe", "ignore", "pipe"] },
+      );
       child.stdout.pipe(tar.stdin);
       let tarErr = "";
       tar.stderr.on("data", (chunk) => (tarErr += chunk.toString()));
       child.stderr.on("data", (chunk) => (tarErr += chunk.toString()));
       child.on("error", reject);
       tar.on("error", reject);
-      tar.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`bsdtar 解 python/licenses 失败 (exit=${code}): ${tarErr}`))));
+      tar.on("close", (code) =>
+        code === 0
+          ? resolve()
+          : reject(new Error(`bsdtar 解 python/licenses 失败 (exit=${code}): ${tarErr}`)),
+      );
     });
   }
   const licenseFiles = (await readdir(join(pbsLicenseDir, "python", "licenses"))).sort();
   await mkdir(join(licensesDir, "python"), { recursive: true });
   for (const name of licenseFiles) {
-    await cp(join(pbsLicenseDir, "python", "licenses", name), join(licensesDir, "python", name), { force: true });
+    await cp(join(pbsLicenseDir, "python", "licenses", name), join(licensesDir, "python", name), {
+      force: true,
+    });
   }
   log.info(`PBS full 构建许可: ${licenseFiles.join(", ")}`);
   const wheelLicenses = await collectWheelLicenses(sitePackages, licensesDir);
@@ -204,7 +287,9 @@ export async function build(context, log) {
     binaryArch: "x64",
     installedSizeBytes: 0, // 占位，装配前实测回填
     requiredFiles,
-    rewrite: [{ path: "overlay/pyvenv.cfg", placeholder: "/__nibi_python_install__", mode: "text" }],
+    rewrite: [
+      { path: "overlay/pyvenv.cfg", placeholder: "/__nibi_python_install__", mode: "text" },
+    ],
     entries: [
       {
         name: "nibi-python",
@@ -212,7 +297,11 @@ export async function build(context, log) {
         args: [],
         env: [
           { name: "PYTHONNOUSERSITE", action: "set", value: "1" },
-          { name: "PIP_CONSTRAINT", action: "set", value: "${INSTALL_DIR_URL}/nibi/constraints.txt" },
+          {
+            name: "PIP_CONSTRAINT",
+            action: "set",
+            value: "${INSTALL_DIR_URL}/nibi/constraints.txt",
+          },
           { name: "PYTHONHOME", action: "unset" },
         ],
       },
@@ -224,13 +313,19 @@ export async function build(context, log) {
         expectedOutput: "nibi-python-ok",
         timeoutMs: 180000,
       },
-      { entry: "nibi-python", args: ["-m", "pip", "--version"], expectedOutput: "pip", timeoutMs: 30000 },
+      {
+        entry: "nibi-python",
+        args: ["-m", "pip", "--version"],
+        expectedOutput: "pip",
+        timeoutMs: 30000,
+      },
     ],
   };
   resource.installedSizeBytes = await measureInstalledSizeBytes(stagingDir);
   // requiredFiles 里 LICENSES/python/LICENSE.txt 与 full 构建的文件名集合取并集补齐。
   for (const name of licenseFiles) {
-    if (!requiredFiles.includes(`LICENSES/python/${name}`)) requiredFiles.push(`LICENSES/python/${name}`);
+    if (!requiredFiles.includes(`LICENSES/python/${name}`))
+      requiredFiles.push(`LICENSES/python/${name}`);
   }
 
   await writeResourceManifest(stagingDir, resource);
@@ -252,20 +347,32 @@ export async function build(context, log) {
     },
   ]);
   await checkRequiredFiles(stagingDir, requiredFiles);
-  const { entry, archivePath } = await packageResource({ stagingDir, outputDir: context.outputDir, resource, log });
+  const { entry, archivePath } = await packageResource({
+    stagingDir,
+    outputDir: context.outputDir,
+    resource,
+    log,
+  });
 
   let verification = "not-run";
   if (context.verify) {
     const { verifyArchive } = await import("../common/verify.mjs");
     const evidence = await verifyArchive({ archivePath, entry, verifyDir: context.verifyDir });
     verification = evidence.results
-      .map((result) => `${result.args.length > 1 ? result.args[0] + "…" : ""} -> ok (${result.durationMs}ms)`)
+      .map(
+        (result) =>
+          `${result.args.length > 1 ? result.args[0] + "…" : ""} -> ok (${result.durationMs}ms)`,
+      )
       .join("; ");
     await rm(evidence.unpackDir, { recursive: true, force: true });
   }
   await writeBuildState(context.outputDir, toolId, {
     resource: entry,
-    inputs: [interpreter, fullBuild].map((item) => ({ url: item.url, sha256: item.sha256, sizeBytes: item.sizeBytes })),
+    inputs: [interpreter, fullBuild].map((item) => ({
+      url: item.url,
+      sha256: item.sha256,
+      sizeBytes: item.sizeBytes,
+    })),
     removedScripts,
     removedTests,
     wheels: wheelHashes,

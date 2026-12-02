@@ -62,7 +62,11 @@ import {
   projectSectionSelector,
 } from "../../../helpers/project-sidebar.js";
 import { sel } from "../../../helpers/selectors.js";
-import { prepareV4ConversationE2E, sendV4PromptAndWaitAccepted, waitForV4AssistantMessageContaining } from "../../../helpers/v4-conversation.js";
+import {
+  prepareV4ConversationE2E,
+  sendV4PromptAndWaitAccepted,
+  waitForV4AssistantMessageContaining,
+} from "../../../helpers/v4-conversation.js";
 
 const EVIDENCE_DIR =
   process.env.NIBI_E2E_EVIDENCE_DIR?.trim() ||
@@ -98,7 +102,10 @@ async function writeFacts(): Promise<void> {
 }
 
 /** Electron 下 WebDriver setWindowSize 不可用，改经 main 进程设置主窗口尺寸。 */
-async function setWindowSize(width: number, height: number): Promise<{
+async function setWindowSize(
+  width: number,
+  height: number,
+): Promise<{
   size: [number, number];
   content: [number, number];
   viewport: [number, number];
@@ -121,7 +128,10 @@ async function setWindowSize(width: number, height: number): Promise<{
       geometry = (await browser.electron.execute((electron) => {
         const win = electron.BrowserWindow.getAllWindows().find((item) => !item.isDestroyed());
         return win
-          ? { size: win.getSize() as [number, number], content: win.getContentSize() as [number, number] }
+          ? {
+              size: win.getSize() as [number, number],
+              content: win.getContentSize() as [number, number],
+            }
           : null;
       })) as { size: [number, number]; content: [number, number] } | null;
       const viewport = (await browser.execute(() => [innerWidth, innerHeight])) as [number, number];
@@ -145,7 +155,12 @@ async function setWindowSize(width: number, height: number): Promise<{
 }
 
 async function openSettings(): Promise<void> {
-  if (await $(sel(TID_SETTINGS_PAGE)).isDisplayed().catch(() => false)) return;
+  if (
+    await $(sel(TID_SETTINGS_PAGE))
+      .isDisplayed()
+      .catch(() => false)
+  )
+    return;
   await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON, {
     timeout: 30_000,
     timeoutMsg: "没有找到设置入口按钮",
@@ -328,9 +343,7 @@ async function readHighlightTarget(): Promise<{
   highlightDurationMs: number;
 }> {
   return browser.execute(() => {
-    const target = document.querySelector<HTMLElement>(
-      '[data-settings-search-highlighted="true"]',
-    );
+    const target = document.querySelector<HTMLElement>('[data-settings-search-highlighted="true"]');
     const targetId = target?.getAttribute("data-settings-search-target") ?? null;
     const rect = target?.getBoundingClientRect();
     return {
@@ -344,29 +357,6 @@ async function readHighlightTarget(): Promise<{
   });
 }
 
-function rectSnapshot(selector: string): Promise<{
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  width: number;
-  height: number;
-} | null> {
-  return browser.execute((currentSelector) => {
-    const element = document.querySelector<HTMLElement>(currentSelector);
-    if (!element) return null;
-    const rect = element.getBoundingClientRect();
-    return {
-      left: rect.left,
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-      width: rect.width,
-      height: rect.height,
-    };
-  }, selector);
-}
-
 async function readLayoutStorage(): Promise<Array<{ key: string; value: string | null }>> {
   return browser.execute(() =>
     Object.keys(localStorage)
@@ -376,7 +366,10 @@ async function readLayoutStorage(): Promise<Array<{ key: string; value: string |
   );
 }
 
-async function seedBodyLayout(conversationPercent: number, browserPercent: number): Promise<{
+async function seedBodyLayout(
+  conversationPercent: number,
+  browserPercent: number,
+): Promise<{
   selectedKey: string;
   previous: string | null;
 }> {
@@ -411,7 +404,7 @@ async function waitForWorkspaceAfterReload(): Promise<void> {
       browser.execute(() =>
         Boolean(
           document.querySelector('[data-workspace-conversation-frame="true"]') ||
-            document.querySelector('[data-testid="task-settings-button"]'),
+          document.querySelector('[data-testid="task-settings-button"]'),
         ),
       ),
     { timeout: 60_000, interval: 500, timeoutMsg: "刷新后工作区没有恢复" },
@@ -465,9 +458,7 @@ async function readSidePaneMetrics(): Promise<Record<string, unknown>> {
   return browser.execute(() => {
     const conversation = document.querySelector<HTMLElement>("#conversation-column");
     const browserPanel = document.querySelector<HTMLElement>("#browser");
-    const frame = document.querySelector<HTMLElement>(
-      '[data-workspace-conversation-frame="true"]',
-    );
+    const frame = document.querySelector<HTMLElement>('[data-workspace-conversation-frame="true"]');
     const tabsContent = document.querySelector<HTMLElement>("[data-side-pane-tabs-content]");
     const addressBar = document.querySelector<HTMLElement>('[data-testid="browser-address-bar"]');
     const rect = (element: HTMLElement | null) => {
@@ -487,9 +478,7 @@ async function readSidePaneMetrics(): Promise<Record<string, unknown>> {
       sidePane: rect(browserPanel),
       sidePaneContent: rect(tabsContent),
       addressBar: rect(addressBar),
-      rootFontSizePx: Number.parseFloat(
-        window.getComputedStyle(document.documentElement).fontSize,
-      ),
+      rootFontSizePx: Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize),
     };
   }) as Promise<Record<string, unknown>>;
 }
@@ -671,20 +660,21 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
     await record("settingsSearchFont", fontResults);
 
     await typeSettingsSearch("项目");
-    await browser.waitUntil(
-      async () => (await readSearchSnapshot()).count > 0,
-      { timeout: 10_000, timeoutMsg: "设置搜索“项目”没有结果" },
-    );
+    await browser.waitUntil(async () => (await readSearchSnapshot()).count > 0, {
+      timeout: 10_000,
+      timeoutMsg: "设置搜索“项目”没有结果",
+    });
     const projectResults = await readSearchSnapshot();
     await shot("01b-settings-search-project-results");
     await record("settingsSearchProject", projectResults);
 
     await typeSettingsSearch("字体");
     await pressEnter();
-    await browser.waitUntil(
-      async () => (await readHighlightTarget()).found,
-      { timeout: 5_000, interval: 50, timeoutMsg: "回车后没有出现设置搜索高亮" },
-    );
+    await browser.waitUntil(async () => (await readHighlightTarget()).found, {
+      timeout: 5_000,
+      interval: 50,
+      timeoutMsg: "回车后没有出现设置搜索高亮",
+    });
     const highlight = await readHighlightTarget();
     await shot("01c-settings-search-jump-highlight");
     const targetExists = await browser.execute((targetId) => {
@@ -694,7 +684,10 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
       ).some((item) => item.getAttribute("data-settings-search-target") === targetId);
     }, highlight.targetId);
     await record("settingsSearchHighlight", { ...highlight, targetExists });
-    await record("settingsSearchInputPresent", await $('[data-testid="settings-search"]').isExisting());
+    await record(
+      "settingsSearchInputPresent",
+      await $('[data-testid="settings-search"]').isExisting(),
+    );
   });
 
   it("SET-02 设置→通用：单击 HTML 用浏览器打开默认关闭", async function () {
@@ -707,8 +700,7 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
       const target = Array.from(
         document.querySelectorAll<HTMLElement>("[data-settings-search-target]"),
       ).find(
-        (item) =>
-          item.getAttribute("data-settings-search-target") === "general.fileTreeHtmlClick",
+        (item) => item.getAttribute("data-settings-search-target") === "general.fileTreeHtmlClick",
       );
       target?.scrollIntoView({ block: "center" });
     });
@@ -733,7 +725,9 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
 
     const before = await browser.execute(() => ({
       rowCount: document.querySelectorAll('[data-testid="settings-projects-row-menu"]').length,
-      names: Array.from(document.querySelectorAll<HTMLElement>("[data-testid='settings-projects-row-menu']"))
+      names: Array.from(
+        document.querySelectorAll<HTMLElement>("[data-testid='settings-projects-row-menu']"),
+      )
         .map((item) => item.closest("li")?.innerText ?? "")
         .map((text) => text.replace(/\s+/gu, " ").trim()),
     }));
@@ -747,7 +741,8 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
       const roots = document.querySelectorAll('[data-testid="virtual-project-root-row"]').length;
       const dialogRoot = name?.closest('[role="dialog"]');
       return {
-        title: dialogRoot?.querySelector('[data-slot="dialog-title"], h2')?.textContent?.trim() ?? "",
+        title:
+          dialogRoot?.querySelector('[data-slot="dialog-title"], h2')?.textContent?.trim() ?? "",
         nameValue: name?.value ?? null,
         rootRowCount: roots,
         saveButton: Boolean(document.querySelector('[data-testid="virtual-project-save"]')),
@@ -773,7 +768,9 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
     await shot("03c-settings-projects-list-after-save");
     const after = await browser.execute(() => ({
       rowCount: document.querySelectorAll('[data-testid="settings-projects-row-menu"]').length,
-      names: Array.from(document.querySelectorAll<HTMLElement>("[data-testid='settings-projects-row-menu']"))
+      names: Array.from(
+        document.querySelectorAll<HTMLElement>("[data-testid='settings-projects-row-menu']"),
+      )
         .map((item) => item.closest("li")?.innerText ?? "")
         .map((text) => text.replace(/\s+/gu, " ").trim()),
     }));
@@ -792,8 +789,8 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
       async () =>
         browser.execute(
           (expected) =>
-            Array.from(document.querySelectorAll<HTMLElement>("li")).some(
-              (item) => (item.innerText ?? "").trim().startsWith(expected),
+            Array.from(document.querySelectorAll<HTMLElement>("li")).some((item) =>
+              (item.innerText ?? "").trim().startsWith(expected),
             ),
           originalName,
         ),
@@ -864,7 +861,9 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
     await waitForTestIdByDom("browser-responsive-preset-option-phone", { timeout: 10_000 });
     const presets = await browser.execute(() =>
       Array.from(
-        document.querySelectorAll<HTMLElement>('[data-testid^="browser-responsive-preset-option-"]'),
+        document.querySelectorAll<HTMLElement>(
+          '[data-testid^="browser-responsive-preset-option-"]',
+        ),
       ).map((item) => ({
         testId: item.dataset.testid ?? "",
         text: (item.textContent ?? "").replace(/\s+/gu, " ").trim(),
@@ -875,12 +874,8 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
       async () =>
         browser.execute(
           (widthId, heightId) => {
-            const width = document.querySelector<HTMLInputElement>(
-              `[data-testid="${widthId}"]`,
-            );
-            const height = document.querySelector<HTMLInputElement>(
-              `[data-testid="${heightId}"]`,
-            );
+            const width = document.querySelector<HTMLInputElement>(`[data-testid="${widthId}"]`);
+            const height = document.querySelector<HTMLInputElement>(`[data-testid="${heightId}"]`);
             return width?.value === "390" && height?.value === "844";
           },
           TID_BROWSER_RESPONSIVE_WIDTH_INPUT,
@@ -947,8 +942,8 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
       );
       const entryVisible = Boolean(
         siteSettingsEntry &&
-          siteSettingsEntry.getClientRects().length > 0 &&
-          window.getComputedStyle(siteSettingsEntry).display !== "none",
+        siteSettingsEntry.getClientRects().length > 0 &&
+        window.getComputedStyle(siteSettingsEntry).display !== "none",
       );
       return {
         addressBarWidth: width,
@@ -971,9 +966,7 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
         .querySelector<HTMLElement>('[data-testid="browser-more-site-settings"]')
         ?.textContent?.replace(/\s+/gu, " ")
         .trim(),
-      itemPresent: Boolean(
-        document.querySelector('[data-testid="browser-more-site-settings"]'),
-      ),
+      itemPresent: Boolean(document.querySelector('[data-testid="browser-more-site-settings"]')),
     }));
     await record("browserNarrowAddressBar", { metrics: narrow, compact, more });
     expect(Boolean((compact as { isCompactByModel: boolean }).isCompactByModel)).toBe(true);
@@ -1095,9 +1088,9 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
         browser.execute(() =>
           Boolean(
             document.querySelector('[role="menu"]') ||
-              Array.from(document.querySelectorAll<HTMLElement>("[role=menuitem]")).some((item) =>
-                (item.textContent ?? "").includes("用内置浏览器打开"),
-              ),
+            Array.from(document.querySelectorAll<HTMLElement>("[role=menuitem]")).some((item) =>
+              (item.textContent ?? "").includes("用内置浏览器打开"),
+            ),
           ),
         ),
       { timeout: 10_000, interval: 200, timeoutMsg: "右键菜单没有出现" },
@@ -1105,8 +1098,8 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
     await browser.pause(300);
     await shot("07b-file-tree-html-context-menu");
     const contextMenu = await browser.execute(() => ({
-      items: Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).map(
-        (item) => (item.textContent ?? "").replace(/\s+/gu, " ").trim(),
+      items: Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).map((item) =>
+        (item.textContent ?? "").replace(/\s+/gu, " ").trim(),
       ),
       hasOpen: Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).some(
         (item) => (item.textContent ?? "").trim() === "打开",
@@ -1154,12 +1147,15 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
     });
     await browser.pause(800);
     await shot("07c-file-tree-html-click-opens-browser");
-    const browserState = await browser.execute((addressId) => ({
-      addressValue:
-        document.querySelector<HTMLInputElement>(`[data-testid="${addressId}"]`)?.value ?? "",
-      browserTabCount: document.querySelectorAll('[data-side-pane-tab-id^="browser:"]').length,
-      previewVisible: Boolean(document.querySelector('[data-testid="preview-pane"]')),
-    }), TID_BROWSER_ADDRESS_INPUT);
+    const browserState = await browser.execute(
+      (addressId) => ({
+        addressValue:
+          document.querySelector<HTMLInputElement>(`[data-testid="${addressId}"]`)?.value ?? "",
+        browserTabCount: document.querySelectorAll('[data-side-pane-tab-id^="browser:"]').length,
+        previewVisible: Boolean(document.querySelector('[data-testid="preview-pane"]')),
+      }),
+      TID_BROWSER_ADDRESS_INPUT,
+    );
     await record("fileTreeHtmlClick", {
       previewState,
       contextMenu,
@@ -1250,13 +1246,17 @@ describe("UI 快赢视觉证据（真实 Desktop）", () => {
     await waitForTestIdByDom(TID_BROWSER_EXPORT_PNG_ITEM, { timeout: 10_000 });
     await browser.pause(400);
     await shot("08b-browser-more-export");
-    const exportMenu = (await browser.execute((pngId, pdfId) => {
-      const read = (testIdValue: string) => {
-        const item = document.querySelector<HTMLElement>(`[data-testid="${testIdValue}"]`);
-        return item ? (item.textContent ?? "").replace(/\s+/gu, " ").trim() : null;
-      };
-      return { png: read(pngId), pdf: read(pdfId) };
-    }, TID_BROWSER_EXPORT_PNG_ITEM, TID_BROWSER_EXPORT_PDF_ITEM)) as {
+    const exportMenu = (await browser.execute(
+      (pngId, pdfId) => {
+        const read = (testIdValue: string) => {
+          const item = document.querySelector<HTMLElement>(`[data-testid="${testIdValue}"]`);
+          return item ? (item.textContent ?? "").replace(/\s+/gu, " ").trim() : null;
+        };
+        return { png: read(pngId), pdf: read(pdfId) };
+      },
+      TID_BROWSER_EXPORT_PNG_ITEM,
+      TID_BROWSER_EXPORT_PDF_ITEM,
+    )) as {
       png: string | null;
       pdf: string | null;
     };

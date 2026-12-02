@@ -19,7 +19,7 @@ describe("Zhipu standard API templates", () => {
       }
       const rules = parseNibiBuiltinModelConfigRules(release.config.modelConfigRules);
       for (const family of ["zai", "bigmodel"]) {
-        for (const standard of [true]) {
+        {
           const templateId = `${family}-standard-api`;
           const template = templates.find(
             (item: { templateId: string }) => item.templateId === templateId,

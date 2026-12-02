@@ -3,8 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChannelClient, ChannelServer, createQueuePair } from "@nibi/rpc";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BUILTIN_MODEL_PROVIDER_IDS } from "@nibi/shared";
-import { accountProviderCredentialKey } from "../src/model-provider/accountProviderCredentialKey.js";
 
 const originalHome = process.env.HOME;
 const tempHomes: string[] = [];

@@ -45,12 +45,14 @@ function lastPathSegment(uri: string): string {
 }
 
 /** 去掉路径分隔与控制字符，长度限制与桌面 saveFile 的 basename 截断一致（120）。 */
+function replaceUnsafeDownloadFileNameChars(name: string): string {
+  return Array.from(name, (ch) =>
+    ch === "\\" || ch === "/" || (ch.codePointAt(0) ?? 0) <= 0x1f ? "_" : ch,
+  ).join("");
+}
+
 export function sanitizePluginUiDownloadFileName(name: string): string {
-  return name
-    .replace(/[\\/\u0000-\u001f]/g, "_")
-    .replace(/^\.+/, "")
-    .trim()
-    .slice(0, 120);
+  return replaceUnsafeDownloadFileNameChars(name).replace(/^\.+/, "").trim().slice(0, 120);
 }
 
 export function resolvePluginUiDownloadFileName(

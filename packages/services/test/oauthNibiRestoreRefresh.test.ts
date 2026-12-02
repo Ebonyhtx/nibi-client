@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { ApiError, NIBI_PROVIDER_ID, type OAuthProviderAdapter, type OAuthTokenSet } from "@nibi/shared";
-import type { IOAuthService } from "#src/oauth/oauth.js";
+import {
+  ApiError,
+  NIBI_PROVIDER_ID,
+  type OAuthProviderAdapter,
+  type OAuthTokenSet,
+} from "@nibi/shared";
 import { OAuthService } from "#src/oauth/oauthService.js";
 
 const services: OAuthService[] = [];
@@ -47,10 +51,12 @@ function fixture(options: FixtureOptions = {}) {
       code: new URL(url).searchParams.get("code") ?? "",
     }),
     // 登录即拿到一个已过期的 access token + 有效 refresh token：模拟"关机超过 token 生命期"。
-    exchangeToken: vi.fn(async (): Promise<OAuthTokenSet> => ({
-      accessToken: EXPIRED_ACCESS,
-      refreshToken: "refresh-1",
-    })),
+    exchangeToken: vi.fn(
+      async (): Promise<OAuthTokenSet> => ({
+        accessToken: EXPIRED_ACCESS,
+        refreshToken: "refresh-1",
+      }),
+    ),
     fetchUserInfo:
       options.fetchUserInfo ??
       (async () => ({ id: "user-1", username: "user-1", displayName: "User" })),
@@ -90,7 +96,12 @@ it("NIBI 启动恢复：access 过期但 refresh 有效 → 刷新并恢复登�
 it("NIBI 启动恢复：refresh 被服务端拒绝（invalid_grant）→ 才清会话", async () => {
   const f = fixture({
     refreshToken: async () => {
-      throw new ApiError({ message: "invalid_grant", url: "https://auth.example/token", method: "POST", status: 400 });
+      throw new ApiError({
+        message: "invalid_grant",
+        url: "https://auth.example/token",
+        method: "POST",
+        status: 400,
+      });
     },
   });
   await f.login();

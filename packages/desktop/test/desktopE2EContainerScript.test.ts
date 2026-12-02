@@ -1,12 +1,27 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { insertVerifiedDockerSpecRow } from "../scripts/conversation-docker-plan.mjs";
 
 const repoRoot = process.cwd();
 const containerScriptPath = resolve(repoRoot, "scripts/test-desktop-e2e-container.sh");
+
+function resolveUsableBashExecutable(): string | null {
+  if (process.platform !== "win32") {
+    return "bash";
+  }
+  const candidates = [
+    process.env.NIBI_TEST_BASH,
+    join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe"),
+    join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Git", "bin", "bash.exe"),
+    join(process.env.LOCALAPPDATA ?? "", "Programs", "Git", "bin", "bash.exe"),
+  ].filter((candidate): candidate is string => Boolean(candidate && existsSync(candidate)));
+  return candidates[0] ?? null;
+}
+
+const usableBashExecutable = resolveUsableBashExecutable();
 
 describe("desktop E2E container presets", () => {
   it("keeps the default smoke preset free of stale conversation specs", () => {
@@ -123,7 +138,7 @@ function runContainerScriptWithFakeDocker(env: Record<string, string>) {
       encoding: "utf8",
       env: {
         ...process.env,
-        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+        PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`,
         SKIP_IMAGE_BUILD: "1",
         E2E_ARTIFACT_DIR: join(dir, "artifacts"),
         PERF_SAMPLE_INTERVAL_SECONDS: "1",
@@ -141,7 +156,7 @@ function runContainerScriptWithFakeDocker(env: Record<string, string>) {
   }
 }
 
-describe("desktop E2E verified spec source", () => {
+describe.skipIf(!usableBashExecutable)("desktop E2E verified spec source", () => {
   // `--print-spec` 必须在任何 Docker 检查之前退出：这里把 docker 换成必然失败的桩，
   // 一旦脚本仍去探测 daemon，status 就会变成 1。
   function printSpec(preset: string) {
@@ -150,11 +165,15 @@ describe("desktop E2E verified spec source", () => {
       const binDir = join(dir, "bin");
       mkdirSync(binDir);
       writeFileSync(join(binDir, "docker"), "#!/usr/bin/env bash\nexit 42\n", { mode: 0o755 });
-      const result = spawnSync("bash", [containerScriptPath, "--print-spec", preset], {
-        cwd: repoRoot,
-        encoding: "utf8",
-        env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
-      });
+      const result = spawnSync(
+        usableBashExecutable!,
+        [containerScriptPath, "--print-spec", preset],
+        {
+          cwd: repoRoot,
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
+        },
+      );
       return {
         status: result.status,
         stdout: (result.stdout ?? "").trim(),

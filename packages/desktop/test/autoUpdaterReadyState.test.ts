@@ -16,7 +16,6 @@ const { loggerErrorMock, loggerInfoMock, loggerWarnMock, readFileMock, spawnMock
 
 const originalPlatform = process.platform;
 
-const ONE_HOUR_MS = 60 * 60 * 1000;
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const TWO_MINUTES_MS = 2 * 60 * 1000;
 
@@ -299,11 +298,8 @@ describe("autoUpdater ready state sync", () => {
     };
     browserWindows.push(win);
 
-    const {
-      initAutoUpdater,
-      checkForUpdateMenuClick,
-      setAutoUpdaterNetworkPolicyFailure,
-    } = await import("../src/main/autoUpdater.js");
+    const { initAutoUpdater, checkForUpdateMenuClick, setAutoUpdaterNetworkPolicyFailure } =
+      await import("../src/main/autoUpdater.js");
     const failure = new Error("auto-updater netSession setProxy failed");
     setAutoUpdaterNetworkPolicyFailure(failure);
 
@@ -317,9 +313,7 @@ describe("autoUpdater ready state sync", () => {
     );
     expect(win.webContents.send).toHaveBeenCalledWith(PlatformChannels.UpdateCheckResult, {
       kind: "error",
-      message: expect.stringContaining(
-        "refusing to fall back to the default network session",
-      ),
+      message: expect.stringContaining("refusing to fall back to the default network session"),
     });
   });
 
@@ -796,8 +790,7 @@ describe("autoUpdater ready state sync", () => {
     expect(autoUpdaterMock.setFeedURL).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: "custom",
-        manifestUrl:
-          "https://zcode.z.ai/api/v1/releases/electron/manifest?platform=old&channel=1",
+        manifestUrl: "https://zcode.z.ai/api/v1/releases/electron/manifest?platform=old&channel=1",
         releasePlatform: "darwin-aarch64",
       }),
     );

@@ -179,7 +179,6 @@ import {
 } from "./test/e2e/helpers/passive-agent-startup-fixture.js";
 import { seedSessionHistoryFirstFixture } from "./test/e2e/helpers/session-history-first-fixture.js";
 import { seedTaskIndexRowAuthorityFixture } from "./test/e2e/helpers/task-list-row-authority-fixture.js";
-import { seedDeleteAllArchivedTasksFixture } from "./test/e2e/helpers/delete-all-archived-tasks-fixture.js";
 import { seedTaskTitleMarqueeFixture } from "./test/e2e/helpers/task-title-marquee-fixture.js";
 import { seedAppUsageE2EFixture } from "./test/e2e/helpers/usage-stats-app-usage-fixture.js";
 
@@ -428,9 +427,7 @@ const E2E_PROVIDER_PRESETS = {
   },
 } as const;
 type E2EProviderPresetName = keyof typeof E2E_PROVIDER_PRESETS;
-const upstreamE2EContextWindowOverride = readPositiveIntegerEnv(
-  "NIBI_E2E_UPSTREAM_CONTEXT_WINDOW",
-);
+const upstreamE2EContextWindowOverride = readPositiveIntegerEnv("NIBI_E2E_UPSTREAM_CONTEXT_WINDOW");
 const upstreamE2EMaxOutputTokensOverride = readPositiveIntegerEnv(
   "NIBI_E2E_UPSTREAM_MAX_OUTPUT_TOKENS",
 );
@@ -776,9 +773,7 @@ function resolvePluginReplayFixturePaths(specs: string[]): string[] {
   // replay 时把目录直接交给 replay loader，readFileSync(dir) 报 EISDIR。
   // 正式 spec 必须按 case 名取自己的 case-local fixture 文件，不能加载整目录。
   const normalizedSpecs = specs.map((spec) => spec.replaceAll("\\", "/"));
-  const pluginSpecs = normalizedSpecs.filter((spec) =>
-    spec.includes("/test/e2e/plugins/"),
-  );
+  const pluginSpecs = normalizedSpecs.filter((spec) => spec.includes("/test/e2e/plugins/"));
   if (pluginSpecs.length === 0) {
     return [];
   }
@@ -839,7 +834,7 @@ function readE2EProviderPresetName(): E2EProviderPresetName {
   );
 }
 
-function resolveActiveE2EProviderEnv(specs: string[] = configuredE2ESpecs) {
+function resolveActiveE2EProviderEnv(_specs: string[] = configuredE2ESpecs) {
   return {
     providerId: e2eProviderPreset.providerId,
     providerName: e2eProviderPreset.providerName,
@@ -3963,13 +3958,12 @@ function seedE2EBuiltInSubagentModelOverrides(specs: string[] = []) {
         providerId: E2E_PROVIDER_ALTERNATE_PROVIDER_ID,
         modelId: E2E_PROVIDER_SECONDARY_MODEL,
       };
-  const initialGeneralPurposeSelection =
-    runtimeCatalogSpec
-      ? overrideSelection
-      : {
-          providerId: e2eProviderPreset.providerId,
-          modelId: e2eProviderPreset.model,
-        };
+  const initialGeneralPurposeSelection = runtimeCatalogSpec
+    ? overrideSelection
+    : {
+        providerId: e2eProviderPreset.providerId,
+        modelId: e2eProviderPreset.model,
+      };
   mkdirSync(E2E_APP_CONFIG_DIR, { recursive: true });
   writeFileSync(
     E2E_AGENTS_STATE_FILE,

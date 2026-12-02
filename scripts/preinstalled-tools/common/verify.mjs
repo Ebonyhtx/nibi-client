@@ -13,9 +13,8 @@
  */
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -63,7 +62,9 @@ export async function unpackArchive(archivePath, unpackRoot) {
   const { promisify } = await import("node:util");
   const run = promisify(execFile);
   // 统一用 Windows 自带 bsdtar（System32\tar.exe）：PATH 的 GNU tar 会把 C:\ 当远程主机。
-  await run("C:/Windows/System32/tar.exe", ["-xzf", archivePath, "-C", unpackDir], { maxBuffer: 32 * 1024 * 1024 });
+  await run("C:/Windows/System32/tar.exe", ["-xzf", archivePath, "-C", unpackDir], {
+    maxBuffer: 32 * 1024 * 1024,
+  });
   return unpackDir;
 }
 
@@ -116,7 +117,10 @@ export function runRuntimeCheck({ unpackDir, entry, check, checkTempDir }) {
       const ok = !timedOut && exitCode === 0 && output.includes(check.expectedOutput);
       resolve({
         ok,
-        output: output.length > 8000 ? output.slice(0, 8000) + `…(+${output.length - 8000} bytes)` : output,
+        output:
+          output.length > 8000
+            ? output.slice(0, 8000) + `…(+${output.length - 8000} bytes)`
+            : output,
         durationMs: Date.now() - startedAt,
         exitCode,
         timedOut,
@@ -138,7 +142,9 @@ export async function verifyArchive({ archivePath, entry, verifyDir, extraRequir
   const missing = [];
   for (const relativePath of [...entry.requiredFiles, ...extraRequiredFiles]) {
     const target = join(unpackDir, ...relativePath.split("/"));
-    const exists = await stat(target).then((s) => s.isFile() || s.isDirectory()).catch(() => false);
+    const exists = await stat(target)
+      .then((s) => s.isFile() || s.isDirectory())
+      .catch(() => false);
     if (!exists) missing.push(relativePath);
   }
   if (missing.length) {
@@ -161,7 +167,10 @@ export async function verifyArchive({ archivePath, entry, verifyDir, extraRequir
   const failed = results.filter((result) => !result.ok);
   if (failed.length) {
     const detail = failed
-      .map((result) => `args=${JSON.stringify(result.args)} exit=${result.exitCode} timedOut=${result.timedOut}\n输出片段: ${result.output.slice(0, 2000)}`)
+      .map(
+        (result) =>
+          `args=${JSON.stringify(result.args)} exit=${result.exitCode} timedOut=${result.timedOut}\n输出片段: ${result.output.slice(0, 2000)}`,
+      )
       .join("\n---\n");
     throw new Error(`运行检查失败 (${failed.length}/${results.length}):\n${detail}`);
   }

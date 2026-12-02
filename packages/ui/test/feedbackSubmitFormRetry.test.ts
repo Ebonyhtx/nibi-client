@@ -252,7 +252,9 @@ describe("FeedbackSubmitForm retry", () => {
         );
       });
       expect(formCapture.logProps?.checked).toBe(includeLogs ?? true);
-      act(() => (formCapture.logProps?.onCheckedChange as (checked: boolean) => void)(false));
+      const logProps = formCapture.logProps;
+      if (!logProps) throw new Error("missing logProps");
+      act(() => (logProps.onCheckedChange as (checked: boolean) => void)(false));
       await act(async () => {
         await getCapturedSubmit()();
       });

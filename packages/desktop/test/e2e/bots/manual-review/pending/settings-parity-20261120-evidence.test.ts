@@ -58,7 +58,10 @@ import {
 import { reloadElectronSessionSafely } from "../../../helpers/e2e-electron-reload.js";
 import { getPluginReferenceCatalog } from "../../../helpers/plugin-management-lifecycle.js";
 import { startDraftFromProject } from "../../../helpers/project-sidebar.js";
-import { readPluginSeedState, seedOfficialPluginsViaCli } from "../../../helpers/tier2-sixth-batch.js";
+import {
+  readPluginSeedState,
+  seedOfficialPluginsViaCli,
+} from "../../../helpers/tier2-sixth-batch.js";
 import {
   V4_MAIN_PANE_ID,
   clickV4Send,
@@ -168,7 +171,9 @@ async function shotClip(
     // WebDriver Classic saveScreenshot has no clip; capturePage keeps the artifact to the
     // requested pane instead of the whole window.
     const base64 = (await browser.electron.execute(async (electron, currentClip) => {
-      const win = electron.BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+      const win = electron.BrowserWindow.getAllWindows().find(
+        (candidate) => !candidate.isDestroyed(),
+      );
       if (!win) return null;
       const image = await win.webContents.capturePage({
         height: currentClip.height,
@@ -273,7 +278,9 @@ interface WindowGeometry {
 
 async function setMainWindowSize(width: number, height: number): Promise<WindowGeometry | null> {
   const original = (await browser.electron.execute((electron) => {
-    const win = electron.BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+    const win = electron.BrowserWindow.getAllWindows().find(
+      (candidate) => !candidate.isDestroyed(),
+    );
     return win
       ? {
           minimum: win.getMinimumSize() as [number, number],
@@ -283,7 +290,9 @@ async function setMainWindowSize(width: number, height: number): Promise<WindowG
   })) as WindowGeometry | null;
   await browser.electron.execute(
     (electron, w, h) => {
-      const win = electron.BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+      const win = electron.BrowserWindow.getAllWindows().find(
+        (candidate) => !candidate.isDestroyed(),
+      );
       win?.setMinimumSize(200, 200);
       win?.setContentSize(w, h);
     },
@@ -298,20 +307,6 @@ async function setMainWindowSize(width: number, height: number): Promise<WindowG
     { timeout: 10_000, interval: 100, timeoutMsg: `窗口尺寸 ${width}x${height} 未收敛` },
   );
   return original;
-}
-
-async function restoreMainWindowSize(original: WindowGeometry | null): Promise<void> {
-  if (!original) return;
-  await browser.electron.execute(
-    (electron, minimum, size) => {
-      const win = electron.BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
-      win?.setMinimumSize(minimum[0], minimum[1]);
-      win?.setContentSize(size[0], size[1]);
-    },
-    original.minimum,
-    original.size,
-  );
-  await browser.pause(250);
 }
 
 async function isTestIdPresent(testIdValue: string): Promise<boolean> {
@@ -407,14 +402,13 @@ function readAgentBehaviorFacts(): Promise<AgentBehaviorFacts> {
         const switchEl = row.querySelector<HTMLElement>('button[role="switch"]');
         const selectEl = row.querySelector<HTMLElement>('[role="combobox"]');
         const labelEl =
-          row.querySelector<HTMLElement>("div.font-medium") ?? row.querySelector<HTMLElement>("div");
+          row.querySelector<HTMLElement>("div.font-medium") ??
+          row.querySelector<HTMLElement>("div");
         return {
           checked: switchEl?.getAttribute("aria-checked") ?? null,
           controlKind: switchEl ? "switch" : selectEl ? "select" : "unknown",
           controlTestId:
-            switchEl?.getAttribute("data-testid") ??
-            selectEl?.getAttribute("data-testid") ??
-            null,
+            switchEl?.getAttribute("data-testid") ?? selectEl?.getAttribute("data-testid") ?? null,
           label: labelEl?.textContent?.replace(/\s+/gu, " ").trim() ?? null,
           target: row.getAttribute("data-settings-search-target"),
           text: (row.innerText ?? "").replace(/\s+/gu, " ").trim().slice(0, 400),
@@ -459,23 +453,26 @@ interface SubagentAvatarFacts {
 }
 
 function readSubagentAvatar(name: string): Promise<SubagentAvatarFacts> {
-  return browser.execute((rowTestId) => {
-    const row = document.querySelector<HTMLElement>(`[data-testid="${rowTestId}"]`);
-    const avatar = row?.querySelector<SVGSVGElement>("svg[data-subagent-avatar]") ?? null;
-    const body =
-      avatar?.querySelector<SVGRectElement>("rect.wf-face-body") ??
-      avatar?.querySelector<SVGRectElement>("rect") ??
-      null;
-    return {
-      avatarCount: row?.querySelectorAll("svg[data-subagent-avatar]").length ?? 0,
-      avatarHtmlHead: avatar?.outerHTML.slice(0, 600) ?? null,
-      bodyComputedFill: body ? getComputedStyle(body).fill : null,
-      bodyFillAttribute: body?.getAttribute("fill") ?? null,
-      inlineFaceBody: avatar?.style.getPropertyValue("--wf-face-body").trim() ?? null,
-      rowPresent: Boolean(row),
-      rowText: row ? (row.innerText ?? "").replace(/\s+/gu, " ").trim().slice(0, 400) : null,
-    };
-  }, testId(TID_SUBAGENT_ROW, name));
+  return browser.execute(
+    (rowTestId) => {
+      const row = document.querySelector<HTMLElement>(`[data-testid="${rowTestId}"]`);
+      const avatar = row?.querySelector<SVGSVGElement>("svg[data-subagent-avatar]") ?? null;
+      const body =
+        avatar?.querySelector<SVGRectElement>("rect.wf-face-body") ??
+        avatar?.querySelector<SVGRectElement>("rect") ??
+        null;
+      return {
+        avatarCount: row?.querySelectorAll("svg[data-subagent-avatar]").length ?? 0,
+        avatarHtmlHead: avatar?.outerHTML.slice(0, 600) ?? null,
+        bodyComputedFill: body ? getComputedStyle(body).fill : null,
+        bodyFillAttribute: body?.getAttribute("fill") ?? null,
+        inlineFaceBody: avatar?.style.getPropertyValue("--wf-face-body").trim() ?? null,
+        rowPresent: Boolean(row),
+        rowText: row ? (row.innerText ?? "").replace(/\s+/gu, " ").trim().slice(0, 400) : null,
+      };
+    },
+    testId(TID_SUBAGENT_ROW, name),
+  );
 }
 
 function colorToHex(value: string | null | undefined): string | null {
@@ -504,15 +501,18 @@ async function readSettingsPluginRows(): Promise<Record<string, unknown>> {
     await clickSettingsSection("plugin");
     await browser.waitUntil(
       () =>
-        browser.execute((ids) => {
-          return ids.every((id) =>
-            Boolean(
-              document.querySelector(
-                `[data-testid="plugin-settings-plugin-row"][data-plugin-id="${id}"]`,
+        browser.execute(
+          (ids) => {
+            return ids.every((id) =>
+              Boolean(
+                document.querySelector(
+                  `[data-testid="plugin-settings-plugin-row"][data-plugin-id="${id}"]`,
+                ),
               ),
-            ),
-          );
-        }, [...OFFICE_PLUGIN_IDS]),
+            );
+          },
+          [...OFFICE_PLUGIN_IDS],
+        ),
       { timeout: 45_000, interval: 300, timeoutMsg: "设置页 Plugins 没有列出四个 Office 插件" },
     );
     const rows = (await browser.execute(
@@ -657,10 +657,10 @@ function readPluginPickerFacts(): Promise<PickerFacts> {
               y: Math.floor(rect.top),
             }
           : null,
-        panelText: panel ? (panel.innerText ?? "").replace(/\s+/gu, " ").trim().slice(0, 1200) : null,
-        sectionHeaders: Array.from(
-          panel?.querySelectorAll<HTMLElement>("[data-section-id]") ?? [],
-        )
+        panelText: panel
+          ? (panel.innerText ?? "").replace(/\s+/gu, " ").trim().slice(0, 1200)
+          : null,
+        sectionHeaders: Array.from(panel?.querySelectorAll<HTMLElement>("[data-section-id]") ?? [])
           .filter((element) =>
             (element.getAttribute("data-testid") ?? "").includes("prompt-suggestion-section-"),
           )
@@ -747,8 +747,7 @@ async function waitForPluginPromptAccepted(timeout = 120_000): Promise<PromptAcc
             timeline?.querySelectorAll<HTMLElement>("[data-row-id]") ?? [],
           ).find(
             (row) =>
-              row.classList.contains("group/user-row") &&
-              (row.innerText ?? "").includes(marker),
+              row.classList.contains("group/user-row") && (row.innerText ?? "").includes(marker),
           );
           return {
             composerText: input?.__nibiLexicalInputE2E?.getText() ?? null,
@@ -925,10 +924,7 @@ async function openSpreadsheetPluginSidePanel(): Promise<SidePanePluginPanelFact
       cardPresent = await browser
         .waitUntil(
           () =>
-            browser.execute(
-              (selector) => Boolean(document.querySelector(selector)),
-              cardSelector,
-            ),
+            browser.execute((selector) => Boolean(document.querySelector(selector)), cardSelector),
           { timeout: 20_000, interval: 300, timeoutMsg: "插件市场搜索后仍没有 Spreadsheets" },
         )
         .then(() => true)
@@ -953,7 +949,8 @@ async function openSpreadsheetPluginSidePanel(): Promise<SidePanePluginPanelFact
       .then(() => true)
       .catch(() => false);
     if (!openButtonPresent) {
-      base.reason = "plugin-store-open-ui button not rendered (item not installed or not a UI plugin)";
+      base.reason =
+        "plugin-store-open-ui button not rendered (item not installed or not a UI plugin)";
       const factsText = await browser.execute((selector) => {
         const card = document.querySelector<HTMLElement>(selector);
         return card ? (card.innerText ?? "").replace(/\s+/gu, " ").trim() : null;
@@ -998,19 +995,16 @@ async function openSpreadsheetPluginSidePanel(): Promise<SidePanePluginPanelFact
       },
       { timeout: 90_000, interval: 500, timeoutMsg: "plugin-ui-card 一直停在 loading" },
     );
-    const panelFacts = await browser.execute(
-      (cardTestId) => {
-        const card = document.querySelector<HTMLElement>(`[data-testid="${cardTestId}"]`);
-        const surface = card?.closest<HTMLElement>("[data-plugin-ui-surface-id]");
-        return {
-          cardText: card ? (card.innerText ?? "").replace(/\s+/gu, " ").trim() : null,
-          phase: card?.getAttribute("data-plugin-ui-phase") ?? null,
-          surfaceId: surface?.getAttribute("data-plugin-ui-surface-id") ?? null,
-          tabCount: document.querySelectorAll("[data-side-pane-tab-id]").length,
-        };
-      },
-      TID_PLUGIN_UI_CARD,
-    );
+    const panelFacts = await browser.execute((cardTestId) => {
+      const card = document.querySelector<HTMLElement>(`[data-testid="${cardTestId}"]`);
+      const surface = card?.closest<HTMLElement>("[data-plugin-ui-surface-id]");
+      return {
+        cardText: card ? (card.innerText ?? "").replace(/\s+/gu, " ").trim() : null,
+        phase: card?.getAttribute("data-plugin-ui-phase") ?? null,
+        surfaceId: surface?.getAttribute("data-plugin-ui-surface-id") ?? null,
+        tabCount: document.querySelectorAll("[data-side-pane-tab-id]").length,
+      };
+    }, TID_PLUGIN_UI_CARD);
     base.phase = panelFacts.phase;
     base.surfaceId = panelFacts.surfaceId;
     base.tabCount = panelFacts.tabCount;
@@ -1122,17 +1116,21 @@ describe("Settings parity evidence（真实 Desktop）", () => {
     const screenshotBottom = bottomRect
       ? await shotClip("01b-settings-agent-behavior-bottom", bottomRect, { maxHeight: 900 })
       : null;
-    const todosVisibility = (await browser.execute((selector, rowSelector) => {
-      const main = document.querySelector<HTMLElement>(selector);
-      const row = document.querySelector<HTMLElement>(rowSelector);
-      if (!main || !row) return { present: false, visible: false };
-      const mainRect = main.getBoundingClientRect();
-      const rowRect = row.getBoundingClientRect();
-      return {
-        present: true,
-        visible: rowRect.top >= mainRect.top - 1 && rowRect.bottom <= mainRect.bottom + 1,
-      };
-    }, SETTINGS_MAIN_SELECTOR, '[data-settings-search-target="agentBehavior.todos"]')) as {
+    const todosVisibility = (await browser.execute(
+      (selector, rowSelector) => {
+        const main = document.querySelector<HTMLElement>(selector);
+        const row = document.querySelector<HTMLElement>(rowSelector);
+        if (!main || !row) return { present: false, visible: false };
+        const mainRect = main.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+        return {
+          present: true,
+          visible: rowRect.top >= mainRect.top - 1 && rowRect.bottom <= mainRect.bottom + 1,
+        };
+      },
+      SETTINGS_MAIN_SELECTOR,
+      '[data-settings-search-target="agentBehavior.todos"]',
+    )) as {
       present: boolean;
       visible: boolean;
     };
@@ -1165,9 +1163,7 @@ describe("Settings parity evidence（真实 Desktop）", () => {
     for (const row of switches) {
       expect(["true", "false"]).toContain(row.checked);
     }
-    const toolSearch = current.rows.find(
-      (row) => row.target === "agentBehavior.toolSearch",
-    );
+    const toolSearch = current.rows.find((row) => row.target === "agentBehavior.toolSearch");
     expect(toolSearch?.controlKind).toBe("select");
     expect(toolSearch?.valueText?.length ?? 0).toBeGreaterThan(0);
   });
@@ -1178,11 +1174,14 @@ describe("Settings parity evidence（真实 Desktop）", () => {
     await clickSettingsSection("subagents");
     await waitForTestIdByDom(testId(TID_SUBAGENT_ROW, "general-purpose"), { timeout: 60_000 });
     await waitForTestIdByDom(testId(TID_SUBAGENT_ROW, "Explore"), { timeout: 60_000 });
-    await browser.execute((rowTestId) => {
-      document
-        .querySelector<HTMLElement>(`[data-testid="${rowTestId}"]`)
-        ?.scrollIntoView({ block: "start" });
-    }, testId(TID_SUBAGENT_ROW, "general-purpose"));
+    await browser.execute(
+      (rowTestId) => {
+        document
+          .querySelector<HTMLElement>(`[data-testid="${rowTestId}"]`)
+          ?.scrollIntoView({ block: "start" });
+      },
+      testId(TID_SUBAGENT_ROW, "general-purpose"),
+    );
     await browser.pause(400);
     const general = await readSubagentAvatar("general-purpose");
     const explore = await readSubagentAvatar("Explore");
@@ -1293,10 +1292,11 @@ describe("Settings parity evidence（真实 Desktop）", () => {
     expect(await clickV4SlashOption(PLUGIN_OPTION_ID)).toBe(true);
     const canonical = `plugin://${PLUGIN_ID}`;
     await waitForComposerContains([canonical], 20_000);
-    await browser.waitUntil(
-      async () => !(await isTestIdPresent(TID_PROMPT_SUGGESTION_PANEL)),
-      { timeout: 15_000, interval: 200, timeoutMsg: "选中 plugin mention 后面板没有关闭" },
-    );
+    await browser.waitUntil(async () => !(await isTestIdPresent(TID_PROMPT_SUGGESTION_PANEL)), {
+      timeout: 15_000,
+      interval: 200,
+      timeoutMsg: "选中 plugin mention 后面板没有关闭",
+    });
     const composerAfterMention = await readComposerFacts();
     record("c.composerAfterMention", composerAfterMention);
     expect(composerAfterMention.bridgeText ?? "").toContain(canonical);
@@ -1315,10 +1315,7 @@ describe("Settings parity evidence（真实 Desktop）", () => {
     const composerFacts = await readComposerFacts();
     record("c.composerWithPrompt", { ...composerFacts, text: composerWithPrompt });
     const composerRect = await readUnionRect(
-      [
-        `${PANE_SELECTOR} form`,
-        `${PANE_SELECTOR} [data-testid="${TID_V4_COMPOSER_INPUT}"]`,
-      ],
+      [`${PANE_SELECTOR} form`, `${PANE_SELECTOR} [data-testid="${TID_V4_COMPOSER_INPUT}"]`],
       12,
     );
     const composerScreenshot = composerRect
@@ -1364,7 +1361,8 @@ describe("Settings parity evidence（真实 Desktop）", () => {
     await waitForV4TimelineContaining(REPLY_MARKER, 180_000);
     await waitForV4AssistantMessageContaining(REPLY_MARKER, 180_000);
     await waitForV4Pane(
-      (snapshot) => !snapshot.canStop && snapshot.sessionId !== "draft" && snapshot.sessionId !== null,
+      (snapshot) =>
+        !snapshot.canStop && snapshot.sessionId !== "draft" && snapshot.sessionId !== null,
       "plugin 发送回合没有完成",
       180_000,
     );

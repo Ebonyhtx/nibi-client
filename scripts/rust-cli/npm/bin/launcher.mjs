@@ -41,10 +41,7 @@ export const FORWARDED_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", "
 /**
  * 返回本机应使用的平台包名；不支持的平台直接抛错（错误文本面向终端用户）。
  */
-export function platformPackageName({
-  platform = process.platform,
-  arch = process.arch,
-} = {}) {
+export function platformPackageName({ platform = process.platform, arch = process.arch } = {}) {
   const key = `${platform}-${arch}`;
   const packageName = PLATFORM_PACKAGES[key];
   if (!packageName) {
@@ -101,8 +98,8 @@ export function detectManagerMarker({ env = process.env, launcherUrl = import.me
   }
 
   const userAgent = env.npm_config_user_agent ?? "";
-  if (/^pnpm\//u.test(userAgent)) return "NIBI_MANAGED_BY_PNPM";
-  if (/^bun\//u.test(userAgent)) return "NIBI_MANAGED_BY_BUN";
+  if (userAgent.startsWith("pnpm/")) return "NIBI_MANAGED_BY_PNPM";
+  if (userAgent.startsWith("bun/")) return "NIBI_MANAGED_BY_BUN";
 
   const normalized = launcherPath(launcherUrl);
   if (/(?:^|\/)\.bun(?:\/|$)|(?:^|\/)bun\/install\/global(?:\/|$)/u.test(normalized)) {

@@ -14,7 +14,6 @@ import {
   parseProviderTemplateMap,
 } from "@nibi/provider";
 import { NodePersonalProviderConfigRepository } from "../src/personal-provider-config-repository.js";
-import { encodeProviderConfigFile } from "../src/provider-config-file-codec.js";
 import { NodeModelSelectionConfigRepository } from "../src/model-selection-config-repository.js";
 
 let directory: string;
@@ -283,5 +282,4 @@ describe("Todo104 个人规则原子落盘", () => {
     ).rejects.toThrow();
     expect(await readFile(filePath, "utf8")).toBe(bad);
   });
-
 });

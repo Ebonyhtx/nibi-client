@@ -15,9 +15,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export async function runStoragePreparePhase({ bin, binArgs, isNode, home, dotDir, checks }) {
-  const { createHash } = await import("node:crypto");
-  const { createInterface } = await import("node:readline");
-
   const prepareHome = (name) => {
     const root = join(home, `prepare-${name}`);
     mkdirSync(root, { recursive: true });
@@ -38,12 +35,11 @@ export async function runStoragePreparePhase({ bin, binArgs, isNode, home, dotDi
           NIBI_SESSION_DB_PATH: dbPath,
         }),
   });
-  const expectedDatabaseId = (dbPath) =>
-    createHash("sha256").update(resolve(dbPath)).digest("hex");
+  const expectedDatabaseId = (dbPath) => createHash("sha256").update(resolve(dbPath)).digest("hex");
 
   // Host 角色跑一遍握手；返回帧与退出码。
   const runPrepare = (caseHome, dbPath, { reuse = false, prewrite = null } = {}) =>
-    new Promise((resolveRun, rejectRun) => {
+    new Promise((resolveRun, _rejectRun) => {
       if (prewrite !== null) writeFileSync(dbPath, prewrite);
       const child = spawn(bin, [...binArgs, "--prepare-storage"], {
         cwd: caseHome,
@@ -73,9 +69,7 @@ export async function runStoragePreparePhase({ bin, binArgs, isNode, home, dotDi
         }
         if (frame?.method === "startup/storagePath") {
           storagePath = frame.params?.path ?? null;
-          child.stdin.write(
-            `${JSON.stringify({ method: "startup/storagePathReady", reuse })}\n`,
-          );
+          child.stdin.write(`${JSON.stringify({ method: "startup/storagePathReady", reuse })}\n`);
         } else if (frame?.method === "startup/storageState") {
           if (stateFrames.length === 0) firstFrameAt = Date.now() - startedAt;
           stateFrames.push(frame.params ?? {});
@@ -210,5 +204,4 @@ export async function runStoragePreparePhase({ bin, binArgs, isNode, home, dotDi
   if (checks.storagePrepareCorruptExit !== 1 || checks.storagePrepareCorruptCode !== "corrupt") {
     throw new Error("corrupt case did not fail with corrupt");
   }
-
 }

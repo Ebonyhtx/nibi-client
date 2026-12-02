@@ -109,7 +109,7 @@ async function mapWithConcurrency<Input, Output>(
   run: (item: Input, index: number) => Promise<Output>,
 ): Promise<Output[]> {
   if (items.length === 0) return [];
-  const results = new Array<Output>(items.length);
+  const results = Array.from<Output>({ length: items.length });
   let nextIndex = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
     for (;;) {
@@ -308,7 +308,10 @@ function turnOrdinalByProductTurn(rows: readonly WireConversationRow[]): Map<str
   return result;
 }
 
-function rowTurnOrdinal(row: WireConversationRow, ordinals: Map<string, number>): number | undefined {
+function rowTurnOrdinal(
+  row: WireConversationRow,
+  ordinals: Map<string, number>,
+): number | undefined {
   return row.productTurnId ? ordinals.get(row.productTurnId) : undefined;
 }
 
@@ -337,7 +340,9 @@ function hasUnsupportedArtifactReference(value: unknown): boolean {
  * 只降级「已定稿但无法承载」的内容；运行中的轮次/行/工具/子代理仍由
  * collectShareStructureIssues 阻断 —— 那些内容尚未定稿，跳过等于分享半成品。
  */
-function sanitizeUnsupportedShareStructures(rows: readonly WireConversationRow[]): WireConversationRow[] {
+function sanitizeUnsupportedShareStructures(
+  rows: readonly WireConversationRow[],
+): WireConversationRow[] {
   const sanitized: WireConversationRow[] = [];
   for (const row of rows) {
     if (row.kind === "timelineMarker") {
@@ -583,7 +588,9 @@ function buildTurnPreflightResults(
   });
 }
 
-function removeIndependentArtifactRows(rows: readonly WireConversationRow[]): WireConversationRow[] {
+function removeIndependentArtifactRows(
+  rows: readonly WireConversationRow[],
+): WireConversationRow[] {
   // 文件候选来自用户输入附件和最终可见的 Assistant 预览卡片；内嵌图片随后独立转换。历史 artifact row
   // 若没有对应预览卡片，不再作为第三条独立发现来源进入公开 projection。
   return rows.filter((row) => row.kind !== "artifact");

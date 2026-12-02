@@ -11,12 +11,14 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { lstat, readdir, readlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Transform } from "node:stream";
 import { createGzip } from "node:zlib";
 
 function writeTarOctal(buffer, offset, length, value) {
-  const text = Math.trunc(value).toString(8).padStart(length - 1, "0");
+  const text = Math.trunc(value)
+    .toString(8)
+    .padStart(length - 1, "0");
   buffer.write(text.slice(-(length - 1)), offset, length - 1, "ascii");
   buffer[offset + length - 1] = 0;
 }
@@ -38,11 +40,9 @@ export function splitUstarPath(normalizedPath) {
 function buildUstarHeader(entry) {
   const header = Buffer.alloc(512, 0);
   const { name, prefix } = splitUstarPath(entry.relativePath);
-  const mode =
-    entry.type === "file" ? entry.mode : entry.type === "directory" ? 0o755 : 0o777;
+  const mode = entry.type === "file" ? entry.mode : entry.type === "directory" ? 0o755 : 0o777;
   const size = entry.type === "file" ? entry.size : 0;
-  const typeFlag =
-    entry.type === "directory" ? "5" : entry.type === "symlink" ? "2" : "0";
+  const typeFlag = entry.type === "directory" ? "5" : entry.type === "symlink" ? "2" : "0";
 
   header.write(name, 0, 100, "utf8");
   writeTarOctal(header, 100, 8, mode);
@@ -127,10 +127,11 @@ async function* walkTree(rootPath) {
     const current = stack.pop();
     const stat = await lstat(current.absolute);
     if (stat.isDirectory()) {
-      if (current.relative) yield { type: "directory", relativePath: current.relative + "/", size: 0 };
-      const children = (await readdir(current.absolute)).slice().sort((a, b) =>
-        a.localeCompare(b, "en"),
-      );
+      if (current.relative)
+        yield { type: "directory", relativePath: current.relative + "/", size: 0 };
+      const children = (await readdir(current.absolute))
+        .slice()
+        .sort((a, b) => a.localeCompare(b, "en"));
       for (let index = children.length - 1; index >= 0; index -= 1) {
         const child = children[index];
         stack.push({
@@ -141,7 +142,12 @@ async function* walkTree(rootPath) {
       continue;
     }
     if (stat.isSymbolicLink()) {
-      yield { type: "symlink", relativePath: current.relative, linkName: (await readlink(current.absolute)).replace(/\\/gu, "/"), size: 0 };
+      yield {
+        type: "symlink",
+        relativePath: current.relative,
+        linkName: (await readlink(current.absolute)).replace(/\\/gu, "/"),
+        size: 0,
+      };
       continue;
     }
     if (!stat.isFile()) throw new Error(`不支持的归档条目: ${current.absolute}`);

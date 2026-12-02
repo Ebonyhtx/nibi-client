@@ -26,13 +26,24 @@ import { verifyArchiveChecksum } from "./common/verify.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
-const CATALOG_OUT = join(REPO_ROOT, "packages", "desktop", "src", "preinstalled-tools", "catalog.json");
+const CATALOG_OUT = join(
+  REPO_ROOT,
+  "packages",
+  "desktop",
+  "src",
+  "preinstalled-tools",
+  "catalog.json",
+);
 
 function parseArgs(argv) {
   const args = { verify: true, prefetch: false, resume: false };
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
-    if (value === "--only") args.only = argv[++index]?.split(",").map((item) => item.trim()).filter(Boolean);
+    if (value === "--only")
+      args.only = argv[++index]
+        ?.split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
     else if (value === "--output-dir") args.outputDir = argv[++index];
     else if (value === "--cache-dir") args.cacheDir = argv[++index];
     else if (value === "--work-dir") args.workDir = argv[++index];
@@ -72,7 +83,9 @@ export async function alreadyBuilt(outputDir, toolId) {
   }
   const archiveDir = join(outputDir, "preinstalled-tools", toolId);
   const archivePath = join(archiveDir, `${entry.resourceId}.tar.gz`);
-  const exists = await stat(archivePath).then((s) => s.isFile()).catch(() => false);
+  const exists = await stat(archivePath)
+    .then((s) => s.isFile())
+    .catch(() => false);
   if (!exists) return false;
   try {
     await verifyArchiveChecksum(archivePath, entry.download);
@@ -100,12 +113,23 @@ async function main() {
 
   const { TOOL_BUILDERS } = await import("./tools/index.mjs");
   const selected = args.only ?? TOOL_BUILDERS.map((tool) => tool.toolId);
-  const unknown = selected.filter((toolId) => !TOOL_BUILDERS.some((tool) => tool.toolId === toolId));
+  const unknown = selected.filter(
+    (toolId) => !TOOL_BUILDERS.some((tool) => tool.toolId === toolId),
+  );
   if (unknown.length) {
-    throw new Error(`未知 toolId: ${unknown.join(", ")}（可选：${TOOL_BUILDERS.map((tool) => tool.toolId).join(", ")}）`);
+    throw new Error(
+      `未知 toolId: ${unknown.join(", ")}（可选：${TOOL_BUILDERS.map((tool) => tool.toolId).join(", ")}）`,
+    );
   }
 
-  const context = { outputDir, cacheDir, workDir, verifyDir, verify: args.verify, prefetch: args.prefetch };
+  const context = {
+    outputDir,
+    cacheDir,
+    workDir,
+    verifyDir,
+    verify: args.verify,
+    prefetch: args.prefetch,
+  };
   const summary = [];
   for (const tool of TOOL_BUILDERS.filter((candidate) => selected.includes(candidate.toolId))) {
     const log = createLogger(tool.toolId);
@@ -117,7 +141,10 @@ async function main() {
     if (args.resume || args.prefetch) {
       // resume/prefetch 不清产物；全新制作先把该工具旧产物清掉（上游：每次使用新输出目录）。
     } else {
-      await rm(join(outputDir, "preinstalled-tools", tool.toolId), { recursive: true, force: true });
+      await rm(join(outputDir, "preinstalled-tools", tool.toolId), {
+        recursive: true,
+        force: true,
+      });
     }
     const startedAt = Date.now();
     try {
@@ -156,7 +183,7 @@ export async function assembleCatalog(outputDir, toolIds) {
   for (const toolId of toolIds) {
     if (!present.some((entry) => entry.isDirectory() && entry.name === toolId)) continue;
     const entry = await readEntryJson(outputDir, toolId);
-    const { provenance, ...resource } = entry;
+    const { provenance: _provenance, ...resource } = entry;
     tools.push({
       toolId: entry.toolId,
       displayName: entry.displayName,

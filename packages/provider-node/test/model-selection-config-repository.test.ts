@@ -1,12 +1,7 @@
-import {
-  ModelConfigRules,
-  ProviderConfigMap,
-  type ProviderConfigLayerUpdate,
-} from "@nibi/provider";
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   NodeModelSelectionConfigRepository,
   NodePersonalProviderConfigRepository,
@@ -41,7 +36,6 @@ afterEach(async () => {
 });
 
 describe("NodeModelSelectionConfigRepository", () => {
-
   it("损坏 Personal 读取降级但保留原文件，禁止默认保存覆盖它", async () => {
     const root = await mkdtemp(join(tmpdir(), "nibi-model-selection-config-"));
     roots.push(root);

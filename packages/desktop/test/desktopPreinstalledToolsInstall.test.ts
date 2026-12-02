@@ -29,7 +29,11 @@ const servers: Server[] = [];
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => closeServer(server)));
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(
+    roots
+      .splice(0)
+      .map((root) => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })),
+  );
 });
 
 function closeServer(server: Server): Promise<void> {
@@ -96,11 +100,9 @@ async function buildResourceFixture(input: {
   if (WIN32) {
     copyFileSync(process.execPath, join(stage, "bin/tool.exe"));
   } else {
-    writeFileSync(
-      join(stage, "bin/tool"),
-      `#!/bin/sh\necho ${input.expectedOutput}\n`,
-      { mode: 0o755 },
-    );
+    writeFileSync(join(stage, "bin/tool"), `#!/bin/sh\necho ${input.expectedOutput}\n`, {
+      mode: 0o755,
+    });
     chmodSync(join(stage, "bin/tool"), 0o755);
   }
   if (input.withRewriteMarker !== false) {
@@ -139,7 +141,12 @@ async function buildResourceFixture(input: {
       },
     ],
     runtimeChecks: [
-      { entry: ENTRY_NAME, args: checkArgs, expectedOutput: input.expectedOutput, timeoutMs: 30000 },
+      {
+        entry: ENTRY_NAME,
+        args: checkArgs,
+        expectedOutput: input.expectedOutput,
+        timeoutMs: 30000,
+      },
     ],
     download: {
       format: "tar.gz",
@@ -151,7 +158,9 @@ async function buildResourceFixture(input: {
   return { resource, archiveBytes, cdnPath };
 }
 
-function builtinCatalogFixture(resource: PreinstalledToolResource): PreinstalledToolsBuiltinCatalog {
+function builtinCatalogFixture(
+  resource: PreinstalledToolResource,
+): PreinstalledToolsBuiltinCatalog {
   return [{ toolId: TOOL_ID, displayName: "Synthetic Tool", resources: [resource] }];
 }
 
@@ -176,10 +185,10 @@ const install = (input: {
     onProgress: input.onProgress,
   });
 
-const toolDir = (root: string) => resolvePreinstalledToolsPaths({ dataRoot: root, release }).toolsDir;
+const toolDir = (root: string) =>
+  resolvePreinstalledToolsPaths({ dataRoot: root, release }).toolsDir;
 const binDir = (root: string) => resolvePreinstalledToolsPaths({ dataRoot: root, release }).binDir;
-const catalogPath = (root: string) =>
-  join(root, "preinstalled-tools", release, "catalog.json");
+const catalogPath = (root: string) => join(root, "preinstalled-tools", release, "catalog.json");
 const localCatalog = async (root: string) =>
   JSON.parse(await readFile(catalogPath(root), "utf8")) as {
     schemaVersion: number;
@@ -226,7 +235,9 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
     //（${INSTALL_DIR} 按原生分隔符展开，与制作管线验收 expandCheckPlaceholders 同语义）。
     const entry = await readFile(join(binDir(root), ENTRY_NAME), "utf8");
     expect(entry).toContain("#!/bin/sh");
-    expect(entry).toContain(`exec '${join(installDir, ...TARGET_REL.split("/")).replace(/\\/g, "/")}'`);
+    expect(entry).toContain(
+      `exec '${join(installDir, ...TARGET_REL.split("/")).replace(/\\/g, "/")}'`,
+    );
     expect(entry).toContain(`export SYNTHETIC_HOME='${installDir}'`);
     expect(entry).toContain("unset PYTHONHOME");
 
@@ -281,7 +292,10 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
 
   it("验收失败：新目录回滚（旧目录还原），既有入口与清单原样保留（失败不回收）", async () => {
     const root = await makeDataRoot();
-    const v1 = await buildResourceFixture({ version: "1.0.0", expectedOutput: "synthetic-ok-1.0.0" });
+    const v1 = await buildResourceFixture({
+      version: "1.0.0",
+      expectedOutput: "synthetic-ok-1.0.0",
+    });
     const cdn1 = await startFixtureCdn({ path: v1.cdnPath, bytes: v1.archiveBytes });
     const first = await install({ root, resource: v1.resource, baseUrl: cdn1.baseUrl });
     const entryBefore = await readFile(join(binDir(root), ENTRY_NAME), "utf8");
@@ -327,74 +341,86 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
 
   // 升级替换断言的是 Windows shim 形态（.exe 字节 + .shim 配置 + retire 清理）；POSIX 装的是
   // sh 脚本入口，由下一条「回退 sh 脚本形态」用例覆盖。
-  it.skipIf(process.platform !== "win32")("升级：新版本目录/入口/清单全量替换，旧 .exe 按 retire 语义移走后清理", async () => {
-    const root = await makeDataRoot();
-    const shimV1 = join(root, "shim-v1.exe");
-    const shimV2 = join(root, "shim-v2.exe");
-    writeFileSync(shimV1, Buffer.from("MZ-shim-bytes-v1"), "utf8");
-    writeFileSync(shimV2, Buffer.from("MZ-shim-bytes-v2"), "utf8");
-    const v1 = await buildResourceFixture({ version: "1.0.0", expectedOutput: "synthetic-ok-1.0.0" });
-    const cdn1 = await startFixtureCdn({ path: v1.cdnPath, bytes: v1.archiveBytes });
-    const first = await install({
-      root,
-      resource: v1.resource,
-      baseUrl: cdn1.baseUrl,
-      shimSource: shimV1,
-    });
-    expect(first.entryForm).toBe("shim");
-    const v1Dir = join(toolDir(root), TOOL_ID, v1.resource.resourceId);
-    await expect(stat(join(v1Dir, TARGET_REL))).resolves.toBeTruthy();
-    await expect(readFile(join(binDir(root), `${ENTRY_NAME}.exe`), "utf8")).resolves.toBe(
-      "MZ-shim-bytes-v1",
-    );
+  it.skipIf(process.platform !== "win32")(
+    "升级：新版本目录/入口/清单全量替换，旧 .exe 按 retire 语义移走后清理",
+    async () => {
+      const root = await makeDataRoot();
+      const shimV1 = join(root, "shim-v1.exe");
+      const shimV2 = join(root, "shim-v2.exe");
+      writeFileSync(shimV1, Buffer.from("MZ-shim-bytes-v1"), "utf8");
+      writeFileSync(shimV2, Buffer.from("MZ-shim-bytes-v2"), "utf8");
+      const v1 = await buildResourceFixture({
+        version: "1.0.0",
+        expectedOutput: "synthetic-ok-1.0.0",
+      });
+      const cdn1 = await startFixtureCdn({ path: v1.cdnPath, bytes: v1.archiveBytes });
+      const first = await install({
+        root,
+        resource: v1.resource,
+        baseUrl: cdn1.baseUrl,
+        shimSource: shimV1,
+      });
+      expect(first.entryForm).toBe("shim");
+      const v1Dir = join(toolDir(root), TOOL_ID, v1.resource.resourceId);
+      await expect(stat(join(v1Dir, TARGET_REL))).resolves.toBeTruthy();
+      await expect(readFile(join(binDir(root), `${ENTRY_NAME}.exe`), "utf8")).resolves.toBe(
+        "MZ-shim-bytes-v1",
+      );
 
-    const v2 = await buildResourceFixture({
-      version: "2.0.0",
-      expectedOutput: "synthetic-ok-2.0.0",
-      resourceId: "synthetic-2.0.0-win32-x64-r2",
-    });
-    const cdn2 = await startFixtureCdn({ path: v2.cdnPath, bytes: v2.archiveBytes });
-    const second = await install({
-      root,
-      resource: v2.resource,
-      baseUrl: cdn2.baseUrl,
-      shimSource: shimV2,
-    });
+      const v2 = await buildResourceFixture({
+        version: "2.0.0",
+        expectedOutput: "synthetic-ok-2.0.0",
+        resourceId: "synthetic-2.0.0-win32-x64-r2",
+      });
+      const cdn2 = await startFixtureCdn({ path: v2.cdnPath, bytes: v2.archiveBytes });
+      const second = await install({
+        root,
+        resource: v2.resource,
+        baseUrl: cdn2.baseUrl,
+        shimSource: shimV2,
+      });
 
-    // 新版本目录发布；旧目录、旧归档被清理（同工具被替代产物）。
-    const v2Dir = join(toolDir(root), TOOL_ID, v2.resource.resourceId);
-    expect(second.version).toBe("2.0.0");
-    expect(second.installDir).toBe(v2Dir);
-    await expect(stat(join(v2Dir, TARGET_REL))).resolves.toBeTruthy();
-    await expect(stat(v1Dir)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(stat(join(toolDir(root), TOOL_ID, "1.0.0.tar.gz"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+      // 新版本目录发布；旧目录、旧归档被清理（同工具被替代产物）。
+      const v2Dir = join(toolDir(root), TOOL_ID, v2.resource.resourceId);
+      expect(second.version).toBe("2.0.0");
+      expect(second.installDir).toBe(v2Dir);
+      await expect(stat(join(v2Dir, TARGET_REL))).resolves.toBeTruthy();
+      await expect(stat(v1Dir)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(stat(join(toolDir(root), TOOL_ID, "1.0.0.tar.gz"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
 
-    // 入口：.exe 已替换成新 shim 字节（旧副本走 retire 且被尽力清理），.shim 指向新目录。
-    await expect(readFile(join(binDir(root), `${ENTRY_NAME}.exe`), "utf8")).resolves.toBe(
-      "MZ-shim-bytes-v2",
-    );
-    const shimConfig = JSON.parse(await readFile(join(binDir(root), `${ENTRY_NAME}.shim`), "utf8")) as {
-      schemaVersion: number;
-      target: string;
-      args: string[];
-      env: Array<{ name: string; action: string; value?: string }>;
-    };
-    expect(shimConfig.schemaVersion).toBe(1);
-    expect(shimConfig.target).toBe(join(v2Dir, ...TARGET_REL.split("/")));
-    // env 声明在 .shim 里展开：INSTALL_DIR → 新安装目录（原生分隔符）；unset 不带 value。
-    expect(shimConfig.env).toContainEqual({ name: "SYNTHETIC_HOME", action: "set", value: v2Dir });
-    expect(shimConfig.env).toContainEqual({ name: "PYTHONHOME", action: "unset" });
+      // 入口：.exe 已替换成新 shim 字节（旧副本走 retire 且被尽力清理），.shim 指向新目录。
+      await expect(readFile(join(binDir(root), `${ENTRY_NAME}.exe`), "utf8")).resolves.toBe(
+        "MZ-shim-bytes-v2",
+      );
+      const shimConfig = JSON.parse(
+        await readFile(join(binDir(root), `${ENTRY_NAME}.shim`), "utf8"),
+      ) as {
+        schemaVersion: number;
+        target: string;
+        args: string[];
+        env: Array<{ name: string; action: string; value?: string }>;
+      };
+      expect(shimConfig.schemaVersion).toBe(1);
+      expect(shimConfig.target).toBe(join(v2Dir, ...TARGET_REL.split("/")));
+      // env 声明在 .shim 里展开：INSTALL_DIR → 新安装目录（原生分隔符）；unset 不带 value。
+      expect(shimConfig.env).toContainEqual({
+        name: "SYNTHETIC_HOME",
+        action: "set",
+        value: v2Dir,
+      });
+      expect(shimConfig.env).toContainEqual({ name: "PYTHONHOME", action: "unset" });
 
-    // 清单：form=shim、新 installDir；.retired 清理后为空。
-    const catalog = await localCatalog(root);
-    expect(catalog.tools).toHaveLength(1);
-    expect(catalog.tools[0]).toMatchObject({ version: "2.0.0", installDir: v2Dir });
-    expect(catalog.tools[0]?.entries[0]?.form).toBe("shim");
-    const retired = await readdir(join(binDir(root), ".retired")).catch(() => []);
-    expect(retired).toEqual([]);
-  });
+      // 清单：form=shim、新 installDir；.retired 清理后为空。
+      const catalog = await localCatalog(root);
+      expect(catalog.tools).toHaveLength(1);
+      expect(catalog.tools[0]).toMatchObject({ version: "2.0.0", installDir: v2Dir });
+      expect(catalog.tools[0]?.entries[0]?.form).toBe("shim");
+      const retired = await readdir(join(binDir(root), ".retired")).catch(() => []);
+      expect(retired).toEqual([]);
+    },
+  );
 
   it("shim 不在场/路径无效 → 回退 sh 脚本形态；非 win32 平台即便给了 shim 也用 sh 形态", async () => {
     const root = await makeDataRoot();
@@ -427,9 +453,9 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
       arch: "x64",
     });
     expect(resultPosix.entryForm).toBe("script");
-    await expect(
-      readFile(join(binDir(posixRoot), ENTRY_NAME), "utf8"),
-    ).resolves.toContain("#!/bin/sh");
+    await expect(readFile(join(binDir(posixRoot), ENTRY_NAME), "utf8")).resolves.toContain(
+      "#!/bin/sh",
+    );
     await expect(stat(join(binDir(posixRoot), `${ENTRY_NAME}.exe`))).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -493,7 +519,10 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
 
   it("入口重命名（旧记录里有新资源不再声明的入口名）→ 升级时旧入口文件被撤下", async () => {
     const root = await makeDataRoot();
-    const v1 = await buildResourceFixture({ version: "1.0.0", expectedOutput: "synthetic-ok-1.0.0" });
+    const v1 = await buildResourceFixture({
+      version: "1.0.0",
+      expectedOutput: "synthetic-ok-1.0.0",
+    });
     const cdn1 = await startFixtureCdn({ path: v1.cdnPath, bytes: v1.archiveBytes });
     // v1 用一个不同的入口名（模拟旧版本登记过 legacy-entry；运行检查同步指向它）。
     const v1WithLegacyEntry = {
@@ -522,7 +551,9 @@ describe("installPreinstalledTool（CDN 安装事务）", () => {
     const cdn2 = await startFixtureCdn({ path: v2.cdnPath, bytes: v2.archiveBytes });
     await install({ root, resource: v2.resource, baseUrl: cdn2.baseUrl });
     // 旧入口名不再在新资源里 → 撤下；新入口在位。
-    await expect(stat(join(binDir(root), "legacy-entry"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(binDir(root), "legacy-entry"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     await expect(stat(join(binDir(root), ENTRY_NAME))).resolves.toBeTruthy();
     const catalog = await localCatalog(root);
     expect(catalog.tools[0]?.entries.map((entry) => entry.name)).toEqual([ENTRY_NAME]);

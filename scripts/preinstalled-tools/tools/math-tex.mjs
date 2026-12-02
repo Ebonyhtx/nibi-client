@@ -14,12 +14,25 @@
  * 条目：xelatex / kpsewhich（数模插件探测的两个程序）→ bin/windows/*.exe。
  * 运行检查：36 个探针文件逐个 kpsewhich（输出包含探针文件名即通过）+ xelatex --version。
  */
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCommand, runCmdScript } from "../common/exec.mjs";
-import { checkRequiredFiles, measureInstalledSizeBytes, packageResource, writeBuildState, writeResourceManifest, writeSourcesManifest } from "../common/assembly.mjs";
-import { ensureRecipeInput, extractZip, freshDir, loadRecipe, singleTopLevelDir } from "../common/toolkit.mjs";
+import { runCommand } from "../common/exec.mjs";
+import {
+  checkRequiredFiles,
+  measureInstalledSizeBytes,
+  packageResource,
+  writeBuildState,
+  writeResourceManifest,
+  writeSourcesManifest,
+} from "../common/assembly.mjs";
+import {
+  ensureRecipeInput,
+  extractZip,
+  freshDir,
+  loadRecipe,
+  singleTopLevelDir,
+} from "../common/toolkit.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** 数模插件 environment-manifest.json L2.texPackages 快照（package + 探针文件，只读参照）。 */
@@ -74,21 +87,33 @@ const EXTRA_TLMGR_PACKAGES = ["xetex"];
  * xetex 包。探针（kpsewhich 找 .sty）保留不变，只从安装清单里剔除这三个名字。
  */
 const NOT_A_PACKAGE_IN_TL2026 = ["longtable", "tabularx", "xdvipdfmx"];
-const UNIQUE_TLMGR_PACKAGES = [...new Set([...TEX_PACKAGES.map((item) => item.package), ...EXTRA_TLMGR_PACKAGES])].filter((name) => !NOT_A_PACKAGE_IN_TL2026.includes(name));
+const UNIQUE_TLMGR_PACKAGES = [
+  ...new Set([...TEX_PACKAGES.map((item) => item.package), ...EXTRA_TLMGR_PACKAGES]),
+].filter((name) => !NOT_A_PACKAGE_IN_TL2026.includes(name));
 
 export const toolId = "nibi-math-tex";
 
 export async function build(context, log) {
   const recipePath = join(HERE, "..", "recipes", "nibi-math-tex-win32-x64.json");
   const recipe = await loadRecipe(recipePath);
-  const installer = await ensureRecipeInput({ recipe, recipePath, inputId: "install-tl-zip", cacheDir: context.cacheDir, log });
+  const installer = await ensureRecipeInput({
+    recipe,
+    recipePath,
+    inputId: "install-tl-zip",
+    cacheDir: context.cacheDir,
+    log,
+  });
 
   const workDir = await freshDir(join(context.workDir, toolId));
   const unpackDir = join(workDir, "install-tl");
   await extractZip(installer.path, unpackDir, log);
   // tlnet 的 zip 解包成带日期的顶层目录（如 install-tl-20261129/），取唯一顶层目录。
   const installTlDir = await singleTopLevelDir(unpackDir);
-  if (!(await stat(join(installTlDir, "install-tl")).then((s) => s.isFile()).catch(() => false))) {
+  if (
+    !(await stat(join(installTlDir, "install-tl"))
+      .then((s) => s.isFile())
+      .catch(() => false))
+  ) {
     throw new Error(`install-tl.zip 解包结果缺少 install-tl: ${unpackDir}`);
   }
 
@@ -96,7 +121,13 @@ export async function build(context, log) {
   const texDir = join(stagingDir, "texlive");
   const profilePath = join(workDir, "nibi-math-tex.profile");
   // profile：scheme-basic + 自管树全进 staging；HOME/USER 目录也在包内，安装后即只读。
-  const windowsPaths = [texDir, join(texDir, "texmf-local"), join(texDir, "texmf-config"), join(texDir, "texmf-var"), join(stagingDir, "tex-home")].map((p) => p.replace(/\//gu, "\\"));
+  const windowsPaths = [
+    texDir,
+    join(texDir, "texmf-local"),
+    join(texDir, "texmf-config"),
+    join(texDir, "texmf-var"),
+    join(stagingDir, "tex-home"),
+  ].map((p) => p.replace(/\//gu, "\\"));
   await writeFile(
     profilePath,
     [
@@ -119,10 +150,17 @@ export async function build(context, log) {
   );
   log.info("install-tl 开始（scheme-basic + 0 文档/源码，约 3-8 分钟）…");
   // Windows 用发行包自带的 wrapper（内部解 tlperl），不经 shell。
-  const wrapperCandidates = [join(installTlDir, "install-tl-windows.bat"), join(installTlDir, "install-tl-windows.exe")];
+  const wrapperCandidates = [
+    join(installTlDir, "install-tl-windows.bat"),
+    join(installTlDir, "install-tl-windows.exe"),
+  ];
   let wrapper = null;
   for (const candidate of wrapperCandidates) {
-    if (await stat(candidate).then((s) => s.isFile()).catch(() => false)) {
+    if (
+      await stat(candidate)
+        .then((s) => s.isFile())
+        .catch(() => false)
+    ) {
       wrapper = candidate;
       break;
     }
@@ -130,13 +168,29 @@ export async function build(context, log) {
   if (!wrapper) throw new Error("install-tl.zip 里没有 install-tl-windows 包装器");
   // install-tl 用 zip 自带的 tlperl 直跑（.bat 要经 cmd 引号转义，perl.exe 直调最稳）。
   const tlperl = join(installTlDir, "tlpkg", "tlperl", "bin", "perl.exe");
-  if (!(await stat(tlperl).then((s) => s.isFile()).catch(() => false))) {
+  if (
+    !(await stat(tlperl)
+      .then((s) => s.isFile())
+      .catch(() => false))
+  ) {
     throw new Error(`install-tl.zip 里没有自带 tlperl: ${tlperl}`);
   }
   await runCommand(
     tlperl,
-    [join(installTlDir, "install-tl"), "--profile", profilePath, "--no-interaction", "--repository", recipe.tex.tlmgrRepository],
-    { log, label: "install-tl-scheme-basic", timeout: 1800000, env: { ...process.env, PERL5LIB: join(installTlDir, "tlpkg", "tlperl", "lib") } },
+    [
+      join(installTlDir, "install-tl"),
+      "--profile",
+      profilePath,
+      "--no-interaction",
+      "--repository",
+      recipe.tex.tlmgrRepository,
+    ],
+    {
+      log,
+      label: "install-tl-scheme-basic",
+      timeout: 1800000,
+      env: { ...process.env, PERL5LIB: join(installTlDir, "tlpkg", "tlperl", "lib") },
+    },
   );
   const binDir = join(texDir, "bin", "windows");
   // scheme-basic 装完没有 xelatex（见 EXTRA_TLMGR_PACKAGES 注释）：xetex 由 tlmgr 补装后再检查。
@@ -150,7 +204,9 @@ export async function build(context, log) {
       join(installTlDir, "tlpkg", "tlperl", "bin", "perl.exe"),
       [join(texDir, "texmf-dist", "scripts", "texlive", "tlmgr.pl"), ...args],
       {
-        log, label, timeout,
+        log,
+        label,
+        timeout,
         env: {
           ...process.env,
           PATH: `${tlroot}\\tlpkg\\tlperl\\bin;${tlroot}\\bin\\windows;${process.env.PATH ?? ""}`,
@@ -158,17 +214,26 @@ export async function build(context, log) {
         },
       },
     );
-  await runTlmgr(["--repository", recipe.tex.tlmgrRepository, "install", ...UNIQUE_TLMGR_PACKAGES], "tlmgr-install-37-packages", 1800000);
-  if (!(await stat(join(binDir, "xelatex.exe")).then((s) => s.isFile()).catch(() => false))) {
+  await runTlmgr(
+    ["--repository", recipe.tex.tlmgrRepository, "install", ...UNIQUE_TLMGR_PACKAGES],
+    "tlmgr-install-37-packages",
+    1800000,
+  );
+  if (
+    !(await stat(join(binDir, "xelatex.exe"))
+      .then((s) => s.isFile())
+      .catch(() => false))
+  ) {
     throw new Error(`tlmgr 补装后仍没有 bin/windows/xelatex.exe: ${texDir}`);
   }
   log.info("tlmgr update --self --all（整树同步重建格式）…");
   await runTlmgr(["update", "--self", "--all"], "tlmgr-update-all", 3600000);
 
   // mktexlsr 已由 tlmgr 维护；fmtutil 在 update 时重建。给 xelatex 一个可用性冒烟。
-  const version = (await readFile(join(texDir, "install-tl"), "utf8").catch(() => ""))
-    .match(/release\s*=\s*TeX Live (\d{4})/i)?.[1]
-    ?? String(new Date().getFullYear());
+  const version =
+    (await readFile(join(texDir, "install-tl"), "utf8").catch(() => "")).match(
+      /release\s*=\s*TeX Live (\d{4})/i,
+    )?.[1] ?? String(new Date().getFullYear());
   log.info(`TeX Live 版本（install-tl 声明）: ${version}`);
 
   // 探针文件在包内的实际位置不定（texmf-dist/tex/... 或 fonts/opentype），构建期用
@@ -177,12 +242,14 @@ export async function build(context, log) {
   const probeEvidence = [];
   for (const item of TEX_PACKAGES) {
     const probe = item.probe;
-    const result = await runCommand(
-      kpsewhich,
-      [probe],
-      { log: { info: () => {}, warn: () => {} }, label: `kpsewhich ${probe}`, timeout: 30000 },
-    ).catch((error) => {
-      throw new Error(`探针 ${probe}（tlmgr 包 ${item.package}）在打包前 kpsewhich 找不到: ${error.message.split("\n")[0]}`);
+    const result = await runCommand(kpsewhich, [probe], {
+      log: { info: () => {}, warn: () => {} },
+      label: `kpsewhich ${probe}`,
+      timeout: 30000,
+    }).catch((error) => {
+      throw new Error(
+        `探针 ${probe}（tlmgr 包 ${item.package}）在打包前 kpsewhich 找不到: ${error.message.split("\n")[0]}`,
+      );
     });
     const foundPath = result.stdout.trim().split(/\r?\n/)[0].replace(/\\/gu, "/");
     // kpsewhich 输出正斜杠形式且盘符可能小写；把 TEXDIR 前缀不区分大小写地剥掉。
@@ -239,14 +306,20 @@ export async function build(context, log) {
     },
   ]);
   await checkRequiredFiles(stagingDir, requiredFilesFinal);
-  const { entry, archivePath } = await packageResource({ stagingDir, outputDir: context.outputDir, resource, log });
+  const { entry, archivePath } = await packageResource({
+    stagingDir,
+    outputDir: context.outputDir,
+    resource,
+    log,
+  });
 
   let verification = "not-run";
   if (context.verify) {
     const { verifyArchive } = await import("../common/verify.mjs");
     const evidence = await verifyArchive({ archivePath, entry, verifyDir: context.verifyDir });
     const failedProbeOutput = evidence.results.find((result) => !result.ok);
-    if (failedProbeOutput) throw new Error(`验收探针失败: ${JSON.stringify(failedProbeOutput.args)}`);
+    if (failedProbeOutput)
+      throw new Error(`验收探针失败: ${JSON.stringify(failedProbeOutput.args)}`);
     verification = `${evidence.results.length} 项运行检查全过（36 探针 + xelatex --version）`;
     await rm(evidence.unpackDir, { recursive: true, force: true });
   }

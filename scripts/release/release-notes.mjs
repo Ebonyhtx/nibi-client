@@ -21,7 +21,6 @@ import {
   GITHUB_REPO,
   buildGithubReleaseBody,
   normalizeReleaseBody,
-  parseChangelog,
   releaseTag,
   releaseTitle,
   validateChangelog,
@@ -120,7 +119,17 @@ async function publish(version, body) {
       exists = false;
     }
     const args = exists
-      ? ["release", "edit", tag, "--repo", GITHUB_REPO, "--title", releaseTitle(version), "--notes-file", notesFile]
+      ? [
+          "release",
+          "edit",
+          tag,
+          "--repo",
+          GITHUB_REPO,
+          "--title",
+          releaseTitle(version),
+          "--notes-file",
+          notesFile,
+        ]
       : [
           "release",
           "create",
@@ -153,9 +162,10 @@ async function main() {
 
   const { text, version, changelogPath } = await loadNotes(args.root);
   const targetVersion = args.version ?? version;
-  const { entries, violations } = validateChangelog(text, {
-    ...(args.version ? { version: args.version } : { currentVersion: version }),
-  });
+  const { entries, violations } = validateChangelog(
+    text,
+    args.version ? { version: args.version } : { currentVersion: version },
+  );
 
   const entry = entries.find((item) => item.version === targetVersion);
   if (!entry) {
@@ -209,9 +219,17 @@ async function main() {
       }
     }
     if (args.json) {
-      console.log(JSON.stringify({ version: targetVersion, ok: violations.length === 0, violations }, null, 2));
+      console.log(
+        JSON.stringify(
+          { version: targetVersion, ok: violations.length === 0, violations },
+          null,
+          2,
+        ),
+      );
     } else if (violations.length === 0) {
-      console.log(`发布说明通过：${releaseTag(targetVersion)} 的 GitHub Release 与 CHANGELOG 同源。`);
+      console.log(
+        `发布说明通过：${releaseTag(targetVersion)} 的 GitHub Release 与 CHANGELOG 同源。`,
+      );
     } else {
       report(violations);
     }
@@ -220,7 +238,9 @@ async function main() {
   }
 
   if (args.json) {
-    console.log(JSON.stringify({ version: targetVersion, ok: violations.length === 0, violations }, null, 2));
+    console.log(
+      JSON.stringify({ version: targetVersion, ok: violations.length === 0, violations }, null, 2),
+    );
   } else if (violations.length === 0) {
     console.log(`发布说明通过：共 ${entries.length} 个版本，顶部 ${entries[0]?.version}。`);
   } else {

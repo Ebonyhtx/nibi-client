@@ -4,7 +4,6 @@ import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BUILTIN_MODEL_PROVIDER_IDS } from "@nibi/shared";
 import type { ModelSelectionView } from "@nibi/services";
 import type { TimelineMarkerRow } from "@nibi/shared/nibi-protocol-v4";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
@@ -220,7 +219,9 @@ describe("ConversationRowView timeline marker contract", () => {
         createElement(ConversationRowView, { context: currentContext(), row }),
       ),
     );
-    expect(view.container.querySelector(`[data-testid="${TID_WORKTREE_CREATED_MARKER}"]`)).not.toBeNull();
+    expect(
+      view.container.querySelector(`[data-testid="${TID_WORKTREE_CREATED_MARKER}"]`),
+    ).not.toBeNull();
     expect(view.container.textContent).toContain("已创建 worktree");
     expect(view.container.textContent).not.toContain("git checkout abc123");
 

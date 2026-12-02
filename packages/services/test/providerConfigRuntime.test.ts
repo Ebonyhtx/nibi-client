@@ -1,10 +1,9 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ModelConfigRules, ProviderConfigMap, ProviderTemplateMap } from "@nibi/provider";
 import { createProviderConfigRuntime } from "../src/model-provider/providerConfigRuntime.js";
-import { setDataBaseDir } from "../src/paths.js";
 
 function emptyBuiltinRelease(revision = 1) {
   return {
@@ -80,8 +79,6 @@ describe("ProviderConfigRuntime", () => {
       runtime.dispose();
     }
   });
-
-
 
   it("本地候选 ready 后后台同步远端 Release，并把 Active 路径暴露给 Worker", async () => {
     const root = await mkdtemp(join(tmpdir(), "nibi-provider-runtime-"));

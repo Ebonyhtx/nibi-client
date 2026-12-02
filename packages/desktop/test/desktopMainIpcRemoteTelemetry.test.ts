@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { InternalChannels, PlatformChannels, type RemoteTarget } from "@nibi/shared";
 import { isAllowedExternalOpenUrl } from "../src/main/desktopMainIpcRemote.js";
 
@@ -186,9 +186,6 @@ describe("remote workspace connect telemetry IPC", () => {
     await vi.waitFor(() => expect(h.shellOpenPath).not.toHaveBeenCalled());
     expect(options.logger.warn).toHaveBeenCalledTimes(3);
   });
-
-
-
 
   it("把 renderer attachment-ready ACK 转发给对应窗口 session manager", async () => {
     const confirmRendererAttachmentReady = vi.fn();

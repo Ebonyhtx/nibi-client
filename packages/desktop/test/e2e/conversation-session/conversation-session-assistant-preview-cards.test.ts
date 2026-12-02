@@ -52,7 +52,6 @@ const OFFICE_FILES = [
   { fixture: "sample.pptx", name: "产品 路线.pptx" },
   { fixture: "sample.pdf", name: "审计 报告.pdf" },
 ] as const;
-const MEDIA_FILES = ["生成 视频.mp4", "生成 音频.wav"] as const;
 
 interface PreviewCardSnapshot {
   text: string;
@@ -378,9 +377,7 @@ async function readPreviewCards(
   return browser.execute(
     (titles) => {
       const openLabels = new Set(["Open", "打开", "Preview", "预览"]);
-      return Array.from(
-        document.querySelectorAll<HTMLElement>('[data-nibi-stream-animate="true"]'),
-      )
+      return Array.from(document.querySelectorAll<HTMLElement>('[data-nibi-stream-animate="true"]'))
         .filter((row) =>
           Array.from(row.querySelectorAll<HTMLButtonElement>("button")).some((button) =>
             openLabels.has((button.textContent ?? "").trim()),

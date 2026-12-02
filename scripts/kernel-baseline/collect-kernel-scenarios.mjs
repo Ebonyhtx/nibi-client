@@ -21,7 +21,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..");
 const cliEntry = join(repoRoot, "apps/nibi-cli/packages/cli/dist/nibi.cjs");
 const samplerPreload = join(here, "memory-sampler.cjs");
-const fakeMcpScript = join(here, "fake-mcp-server.mjs");
 const treeSamplerScript = join(here, "sample-process-tree.ps1");
 const runId = new Date().toISOString().replace(/[:.]/g, "-");
 const outDir = join(repoRoot, ".artifacts", "kernel-baseline", `scenarios-${runId}`);
@@ -105,7 +104,9 @@ function startFakeProvider() {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(
         JSON.stringify({
-          choices: [{ finish_reason: "stop", index: 0, message: { content: text, role: "assistant" } }],
+          choices: [
+            { finish_reason: "stop", index: 0, message: { content: text, role: "assistant" } },
+          ],
           id: "s",
           object: "chat.completion",
           usage: { completion_tokens: 1, prompt_tokens: 1, total_tokens: 2 },
@@ -114,7 +115,13 @@ function startFakeProvider() {
     });
   });
   server.listen(0, "127.0.0.1", () => {});
-  return { server, requests, get port() { return server.address().port; } };
+  return {
+    server,
+    requests,
+    get port() {
+      return server.address().port;
+    },
+  };
 }
 
 function parseJsonLines(text) {
@@ -134,8 +141,19 @@ function sampleTree(rootPid) {
   // 树采样走现成的 ps1（只读）；返回该时刻的进程数组。
   const out = execFileSync(
     "powershell",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", treeSamplerScript,
-      "-RootPid", String(rootPid), "-IntervalMs", "200", "-DurationMs", "200"],
+    [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      treeSamplerScript,
+      "-RootPid",
+      String(rootPid),
+      "-IntervalMs",
+      "200",
+      "-DurationMs",
+      "200",
+    ],
     { encoding: "utf8", timeout: 30_000 },
   );
   const rows = parseJsonLines(out);
@@ -180,10 +198,22 @@ async function main() {
     env,
     stdio: ["pipe", "pipe", "pipe"],
   });
-  writeFileSync(join(runDir, "meta.json"), `${JSON.stringify({
-    pid: child.pid, startedAt: Date.now(), nodeVersion: process.version,
-    turnCount: TURN_COUNT, promptBytes: PROMPT_BYTES, isolatedHome: home,
-  }, null, 2)}\n`, "utf8");
+  writeFileSync(
+    join(runDir, "meta.json"),
+    `${JSON.stringify(
+      {
+        pid: child.pid,
+        startedAt: Date.now(),
+        nodeVersion: process.version,
+        turnCount: TURN_COUNT,
+        promptBytes: PROMPT_BYTES,
+        isolatedHome: home,
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
 
   let buffer = "";
   const pending = new Map();
@@ -212,8 +242,14 @@ async function main() {
         // 反向请求必须应答（Node 的 createSession 会问 runtime preferences）。
         const reply =
           value.method === "session/requestRuntimePreferences"
-            ? { result: { askUserQuestionAutoResolutionEnabled: true, memoryEnabled: false,
-                nativeSearchEnhancementsEnabled: true, toolSearchMode: "off" } }
+            ? {
+                result: {
+                  askUserQuestionAutoResolutionEnabled: true,
+                  memoryEnabled: false,
+                  nativeSearchEnhancementsEnabled: true,
+                  toolSearchMode: "off",
+                },
+              }
             : { error: { code: -32601, message: `scenarios: ${value.method} not supported` } };
         child.stdin.write(`${JSON.stringify({ id: value.id, ...reply })}\n`);
         continue;
@@ -221,7 +257,7 @@ async function main() {
       if (value.method === "v4/conversation/frame") frames.push(value.params);
     }
   });
-  child.stderr.on("data", (chunk) => {
+  child.stderr.on("data", (_chunk) => {
     // 只留尾巴排障；app-server 的日志量大，不落盘。
   });
 
@@ -271,46 +307,58 @@ async function main() {
     visibility: "foreground",
     clientMode: "desktop-continuous",
   });
-  await waitFor(
-    () => fake.requests.length >= 1,
-    "firstInput turn reached the provider",
-  );
+  await waitFor(() => fake.requests.length >= 1, "firstInput turn reached the provider");
   await new Promise((resolve) => setTimeout(resolve, 800));
 
   const turnCompletedReplies = () => fake.requests.length;
   const rssAt = () => {
     try {
-      return parseJsonLines(readFileSync(samplerOut, "utf8")).filter(
-        (row) => row.tag === "sample",
-      ).at(-1)?.rss ?? null;
+      return (
+        parseJsonLines(readFileSync(samplerOut, "utf8"))
+          .filter((row) => row.tag === "sample")
+          .at(-1)?.rss ?? null
+      );
     } catch {
       return null;
     }
   };
 
-  const checkpoints = [{ label: "baseline", at: Date.now(), rss: rssAt(), providerRequests: turnCompletedReplies() }];
+  const checkpoints = [
+    { label: "baseline", at: Date.now(), rss: rssAt(), providerRequests: turnCompletedReplies() },
+  ];
 
   // ── 场景 A：长会话 + compact ──
   const filler = "A".repeat(Math.max(0, PROMPT_BYTES - 64));
   for (let turn = 1; turn <= TURN_COUNT; turn += 1) {
     const before = turnCompletedReplies();
     await command("sendText", { text: `turn ${turn}: ${filler}` }, sessionId);
-    await waitFor(
-      () => turnCompletedReplies() >= before + 1,
-      `turn ${turn} provider round`,
-    );
+    await waitFor(() => turnCompletedReplies() >= before + 1, `turn ${turn} provider round`);
     await new Promise((resolve) => setTimeout(resolve, 600));
-    checkpoints.push({ label: `turn-${turn}`, at: Date.now(), rss: rssAt(), providerRequests: turnCompletedReplies() });
+    checkpoints.push({
+      label: `turn-${turn}`,
+      at: Date.now(),
+      rss: rssAt(),
+      providerRequests: turnCompletedReplies(),
+    });
   }
   const beforeCompact = { rss: rssAt(), requests: turnCompletedReplies(), frames: frames.length };
   await command("compact", {}, sessionId);
   await new Promise((resolve) => setTimeout(resolve, 5_000));
   const afterCompact = { rss: rssAt(), requests: turnCompletedReplies(), frames: frames.length };
-  checkpoints.push({ label: "after-compact", at: Date.now(), rss: afterCompact.rss, providerRequests: afterCompact.requests });
+  checkpoints.push({
+    label: "after-compact",
+    at: Date.now(),
+    rss: afterCompact.rss,
+    providerRequests: afterCompact.requests,
+  });
 
   // ── 场景 B：MCP 重载（本会话挂两个假 MCP 服务的子进程增量，用树采样对照） ──
   const treeWithMcp = sampleTree(child.pid);
-  const mcpProcesses = treeWithMcp.filter((p) => String(p.name ?? "").toLowerCase().includes("node"));
+  const mcpProcesses = treeWithMcp.filter((p) =>
+    String(p.name ?? "")
+      .toLowerCase()
+      .includes("node"),
+  );
 
   // ── 场景 C：DWF（保存一个单 ask 工作流并启动） ──
   const workflowDir = ensureDir(join(workspace, ".nibi", "workflows"));

@@ -52,19 +52,34 @@ async function streamResponseBody(response, temporary, url, log) {
       callback(null, chunk);
     },
   });
-  await pipeline(Readable.fromWeb(response.body), meter, createWriteStream(temporary, { flags: "wx" }));
+  await pipeline(
+    Readable.fromWeb(response.body),
+    meter,
+    createWriteStream(temporary, { flags: "wx" }),
+  );
   return downloaded;
 }
 
 /** 校验下载产物并原子发布进缓存，返回元数据。 */
-async function publishToCache({ temporary, cachedPath, cachedMetaPath, url, expectedSha256, expectedSizeBytes, log }) {
+async function publishToCache({
+  temporary,
+  cachedPath,
+  cachedMetaPath,
+  url,
+  expectedSha256,
+  expectedSizeBytes,
+}) {
   const sha256 = await fileSha256(temporary);
   const size = (await stat(temporary)).size;
   if (expectedSha256 && sha256 !== expectedSha256) {
-    throw new Error(`下载内容 sha256 与 recipe 期望不符: url=${url} actual=${sha256} expected=${expectedSha256}`);
+    throw new Error(
+      `下载内容 sha256 与 recipe 期望不符: url=${url} actual=${sha256} expected=${expectedSha256}`,
+    );
   }
   if (expectedSizeBytes != null && size !== expectedSizeBytes) {
-    throw new Error(`下载大小与 recipe 期望不符: url=${url} actual=${size} expected=${expectedSizeBytes}`);
+    throw new Error(
+      `下载大小与 recipe 期望不符: url=${url} actual=${size} expected=${expectedSizeBytes}`,
+    );
   }
   const result = { url, filename: basename(url).split("?")[0], sizeBytes: size, sha256 };
   await writeFile(cachedMetaPath, JSON.stringify(result, null, 2) + "\n");
@@ -85,8 +100,15 @@ export async function ensureInput(options) {
   const cachedPath = cacheDir + "/" + key;
   const cachedMetaPath = cachedPath + ".json";
 
-  const meta = await readFile(cachedMetaPath, "utf8").then(JSON.parse).catch(() => null);
-  if (meta && (await stat(cachedPath).then((s) => s.isFile()).catch(() => false))) {
+  const meta = await readFile(cachedMetaPath, "utf8")
+    .then(JSON.parse)
+    .catch(() => null);
+  if (
+    meta &&
+    (await stat(cachedPath)
+      .then((s) => s.isFile())
+      .catch(() => false))
+  ) {
     if (expectedSha256 && meta.sha256 !== expectedSha256) {
       // 缓存内容与 recipe 期望不符：不能复用，按缓存损坏处理（下一步会重新下载）。
       log.warn(`缓存摘要与 recipe 期望不符，重新下载: ${url}`);
@@ -127,10 +149,22 @@ export async function ensureInput(options) {
     }
     if (lastError) {
       log.warn("fetch 三次失败，回退 curl 下载（走系统代理）…");
-      await execFileAsync("curl", ["-sSL", "--fail", "--retry", "3", "-o", temporary, url], { windowsHide: true });
+      await execFileAsync("curl", ["-sSL", "--fail", "--retry", "3", "-o", temporary, url], {
+        windowsHide: true,
+      });
     }
-    const result = await publishToCache({ temporary, cachedPath, cachedMetaPath, url, expectedSha256, expectedSizeBytes, log });
-    log.info(`下载完成: ${result.filename} ${result.sizeBytes} bytes sha256=${result.sha256}${lastError ? " (curl 回退)" : ""}`);
+    const result = await publishToCache({
+      temporary,
+      cachedPath,
+      cachedMetaPath,
+      url,
+      expectedSha256,
+      expectedSizeBytes,
+      log,
+    });
+    log.info(
+      `下载完成: ${result.filename} ${result.sizeBytes} bytes sha256=${result.sha256}${lastError ? " (curl 回退)" : ""}`,
+    );
     return { ...result, path: cachedPath, fromCache: false };
   } finally {
     await rm(temporary, { force: true }).catch(() => undefined);
@@ -145,8 +179,12 @@ export async function isInputCached(options) {
   const { url, cacheDir, expectedSha256 } = options;
   const key = expectedSha256 ?? createHash("sha256").update(url).digest("hex");
   const cachedPath = cacheDir + "/" + key;
-  const meta = await readFile(cachedPath + ".json", "utf8").then(JSON.parse).catch(() => null);
+  const meta = await readFile(cachedPath + ".json", "utf8")
+    .then(JSON.parse)
+    .catch(() => null);
   if (!meta) return { cached: false, key };
-  const exists = await stat(cachedPath).then((s) => s.isFile()).catch(() => false);
+  const exists = await stat(cachedPath)
+    .then((s) => s.isFile())
+    .catch(() => false);
   return { cached: exists && (!expectedSha256 || meta.sha256 === expectedSha256), key, meta };
 }

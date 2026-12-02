@@ -15,10 +15,7 @@ const captured = vi.hoisted(() => ({
 vi.mock("@/ChatErrorBanner.js", async () => {
   const React = await import("react");
   return {
-    ChatErrorBanner: (props: {
-      error: { message: string };
-      onOpenModelSettings?: () => void;
-    }) => {
+    ChatErrorBanner: (props: { error: { message: string }; onOpenModelSettings?: () => void }) => {
       captured.chatErrorBannerProps = props;
       return React.createElement(
         "section",
@@ -209,35 +206,6 @@ function renderComposerWithSnapshot(
           onSwitchMode: vi.fn(),
           ...overrides,
         }),
-      }),
-    ),
-  );
-}
-
-function renderHighspeedComposer(overrides: Record<string, unknown> = {}): string {
-  return renderToStaticMarkup(
-    createElement(
-      NibiIntlProvider,
-      { initialLocale: "zh-CN" },
-      createElement(AnyConversationComposer, {
-        snapshot: makeSnapshot(),
-        sessionId: "session-1",
-        workspacePath: "/workspace",
-        provider: undefined,
-        highspeedCard: {
-          cardId: "hsc-composer",
-          taskId: "session-1",
-          provider: "zai",
-          model: "glm-5.2",
-          issuedAt: 1_000,
-          expiresAt: 60_000,
-        },
-        onSendText: vi.fn(async () => {}),
-        onStop: vi.fn(),
-        onSelectModel: vi.fn(),
-        onSelectThought: vi.fn(),
-        onSwitchMode: vi.fn(),
-        ...overrides,
       }),
     ),
   );
