@@ -446,18 +446,26 @@ test("submitting compact slash command creates timeline row without a user row",
   assert.equal(state.messages[0]?.timeline?.command, "/compact keep failures");
 });
 
-test.skip("redacts manual coding plan api keys from local transcript rows", () => {
+test("redacts provider api keys from local transcript rows", () => {
   assert.equal(
-    redactSensitivePromptForTranscript("/login zai-coding-plan-api-key zai-secret-key"),
-    "/login zai-coding-plan-api-key <redacted>",
+    redactSensitivePromptForTranscript("/provider zai-coding-plan zai-secret-key"),
+    "/provider zai-coding-plan <redacted>",
   );
   assert.equal(
-    redactSensitivePromptForTranscript("/login bigmodel-coding-plan-api-key bm-secret-key"),
-    "/login bigmodel-coding-plan-api-key <redacted>",
+    redactSensitivePromptForTranscript("/provider zai-coding-plan"),
+    "/provider zai-coding-plan",
   );
   assert.equal(
-    redactSensitivePromptForTranscript("/login zai-coding-plan-api-key"),
-    "/login zai-coding-plan-api-key",
+    redactSensitivePromptForTranscript(
+      "/provider custom-openai https://api.example.com/v1 gpt-5 128000 16384 text,image low,high bm-secret-key",
+    ),
+    "/provider custom-openai https://api.example.com/v1 gpt-5 128000 16384 text,image low,high <redacted>",
+  );
+  assert.equal(
+    redactSensitivePromptForTranscript(
+      "/provider custom-openai https://api.example.com/v1 gpt-5",
+    ),
+    "/provider custom-openai https://api.example.com/v1 gpt-5",
   );
 });
 

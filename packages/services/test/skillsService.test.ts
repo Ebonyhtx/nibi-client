@@ -59,16 +59,7 @@ function userAgentsSkillRoot(home: string): string {
 }
 
 function officialPluginRoot(home: string, pluginName: string, version = "0.1.0"): string {
-  return join(
-    home,
-    ".nibi",
-    "cli",
-    "plugins",
-    "cache",
-    "nibi-official",
-    pluginName,
-    version,
-  );
+  return join(home, ".nibi", "cli", "plugins", "cache", "nibi-official", pluginName, version);
 }
 
 function marketplacePluginRoot(
@@ -82,11 +73,7 @@ function marketplacePluginRoot(
 
 function writePluginManifest(pluginRoot: string, manifest: Record<string, unknown>): void {
   mkdirSync(pluginRoot, { recursive: true });
-  writeFileSync(
-    join(pluginRoot, "plugin.json"),
-    JSON.stringify(manifest, null, 2),
-    "utf-8",
-  );
+  writeFileSync(join(pluginRoot, "plugin.json"), JSON.stringify(manifest, null, 2), "utf-8");
 }
 
 function writeClaudePluginManifest(pluginRoot: string, manifest: Record<string, unknown>): void {
@@ -493,12 +480,12 @@ body`,
       "nibi-global",
       "shared-review",
     ]);
-    expect(realpathSync.native(result.skills.find((skill) => skill.name === "copied-global")!.path)).toContain(
-      realpathSync.native(join(home, ".nibi", "skills", "copied-global")),
-    );
-    expect(realpathSync.native(result.skills.find((skill) => skill.name === "shared-review")!.path)).toContain(
-      realpathSync.native(join(home, ".nibi", "skills", "current-review")),
-    );
+    expect(
+      realpathSync.native(result.skills.find((skill) => skill.name === "copied-global")!.path),
+    ).toContain(realpathSync.native(join(home, ".nibi", "skills", "copied-global")));
+    expect(
+      realpathSync.native(result.skills.find((skill) => skill.name === "shared-review")!.path),
+    ).toContain(realpathSync.native(join(home, ".nibi", "skills", "current-review")));
     expect(result.skills.every((skill) => skill.scope === "user")).toBe(true);
   });
 
@@ -909,79 +896,73 @@ body`,
     expect(result.skills).toEqual([]);
   });
 
-  // Windows 跳过：此测试失败原因是 CLI config 写入逻辑问题，非 Windows 特定
-  const isWindows = process.platform === "win32";
-
-  (isWindows ? it.skip : it)(
-    "setEnabled 会把技能开关按路径写入 CLI config 且不按 workspaceIdentity 隔离",
-    async () => {
-      const home = makeTempHome();
-      const workspacePath = join(home, "workspace");
-      writeSkill(
-        workspaceSkillRoot(workspacePath),
-        "repo-review",
-        `---
+  it("setEnabled 会把技能开关按路径写入 CLI config 且不按 workspaceIdentity 隔离", async () => {
+    const home = makeTempHome();
+    const workspacePath = join(home, "workspace");
+    writeSkill(
+      workspaceSkillRoot(workspacePath),
+      "repo-review",
+      `---
 name: repo-review
 description: review
 ---
 body`,
-      );
+    );
 
-      const service = await createSkillsServiceInEnv(home, { isDesktopRuntime: true });
-      const before = await service.list({
-        workspacePath,
-        workspaceIdentity: "remote:ssh:a:/workspace",
-        provider: "nibi-agent",
-      });
-      const skill = before.skills[0]!;
+    const service = await createSkillsServiceInEnv(home, { isDesktopRuntime: true });
+    const before = await service.list({
+      workspacePath,
+      workspaceIdentity: "remote:ssh:a:/workspace",
+      provider: "nibi-agent",
+    });
+    const skill = before.skills[0]!;
 
-      await service.setEnabled({
-        workspacePath,
-        workspaceIdentity: "remote:ssh:a:/workspace",
-        provider: "nibi-agent",
-        scope: skill.scope,
-        skillId: skill.id,
-        enabled: false,
-      });
+    await service.setEnabled({
+      workspacePath,
+      workspaceIdentity: "remote:ssh:a:/workspace",
+      provider: "nibi-agent",
+      scope: skill.scope,
+      skillId: skill.id,
+      enabled: false,
+    });
 
-      const disabled = await service.list({
-        workspacePath,
-        workspaceIdentity: "remote:ssh:a:/workspace",
-        provider: "nibi-agent",
-      });
-      const enabled = await service.list({
-        workspacePath,
-        workspaceIdentity: "remote:ssh:b:/workspace",
-        provider: "nibi-agent",
-      });
-      const config = JSON.parse(
-        readFileSync(join(home, ".nibi", "cli", "config.json"), "utf-8"),
-      ) as { skills?: Record<string, { enable?: boolean }> };
-      expect(disabled.skills[0]?.enabled).toBe(false);
-      expect(enabled.skills[0]?.enabled).toBe(false);
-      expect(config.skills?.[skill.path]).toEqual({ enable: false });
+    const disabled = await service.list({
+      workspacePath,
+      workspaceIdentity: "remote:ssh:a:/workspace",
+      provider: "nibi-agent",
+    });
+    const enabled = await service.list({
+      workspacePath,
+      workspaceIdentity: "remote:ssh:b:/workspace",
+      provider: "nibi-agent",
+    });
+    const config = JSON.parse(readFileSync(join(home, ".nibi", "cli", "config.json"), "utf-8")) as {
+      skills?: Record<string, { enable?: boolean }>;
+    };
+    expect(disabled.skills[0]?.enabled).toBe(false);
+    expect(enabled.skills[0]?.enabled).toBe(false);
+    expect(config.skills?.[skill.path.replaceAll("\\", "/")]).toEqual({ enable: false });
 
-      await service.setEnabled({
-        workspacePath,
-        workspaceIdentity: "remote:ssh:a:/workspace",
-        provider: "nibi-agent",
-        scope: skill.scope,
-        skillId: skill.id,
-        enabled: true,
-      });
+    await service.setEnabled({
+      workspacePath,
+      workspaceIdentity: "remote:ssh:a:/workspace",
+      provider: "nibi-agent",
+      scope: skill.scope,
+      skillId: skill.id,
+      enabled: true,
+    });
 
-      const reenabled = await service.list({
-        workspacePath,
-        workspaceIdentity: "remote:ssh:a:/workspace",
-        provider: "nibi-agent",
-      });
-      const reenabledConfig = JSON.parse(
-        readFileSync(join(home, ".nibi", "cli", "config.json"), "utf-8"),
-      ) as { skills?: Record<string, { enable?: boolean }> };
-      expect(reenabled.skills[0]?.enabled).toBe(true);
-      expect(reenabledConfig.skills?.[skill.path]).toBeUndefined();
-    },
-  );
+    const reenabled = await service.list({
+      workspacePath,
+      workspaceIdentity: "remote:ssh:a:/workspace",
+      provider: "nibi-agent",
+    });
+    const reenabledConfig = JSON.parse(
+      readFileSync(join(home, ".nibi", "cli", "config.json"), "utf-8"),
+    ) as { skills?: Record<string, { enable?: boolean }> };
+    expect(reenabled.skills[0]?.enabled).toBe(true);
+    expect(reenabledConfig.skills?.[skill.path.replaceAll("\\", "/")]).toBeUndefined();
+  });
 
   it("读取旧版 skills-state.json 时不会迁移或写入旧状态文件", async () => {
     const home = makeTempHome();

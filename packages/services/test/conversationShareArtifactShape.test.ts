@@ -4,7 +4,7 @@ import {
   normalizeShareMimeType,
   shareFileExtension,
 } from "../src/conversation-share/conversationShareArtifactDiscovery.js";
-import type { ConversationShareCapabilities } from "../src/conversation-share/contract.js";
+import type { ConversationShareCapabilities } from "@nibi/shared";
 
 // 回归：选择阶段预检与发布阶段共用同一份产物判定（只此一份），发布不再把无扩展名附件
 // 盲回退成 txt 上传（上游修复：预检提示“跳过”、发布却当作 txt 的分裂行为）。
@@ -45,12 +45,16 @@ describe("share artifact type matching (single source of truth)", () => {
     expect(
       matchShareFileArtifact(capabilities, "/workspace/no-extension", "text/plain"),
     ).toBeUndefined();
-    expect(matchShareFileArtifact(capabilities, "/workspace/blob.bin", "application/octet-stream")).toBeUndefined();
+    expect(
+      matchShareFileArtifact(capabilities, "/workspace/blob.bin", "application/octet-stream"),
+    ).toBeUndefined();
   });
 
   it("still matches a plain text artifact after the shared rules", () => {
-    expect(
-      matchShareFileArtifact(capabilities, "/workspace/clip.txt", "text/plain"),
-    ).toEqual({ artifactType: "text", extension: "txt", mimeType: "text/plain" });
+    expect(matchShareFileArtifact(capabilities, "/workspace/clip.txt", "text/plain")).toEqual({
+      artifactType: "text",
+      extension: "txt",
+      mimeType: "text/plain",
+    });
   });
 });

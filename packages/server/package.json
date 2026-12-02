@@ -24,7 +24,6 @@
     "@lydell/node-pty-darwin-x64": "1.2.0-beta.10",
     "@lydell/node-pty-linux-arm64": "1.2.0-beta.10",
     "@lydell/node-pty-linux-x64": "1.2.0-beta.10",
-    "@nibi/client": "workspace:*",
     "@nibi/rpc": "workspace:*",
     "@nibi/services": "workspace:*",
     "@nibi/shared": "workspace:*",

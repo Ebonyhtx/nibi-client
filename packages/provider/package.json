@@ -12,7 +12,6 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "@nibi/model-option-map": "workspace:*",
     "@nibi/shared": "workspace:*",
     "zod": "4.6.6"
   },

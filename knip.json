@@ -1,10 +1,158 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "tags": [
-    "-lintignore"
-  ],
+  "tags": ["-lintignore"],
+  "ignore": [".agents/**", ".claude/**", "docs/**", "packages/ui/src/components/**"],
   "workspaces": {
-    ".": {}
-  },
-  "ignore": [".agents/**", ".claude/**", "docs/**", "packages/ui/src/components/**"]
+    ".": {
+      "ignoreBinaries": ["python"],
+      "ignoreDependencies": [
+        "@tanstack/react-virtual",
+        "electron-to-chromium",
+        "lint-staged",
+        "turbo"
+      ]
+    },
+    "packages/desktop": {
+      "ignoreBinaries": ["python"],
+      "ignoreDependencies": [
+        "@babel/runtime",
+        "@electron/rebuild",
+        "@larksuiteoapi/node-sdk",
+        "@lydell/node-pty-linux-arm64",
+        "@lydell/node-pty-linux-x64",
+        "@wdio/local-runner",
+        "module-details-from-path",
+        "tailwindcss"
+      ]
+    },
+    "packages/server": {
+      "ignoreDependencies": [
+        "@lydell/node-pty-darwin-arm64",
+        "@lydell/node-pty-darwin-x64",
+        "@lydell/node-pty-linux-arm64",
+        "@lydell/node-pty-linux-x64",
+        "axios",
+        "combined-stream",
+        "follow-redirects",
+        "form-data",
+        "node-forge",
+        "node-pty",
+        "proxy-from-env",
+        "undici",
+        "yaml",
+        "yauzl",
+        "yazl"
+      ]
+    },
+    "packages/ui": {
+      "ignore": ["test/browser/manual-review/**"],
+      "ignoreDependencies": [
+        "@radix-ui/react-radio-group",
+        "@xyflow/react",
+        "ansi-to-react",
+        "embla-carousel-react",
+        "media-chrome",
+        "playwright-core",
+        "react-jsx-parser",
+        "use-stick-to-bottom"
+      ]
+    },
+    "packages/web": {
+      "ignoreDependencies": ["tailwindcss"]
+    },
+    "packages/web-share": {
+      "ignoreDependencies": ["@nibi/share-ui", "@nibi/shared", "@nibi/ui", "tailwindcss"]
+    },
+    "packages/share-ui": {
+      "ignoreDependencies": [
+        "@aiden0z/pptx-renderer",
+        "@dnd-kit/core",
+        "@dnd-kit/sortable",
+        "@dnd-kit/utilities",
+        "@extend-ai/react-docx",
+        "@extend-ai/react-xlsx",
+        "@lexical/react",
+        "@nibi/shared",
+        "@pierre/diffs",
+        "@radix-ui/react-radio-group",
+        "@radix-ui/react-use-controllable-state",
+        "@rive-app/react-webgl2",
+        "@streamdown/cjk",
+        "@streamdown/math",
+        "@streamdown/mermaid",
+        "@tailwindcss/typography",
+        "@types/react",
+        "@types/react-dom",
+        "@xterm/addon-clipboard",
+        "@xterm/addon-fit",
+        "@xterm/xterm",
+        "@xyflow/react",
+        "ai",
+        "ansi-to-react",
+        "class-variance-authority",
+        "clsx",
+        "cmdk",
+        "docx-preview",
+        "embla-carousel-react",
+        "katex",
+        "lexical",
+        "lucide-react",
+        "media-chrome",
+        "motion",
+        "nanoid",
+        "pdfjs-dist",
+        "qrcode",
+        "radix-ui",
+        "react",
+        "react-dom",
+        "react-jsx-parser",
+        "react-pdf",
+        "react-resizable-panels",
+        "recharts",
+        "remark-cjk-friendly-gfm-strikethrough",
+        "shadcn",
+        "shiki",
+        "streamdown",
+        "swr",
+        "tailwind-merge",
+        "tailwind-scrollbar-hide",
+        "tokenlens",
+        "tw-animate-css",
+        "use-stick-to-bottom",
+        "zustand"
+      ]
+    },
+    "packages/computer-use": {
+      "ignoreDependencies": ["tsx"]
+    },
+    "apps/nibi-cli": {
+      "ignoreDependencies": ["oxlint", "tsx"]
+    },
+    "apps/nibi-cli/packages/computer-use-plugin": {
+      "ignoreDependencies": ["@nibi/cua"]
+    },
+    "apps/nibi-cli/packages/presentations-plugin": {
+      "ignoreDependencies": ["@nibi/office-runtime"]
+    },
+    "apps/nibi-cli/packages/spreadsheets-plugin": {
+      "ignoreDependencies": ["@nibi/office-runtime"]
+    },
+    "apps/nibi-cli/packages/documents-plugin": {
+      "ignoreDependencies": ["@nibi/office-runtime"]
+    },
+    "apps/nibi-cli/packages/pdf-plugin": {
+      "ignoreDependencies": ["@nibi/office-runtime"]
+    },
+    "apps/nibi-cli/packages/office-runtime": {
+      "entry": [
+        "module.ts",
+        "index.ts",
+        "contract.ts",
+        "scripts/*.mjs",
+        "ui/main.tsx",
+        "ui/host.ts"
+      ],
+      "ignoreDependencies": ["@modelcontextprotocol/core"]
+    }
+  }
 }

@@ -774,36 +774,32 @@ describe("updatePlugin handler diagnostics", () => {
   });
 });
 
-// restoreBuiltinPlugin / overview 走真实 bootstrap 路径：storageRoot 由 NIBI_STORAGE_DIR
-// 锚定（storage.dir 以 "cli" 结尾时 getCliStorageRoot 原样返回，pluginStorageRoot =
-// <storageDir>/plugins）；suppressedBuiltins 必须写到 handler 实际解析的 user config，即
-// ~/.nibi/cli/config.json（文件头部已把 homedir 重定向到 FAKE_HOME，故落在隔离目录）。
+// restoreBuiltinPlugin / overview 走真实 bootstrap 路径：`NIBI_STORAGE_DIR` 设为 `<root>/storage`
+// 后，用户配置路径 `resolveCliRoot()` 会落在 `<storageDir>/cli/config.json`（而不是未设 env 时的
+// `FAKE_HOME/.nibi/cli/config.json`），两处读写保持同一存储根。
 describe("restoreBuiltinPlugin handler", () => {
   const noopContext = {} as unknown as NibiProtocolAgentServerContext;
   const builtinId = "skill-creator@nibi-official";
-  const userConfigPath = join(FAKE_HOME, ".nibi", "cli", "config.json");
   let previousStorageDir: string | undefined;
 
   beforeEach(() => {
     previousStorageDir = process.env.NIBI_STORAGE_DIR;
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     if (previousStorageDir === undefined) delete process.env.NIBI_STORAGE_DIR;
     else process.env.NIBI_STORAGE_DIR = previousStorageDir;
-    await rm(userConfigPath, { force: true });
   });
 
-  // 该用例假设「缓存里已有 seed 的内置件」——它没有自己触发 seeding，fresh storage 下
-  // restorableBuiltins 为空。缓存播种已在启动路径覆盖，单独修一遍夹具意义不大。
-  it.skip("restoreBuiltinPlugin clears suppression via protocol handler", async () => {
+  it("restoreBuiltinPlugin clears suppression via protocol handler", async () => {
     const root = await mkdtemp(join(tmpdir(), "nibi-bootstrap-restore-handler-"));
-    const storageDir = join(root, "cli");
+    const storageDir = join(root, "storage");
+    const userConfigPath = join(storageDir, "cli", "config.json");
     process.env.NIBI_STORAGE_DIR = storageDir;
 
     try {
-      // Arrange: user config (the path the handler actually reads/writes) suppresses
-      // the built-in so the overview lists it as a restorable built-in.
+      // Arrange: user config inside NIBI_STORAGE_DIR/cli/config.json suppresses the built-in
+      // so the overview lists it as a restorable built-in.
       await writeTestFile(
         userConfigPath,
         JSON.stringify({ plugins: { enabled: true, suppressedBuiltins: [builtinId] } }),
@@ -836,7 +832,8 @@ describe("restoreBuiltinPlugin handler", () => {
 
   it("restores a suppressed bundled plugin through the locked install handler without deadlocking", async () => {
     const root = await mkdtemp(join(tmpdir(), "nibi-bootstrap-install-handler-"));
-    const storageDir = join(root, "cli");
+    const storageDir = join(root, "storage");
+    const userConfigPath = join(storageDir, "cli", "config.json");
     process.env.NIBI_STORAGE_DIR = storageDir;
 
     try {
@@ -867,6 +864,8 @@ describe("restoreBuiltinPlugin handler", () => {
         dependencyClosure: [builtinId],
         diagnostics: [],
       });
+      const config = JSON.parse(await readFile(userConfigPath, "utf8"));
+      expect(config.plugins?.suppressedBuiltins ?? []).not.toContain(builtinId);
     } finally {
       await rm(root, { force: true, recursive: true });
     }
