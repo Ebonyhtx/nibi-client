@@ -1,8 +1,8 @@
+import { BROWSER_LOCAL_PREVIEW_SCHEME } from "@nibi/shared/platform";
 import {
-  BROWSER_LOCAL_PREVIEW_SCHEME,
   EMBEDDED_BROWSER_DESIGN_BRIDGE,
   EmbeddedBrowserWebviewChannels,
-} from "@nibi/shared";
+} from "@nibi/shared/channels";
 
 // 设计运行时页面 → 宿主的转发。
 // 运行时在页面主世界 `window.postMessage({ __nibiDesign: 1, events })`；这里在固定 guest preload
@@ -81,9 +81,7 @@ function isEditableKeyTarget(event: KeyboardEvent): boolean {
  * 在 capture 阶段、页面自己的处理器之前判断按键目标；焦点在页面输入框里时归页面撤销输入，不通知宿主。
  * 目标页面由 install 时已校验的本地预览地址决定，这里不额外信任按键内容。
  */
-export function readEmbeddedBrowserDesignUndoKey(
-  event: KeyboardEvent,
-): { redo: boolean } | null {
+export function readEmbeddedBrowserDesignUndoKey(event: KeyboardEvent): { redo: boolean } | null {
   if (!event.isTrusted || event.repeat || event.altKey) return null;
   if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return null;
   return isEditableKeyTarget(event) ? null : { redo: event.shiftKey };

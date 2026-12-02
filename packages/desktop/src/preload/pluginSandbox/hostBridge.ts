@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { InternalChannels, PlatformChannels } from "@nibi/shared";
+import { InternalChannels, PlatformChannels } from "@nibi/shared/channels";
 import type { PluginSandboxCaptureRequest } from "@nibi/shared/mcp-apps";
 import { enableSandboxRetainedMoves } from "./retainedMoves.js";
 

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { NibiMembershipWebviewChannels, isTrustedNibiMembershipWebviewUrl } from "@nibi/shared";
+import { NibiMembershipWebviewChannels } from "@nibi/shared/channels";
+import { isTrustedNibiMembershipWebviewUrl } from "@nibi/shared/nibiEndpoint";
 
 /**
  * NIBI 会员购买页（我们自己的官网 `/membership`）专用 preload。

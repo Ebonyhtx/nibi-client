@@ -3,7 +3,7 @@ import {
   databaseStartupControlSchema,
   databaseStartupStateSchema,
   databaseStartupPortPayloadSchema,
-} from "@nibi/shared";
+} from "@nibi/shared/database-startup";
 /* eslint-disable max-lines -- preload bridge 集中暴露桌面平台 IPC，拆散会让 contextBridge 权限边界更难审计。 */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import {
@@ -109,13 +109,10 @@ import type {
   PreinstalledToolsViewState,
 } from "@nibi/shared";
 import { unwrapRemoteWorkspaceBindResult } from "./remoteWorkspaceBindBridge.js";
-import {
-  InternalChannels,
-  PlatformChannels,
-  formatNibiRendererProcessName,
-  scopedServicePortPayloadSchema,
-  shouldEnableE2ETestBridge,
-} from "@nibi/shared";
+import { InternalChannels, PlatformChannels } from "@nibi/shared/channels";
+import { formatNibiRendererProcessName } from "@nibi/shared/process-names";
+import { shouldEnableE2ETestBridge } from "@nibi/shared/e2e-test-bridge";
+import { scopedServicePortPayloadSchema } from "@nibi/shared";
 import { createOAuthCallbackHandler } from "./oauthCallbackBridge.js";
 
 if (shouldEnableE2ETestBridge(process.env)) {
@@ -671,7 +668,8 @@ contextBridge.exposeInMainWorld("nibi", {
   onPreinstalledToolInstallProgress: (
     callback: (progress: PreinstalledToolInstallProgress) => void,
   ): (() => void) => {
-    const handler = (_event: unknown, progress: PreinstalledToolInstallProgress) => callback(progress);
+    const handler = (_event: unknown, progress: PreinstalledToolInstallProgress) =>
+      callback(progress);
     ipcRenderer.on(PlatformChannels.PreinstalledToolInstallProgress, handler);
     return () =>
       ipcRenderer.removeListener(PlatformChannels.PreinstalledToolInstallProgress, handler);

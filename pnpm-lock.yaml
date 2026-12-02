@@ -994,9 +994,6 @@ importers:
       '@nibi/cua':
         specifier: workspace:*
         version: link:../computer-use
-      '@nibi/e2e-report':
-        specifier: workspace:*
-        version: link:../e2e-report
       '@nibi/provider':
         specifier: workspace:*
         version: link:../provider
@@ -1097,6 +1094,9 @@ importers:
       '@electron/rebuild':
         specifier: ^4.0.3
         version: 4.0.3
+      '@nibi/e2e-report':
+        specifier: workspace:*
+        version: link:../e2e-report
       '@tailwindcss/vite':
         specifier: ^4.2.2
         version: 4.2.2(vite@8.3.8(@types/node@25.6.0)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.9.0))
@@ -1982,8 +1982,8 @@ importers:
         specifier: 4.1.1
         version: 4.1.1(@types/node@25.6.0)(typescript@6.0.2)
       shiki:
-        specifier: ^4.0.2
-        version: 4.0.2
+        specifier: ^3.23.0
+        version: 3.23.0
       streamdown:
         specifier: ^2.5.0
         version: 2.5.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -16264,7 +16264,7 @@ snapshots:
     dependencies:
       '@shikijs/types': 3.23.0
       '@shikijs/vscode-textmate': 10.0.2
-      oniguruma-to-es: 4.3.5
+      oniguruma-to-es: 4.3.6
 
   '@shikijs/engine-javascript@4.0.2':
     dependencies:

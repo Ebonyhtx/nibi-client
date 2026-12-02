@@ -7,6 +7,13 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./channels": "./src/channels.ts",
+    "./process-names": "./src/process-names.ts",
+    "./e2e-test-bridge": "./src/e2e-test-bridge.ts",
+    "./platform": "./src/platform.ts",
+    "./database-startup": "./src/database-startup.ts",
+    "./env": "./src/env.ts",
+    "./version": "./src/version.ts",
     "./runtime-env": "./src/runtimeEnv.ts",
     "./test-ids": "./src/test-ids.ts",
     "./mcp": "./src/mcp.ts",

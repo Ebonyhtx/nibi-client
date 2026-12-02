@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { PlatformChannels, formatNibiRendererProcessName } from "@nibi/shared";
+import { PlatformChannels } from "@nibi/shared/channels";
+import { formatNibiRendererProcessName } from "@nibi/shared/process-names";
 import type {
   ResourceUsageSnapshot,
   NetworkCaptureBridge,
