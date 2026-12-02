@@ -23,23 +23,21 @@ import {
   resolveWebRemoteControlWorkspaceKey,
 } from "@nibi/shared";
 /* eslint-disable max-lines -- Web 远程控制启动、错误页和 web 平台桥接暂时集中在入口编排。 */
-import type { ComponentProps } from "react";
+import { lazy, Suspense, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  AppErrorBoundary,
-  ensurePendingTaskDraft,
-  Root,
-  NibiIntlProvider,
-  generateMobileDeviceFingerprint,
-  installDocumentHiddenMotionPause,
-  playTaskNotificationSound,
-  setStreamClientId,
-  setWebRemoteControlTerminalTransportState,
-  type Theme,
-  type WebRemoteControlTerminalTransportState as UiWebRemoteControlTerminalTransportState,
-} from "@nibi/ui";
+import { AppErrorBoundary } from "@nibi/ui/error-boundary";
+import { ensurePendingTaskDraft } from "@nibi/ui/composer-draft-store";
+import { NibiIntlProvider } from "@nibi/ui/intl";
+import { generateMobileDeviceFingerprint, setStreamClientId } from "@nibi/ui/stream-client-id";
+import { installDocumentHiddenMotionPause } from "@nibi/ui/document-hidden-motion-pause";
+import { playTaskNotificationSound } from "@nibi/ui/task-notification-sound";
+import { setWebRemoteControlTerminalTransportState } from "@nibi/ui/web-remote-control-terminal-transport-state";
+import type { WebRemoteControlTerminalTransportState as UiWebRemoteControlTerminalTransportState } from "@nibi/ui/root-types";
+import type { Theme } from "@nibi/ui/useTheme";
 import { readPrefs } from "@nibi/ui/nibi-storage";
 import { applyTheme } from "@nibi/ui/useTheme";
+
+const LazyRoot = lazy(() => import("@nibi/ui/root").then((module) => ({ default: module.Root })));
 import "./styles.css";
 import {
   connectViaProtocol,
@@ -125,7 +123,7 @@ import {
   showWebRemoteControlVersionNotice,
 } from "#src/web-remote-control/views.js";
 
-type RootServices = Parameters<typeof Root>[0]["services"];
+type RootServices = ComponentProps<typeof LazyRoot>["services"];
 type ServiceMethod = (...args: any[]) => unknown;
 
 function logWebRemoteControlTaskReadFailure(
@@ -1746,12 +1744,19 @@ async function bootstrapExternalRelayWebRemoteControl(
     services: Awaited<ReturnType<typeof connectViaProtocol>>,
     bridge: WebRemoteControlExternalWorkspaceBridge,
     initialNavigationIntent?: WebRemoteControlMobileNavigationIntent,
-    initialTaskDraft?: ComponentProps<typeof Root>["initialTaskDraft"],
+    initialTaskDraft?: ComponentProps<typeof LazyRoot>["initialTaskDraft"],
     initialSidebarFileTreeOpen = false,
   ) => {
     if (terminated || versionGuard.isBlocked()) return;
     ready = true;
     document.title = "NIBI - Web Remote Control";
+    const loadingFallback = (
+      <WebRemoteControlLoadingScreen
+        state="paired"
+        locale={resolveWebRemoteControlScreenLocale(navigator.language)}
+        device={connectingDevice}
+      />
+    );
     root.render(
       <AppErrorBoundary key={bridge.bridgeSessionId}>
         <NibiIntlProvider
@@ -1759,88 +1764,84 @@ async function bootstrapExternalRelayWebRemoteControl(
           broadcastService={services.broadcastService}
           preferSettingServiceLocale
         >
-          <Root
-            services={services}
-            platform={createWebPlatform({
-              externalWebRemoteControlProxy: {
-                requestPlatformMethod,
-                reportTelemetryEvent: (event) => {
-                  const parsed = sessionCreateTelemetrySchema
-                    .or(mobilePluginDiscoveryTelemetrySchema)
-                    .safeParse(event);
-                  if (parsed.success)
-                    transport.sendPayload({ nibi_type: "telemetry-report", event: parsed.data });
+          <Suspense fallback={loadingFallback}>
+            <LazyRoot
+              services={services}
+              platform={createWebPlatform({
+                externalWebRemoteControlProxy: {
+                  requestPlatformMethod,
+                  reportTelemetryEvent: (event) => {
+                    const parsed = sessionCreateTelemetrySchema
+                      .or(mobilePluginDiscoveryTelemetrySchema)
+                      .safeParse(event);
+                    if (parsed.success)
+                      transport.sendPayload({ nibi_type: "telemetry-report", event: parsed.data });
+                  },
                 },
-              },
-            })}
-            // Bug 原因：手机复用 Desktop Host 中已持久化的 Assistant row，但 Root 默认关闭
-            // code-comment 投影，导致 replay hydration 暴露原始 directive。该开关只修正展示能力，
-            // 不进入 relay、Host 或 replayable 状态。
-            assistantCodeCommentCardsEnabled
-            initialWorkspaceAbsPath={bridge.workspacePath}
-            initialWorkspaceIdentity={
-              bridge.kind === "remote" ? bridge.workspaceIdentity : undefined
-            }
-            initialTaskId={bridge.initialTaskId}
-            initialTaskDraft={initialTaskDraft}
-            composerClientNamespace={`mobile:${relayParams.deviceMid ?? relayParams.deviceSid}`}
-            initialSidebarFileTreeOpen={initialSidebarFileTreeOpen}
-            initialWebRemoteControlMobileNavigationIntent={initialNavigationIntent}
-            webRemoteControlTerminalTransportState={terminalTransportState}
-            initialWorkspaceLoadingFallback={
-              <WebRemoteControlLoadingScreen
-                state="paired"
-                locale={resolveWebRemoteControlScreenLocale(navigator.language)}
-                device={connectingDevice}
-              />
-            }
-            restoreSession={false}
-            allowOpenWorkspace={false}
-            webRemoteControlWorkspaceSwitcher={{
-              deviceNavigation,
-              listWorkspaces,
-              onWorkspaceListUpdated: subscribeWorkspaceListUpdates,
-              openProjectDraft,
-              switchWorkspace: async (workspaceKey, options) => {
-                const initialNavigationIntent = options?.mobileNavigationIntent;
-                const result = await openWorkspaceBridge(workspaceKey, options);
-                renderExternalRelayRoot(
-                  result.services,
-                  result.bridge,
-                  initialNavigationIntent,
-                  undefined,
-                  Boolean(options?.fileTreeTaskId || options?.openFileManager),
-                );
-              },
-              markTaskRead: (task) =>
-                markCurrentWebRemoteControlBridgeTaskRead({
-                  bridge,
-                  services,
-                  task,
-                }),
-              startDraft: async (workspaceKey, options) => {
-                const initialNavigationIntent = options?.mobileNavigationIntent;
-                const result = await openWorkspaceBridge(workspaceKey, undefined);
-                await updateMobileViewState(result.bridge.workspaceKey);
-                renderExternalRelayRoot(result.services, result.bridge, initialNavigationIntent);
-              },
-              reconnectWorkspace,
-              updateMobileViewState,
-              updateMobileTaskView: async (view) => {
-                taskViewPublisher.update(bridge, view);
-              },
-            }}
-            preferDirectoryBrowser
-            supportsEmbeddedBrowser={false}
-            allowRemoteWorkspace={false}
-          />
+              })}
+              // Bug 原因：手机复用 Desktop Host 中已持久化的 Assistant row，但 Root 默认关闭
+              // code-comment 投影，导致 replay hydration 暴露原始 directive。该开关只修正展示能力，
+              // 不进入 relay、Host 或 replayable 状态。
+              assistantCodeCommentCardsEnabled
+              initialWorkspaceAbsPath={bridge.workspacePath}
+              initialWorkspaceIdentity={
+                bridge.kind === "remote" ? bridge.workspaceIdentity : undefined
+              }
+              initialTaskId={bridge.initialTaskId}
+              initialTaskDraft={initialTaskDraft}
+              composerClientNamespace={`mobile:${relayParams.deviceMid ?? relayParams.deviceSid}`}
+              initialSidebarFileTreeOpen={initialSidebarFileTreeOpen}
+              initialWebRemoteControlMobileNavigationIntent={initialNavigationIntent}
+              webRemoteControlTerminalTransportState={terminalTransportState}
+              initialWorkspaceLoadingFallback={loadingFallback}
+              restoreSession={false}
+              allowOpenWorkspace={false}
+              webRemoteControlWorkspaceSwitcher={{
+                deviceNavigation,
+                listWorkspaces,
+                onWorkspaceListUpdated: subscribeWorkspaceListUpdates,
+                openProjectDraft,
+                switchWorkspace: async (workspaceKey, options) => {
+                  const initialNavigationIntent = options?.mobileNavigationIntent;
+                  const result = await openWorkspaceBridge(workspaceKey, options);
+                  renderExternalRelayRoot(
+                    result.services,
+                    result.bridge,
+                    initialNavigationIntent,
+                    undefined,
+                    Boolean(options?.fileTreeTaskId || options?.openFileManager),
+                  );
+                },
+                markTaskRead: (task) =>
+                  markCurrentWebRemoteControlBridgeTaskRead({
+                    bridge,
+                    services,
+                    task,
+                  }),
+                startDraft: async (workspaceKey, options) => {
+                  const initialNavigationIntent = options?.mobileNavigationIntent;
+                  const result = await openWorkspaceBridge(workspaceKey, undefined);
+                  await updateMobileViewState(result.bridge.workspaceKey);
+                  renderExternalRelayRoot(result.services, result.bridge, initialNavigationIntent);
+                },
+                reconnectWorkspace,
+                updateMobileViewState,
+                updateMobileTaskView: async (view) => {
+                  taskViewPublisher.update(bridge, view);
+                },
+              }}
+              preferDirectoryBrowser
+              supportsEmbeddedBrowser={false}
+              allowRemoteWorkspace={false}
+            />
+          </Suspense>
         </NibiIntlProvider>
       </AppErrorBoundary>,
     );
   };
 
   const openProjectDraft = async (
-    request: NonNullable<ComponentProps<typeof Root>["initialTaskDraft"]>,
+    request: NonNullable<ComponentProps<typeof LazyRoot>["initialTaskDraft"]>,
   ) => {
     const projectId = request.projectId ?? null;
     const pendingDraft =
@@ -1881,70 +1882,73 @@ async function bootstrapExternalRelayWebRemoteControl(
     // 都会被 onStateChange 当成首屏重渲染加载页，配对恢复后再整页重挂，引导与本地状态全部丢失。
     // 与 bridge Root 一致：Root 挂载后由其自身横幅展示断线状态。
     ready = true;
+    const loadingFallback = (
+      <WebRemoteControlLoadingScreen
+        state="paired"
+        locale={resolveWebRemoteControlScreenLocale(navigator.language)}
+        device={connectingDevice}
+      />
+    );
     root.render(
       <AppErrorBoundary key={`home-only-${workspaceKey}`}>
         <NibiIntlProvider>
-          <Root
-            composerClientNamespace={`mobile:${relayParams.deviceMid ?? relayParams.deviceSid}`}
-            services={createHomeOnlyWebRemoteControlServices()}
-            platform={createWebPlatform({
-              externalWebRemoteControlProxy: {
-                requestPlatformMethod,
-                reportTelemetryEvent: (event) => {
-                  const parsed = sessionCreateTelemetrySchema
-                    .or(mobilePluginDiscoveryTelemetrySchema)
-                    .safeParse(event);
-                  if (parsed.success)
-                    transport.sendPayload({ nibi_type: "telemetry-report", event: parsed.data });
+          <Suspense fallback={loadingFallback}>
+            <LazyRoot
+              composerClientNamespace={`mobile:${relayParams.deviceMid ?? relayParams.deviceSid}`}
+              services={createHomeOnlyWebRemoteControlServices()}
+              platform={createWebPlatform({
+                externalWebRemoteControlProxy: {
+                  requestPlatformMethod,
+                  reportTelemetryEvent: (event) => {
+                    const parsed = sessionCreateTelemetrySchema
+                      .or(mobilePluginDiscoveryTelemetrySchema)
+                      .safeParse(event);
+                    if (parsed.success)
+                      transport.sendPayload({ nibi_type: "telemetry-report", event: parsed.data });
+                  },
                 },
-              },
-            })}
-            initialWorkspaceAbsPath={workspaceKey}
-            initialTaskId={taskId}
-            initialWebRemoteControlMobileNavigationIntent={undefined}
-            webRemoteControlTerminalTransportState={terminalTransportState}
-            initialWorkspaceLoadingFallback={
-              <WebRemoteControlLoadingScreen
-                state="paired"
-                locale={resolveWebRemoteControlScreenLocale(navigator.language)}
-                device={connectingDevice}
-              />
-            }
-            restoreSession={false}
-            allowOpenWorkspace={false}
-            webRemoteControlWorkspaceSwitcher={{
-              deviceNavigation,
-              listWorkspaces: async () => ({
-                ...(await listWorkspaces()),
-                activeWorkspaceKey: currentWorkspaceKey,
-                activeTaskId: currentTaskId,
-              }),
-              onWorkspaceListUpdated: subscribeWorkspaceListUpdates,
-              openProjectDraft,
-              switchWorkspace: async (nextWorkspaceKey, options) => {
-                const initialNavigationIntent = options?.mobileNavigationIntent;
-                const result = await openWorkspaceBridge(nextWorkspaceKey, options);
-                renderExternalRelayRoot(
-                  result.services,
-                  result.bridge,
-                  initialNavigationIntent,
-                  undefined,
-                  Boolean(options?.fileTreeTaskId || options?.openFileManager),
-                );
-              },
-              startDraft: async (nextWorkspaceKey, options) => {
-                const initialNavigationIntent = options?.mobileNavigationIntent;
-                const result = await openWorkspaceBridge(nextWorkspaceKey, undefined);
-                await updateMobileViewState(result.bridge.workspaceKey);
-                renderExternalRelayRoot(result.services, result.bridge, initialNavigationIntent);
-              },
-              reconnectWorkspace,
-              updateMobileViewState,
-            }}
-            preferDirectoryBrowser
-            supportsEmbeddedBrowser={false}
-            allowRemoteWorkspace={false}
-          />
+              })}
+              initialWorkspaceAbsPath={workspaceKey}
+              initialTaskId={taskId}
+              initialWebRemoteControlMobileNavigationIntent={undefined}
+              webRemoteControlTerminalTransportState={terminalTransportState}
+              initialWorkspaceLoadingFallback={loadingFallback}
+              restoreSession={false}
+              allowOpenWorkspace={false}
+              webRemoteControlWorkspaceSwitcher={{
+                deviceNavigation,
+                listWorkspaces: async () => ({
+                  ...(await listWorkspaces()),
+                  activeWorkspaceKey: currentWorkspaceKey,
+                  activeTaskId: currentTaskId,
+                }),
+                onWorkspaceListUpdated: subscribeWorkspaceListUpdates,
+                openProjectDraft,
+                switchWorkspace: async (nextWorkspaceKey, options) => {
+                  const initialNavigationIntent = options?.mobileNavigationIntent;
+                  const result = await openWorkspaceBridge(nextWorkspaceKey, options);
+                  renderExternalRelayRoot(
+                    result.services,
+                    result.bridge,
+                    initialNavigationIntent,
+                    undefined,
+                    Boolean(options?.fileTreeTaskId || options?.openFileManager),
+                  );
+                },
+                startDraft: async (nextWorkspaceKey, options) => {
+                  const initialNavigationIntent = options?.mobileNavigationIntent;
+                  const result = await openWorkspaceBridge(nextWorkspaceKey, undefined);
+                  await updateMobileViewState(result.bridge.workspaceKey);
+                  renderExternalRelayRoot(result.services, result.bridge, initialNavigationIntent);
+                },
+                reconnectWorkspace,
+                updateMobileViewState,
+              }}
+              preferDirectoryBrowser
+              supportsEmbeddedBrowser={false}
+              allowRemoteWorkspace={false}
+            />
+          </Suspense>
         </NibiIntlProvider>
       </AppErrorBoundary>,
     );
@@ -2064,18 +2068,20 @@ async function bootstrapWebApp() {
           settingService={services.settingService}
           broadcastService={services.broadcastService}
         >
-          <Root
-            services={services}
-            platform={platform}
-            initialWorkspaceAbsPath={bootstrap.initialWorkspaceAbsPath}
-            initialWorkspaceIdentity={bootstrap.initialWorkspaceIdentity}
-            initialTaskId={bootstrap.initialTaskId}
-            restoreSession={bootstrap.restoreSession}
-            allowOpenWorkspace={bootstrap.allowOpenWorkspace}
-            preferDirectoryBrowser
-            supportsEmbeddedBrowser={false}
-            allowRemoteWorkspace={false}
-          />
+          <Suspense fallback={null}>
+            <LazyRoot
+              services={services}
+              platform={platform}
+              initialWorkspaceAbsPath={bootstrap.initialWorkspaceAbsPath}
+              initialWorkspaceIdentity={bootstrap.initialWorkspaceIdentity}
+              initialTaskId={bootstrap.initialTaskId}
+              restoreSession={bootstrap.restoreSession}
+              allowOpenWorkspace={bootstrap.allowOpenWorkspace}
+              preferDirectoryBrowser
+              supportsEmbeddedBrowser={false}
+              allowRemoteWorkspace={false}
+            />
+          </Suspense>
         </NibiIntlProvider>
       </AppErrorBoundary>,
     );

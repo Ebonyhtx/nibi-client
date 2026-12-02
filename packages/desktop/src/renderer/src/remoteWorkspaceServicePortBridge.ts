@@ -1,8 +1,8 @@
+import { InternalChannels } from "@nibi/shared/channels";
 import {
-  InternalChannels,
   scopedServicePortPayloadSchema,
   type ScopedServicePortPayload,
-} from "@nibi/shared";
+} from "@nibi/shared/scoped-service-port";
 
 export type RemoteWorkspaceServicePortRegistration = ScopedServicePortPayload & {
   port: MessagePort;
@@ -30,14 +30,8 @@ export function parseRemoteWorkspaceServicePortMessage(
 }
 
 export function notifyRemoteWorkspaceServicePortReady(
-  payload: Pick<
-    RemoteWorkspaceServicePortRegistration,
-    "attachmentId" | "sessionId"
-  >,
-  postMessage: (
-    message: unknown,
-    targetOrigin: string,
-  ) => void = window.postMessage.bind(window),
+  payload: Pick<RemoteWorkspaceServicePortRegistration, "attachmentId" | "sessionId">,
+  postMessage: (message: unknown, targetOrigin: string) => void = window.postMessage.bind(window),
 ): void {
   postMessage(
     {

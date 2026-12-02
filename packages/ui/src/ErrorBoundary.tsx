@@ -3,7 +3,6 @@ import type { ErrorInfo, ReactNode } from "react";
 import type { Locale } from "@nibi/shared";
 import { DEFAULT_LOCALE, isLocale, resolveLocaleFromLanguageTag } from "@nibi/shared";
 import { DesktopWindowFrame } from "@/DesktopWindowFrame.js";
-import { LOCALE_MESSAGES } from "@/i18n/localeMessages.js";
 import { logger } from "@/logger.js";
 import { readPrefs } from "@/lib/nibiStorage.js";
 import { reportReactErrorToArms } from "@/lib/reactErrorArmsTelemetry.js";
@@ -83,9 +82,92 @@ function resolveBoundaryLocale(): Locale {
   return DEFAULT_LOCALE;
 }
 
+const BOUNDARY_MESSAGES: Record<Locale, Record<string, string>> = {
+  "zh-CN": {
+    "appError.title": "应用界面出了点问题",
+    "appError.description":
+      "刚才的页面错误已经被拦住了，所以不会直接白屏。你可以先重试；如果问题持续，再刷新应用恢复界面。",
+    "appError.retry": "重试",
+    "appError.reload": "刷新应用",
+    "appError.restart": "重启应用",
+    "appError.hint": "错误详情已记录到诊断日志里，方便继续排查。",
+    "appError.details": "查看组件堆栈",
+    "appError.unknown": "未知错误",
+    "appError.sectionTitle": "这块界面出了点问题",
+    "appError.sectionDescription":
+      "错误已经限制在当前区域，其它功能可以继续使用。你可以先重试这个区域；如果问题持续，再刷新应用。",
+    "appError.sectionRetry": "重试此区域",
+    "appError.sectionHint": "错误详情已记录到诊断日志里，方便继续排查。",
+  },
+  "en-US": {
+    "appError.title": "The app ran into a problem",
+    "appError.description":
+      "The page error was caught, so the app does not need to fall back to a blank screen. Try again first, and refresh the app if the issue keeps happening.",
+    "appError.retry": "Try again",
+    "appError.reload": "Reload app",
+    "appError.restart": "Restart app",
+    "appError.hint": "Diagnostic details have been recorded to help investigation.",
+    "appError.details": "View component stack",
+    "appError.unknown": "Unknown error",
+    "appError.sectionTitle": "This section ran into a problem",
+    "appError.sectionDescription":
+      "The error is isolated to this section, so the rest of the app can keep running. Try this section again first, and refresh the app if the issue keeps happening.",
+    "appError.sectionRetry": "Try this section again",
+    "appError.sectionHint": "Diagnostic details have been recorded to help investigation.",
+  },
+  "ja-JP": {
+    "appError.description":
+      "ページのエラーは捕捉されたため、アプリが空白画面になることはありません。まず再試行し、問題が続く場合はアプリを再読み込みしてください。",
+    "appError.details": "コンポーネントスタックを表示",
+    "appError.hint": "調査のため診断情報を記録しました。",
+    "appError.reload": "アプリを再読み込み",
+    "appError.restart": "アプリを再起動",
+    "appError.retry": "再試行",
+    "appError.sectionDescription":
+      "エラーはこのセクション内に限定されているため、アプリの他の部分は引き続き動作します。まずこのセクションを再試行し、問題が続く場合はアプリを再読み込みしてください。",
+    "appError.sectionHint": "調査のため診断情報を記録しました。",
+    "appError.sectionRetry": "このセクションを再試行",
+    "appError.sectionTitle": "このセクションで問題が発生しました",
+    "appError.title": "アプリで問題が発生しました",
+    "appError.unknown": "不明なエラー",
+  },
+  "ko-KR": {
+    "appError.description":
+      "페이지 오류를 포착했으므로 앱이 빈 화면으로 전환될 필요는 없습니다. 먼저 다시 시도하고, 문제가 계속되면 앱을 새로고침하세요.",
+    "appError.details": "컴포넌트 스택 보기",
+    "appError.hint": "조사에 도움이 되도록 진단 정보가 기록되었습니다.",
+    "appError.reload": "앱 다시 로드",
+    "appError.restart": "앱 다시 시작",
+    "appError.retry": "다시 시도",
+    "appError.sectionDescription":
+      "오류가 이 섹션에만 국한되어 있어 앱의 나머지 부분은 계속 실행됩니다. 먼저 이 섹션을 다시 시도하고, 문제가 계속되면 앱을 새로고침하세요.",
+    "appError.sectionHint": "조사에 도움이 되도록 진단 정보가 기록되었습니다.",
+    "appError.sectionRetry": "이 섹션 다시 시도",
+    "appError.sectionTitle": "이 섹션에 문제가 발생했습니다",
+    "appError.title": "앱에 문제가 발생했습니다",
+    "appError.unknown": "알 수 없는 오류",
+  },
+  "ru-RU": {
+    "appError.description":
+      "Ошибка страницы перехвачена, поэтому приложение не показывает пустой экран. Сначала попробуйте ещё раз, а если проблема повторяется, перезагрузите приложение.",
+    "appError.details": "Показать стек компонентов",
+    "appError.hint": "Диагностические сведения записаны для расследования.",
+    "appError.reload": "Перезагрузить приложение",
+    "appError.restart": "Перезапустить приложение",
+    "appError.retry": "Повторить",
+    "appError.sectionDescription":
+      "Ошибка ограничена этим разделом, остальное приложение продолжает работать. Сначала попробуйте открыть раздел снова, а если проблема повторяется, перезагрузите приложение.",
+    "appError.sectionHint": "Диагностические сведения записаны для расследования.",
+    "appError.sectionRetry": "Повторить для раздела",
+    "appError.sectionTitle": "В этом разделе возникла проблема",
+    "appError.title": "В приложении возникла проблема",
+    "appError.unknown": "Неизвестная ошибка",
+  },
+};
+
 function formatBoundaryMessage(id: string): string {
   const locale = resolveBoundaryLocale();
-  return LOCALE_MESSAGES[locale][id] ?? LOCALE_MESSAGES["en-US"][id] ?? id;
+  return BOUNDARY_MESSAGES[locale][id] ?? BOUNDARY_MESSAGES["en-US"][id] ?? id;
 }
 
 function haveResetKeysChanged(
@@ -159,7 +241,12 @@ function ErrorFallback({
               {formatBoundaryMessage("appError.reload")}
             </Button>
             {onRestart ? (
-              <Button type="button" variant="outline" onClick={onRestart} data-testid="app-error-restart">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onRestart}
+                data-testid="app-error-restart"
+              >
                 <RefreshCw />
                 {formatBoundaryMessage("appError.restart")}
               </Button>

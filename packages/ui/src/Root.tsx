@@ -74,7 +74,11 @@ import { TabStoreProvider, useTabStore, useTabStoreApi } from "@/store/TabStoreP
 import { isSettingsTab, isWorkspaceTab } from "@/store/tabStore.js";
 import { logger } from "@/logger.js";
 import { RootShell } from "@/root/RootShell.js";
-import { RootWorkspaceContent } from "@/root/RootWorkspaceContent.js";
+const RootWorkspaceContent = lazy(() =>
+  import("@/root/RootWorkspaceContent.js").then((module) => ({
+    default: module.RootWorkspaceContent,
+  })),
+);
 import { resolveConversationWorkspaceTarget } from "@/conversation-workspace-target/index.js";
 import { resolveRootWorkspaceShellTarget } from "@/root/rootWorkspaceShellTarget.js";
 import { OccupationOnboarding } from "@/onboarding/OccupationOnboarding.js";
@@ -1659,49 +1663,51 @@ function RootInner({
                 handleReconnectRemoteWorkspace
               }
             >
-              <RootWorkspaceContent
-                workspaceScopedServices={workspaceScopedServices}
-                baseFeedbackService={services.feedbackService}
-                workspaceShellPath={workspaceShellPath}
-                workspaceIdentity={workspaceShellIdentity}
-                workspaceRemoteSessionId={workspaceShellRemoteSessionId}
-                activeWorkspacePath={activeWorkspacePath}
-                isSettingsTabActive={isSettingsTabActive}
-                handleConnectRemote={handleConnectRemote}
-                handleSelectRemoteProject={handleSelectRemoteProject}
-                handleCancelRemoteProject={handleCancelRemoteProject}
-                handleReconnectRemoteWorkspace={handleReconnectRemoteWorkspace}
-                handleCreateTask={handleCreateTask}
-                handleCreateConversationTask={handleCreateConversationTask}
-                handleResolveConversationWorkspace={handleResolveConversationWorkspaceForShell}
-                handleOpenWorkspace={handleOpenWorkspace}
-                handleOpenFolderFromWorkspaceMenu={handleOpenFolderFromWorkspaceMenu}
-                handleOpenRemoteWorkspace={
-                  allowRemoteWorkspace ? handleOpenRemoteConnection : undefined
-                }
-                remoteConnectionInProgress={remoteConnectionInProgress}
-                remoteWorkspaceSessions={remoteWorkspaceSessions}
-                allowRemoteWorkspace={allowRemoteWorkspace}
-                handleBackFromSettings={handleBackFromSettings}
-                handleLogout={user ? handleLogout : undefined}
-                onLogin={!user ? handleOpenLoginEntry : undefined}
-                user={user}
-                reconnectingRemoteWorkspaceKeys={reconnectingRemoteWorkspaceKeys}
-                remoteWorkspaceRecoveryByWorkspaceKey={remoteWorkspaceRecoveryByWorkspaceKey}
-                remoteWorkspaceErrorByWorkspaceKey={remoteWorkspaceErrorByWorkspaceKey}
-                remoteConnectionLogs={remoteConnectionLogs}
-                allowOpenWorkspace={allowOpenWorkspace}
-                webRemoteControlWorkspaceSwitcher={webRemoteControlWorkspaceSwitcher}
-                initialSidebarFileTreeOpen={initialSidebarFileTreeOpen}
-                initialWebRemoteControlMobileNavigationIntent={
-                  initialWebRemoteControlMobileNavigationIntent
-                }
-                webRemoteControlTerminalTransportState={webRemoteControlTerminalTransportState}
-                isDesktop={isDesktop}
-                isMacDesktop={isMacDesktop}
-                isWindowsDesktop={isWindowsDesktop}
-                supportsEmbeddedBrowser={supportsEmbeddedBrowser}
-              />
+              <Suspense fallback={initialWorkspaceLoadingFallback ?? null}>
+                <RootWorkspaceContent
+                  workspaceScopedServices={workspaceScopedServices}
+                  baseFeedbackService={services.feedbackService}
+                  workspaceShellPath={workspaceShellPath}
+                  workspaceIdentity={workspaceShellIdentity}
+                  workspaceRemoteSessionId={workspaceShellRemoteSessionId}
+                  activeWorkspacePath={activeWorkspacePath}
+                  isSettingsTabActive={isSettingsTabActive}
+                  handleConnectRemote={handleConnectRemote}
+                  handleSelectRemoteProject={handleSelectRemoteProject}
+                  handleCancelRemoteProject={handleCancelRemoteProject}
+                  handleReconnectRemoteWorkspace={handleReconnectRemoteWorkspace}
+                  handleCreateTask={handleCreateTask}
+                  handleCreateConversationTask={handleCreateConversationTask}
+                  handleResolveConversationWorkspace={handleResolveConversationWorkspaceForShell}
+                  handleOpenWorkspace={handleOpenWorkspace}
+                  handleOpenFolderFromWorkspaceMenu={handleOpenFolderFromWorkspaceMenu}
+                  handleOpenRemoteWorkspace={
+                    allowRemoteWorkspace ? handleOpenRemoteConnection : undefined
+                  }
+                  remoteConnectionInProgress={remoteConnectionInProgress}
+                  remoteWorkspaceSessions={remoteWorkspaceSessions}
+                  allowRemoteWorkspace={allowRemoteWorkspace}
+                  handleBackFromSettings={handleBackFromSettings}
+                  handleLogout={user ? handleLogout : undefined}
+                  onLogin={!user ? handleOpenLoginEntry : undefined}
+                  user={user}
+                  reconnectingRemoteWorkspaceKeys={reconnectingRemoteWorkspaceKeys}
+                  remoteWorkspaceRecoveryByWorkspaceKey={remoteWorkspaceRecoveryByWorkspaceKey}
+                  remoteWorkspaceErrorByWorkspaceKey={remoteWorkspaceErrorByWorkspaceKey}
+                  remoteConnectionLogs={remoteConnectionLogs}
+                  allowOpenWorkspace={allowOpenWorkspace}
+                  webRemoteControlWorkspaceSwitcher={webRemoteControlWorkspaceSwitcher}
+                  initialSidebarFileTreeOpen={initialSidebarFileTreeOpen}
+                  initialWebRemoteControlMobileNavigationIntent={
+                    initialWebRemoteControlMobileNavigationIntent
+                  }
+                  webRemoteControlTerminalTransportState={webRemoteControlTerminalTransportState}
+                  isDesktop={isDesktop}
+                  isMacDesktop={isMacDesktop}
+                  isWindowsDesktop={isWindowsDesktop}
+                  supportsEmbeddedBrowser={supportsEmbeddedBrowser}
+                />
+              </Suspense>
             </RemoteProjectPresentationProvider>
           </RemoteWorkspaceControllerProvider>
         )}

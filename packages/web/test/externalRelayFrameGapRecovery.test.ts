@@ -54,15 +54,30 @@ vi.mock("react-dom/client", () => ({
   createRoot: () => ({ render: renderMock }),
 }));
 
-vi.mock("@nibi/ui", () => ({
+vi.mock("@nibi/ui/error-boundary", () => ({
   AppErrorBoundary: ({ children }: { children: unknown }) => children,
+}));
+vi.mock("@nibi/ui/root", () => ({
   Root: () => null,
+}));
+vi.mock("@nibi/ui/intl", () => ({
   NibiIntlProvider: ({ children }: { children: unknown }) => children,
+}));
+vi.mock("@nibi/ui/stream-client-id", () => ({
   generateMobileDeviceFingerprint: vi.fn(() => "test-mobile-fingerprint"),
-  installDocumentHiddenMotionPause: vi.fn(),
-  playTaskNotificationSound: vi.fn(),
   setStreamClientId: vi.fn(),
+}));
+vi.mock("@nibi/ui/document-hidden-motion-pause", () => ({
+  installDocumentHiddenMotionPause: vi.fn(),
+}));
+vi.mock("@nibi/ui/task-notification-sound", () => ({
+  playTaskNotificationSound: vi.fn(),
+}));
+vi.mock("@nibi/ui/web-remote-control-terminal-transport-state", () => ({
   setWebRemoteControlTerminalTransportState: vi.fn(),
+}));
+vi.mock("@nibi/ui/composer-draft-store", () => ({
+  ensurePendingTaskDraft: vi.fn(),
 }));
 
 vi.mock("@nibi/client", () => ({
@@ -404,7 +419,7 @@ describe("external relay frame gap recovery", () => {
       await vi.waitFor(() =>
         expect(
           renderMock.mock.calls.some(([element]) =>
-            Boolean(element?.props?.children?.props?.children?.props?.services),
+            Boolean(element?.props?.children?.props?.children?.props?.children?.props?.services),
           ),
         ).toBe(true),
       );

@@ -35,7 +35,12 @@
     "./react-error-arms-telemetry": "./src/lib/reactErrorArmsTelemetry.ts",
     "./arms-custom-event": "./src/lib/armsCustomEventObservability.ts",
     "./local-ttft": "./src/v4/telemetry/localTtftObserver.ts",
-    "./user-action-telemetry": "./src/lib/userActionTelemetry.ts"
+    "./user-action-telemetry": "./src/lib/userActionTelemetry.ts",
+    "./terminal": "./src/Terminal.tsx",
+    "./ssh-dialog": "./src/SSHDialog.tsx",
+    "./composer-draft-store": "./src/v4/composer/composerDraftStore.ts",
+    "./web-remote-control-terminal-transport-state": "./src/webRemoteControlTerminalTransportState.ts",
+    "./root-types": "./src/root/types.ts"
   },
   "scripts": {
     "lint": "oxlint",

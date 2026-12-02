@@ -18,9 +18,18 @@ import {
   providerProvisioningErrorCodeSchema,
   providerProvisioningTriggerSchema,
 } from "./provider-provisioning.js";
+import {
+  sshConnectOptionsSchema,
+  wslConnectOptionsSchema,
+  dockerConnectOptionsSchema,
+  serverConnectOptionsSchema,
+  remoteTargetSchema,
+  windowHostRemoteWorkspaceDescriptorSchema,
+  scopedServicePortPayloadSchema,
+  type WindowHostRemoteWorkspaceDescriptor,
+  type ScopedServicePortPayload,
+} from "./scoped-service-port/index.js";
 import { nibiProviderSchema } from "./providers.js";
-import { REMOTE_ASSET_INSTALL_MODES } from "./remoteAssetInstallMode.js";
-import { isKnownRemoteResourcePackageId } from "./remoteResourcePackages.js";
 import type { WebRemoteControlAppPayload } from "./web-remote-control.js";
 import { PROTOCOL_V4_LIMITS } from "./nibi-protocol-v4/core.js";
 import { sourceServerArtifactPolicySchema } from "./source-server/release.js";
@@ -431,49 +440,13 @@ export const credentialRecordSchema = z.record(z.string(), z.string());
 export const credentialKeySchema = nonEmptyStringSchema;
 export const credentialValueSchema = z.string();
 
-export const sshConnectOptionsSchema = z.object({
-  kind: z.literal("ssh"),
-  host: nonEmptyStringSchema,
-  port: z.number().int().positive().max(65535).optional(),
-  username: nonEmptyStringSchema,
-  sshConfigAlias: nonEmptyStringSchema.optional(),
-  password: z.string().optional(),
-  privateKeyPath: z.string().optional(),
-  privateKeyPassphrase: z.string().optional(),
-  assetInstallMode: z.enum(REMOTE_ASSET_INSTALL_MODES).optional(),
-  resourcePackages: z
-    .object({
-      selectedPackageIds: z.array(z.string().refine(isKnownRemoteResourcePackageId)).optional(),
-    })
-    .optional(),
-});
-
-export const wslConnectOptionsSchema = z.object({
-  kind: z.literal("wsl"),
-  distro: z.string().optional(),
-  user: wslUserSchema.optional(),
-});
-
-export const dockerConnectOptionsSchema = z.object({
-  kind: z.literal("docker"),
-  container: nonEmptyStringSchema,
-});
-
-export const serverConnectOptionsSchema = z.object({
-  kind: z.literal("server"),
-  url: z.string().url(),
-  name: nonEmptyStringSchema.optional(),
-  token: z.string().optional(),
-  workspacePath: z.string().optional(),
-  serverId: nonEmptyStringSchema.optional(),
-});
-
-export const remoteTargetSchema = z.discriminatedUnion("kind", [
+export {
   sshConnectOptionsSchema,
   wslConnectOptionsSchema,
   dockerConnectOptionsSchema,
   serverConnectOptionsSchema,
-]);
+  remoteTargetSchema,
+};
 
 export const helloMessageSchema = z.object({
   type: z.literal("nibi-hello"),
@@ -577,38 +550,12 @@ export const hostInitLocalMessageSchema = z.object({
     .optional(),
 });
 
-export const windowHostRemoteWorkspaceDescriptorSchema = z
-  .object({
-    /** 本次请求直接复用的在线连接；只包含脱敏目标，不是 session 持久状态。 */
-    reusedConnectionTarget: remoteTargetSchema.optional(),
-    sourceServerId: nonEmptyStringSchema.optional(),
-    remoteSessionId: nonEmptyStringSchema,
-    target: remoteTargetSchema,
-    workspacePath: nonEmptyStringSchema.optional(),
-    workspaceIdentity: nonEmptyStringSchema.optional(),
-    workspacePurpose: z.enum(["project", "conversation"]).optional(),
-    generation: z.number().int().positive(),
-  })
-  .strict();
-export type WindowHostRemoteWorkspaceDescriptor = z.infer<
-  typeof windowHostRemoteWorkspaceDescriptorSchema
->;
-
-/** Desktop Main → Preload → Renderer 的 remote workspace MessagePort 元数据合同。 */
-export const scopedServicePortPayloadSchema = windowHostRemoteWorkspaceDescriptorSchema
-  .pick({
-    sourceServerId: true,
-    target: true,
-    workspacePurpose: true,
-  })
-  .extend({
-    attachmentId: nonEmptyStringSchema,
-    sessionId: nonEmptyStringSchema,
-    workspacePath: nonEmptyStringSchema,
-    workspaceIdentity: nonEmptyStringSchema,
-  })
-  .strict();
-export type ScopedServicePortPayload = z.infer<typeof scopedServicePortPayloadSchema>;
+export {
+  windowHostRemoteWorkspaceDescriptorSchema,
+  scopedServicePortPayloadSchema,
+  type WindowHostRemoteWorkspaceDescriptor,
+  type ScopedServicePortPayload,
+};
 
 export const windowHostAttachmentScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("local") }).strict(),
@@ -1307,9 +1254,7 @@ export const hostQuitBlockersChangedResponseSchema = z.object({
   /** 完整集合；空数组表示该 Host 已无退出阻塞。 */
   blockers: z.array(hostQuitBlockerSchema),
 });
-export type HostQuitBlockersChangedResponse = z.infer<
-  typeof hostQuitBlockersChangedResponseSchema
->;
+export type HostQuitBlockersChangedResponse = z.infer<typeof hostQuitBlockersChangedResponseSchema>;
 
 export const hostCuaOperationStateResponseSchema = z
   .object({

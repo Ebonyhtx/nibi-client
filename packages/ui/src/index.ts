@@ -13,12 +13,9 @@ export {
   useAssistantCodeCommentFeatureEnabled,
 } from "./AssistantCodeCommentFeatureProvider.js";
 export { Root } from "./Root.js";
-export { UpdateStatusWindowRoot } from "./UpdateStatusWindowRoot.js";
 export type { WebRemoteControlTerminalTransportState } from "./root/types.js";
 export { setWebRemoteControlTerminalTransportState } from "./webRemoteControlTerminalTransportState.js";
 export { ConfirmDialogHost } from "./ConfirmDialog.js";
-export { Terminal } from "./Terminal.js";
-export { GitGraphPane } from "./git-graph/GitGraphPane.js";
 export { layoutGitGraph } from "./git-graph/layout.js";
 export type {
   GitGraphCommit,
@@ -29,7 +26,6 @@ export type {
   GitGraphRef,
   GitGraphRefKind,
 } from "./git-graph/layout.js";
-export { SSHDialog, RemoteConnectionDialog } from "./SSHDialog.js";
 export { DEFAULT_THEME, useTheme } from "./useTheme.js";
 export {
   NIBI_PREFS_KEY,
@@ -85,11 +81,6 @@ export {
 } from "./hooks/index.js";
 
 export { NibiIntlProvider, useNibiIntl, LocaleSwitcher } from "./i18n/index.js";
-export { ResourceManagerApp } from "./resource-manager/ResourceManagerApp.js";
-export type {
-  ResourceManagerAppProps,
-  ResourceManagerTab,
-} from "./resource-manager/ResourceManagerApp.js";
 export type { IntlInstance } from "./i18n/index.js";
 export {
   FileDisplayInline,

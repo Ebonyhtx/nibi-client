@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { InternalChannels } from "@nibi/shared";
-import { getSourceSettingsServices } from "@nibi/ui";
+import { getSourceSettingsServices } from "@nibi/ui/source-settings-service-store";
 import { describe, expect, it, vi } from "vitest";
 import { handleSourceSettingsServicePortMessage } from "../src/renderer/src/sourceSettingsServicePortBridge.js";
 

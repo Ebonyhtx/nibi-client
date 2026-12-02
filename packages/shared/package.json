@@ -10,6 +10,7 @@
     "./channels": "./src/channels.ts",
     "./process-names": "./src/process-names.ts",
     "./e2e-test-bridge": "./src/e2e-test-bridge.ts",
+    "./scoped-service-port": "./src/scoped-service-port/index.ts",
     "./platform": "./src/platform.ts",
     "./database-startup": "./src/database-startup.ts",
     "./env": "./src/env.ts",

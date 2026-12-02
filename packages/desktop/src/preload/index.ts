@@ -112,7 +112,7 @@ import { unwrapRemoteWorkspaceBindResult } from "./remoteWorkspaceBindBridge.js"
 import { InternalChannels, PlatformChannels } from "@nibi/shared/channels";
 import { formatNibiRendererProcessName } from "@nibi/shared/process-names";
 import { shouldEnableE2ETestBridge } from "@nibi/shared/e2e-test-bridge";
-import { scopedServicePortPayloadSchema } from "@nibi/shared";
+import { scopedServicePortPayloadSchema } from "@nibi/shared/scoped-service-port";
 import { createOAuthCallbackHandler } from "./oauthCallbackBridge.js";
 
 if (shouldEnableE2ETestBridge(process.env)) {

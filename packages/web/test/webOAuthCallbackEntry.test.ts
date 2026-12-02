@@ -18,16 +18,33 @@ vi.mock("react-dom/client", async (importOriginal) => {
   };
 });
 
-vi.mock("@nibi/ui", () => ({
+vi.mock("@nibi/ui/error-boundary", () => ({
   AppErrorBoundary: () => null,
+}));
+vi.mock("@nibi/ui/root", () => ({
   Root: () => null,
+}));
+vi.mock("@nibi/ui/intl", () => ({
   NibiIntlProvider: () => null,
+}));
+vi.mock("@nibi/ui/button", () => ({
   Button: () => null,
+}));
+vi.mock("@nibi/ui/stream-client-id", () => ({
   generateMobileDeviceFingerprint: () => "oauth-entry-test",
-  installDocumentHiddenMotionPause: vi.fn(),
-  playTaskNotificationSound: vi.fn(),
   setStreamClientId: vi.fn(),
+}));
+vi.mock("@nibi/ui/document-hidden-motion-pause", () => ({
+  installDocumentHiddenMotionPause: vi.fn(),
+}));
+vi.mock("@nibi/ui/task-notification-sound", () => ({
+  playTaskNotificationSound: vi.fn(),
+}));
+vi.mock("@nibi/ui/web-remote-control-terminal-transport-state", () => ({
   setWebRemoteControlTerminalTransportState: vi.fn(),
+}));
+vi.mock("@nibi/ui/composer-draft-store", () => ({
+  ensurePendingTaskDraft: vi.fn(),
 }));
 
 vi.mock("@web/share/ConversationShareLandingPage.js", () => ({

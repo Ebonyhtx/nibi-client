@@ -3,6 +3,7 @@ import { sanitizeRemoteConnectionLog, remoteConnectionFailureLogLevel } from "@n
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, MessageChannelMain } from "electron";
 import type { MessagePortMain, UtilityProcess as ElectronUtilityProcess } from "electron";
+import { scopedServicePortPayloadSchema } from "@nibi/shared/scoped-service-port";
 import {
   buildRemoteWorkspaceIdentity,
   buildRemoteEnvironmentKey,
@@ -14,7 +15,6 @@ import {
   PlatformChannels,
   REMOTE_BIND_CANCELED_ERROR_CODE,
   resolveWorkspaceKey,
-  scopedServicePortPayloadSchema,
   type BindRemoteWorkspaceSessionContextResult,
   type RemoteTarget,
   type ProviderProvisioningTrigger,

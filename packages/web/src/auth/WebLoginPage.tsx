@@ -10,7 +10,8 @@ import {
 import { NIBI_PROVIDER_ID } from "@nibi/shared";
 import { NibiAppLogo } from "@nibi/ui/app-logo";
 import { renderOAuthProviderIcon } from "@nibi/ui/oauth-provider-icon";
-import { Button, updatePrefs } from "@nibi/ui";
+import { Button } from "@nibi/ui/button";
+import { updatePrefs } from "@nibi/ui/nibi-storage";
 import {
   applyThemeWithTransition,
   getThemeSwatchDotProps,
@@ -57,8 +58,7 @@ export function WebAuthPageShell({
   );
   const copy = getWebAuthCopy(locale);
   const resolvedTheme =
-    theme === "system" &&
-    (typeof window === "undefined" || typeof window.matchMedia !== "function")
+    theme === "system" && (typeof window === "undefined" || typeof window.matchMedia !== "function")
       ? "light"
       : resolveTheme(theme);
   const rawCanonicalTheme: CanonicalThemeMode =

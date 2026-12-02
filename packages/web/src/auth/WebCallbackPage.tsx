@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertCircleIcon } from "lucide-react";
-import { Button } from "@nibi/ui";
+import { Button } from "@nibi/ui/button";
 import { NibiWorkingIndicator } from "@nibi/ui/working-indicator";
 import type { WebAuthCallbackResult, WebAuthService } from "./webAuthService.js";
 import { WebAuthPageShell } from "./WebLoginPage.js";

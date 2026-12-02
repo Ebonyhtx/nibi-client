@@ -129,6 +129,110 @@ export default defineConfig(({ mode }) => {
       "import.meta.env.VITE_NIBI_ENDPOINT_ORIGIN": JSON.stringify(nibiEndpointOrigin),
     },
     build: {
+      modulePreload: {
+        resolveDependencies(_filename, deps) {
+          return deps.filter(
+            (dep) =>
+              !/(?:^|\/)(?:i18n-|vendor-(?:xterm|pdf|office|charts|xyflow|mermaid|diffs|math|lexical)|emacs-lisp|cpp|wasm)/.test(
+                dep,
+              ),
+          );
+        },
+      },
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            minSize: 20_000,
+            groups: [
+              {
+                name: "i18n-zh-CN",
+                priority: 40,
+                test: /[\\/]ui[\\/]src[\\/]i18n[\\/]locales[\\/]zh-CN\.ts$/,
+              },
+              {
+                name: "i18n-en-US",
+                priority: 40,
+                test: /[\\/]ui[\\/]src[\\/]i18n[\\/]locales[\\/]en-US\.ts$/,
+              },
+              {
+                name: "vendor-react",
+                priority: 30,
+                test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-intl|@formatjs|zustand)[\\/]/,
+              },
+              {
+                name: "vendor-lucide",
+                priority: 30,
+                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+              },
+              {
+                name: "vendor-ui",
+                priority: 25,
+                test: /[\\/]node_modules[\\/](?:@radix-ui|radix-ui|cmdk|sonner|vaul|react-resizable-panels)[\\/]/,
+              },
+              {
+                name: "vendor-lexical",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:lexical|@lexical)[\\/]/,
+              },
+              {
+                name: "vendor-math",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:katex|@streamdown[\\/]math)[\\/]/,
+              },
+              {
+                name: "vendor-xterm",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@xterm[\\/]/,
+              },
+              {
+                name: "vendor-pdf",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:pdfjs-dist|react-pdf)[\\/]/,
+              },
+              {
+                name: "vendor-office",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:docx-preview|@extend-ai[\\/]react-docx|@extend-ai[\\/]react-xlsx|@aiden0z[\\/]pptx-renderer)[\\/]/,
+              },
+              {
+                name: "vendor-charts",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:recharts|d3-[^\\/]+)[\\/]/,
+              },
+              {
+                name: "vendor-xyflow",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@xyflow[\\/]/,
+              },
+              {
+                name: "vendor-mermaid",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:mermaid|cytoscape|dagre|elkjs|khroma)[\\/]/,
+              },
+              {
+                name: "vendor-diffs",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@pierre[\\/]diffs[\\/]/,
+              },
+              {
+                name: "vendor-pinyin",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]pinyin-pro[\\/]/,
+              },
+              {
+                name: "vendor-qrcode",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]qrcode[\\/]/,
+              },
+              {
+                name: "vendor-shiki-core",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@shikijs[\\/](?:core|engine-javascript|engine-oniguruma|types|transformers|vscode-textmate)[\\/]/,
+              },
+            ],
+          },
+        },
+      },
       // 生产不在浏览器产物暴露 sourceMappingURL，避免客户端侧还原业务源码。
       // 远控页发布构建额外设 NIBI_WEB_SOURCEMAP=off：连隐藏的 .map 也不生成，部署目录不留源码。
       sourcemap: env.NIBI_WEB_SOURCEMAP === "off" ? false : mode === "production" ? "hidden" : true,

@@ -3,35 +3,35 @@ version: 1
 # 存量模块先标记为 legacy；新模块或完成迁移的模块设置 managed: true。
 modules:
   - id: rpc
-    roots: [ packages/rpc/src ]
+    roots: [packages/rpc/src]
     managed: false
   - id: shared
-    roots: [ packages/shared/src ]
+    roots: [packages/shared/src]
     managed: false
   # 远程目标（SSH / WSL）的契约、校验与连接日志。shared 整体仍是 legacy，但这个子目录已经
   # 是独立边界：只有 shared 包内部按相对路径进它，外部一律经 @nibi/shared 桶，所以先把它
   # 单独纳入 managed，而不是等整个 shared 包接管。
   - id: shared-source-server
-    roots: [ packages/shared/src/source-server ]
+    roots: [packages/shared/src/source-server]
     managed: true
-    requires: [ shared ]
+    requires: [shared]
     publicEntrypoints:
       - packages/shared/src/source-server/index.ts
       - packages/shared/src/source-server/contract.ts
     owner: remote
   - id: provider
-    roots: [ packages/provider/src ]
+    roots: [packages/provider/src]
     managed: false
   - id: provider-node
-    roots: [ packages/provider-node/src ]
+    roots: [packages/provider-node/src]
     managed: false
   - id: services
-    roots: [ packages/services/src ]
+    roots: [packages/services/src]
     managed: false
   - id: session
-    roots: [ packages/services/src/session ]
+    roots: [packages/services/src/session]
     managed: false
-    requires: [ shared ]
+    requires: [shared]
     publicEntrypoints:
       - packages/services/src/session/contract.ts
       - packages/services/src/session/taskIndexRepo.ts
@@ -41,47 +41,47 @@ modules:
       - packages/services/src/session/tasksDatabase/prepared.ts
     owner: conversation
   - id: storage
-    roots: [ packages/services/src/storage ]
+    roots: [packages/services/src/storage]
     managed: true
-    requires: [ shared, rpc, services ]
-    publicEntrypoints: [ packages/services/src/storage/contract.ts ]
+    requires: [shared, rpc, services]
+    publicEntrypoints: [packages/services/src/storage/contract.ts]
     layers: { domain: domain, app: app, adapters: adapters }
-    layerOrder: [ domain, app, adapters ]
+    layerOrder: [domain, app, adapters]
     owner: desktop-settings
   - id: client
-    roots: [ packages/client/src ]
+    roots: [packages/client/src]
     managed: false
   - id: server
-    roots: [ packages/server/src ]
+    roots: [packages/server/src]
     managed: false
   - id: nibi-server-cli
-    roots: [ packages/nibi-server-cli/src ]
+    roots: [packages/nibi-server-cli/src]
     managed: false
   - id: ui
-    roots: [ packages/ui/src ]
+    roots: [packages/ui/src]
     managed: false
   - id: web
-    roots: [ packages/web/src ]
+    roots: [packages/web/src]
     managed: false
   - id: desktop
-    roots: [ packages/desktop/src ]
+    roots: [packages/desktop/src]
     managed: false
   - id: formal-proof
-    roots: [ packages/formal-proof/src ]
+    roots: [packages/formal-proof/src]
     managed: false
   - id: stream-animate
-    roots: [ packages/stream-animate/src ]
+    roots: [packages/stream-animate/src]
     managed: false
   - id: e2e-report
-    roots: [ packages/e2e-report/src ]
+    roots: [packages/e2e-report/src]
     managed: false
   - id: nibi-cli
-    roots: [ apps/nibi-cli ]
+    roots: [apps/nibi-cli]
     managed: false
   # session-control：按上游 3.18.2 packages/session-control 移植的纯契约包。
   # 8 个 CLI 可见工具 + 4 个 App 专属工具（App 端口由 Host 承接）。
   - id: session-control
-    roots: [ packages/session-control/src ]
+    roots: [packages/session-control/src]
     managed: true
     requires: []
     publicEntrypoints:
@@ -93,13 +93,13 @@ modules:
       contract: contract
       domain: domain
       app: application
-    layerOrder: [ contract, domain, app ]
+    layerOrder: [contract, domain, app]
     owner: conversation
   # app-control：App 专属 4 工具（ListProjects / OpenSession / 归档 / 置顶）的 Host 承接。
   - id: app-control
-    roots: [ packages/services/src/app-control ]
+    roots: [packages/services/src/app-control]
     managed: true
-    requires: [ project, remote-projects, rpc, session, services, shared ]
+    requires: [project, remote-projects, rpc, session, services, shared]
     publicEntrypoints:
       - packages/services/src/app-control/index.ts
       - packages/services/src/app-control/contract.ts
@@ -109,7 +109,7 @@ modules:
     owner: conversation
   # design-runtime：按上游 3.18.2 移植的内置浏览器设计运行时（页面注入 + parse5 源码改写）。
   - id: design-runtime
-    roots: [ packages/design-runtime/src ]
+    roots: [packages/design-runtime/src]
     managed: true
     requires: []
     publicEntrypoints:
@@ -153,7 +153,7 @@ modules:
     roots:
       - packages/services/src/project
     managed: true
-    requires: [ project-storage, services, shared ]
+    requires: [project-storage, services, shared]
     publicEntrypoints:
       - packages/services/src/project/index.ts
       - packages/services/src/project/contract.ts
@@ -165,7 +165,7 @@ modules:
     roots:
       - packages/services/src/task-facts
     managed: true
-    requires: [ shared ]
+    requires: [shared]
     publicEntrypoints:
       - packages/services/src/task-facts/index.ts
       - packages/services/src/task-facts/contract.ts
@@ -206,7 +206,7 @@ modules:
     roots:
       - packages/ui/src/task-row-hover
     managed: true
-    requires: [ shared, ui ]
+    requires: [shared, ui]
     publicEntrypoints:
       - packages/ui/src/task-row-hover/index.ts
       - packages/ui/src/task-row-hover/contract.ts
@@ -218,7 +218,7 @@ modules:
     roots:
       - packages/ui/src/ToolCallBlocks/session
     managed: true
-    requires: [ shared, ui ]
+    requires: [shared, ui]
     publicEntrypoints:
       - packages/ui/src/ToolCallBlocks/session/contract.ts
     layers:
@@ -229,7 +229,7 @@ modules:
     roots:
       - packages/services/src/remote-projects
     managed: true
-    requires: [ services, shared, project-storage ]
+    requires: [services, shared, project-storage]
     publicEntrypoints:
       - packages/services/src/remote-projects/index.ts
       - packages/services/src/remote-projects/contract.ts
@@ -254,7 +254,7 @@ modules:
     roots:
       - packages/ui/src/workspace-config-catalog
     managed: true
-    requires: [ services, shared, ui ]
+    requires: [services, shared, ui]
     publicEntrypoints:
       - packages/ui/src/workspace-config-catalog/index.ts
       - packages/ui/src/workspace-config-catalog/contract.ts
@@ -268,7 +268,7 @@ modules:
     roots:
       - packages/ui/src/settings-scope
     managed: true
-    requires: [ conversation-workspace-target, services, shared, ui, workspace-config-catalog ]
+    requires: [conversation-workspace-target, services, shared, ui, workspace-config-catalog]
     publicEntrypoints:
       - packages/ui/src/settings-scope/index.ts
       - packages/ui/src/settings-scope/contract.ts
@@ -277,14 +277,14 @@ modules:
       domain: domain
       app: app
       ui: ui
-    layerOrder: [ contract, domain, app, ui ]
+    layerOrder: [contract, domain, app, ui]
     owner: configuration
   # data-sync：B1 技能单类试点（数据同步页）
   - id: data-sync
     roots:
       - packages/ui/src/data-sync
     managed: true
-    requires: [ services, settings-scope, shared, ui ]
+    requires: [services, settings-scope, shared, ui]
     publicEntrypoints:
       - packages/ui/src/data-sync/index.ts
       - packages/ui/src/data-sync/contract.ts
@@ -293,14 +293,14 @@ modules:
       domain: domain
       app: app
       ui: ui
-    layerOrder: [ contract, domain, app, ui ]
+    layerOrder: [contract, domain, app, ui]
     owner: remote
   # image-preview-editor：C2 图片预览标注并作为附件发送（归一化标注 + 输入框目标桥）
   - id: image-preview-editor
     roots:
       - packages/ui/src/image-preview-editor
     managed: true
-    requires: [ ui ]
+    requires: [ui]
     publicEntrypoints:
       - packages/ui/src/image-preview-editor/index.ts
       - packages/ui/src/image-preview-editor/contract.ts
@@ -308,14 +308,14 @@ modules:
       contract: contract.ts
       domain: geometry.ts
       ui: .
-    layerOrder: [ contract, domain, ui ]
+    layerOrder: [contract, domain, ui]
     owner: conversation
   # data-sync-service：B1 数据同步六分类（技能/MCP/命令/钩子/子智能体/inline 插件）
   - id: data-sync-service
     roots:
       - packages/services/src/data-sync
     managed: true
-    requires: [ services, shared ]
+    requires: [services, shared]
     publicEntrypoints:
       - packages/services/src/data-sync/index.ts
       - packages/services/src/data-sync/contract.ts
@@ -328,7 +328,7 @@ modules:
     roots:
       - packages/services/src/project-catalog
     managed: true
-    requires: [ project, remote-projects ]
+    requires: [project, remote-projects]
     publicEntrypoints:
       - packages/services/src/project-catalog/index.ts
       - packages/services/src/project-catalog/contract.ts
@@ -342,7 +342,7 @@ modules:
     roots:
       - packages/services/src/bot-project-runtime
     managed: true
-    requires: [ services, shared, remote-projects ]
+    requires: [services, shared, remote-projects]
     publicEntrypoints:
       - packages/services/src/bot-project-runtime/index.ts
       - packages/services/src/bot-project-runtime/contract.ts
@@ -355,7 +355,7 @@ modules:
     roots:
       - packages/services/src/project-workspace-navigation
     managed: true
-    requires: [ project, project-catalog, remote-projects, shared ]
+    requires: [project, project-catalog, remote-projects, shared]
     publicEntrypoints:
       - packages/services/src/project-workspace-navigation/index.ts
       - packages/services/src/project-workspace-navigation/contract.ts
@@ -368,7 +368,7 @@ modules:
     roots:
       - packages/ui/src/conversation-workspace-target
     managed: true
-    requires: [ shared, ui ]
+    requires: [shared, ui]
     publicEntrypoints:
       - packages/ui/src/conversation-workspace-target/index.ts
       - packages/ui/src/conversation-workspace-target/contract.ts
@@ -383,52 +383,77 @@ modules:
     owner: conversation
 
   - id: gen-ui-protocol
-    roots: [ packages/shared/src/gen-ui ]
+    roots: [packages/shared/src/gen-ui]
     managed: true
     requires: []
-    publicEntrypoints: [ packages/shared/src/gen-ui/index.ts, packages/shared/src/gen-ui/contract.ts ]
+    publicEntrypoints: [packages/shared/src/gen-ui/index.ts, packages/shared/src/gen-ui/contract.ts]
     layers: { domain: "." }
     owner: conversation
   - id: gen-ui-service
-    roots: [ packages/services/src/gen-ui ]
+    roots: [packages/services/src/gen-ui]
     managed: true
-    requires: [ services, shared, rpc, gen-ui-protocol, mcp-apps-protocol ]
-    publicEntrypoints: [ packages/services/src/gen-ui/index.ts, packages/services/src/gen-ui/contract.ts, packages/services/src/gen-ui/node.ts ]
+    requires: [services, shared, rpc, gen-ui-protocol, mcp-apps-protocol]
+    publicEntrypoints:
+      [
+        packages/services/src/gen-ui/index.ts,
+        packages/services/src/gen-ui/contract.ts,
+        packages/services/src/gen-ui/node.ts,
+      ]
     layers: { domain: domain, app: app, adapters: adapters }
-    layerOrder: [ domain, app, adapters ]
+    layerOrder: [domain, app, adapters]
     owner: conversation
 
   - id: gen-ui
-    roots: [ packages/ui/src/gen-ui ]
+    roots: [packages/ui/src/gen-ui]
     managed: true
-    requires: [ ui, services, gen-ui-service, gen-ui-protocol, mcp-apps-protocol, plugin-ui ]
-    publicEntrypoints: [ packages/ui/src/gen-ui/index.ts, packages/ui/src/gen-ui/contract.ts, packages/ui/src/gen-ui/host.ts ]
+    requires: [ui, services, gen-ui-service, gen-ui-protocol, mcp-apps-protocol, plugin-ui]
+    publicEntrypoints:
+      [
+        packages/ui/src/gen-ui/index.ts,
+        packages/ui/src/gen-ui/contract.ts,
+        packages/ui/src/gen-ui/host.ts,
+      ]
     layers: { domain: domain, app: app, adapters: adapters, ui: components }
-    layerOrder: [ domain, app, adapters, ui ]
+    layerOrder: [domain, app, adapters, ui]
     owner: conversation
 
   # 插件 UI（MCP Apps 沙箱）：模块边界见各模块 CONTRACT.md。
   - id: mcp-apps-protocol
-    roots: [ packages/shared/src/mcp-apps ]
+    roots: [packages/shared/src/mcp-apps]
     managed: true
     requires: []
-    publicEntrypoints: [ packages/shared/src/mcp-apps/index.ts, packages/shared/src/mcp-apps/contract.ts, packages/shared/src/mcp-apps/hostContract.ts ]
+    publicEntrypoints:
+      [
+        packages/shared/src/mcp-apps/index.ts,
+        packages/shared/src/mcp-apps/contract.ts,
+        packages/shared/src/mcp-apps/hostContract.ts,
+      ]
     layers:
       domain: "."
     owner: plugin
   - id: mcp-ui
-    roots: [ apps/nibi-cli/packages/bootstrap/src/nibi-protocol/mcp-ui ]
+    roots: [apps/nibi-cli/packages/bootstrap/src/nibi-protocol/mcp-ui]
     managed: true
-    requires: [ nibi-cli, shared, mcp-apps-protocol ]
-    publicEntrypoints: [ apps/nibi-cli/packages/bootstrap/src/nibi-protocol/mcp-ui/index.ts, apps/nibi-cli/packages/bootstrap/src/nibi-protocol/mcp-ui/contract.ts ]
+    requires: [nibi-cli, shared, mcp-apps-protocol]
+    publicEntrypoints:
+      [
+        apps/nibi-cli/packages/bootstrap/src/nibi-protocol/mcp-ui/index.ts,
+        apps/nibi-cli/packages/bootstrap/src/nibi-protocol/mcp-ui/contract.ts,
+      ]
     layers:
       app: "."
     owner: plugin
   - id: plugin-ui-bridge
-    roots: [ packages/services/src/plugin-ui-bridge ]
+    roots: [packages/services/src/plugin-ui-bridge]
     managed: true
-    requires: [ services, shared, mcp-apps-protocol ]
-    publicEntrypoints: [ packages/services/src/plugin-ui-bridge/index.ts, packages/services/src/plugin-ui-bridge/contract.ts, packages/services/src/plugin-ui-bridge/appToolsContract.ts, packages/services/src/plugin-ui-bridge/samplingContract.ts ]
+    requires: [services, shared, mcp-apps-protocol]
+    publicEntrypoints:
+      [
+        packages/services/src/plugin-ui-bridge/index.ts,
+        packages/services/src/plugin-ui-bridge/contract.ts,
+        packages/services/src/plugin-ui-bridge/appToolsContract.ts,
+        packages/services/src/plugin-ui-bridge/samplingContract.ts,
+      ]
     layers:
       app: "."
     owner: plugin
@@ -439,9 +464,8 @@ modules:
       - packages/desktop/src/preload/pluginSandbox
       - packages/desktop/src/renderer/src/plugin-sandbox
     managed: true
-    requires: [ desktop, shared, mcp-apps-protocol, gen-ui-protocol ]
-    publicEntrypoints:
-      [
+    requires: [desktop, shared, mcp-apps-protocol, gen-ui-protocol]
+    publicEntrypoints: [
         packages/desktop/src/host/pluginSandbox/index.ts,
         packages/desktop/src/host/pluginSandbox/contract.ts,
         packages/desktop/src/preload/pluginSandbox/hostBridge.ts,
@@ -449,22 +473,28 @@ modules:
         packages/desktop/src/main/pluginSandbox/contract.ts,
         # 页面兼容接口由宿主及其契约测试维护。
         packages/desktop/src/renderer/src/plugin-sandbox/aliasRuntime.ts,
-        packages/desktop/src/renderer/src/plugin-sandbox/aliasApi.ts
+        packages/desktop/src/renderer/src/plugin-sandbox/aliasApi.ts,
       ]
     layers:
       adapters: "."
     owner: plugin
   - id: plugin-ui
-    roots: [ packages/ui/src/plugin-ui ]
+    roots: [packages/ui/src/plugin-ui]
     managed: true
-    requires: [ ui, shared, services, mcp-apps-protocol, plugin-ui-bridge, plugin-sandbox ]
-    publicEntrypoints: [ packages/ui/src/plugin-ui/index.ts, packages/ui/src/plugin-ui/contract.ts, packages/ui/src/plugin-ui/hostPrimitives.ts, packages/ui/src/plugin-ui/components/PluginUiLauncherItems.tsx ]
+    requires: [ui, shared, services, mcp-apps-protocol, plugin-ui-bridge, plugin-sandbox]
+    publicEntrypoints:
+      [
+        packages/ui/src/plugin-ui/index.ts,
+        packages/ui/src/plugin-ui/contract.ts,
+        packages/ui/src/plugin-ui/hostPrimitives.ts,
+        packages/ui/src/plugin-ui/components/PluginUiLauncherItems.tsx,
+      ]
     layers:
       domain: domain
       app: app
       adapters: adapters
       ui: components
-    layerOrder: [ domain, app, adapters, ui ]
+    layerOrder: [domain, app, adapters, ui]
     owner: plugin
   # remote-connection-flow：由 architecture:adopt 登记
   - id: remote-connection-flow
@@ -481,7 +511,7 @@ modules:
     layers:
       app: .
       ui: ui
-    layerOrder: [ app, ui ]
+    layerOrder: [app, ui]
     owner: remote
   # project-workflow：由 architecture:adopt 登记
   - id: project-workflow
@@ -707,7 +737,7 @@ modules:
       - apps/nibi-cli/packages/core/src/tool/handlers/fill-workflow-hole.ts
       - apps/nibi-cli/packages/core/tests/workflow-entrypoints
     managed: true
-    requires: [ nibi-cli ]
+    requires: [nibi-cli]
     publicEntrypoints:
       - apps/nibi-cli/packages/core/src/tool/handlers/amend-workflow.ts
       - apps/nibi-cli/packages/core/src/tool/handlers/list-models.ts
@@ -722,7 +752,7 @@ modules:
       - apps/nibi-cli/packages/core/src/runtime/methods/tool-result-settlement.ts
       - apps/nibi-cli/packages/core/tests/tool-result-settlement
     managed: true
-    requires: [ nibi-cli ]
+    requires: [nibi-cli]
     publicEntrypoints:
       - apps/nibi-cli/packages/core/src/runtime/methods/tool-result-settlement.ts
       - apps/nibi-cli/packages/core/src/runtime/tool-result-settlement/contract.ts
@@ -734,7 +764,7 @@ modules:
       - apps/nibi-cli/packages/core/src/tool/handlers/reply-to-channel.ts
       - apps/nibi-cli/packages/core/tests/channel-reply
     managed: true
-    requires: [ shared, nibi-cli ]
+    requires: [shared, nibi-cli]
     publicEntrypoints:
       - apps/nibi-cli/packages/core/src/tool/handlers/reply-to-channel.ts
       - apps/nibi-cli/packages/core/src/tool/channel-reply/contract.ts
@@ -1110,6 +1140,19 @@ modules:
       - packages/services/src/managed-worktree-tasks/index.ts
       - packages/services/src/managed-worktree-tasks/contract.ts
     owner: conversation
+  # shared-scoped-service-port：由 architecture:adopt 登记
+  - id: shared-scoped-service-port
+    roots:
+      - packages/shared/src/scoped-service-port
+    managed: true
+    requires:
+      - shared
+    publicEntrypoints:
+      - packages/shared/src/scoped-service-port/index.ts
+      - packages/shared/src/scoped-service-port/contract.ts
+    layers:
+      domain: .
+    owner: remote
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。
@@ -1130,11 +1173,11 @@ global:
 exceptions:
   - id: side-pane-full-view-shortcut-command-edit
     rule: unmanaged-new-file
-    paths: [ packages/shared/src/shortcutCommands.ts ]
+    paths: [packages/shared/src/shortcutCommands.ts]
     reason: 已准入的快捷键命令表只追加一条 toggleSidePaneFullView 命令（Side Pane 完整视图，docs/ui/side-pane-full-view.md）；命令表仍是唯一数据源，签名与模块边界不变，接管整个 shared 包不在本次范围内。
   - id: opensource-cua-test-project-config
     rule: unmanaged-new-file
-    paths: [ packages/computer-use/vitest.config.ts ]
+    paths: [packages/computer-use/vitest.config.ts]
     reason: 该文件只装配测试项目，开源占位版本用于保持根单测入口可运行；不包含 producer 运行逻辑，不为同目录实现文件开放例外。
   - id: opensource-tool-search-comment-cleanup
     rule: unmanaged-new-file
@@ -1159,11 +1202,11 @@ exceptions:
   # 逐条准入，两条一并删除（unmanaged-new-file 从 32 条降到 30 条）。
   - id: source-server-ansi-control-regex-disable
     rule: disable-count
-    paths: [ packages/shared/src/source-server/connectionLog.ts ]
+    paths: [packages/shared/src/source-server/connectionLog.ts]
     reason: 该文件唯一的 lint disable 是 ANSI 清除正则的 `no-control-regex`——这条正则要匹配的就是控制序列本身，去掉就无法脱敏用户可见日志。
   - id: client-config-public-field-unmanaged-edit
     rule: unmanaged-new-file
-    paths: [ packages/shared/src/clientConfig.ts ]
+    paths: [packages/shared/src/clientConfig.ts]
     reason: Existing upstream public config parser gains one validated recommendation field; ownership and module boundaries remain unchanged, and adopting the shared package is outside this change.
   - id: shortcut-settings-existing-ui-edit
     rule: unmanaged-new-file
@@ -1174,7 +1217,7 @@ exceptions:
     reason: Existing upstream shortcut components and keycap primitive edited for shared controls, responsive layout and save admission; adopting the entire settings directory requires a separate boundary refactor.
   - id: sidebar-workflow-tooltip-existing-ui-edit
     rule: unmanaged-new-file
-    paths: [ packages/ui/src/components/workflow-run-line/WorkflowRunRail.tsx ]
+    paths: [packages/ui/src/components/workflow-run-line/WorkflowRunRail.tsx]
     reason: Existing upstream workflow rail edited only to adapt native titles within the sidebar tooltip scope; workflow ownership and imports remain unchanged except for the shared UI tooltip adapter.
   - id: onboarding-existing-module-edit
     rule: unmanaged-new-file
@@ -1184,19 +1227,19 @@ exceptions:
     reason: onboarding 目录（记录持久化服务与触发 hook）是已合入 staging 的存量功能模块，本轮修复在其既有边界内收紧老用户判定与兜底；模块 adopt 登记需单独的边界梳理，不在本缺陷修复内展开。
   - id: remote-connection-flow-existing-size
     rule: max-file-lines
-    paths: [ packages/ui/src/remote-connection-flow/index.ts ]
+    paths: [packages/ui/src/remote-connection-flow/index.ts]
     reason: Preserve the existing single hook owner and closure; module adoption must not mechanically split state to satisfy line counts.
   - id: dwf-engine-sidecar-size
     rule: max-file-lines
-    paths: [ apps/nibi-cli/packages/cli/src/dwf-engine/dwf-engine-command.ts ]
+    paths: [apps/nibi-cli/packages/cli/src/dwf-engine/dwf-engine-command.ts]
     reason: DWF 引擎侧车宿主（路线 C）是一个内聚的状态机 + 行协议端 + 中枢 RPC 承载，逐段拆分只会把同一条 dispatch 表切成文件边界；字段级对拍由 check-dwf-engine 门禁与 contract.test 兜底（对端 kernel/crates/cli/src/dwf_engine_client.rs 同批变更）。
   - id: gen-ui-tweak-runtime-size
     rule: max-file-lines
-    paths: [ packages/desktop/src/renderer/src/plugin-sandbox/genUiTweakRuntime.js ]
+    paths: [packages/desktop/src/renderer/src/plugin-sandbox/genUiTweakRuntime.js]
     reason: Keep parameter binding and registration lifecycle together; runtime-manifest.json and tests verify file integrity.
   - id: gen-ui-tweak-runtime-lint
     rule: disable-count
-    paths: [ packages/desktop/src/renderer/src/plugin-sandbox/genUiTweakRuntime.js ]
+    paths: [packages/desktop/src/renderer/src/plugin-sandbox/genUiTweakRuntime.js]
     reason: Allow the control-character validation regex and the single-file parameter-control runtime.
   - id: nibi-rebrand-and-paid-gate-implementation
     rule: unmanaged-new-file
@@ -1241,7 +1284,7 @@ exceptions:
     reason: 3.18.2→4.0.0 吸收批次（P0 符号链接防护、#15 Git Bash 发现、#25 可执行打开确认、#27 插件信任、路线 A 预装工具子系统）新增的实现文件；横跨 adapters/bootstrap/shared/services/desktop/ui 六个包面，接管为模块需要按子系统做整目录边界重构（上游同面即独立子系统），不在本批范围。
   - id: settings-machine-unmanaged-edit
     rule: unmanaged-new-file
-    paths: [ packages/ui/src/settings/SettingsMachine.tsx ]
+    paths: [packages/ui/src/settings/SettingsMachine.tsx]
     reason: Admitted upstream file edited only to remove settings notices; adopting packages/ui/src/settings needs a separate module boundary refactor.
   - id: workflow-amend-provider-boundary-unmanaged-edit
     rule: unmanaged-new-file
@@ -1326,7 +1369,7 @@ exceptions:
     reason: NIBI 在 CLI 内新增的付费插件门禁、NIBI provider 流程、验收方法、品牌像素鸟与测试装配；apps/nibi-cli 整包上游就是 unmanaged 模块，单文件无法登记 managed 模块。文件随 3.16.2 基座整体搬入，不是本分支新开的包。
   - id: nibi-fork-cua-runtime
     rule: unmanaged-new-file
-    paths: [ packages/computer-use/** ]
+    paths: [packages/computer-use/**]
     reason: packages/computer-use 是 NIBI 自研电脑操控实现（上游只有占位桩），整包尚未登记模块；完成 CUA 架构收口前按包级例外放行，新增文件仍沿用包内 engine/helper/runtime/vendor 既有分层。
   - id: nibi-fork-project-sync
     rule: unmanaged-new-file
@@ -1398,7 +1441,7 @@ exceptions:
     reason: 项目彻底删除的 v4 sessionData 契约与请求边界；契约沿用 shared 协议目录（与上游 session-data/contract.ts 同形），请求边界沿用 services 的 nibi-agent 目录，只做 schema 校验与 -32601 → unsupported 映射，不新增模块边界或跨层依赖。
   - id: plugin-ui-bridge-cloud-project-method
     rule: max-public-methods
-    paths: [ packages/services/src/plugin-ui-bridge/contract.ts ]
+    paths: [packages/services/src/plugin-ui-bridge/contract.ts]
     reason: 插件 UI 桥已承载面板生命周期、工具/资源/订阅与 surface 查询；云端项目同步必须复用同一份面板作用域与实例校验（工作区与登录令牌只留在宿主），拆成独立描述符会新增第二条 renderer→host 通道并破坏“面板归属只校验一次”的不变式。本次只追加 projectSync 一个方法，模块边界不变。
   - id: nibi-membership-ui-state
     rule: unmanaged-new-file
@@ -1430,29 +1473,21 @@ exceptions:
     paths:
       - packages/services/src/commands/commandStorage.ts
     reason: >-
-      数据同步的命令分类需要复用命令根解析与启用覆盖读写；这些 helper 原本是
-      commandsService 的私有实现，直接互相 import 会形成 commandsService ↔ commandDataSync
-      的运行期循环。抽到同目录 commandStorage.ts 后两边共用同一份存储规则（`.nibi` 优先、
-      `.agents` 兼容、override 写 `config.json`），命令服务与同步服务都只依赖它。
-      packages/services/src/commands 仍是未受管目录，接管整目录不在本次范围内。
+      数据同步的命令分类需要复用命令根解析与启用覆盖读写；这些 helper 原本是 commandsService 的私有实现，直接互相 import 会形成 commandsService ↔ commandDataSync 的运行期循环。抽到同目录 commandStorage.ts 后两边共用同一份存储规则（`.nibi` 优先、 `.agents` 兼容、override 写 `config.json`），命令服务与同步服务都只依赖它。 packages/services/src/commands 仍是未受管目录，接管整目录不在本次范围内。
 
   - id: subagent-restart-resume-entries
     rule: unmanaged-new-file
     paths:
       - apps/nibi-cli/packages/core/src/subagent/restart-entries.ts
     reason: >-
-      子代理重启续跑需要与 Rust 内核逐字节同形的 entry 读写（`nibi-kernel/subagent_*`）。
-      该文件与 runner.ts 同属 core/subagent 运行时，拆到别处会把 entry 物理形状从执行侧剥离；
-      apps/nibi-cli 是 managed:false 的遗留大区，接管整包不在本次范围内，按路径单独登记。
+      子代理重启续跑需要与 Rust 内核逐字节同形的 entry 读写（`nibi-kernel/subagent_*`）。 该文件与 runner.ts 同属 core/subagent 运行时，拆到别处会把 entry 物理形状从执行侧剥离； apps/nibi-cli 是 managed:false 的遗留大区，接管整包不在本次范围内，按路径单独登记。
 
   - id: help-menu-copy-device-id-action
     rule: unmanaged-new-file
     paths:
       - packages/ui/src/lib/copyDeviceIdAction.ts
     reason: >-
-      帮助菜单「复制设备号」的动作实现，与 helpMenuActions.ts 同属 ui/lib 既有菜单动作层；
-      设备号只经 platform.getDeviceId() 读取，不新开通道。packages/ui 仍是 managed:false
-      的遗留大区，接管整包不在本次范围内，按路径单独登记。
+      帮助菜单「复制设备号」的动作实现，与 helpMenuActions.ts 同属 ui/lib 既有菜单动作层； 设备号只经 platform.getDeviceId() 读取，不新开通道。packages/ui 仍是 managed:false 的遗留大区，接管整包不在本次范围内，按路径单独登记。
 
   - id: data-sync-single-entry-and-attachment-actions
     rule: unmanaged-new-file
@@ -1463,18 +1498,14 @@ exceptions:
       - packages/ui/src/settings/DataSyncEntry.tsx
       - packages/ui/src/v4/AttachmentFileActionsMenu.tsx
     reason: >-
-      同步入口收敛到数据同步页后的导航胶水（设置分区意图、分类预选、旧入口统一按钮），
-      以及聊天附件的文件操作菜单。两者都只复用既有平台能力与既有菜单/导航模型，
-      不新增服务通道或跨层依赖；packages/ui 仍是 managed:false 的遗留大区，按路径登记。
+      同步入口收敛到数据同步页后的导航胶水（设置分区意图、分类预选、旧入口统一按钮）， 以及聊天附件的文件操作菜单。两者都只复用既有平台能力与既有菜单/导航模型， 不新增服务通道或跨层依赖；packages/ui 仍是 managed:false 的遗留大区，按路径登记。
 
   - id: mcp-draft-state
     rule: unmanaged-new-file
     paths:
       - packages/ui/src/settings/mcpDraftState.ts
     reason: >-
-      MCP 表单的草稿判定与草稿校验是纯函数，被 McpServerForm 与 McpSettingsSection
-      共用；放在 settings 同目录避免组件间互相 import 出环。packages/ui 仍是
-      managed:false 的遗留大区，按路径单独登记。
+      MCP 表单的草稿判定与草稿校验是纯函数，被 McpServerForm 与 McpSettingsSection 共用；放在 settings 同目录避免组件间互相 import 出环。packages/ui 仍是 managed:false 的遗留大区，按路径单独登记。
 
   - id: settings-projects-and-personalization
     rule: unmanaged-new-file
@@ -1482,19 +1513,14 @@ exceptions:
       - packages/ui/src/settings/ProjectsSection.tsx
       - packages/ui/src/settings/PersonalizationSection.tsx
     reason: >-
-      设置页补齐上游 3.17.2 的「项目」与「个性化」分区：前者复用既有 project tree 与
-      ProjectDataCleanupDialog，后者只读写用户级 AGENTS.md（已下沉到 settings-sync 服务）。
-      两者都放在 settings 同目录、不新增 RPC 或跨层依赖；packages/ui 仍是 managed:false
-      的遗留大区，按路径单独登记。
+      设置页补齐上游 3.17.2 的「项目」与「个性化」分区：前者复用既有 project tree 与 ProjectDataCleanupDialog，后者只读写用户级 AGENTS.md（已下沉到 settings-sync 服务）。 两者都放在 settings 同目录、不新增 RPC 或跨层依赖；packages/ui 仍是 managed:false 的遗留大区，按路径单独登记。
 
   - id: full-access-mode-confirm-dialog
     rule: unmanaged-new-file
     paths:
       - packages/ui/src/v4/FullAccessModeConfirmDialog.tsx
     reason: >-
-      切到完全访问模式前的二次确认弹窗：复用现有 Dialog/Checkbox/Button，只在
-      SessionPane 的模式切换入口做 UI 拦截，不改权限判定与持久化。packages/ui 仍是
-      managed:false 的遗留大区，按路径单独登记。
+      切到完全访问模式前的二次确认弹窗：复用现有 Dialog/Checkbox/Button，只在 SessionPane 的模式切换入口做 UI 拦截，不改权限判定与持久化。packages/ui 仍是 managed:false 的遗留大区，按路径单独登记。
 
   - id: settings-data-sync-migration-wizard
     rule: unmanaged-new-file
@@ -1509,20 +1535,14 @@ exceptions:
       - packages/ui/src/components/wizard/AgentsFileMigrationStep.tsx
       - packages/ui/src/components/wizard/useWorkspaceSessionSelection.ts
     reason: >-
-      设置 → 数据同步 →「迁移数据」从单张筛选卡改造成六步迁移向导：会话按 workspace 分组，
-      Skills/MCP/命令按需进入步骤后扫描，AGENTS.md 走复制/覆盖，末步复用首启的
-      useOnboardingMigration 执行顺序。共享的步骤导航、会话步骤、AGENTS.md 步骤与勾选逻辑
-      抽到 components/wizard，首启与设置页共用同一套实现；packages/ui 仍是 managed:false
-      的遗留大区，按路径单独登记。
+      设置 → 数据同步 →「迁移数据」从单张筛选卡改造成六步迁移向导：会话按 workspace 分组， Skills/MCP/命令按需进入步骤后扫描，AGENTS.md 走复制/覆盖，末步复用首启的 useOnboardingMigration 执行顺序。共享的步骤导航、会话步骤、AGENTS.md 步骤与勾选逻辑 抽到 components/wizard，首启与设置页共用同一套实现；packages/ui 仍是 managed:false 的遗留大区，按路径单独登记。
 
   - id: plugin-store-deterministic-avatar
     rule: unmanaged-new-file
     paths:
       - packages/ui/src/lib/pluginAvatar.ts
     reason: >-
-      插件商店与已安装列表的图标兜底：按插件 id/名称做稳定哈希取暖色调色板并提供首字母
-      回退，替掉「加载失败只剩空容器」的观感。纯展示层工具，不涉协议与持久化；
-      packages/ui 仍是 managed:false 的遗留大区，按路径单独登记。
+      插件商店与已安装列表的图标兜底：按插件 id/名称做稳定哈希取暖色调色板并提供首字母 回退，替掉「加载失败只剩空容器」的观感。纯展示层工具，不涉协议与持久化； packages/ui 仍是 managed:false 的遗留大区，按路径单独登记。
 
   - id: plugin-try-prompt-gate
     rule: unmanaged-new-file
@@ -1530,10 +1550,7 @@ exceptions:
       - packages/services/src/plugins/pluginPromptMentionGate.ts
       - packages/ui/src/settings/pluginTryPromptFlow.ts
     reason: >-
-      未启用的插件不能再通过「立即试用」把带 plugin:// 引用的消息发进会话：UI 侧把
-      试用意图统一编排成「先启用/先开通会员再预填草稿」，发送侧对消息里的 canonical
-      plugin:// 引用再按 workspace catalog 复核一次（未安装/未启用直接拒绝，不依赖 UI）。
-      两处都是为这一条门禁新增的窄模块，按路径单独登记。
+      未启用的插件不能再通过「立即试用」把带 plugin:// 引用的消息发进会话：UI 侧把 试用意图统一编排成「先启用/先开通会员再预填草稿」，发送侧对消息里的 canonical plugin:// 引用再按 workspace catalog 复核一次（未安装/未启用直接拒绝，不依赖 UI）。 两处都是为这一条门禁新增的窄模块，按路径单独登记。
 
   - id: node-repl-call-ledger-and-no-progress-guard
     rule: unmanaged-new-file
@@ -1545,25 +1562,21 @@ exceptions:
       - apps/nibi-cli/packages/node-repl-host/src/call-ledger/browser-broker-proxy.ts
       - apps/nibi-cli/packages/node-repl-host/src/no-progress-guard.ts
     reason: >-
-      2026-11-13 插件升级引入的调用账本（按调用签发 CUA token、结果事实只认账本）与
-      no-progress guard。node-repl-host 仍是 managed:false 的官方插件宿主，接管整包不在
-      本次范围；文件按路径准入，后续模块化时删除本条。
+      2026-11-13 插件升级引入的调用账本（按调用签发 CUA token、结果事实只认账本）与 no-progress guard。node-repl-host 仍是 managed:false 的官方插件宿主，接管整包不在 本次范围；文件按路径准入，后续模块化时删除本条。
 
   - id: tui-app-locale
     rule: unmanaged-new-file
     paths:
       - apps/nibi-cli/packages/tui/src/app-locale.ts
     reason: >-
-      TUI 启动参数与界面语言共用的窄工具，随 NIBI 品牌化新增；apps/nibi-cli 仍是
-      managed:false 的遗留大区，按路径准入。
+      TUI 启动参数与界面语言共用的窄工具，随 NIBI 品牌化新增；apps/nibi-cli 仍是 managed:false 的遗留大区，按路径准入。
 
   - id: server-builtin-provider-config
     rule: unmanaged-new-file
     paths:
       - packages/server/src/bundledNibiBuiltinProviderConfig.ts
     reason: >-
-      Source Server 随包内置 provider 配置的读取入口，随服务端 NIBI 化新增；
-      packages/server 仍是 managed:false 的遗留大区，按路径准入。
+      Source Server 随包内置 provider 配置的读取入口，随服务端 NIBI 化新增； packages/server 仍是 managed:false 的遗留大区，按路径准入。
 
   - id: services-nibi-runtime-settings
     rule: unmanaged-new-file
@@ -1571,58 +1584,49 @@ exceptions:
       - packages/services/src/nibi-agent/nibiStdioTapDevConfig.ts
       - packages/services/src/nibi-session/nibiSession.ts
     reason: >-
-      Nibi Agent stdio tap 开发配置与 nibi-session 服务实现，随 Node lane 收口新增；
-      packages/services 仍是 managed:false 的遗留大区，按路径准入。
+      Nibi Agent stdio tap 开发配置与 nibi-session 服务实现，随 Node lane 收口新增； packages/services 仍是 managed:false 的遗留大区，按路径准入。
 
   - id: services-session-task-list-types
     rule: unmanaged-new-file
     paths:
       - packages/services/src/session/nibiTaskListTypes.ts
     reason: >-
-      任务列表展示类型从会话模块拆出的窄类型文件，行为不变；session 仍是 managed:false
-      的遗留模块，按路径准入。
+      任务列表展示类型从会话模块拆出的窄类型文件，行为不变；session 仍是 managed:false 的遗留模块，按路径准入。
 
   - id: ui-nibi-providers
     rule: unmanaged-new-file
     paths:
       - packages/ui/src/lib/nibiProviders.ts
     reason: >-
-      UI 侧 NIBI provider 展示元数据的窄工具，随 provider 配置跟随上游的收口新增；
-      packages/ui 仍是 managed:false 的遗留大区，按路径准入。
+      UI 侧 NIBI provider 展示元数据的窄工具，随 provider 配置跟随上游的收口新增； packages/ui 仍是 managed:false 的遗留大区，按路径准入。
 
   - id: design-plugin-skeleton-assets
     rule: unmanaged-new-file
     paths:
       - apps/nibi-cli/packages/design-plugin/skills/design/design-resources/**
     reason: >-
-      design 插件随上游带入的静态骨架资源（HTML 幻灯片模板的 deck-stage.js 与 schema.ts），
-      属于插件运行时资产而非产品源码；插件目录仍在 nibi-cli 的 legacy 大区，按路径前缀准入。
+      design 插件随上游带入的静态骨架资源（HTML 幻灯片模板的 deck-stage.js 与 schema.ts）， 属于插件运行时资产而非产品源码；插件目录仍在 nibi-cli 的 legacy 大区，按路径前缀准入。
 
   - id: cli-help-command
     rule: unmanaged-new-file
     paths:
       - apps/nibi-cli/packages/cli/src/help.ts
     reason: >-
-      CLI 的 help 子命令入口，随终端命令面收口新增；apps/nibi-cli 仍是 managed:false 的
-      遗留大区，按路径准入。
+      CLI 的 help 子命令入口，随终端命令面收口新增；apps/nibi-cli 仍是 managed:false 的 遗留大区，按路径准入。
 
   - id: shared-kernel-contract
     rule: unmanaged-new-file
     paths:
       - packages/shared/src/kernel-contract/**
     reason: >-
-      项目配置白名单是 Rust/Node 双端唯一清单来源（P0-0/R01），目录只放允许键清单、
-      丢弃前缀与共享类型；packages/shared 仍是 managed:false 的遗留大区，先按目录前缀
-      准入，整包接管不在本次范围。
+      项目配置白名单是 Rust/Node 双端唯一清单来源（P0-0/R01），目录只放允许键清单、 丢弃前缀与共享类型；packages/shared 仍是 managed:false 的遗留大区，先按目录前缀 准入，整包接管不在本次范围。
 
   - id: services-data-root-relocation
     rule: unmanaged-new-file
     paths:
       - packages/services/src/data-root/**
     reason: >-
-      数据根迁移（清单/暂存/凭据解密验证/发布）是 P0-2 的安全修复单元，只被
-      settingService 调用；packages/services 仍是 managed:false 的遗留大区，按目录前缀
-      准入，不把整个 services 包纳入本次范围。
+      数据根迁移（清单/暂存/凭据解密验证/发布）是 P0-2 的安全修复单元，只被 settingService 调用；packages/services 仍是 managed:false 的遗留大区，按目录前缀 准入，不把整个 services 包纳入本次范围。
 
   - id: ui-318-quick-wins
     rule: unmanaged-new-file
@@ -1633,9 +1637,7 @@ exceptions:
       - packages/ui/src/settings-search/**
       - packages/ui/src/settings/macosFontSmoothing.ts
     reason: >-
-      3.18 跟进第二阶段的 UI 快赢：未知工具卡的数据归一、浏览器设备预设/窄地址栏、
-      设置搜索与 macOS 字体平滑。它们都是纯展示/纯逻辑模块，不含新的跨层依赖；
-      packages/ui 仍是 managed:false 的遗留大区，按路径准入，整包接管不在本次范围。
+      3.18 跟进第二阶段的 UI 快赢：未知工具卡的数据归一、浏览器设备预设/窄地址栏、 设置搜索与 macOS 字体平滑。它们都是纯展示/纯逻辑模块，不含新的跨层依赖； packages/ui 仍是 managed:false 的遗留大区，按路径准入，整包接管不在本次范围。
 
   - id: ui-conversation-image-file-mention
     rule: unmanaged-new-file
@@ -1644,10 +1646,7 @@ exceptions:
       - packages/ui/src/v4/ConversationImageFileMention.tsx
       - packages/ui/src/v4/imageFilePreviewContext.ts
     reason: >-
-      按上游 ConversationImageFileMention / useImageFilePreview 移植的图片文件引用预览链路：
-      行级 workspace 上下文注入、宿主读取 hook 与行内预览按钮，复用既有 image-preview-editor、
-      markdownFileLink 和 codeViewer，不新增跨层依赖。packages/ui 仍是 managed:false 的遗留大区，
-      按文件准入，不接管整目录。
+      按上游 ConversationImageFileMention / useImageFilePreview 移植的图片文件引用预览链路： 行级 workspace 上下文注入、宿主读取 hook 与行内预览按钮，复用既有 image-preview-editor、 markdownFileLink 和 codeViewer，不新增跨层依赖。packages/ui 仍是 managed:false 的遗留大区， 按文件准入，不接管整目录。
 
   - id: ui-file-menu-actions
     rule: unmanaged-new-file
@@ -1656,10 +1655,7 @@ exceptions:
       - packages/ui/src/file-menu/fileCopy.ts
       - packages/ui/src/file-menu/index.ts
     reason: >-
-      按上游 file-menu/FileSaveAsMenuItem + fileCopy 移植的「另存为」动作：把 workspace 文件
-      字节写到本地、限制大小并在失败时如实提示，供 OpenSplitButton、消息文件链接和文件树共用。
-      只依赖既有 platform/fileService 能力，不新增跨层依赖；packages/ui 仍是 managed:false 的
-      遗留大区，按文件准入，不接管整目录。
+      按上游 file-menu/FileSaveAsMenuItem + fileCopy 移植的「另存为」动作：把 workspace 文件 字节写到本地、限制大小并在失败时如实提示，供 OpenSplitButton、消息文件链接和文件树共用。 只依赖既有 platform/fileService 能力，不新增跨层依赖；packages/ui 仍是 managed:false 的 遗留大区，按文件准入，不接管整目录。
 
   - id: tier2-managed-worktree-phase1
     rule: unmanaged-new-file
@@ -1668,8 +1664,7 @@ exceptions:
       - packages/services/src/git/managedWorktreeCleanup.ts
       - packages/ui/src/root/managedWorktreeTask.ts
     reason: >-
-      Tier 2 受管 worktree 第一期新增的服务适配器、删除清理器与 UI 草稿编排；services/git
-      与 ui/root 仍是历史未受管目录，本次不接管整目录，仅准入这三个新文件。
+      Tier 2 受管 worktree 第一期新增的服务适配器、删除清理器与 UI 草稿编排；services/git 与 ui/root 仍是历史未受管目录，本次不接管整目录，仅准入这三个新文件。
 
   - id: tier2-browser-export-and-recent-visits
     rule: unmanaged-new-file
@@ -1677,8 +1672,7 @@ exceptions:
       - packages/ui/src/browser-use/browserPageExport.ts
       - packages/ui/src/lib/browserRecentVisits.ts
     reason: >-
-      Tier 2 浏览器导出 PNG/PDF 与最近访问的纯逻辑/存储模块；browser-use 与 lib 仍是
-      managed:false 的遗留大区，按路径准入这两个新文件，不接管整目录。
+      Tier 2 浏览器导出 PNG/PDF 与最近访问的纯逻辑/存储模块；browser-use 与 lib 仍是 managed:false 的遗留大区，按路径准入这两个新文件，不接管整目录。
 
   - id: tier2-session-control-node
     rule: unmanaged-new-file
@@ -1694,10 +1688,7 @@ exceptions:
       - apps/nibi-cli/packages/core/src/tool/session-control/**
       - packages/session-control/vitest.config.ts
     reason: >-
-      Tier 2 会话控制 Phase 1：按上游 3.18.2 packages/session-control 移植的 Node 内核
-      8 工具、CLI owner 与测试装配。apps/nibi-cli 仍是 managed:false 的遗留应用，
-      契约/处理器按既有包布局落位；纯契约包本身已登记为 managed 模块 session-control，
-      这里只准入其包根测试配置。接管 apps/nibi-cli 不在本次范围。
+      Tier 2 会话控制 Phase 1：按上游 3.18.2 packages/session-control 移植的 Node 内核 8 工具、CLI owner 与测试装配。apps/nibi-cli 仍是 managed:false 的遗留应用， 契约/处理器按既有包布局落位；纯契约包本身已登记为 managed 模块 session-control， 这里只准入其包根测试配置。接管 apps/nibi-cli 不在本次范围。
 
   - id: tier2-design-mode
     rule: unmanaged-new-file
@@ -1713,9 +1704,7 @@ exceptions:
       - packages/ui/src/browser-use/useBrowserDesignRuntime.ts
       - packages/ui/src/browser-use/useBrowserDesignSourceWriter.ts
     reason: >-
-      Tier 2 design-runtime 核心切片：内置浏览器设计模式的 guest 桥与 Renderer 侧
-      选择/编辑/回写编排。desktop/preload 与 ui/browser-use 仍是 managed:false 的遗留区，
-      运行时本体已登记为 managed 模块 design-runtime，这里只按路径准入接线文件。
+      Tier 2 design-runtime 核心切片：内置浏览器设计模式的 guest 桥与 Renderer 侧 选择/编辑/回写编排。desktop/preload 与 ui/browser-use 仍是 managed:false 的遗留区， 运行时本体已登记为 managed 模块 design-runtime，这里只按路径准入接线文件。
 
   - id: tier2-topic-resource-node
     rule: unmanaged-new-file
@@ -1724,9 +1713,7 @@ exceptions:
       - apps/nibi-cli/packages/core/src/tool/handlers/read-topic-resource.ts
       - apps/nibi-cli/packages/core/src/tool/topic-resource/**
     reason: >-
-      Tier 2 ReadTopicResource 迁移：按上游 3.18.2 契约新增的 Node 工具契约、handler
-      与 reader。apps/nibi-cli 仍是 managed:false 的遗留应用，按既有包布局落位；
-      Rust 侧改动都在现有 crate 内，不需要新例外。
+      Tier 2 ReadTopicResource 迁移：按上游 3.18.2 契约新增的 Node 工具契约、handler 与 reader。apps/nibi-cli 仍是 managed:false 的遗留应用，按既有包布局落位； Rust 侧改动都在现有 crate 内，不需要新例外。
 
   - id: tier2-five-locales
     rule: unmanaged-new-file
@@ -1737,8 +1724,7 @@ exceptions:
       - packages/ui/src/i18n/locales/ko-KR.ts
       - packages/ui/src/i18n/locales/ru-RU.ts
     reason: >-
-      Tier 2 五语言：shared 的 locale 解析/持久化助手、五语言合并表与三份上游人工翻译。
-      shared 与 ui 仍是 managed:false 的遗留大区；按路径准入这五个新文件，不接管整包。
+      Tier 2 五语言：shared 的 locale 解析/持久化助手、五语言合并表与三份上游人工翻译。 shared 与 ui 仍是 managed:false 的遗留大区；按路径准入这五个新文件，不接管整包。
 
   - id: tier2-k5-k6-n06-unmanaged-files
     rule: unmanaged-new-file
@@ -1750,10 +1736,7 @@ exceptions:
       - apps/nibi-cli/packages/bootstrap/src/app/workflow-driver-web-search-budget.ts
       - apps/nibi-cli/packages/dynamic-workflow/src/analysis/actor-budgets.ts
     reason: >-
-      Tier 2 内核正确性：后台子代理停滞提醒（K5）、prompt 快照（K6）与 workflow WebSearch
-      预算（N06）在 Node 侧的新文件，按上游 3.18.2 对应文件移植。apps/nibi-cli 仍是
-      managed:false 的遗留应用，文件落在既有 core/subagent、core/runtime、contracts/interfaces、
-      bootstrap/app 与 dynamic-workflow/analysis 布局里；接管整包不在本次范围。
+      Tier 2 内核正确性：后台子代理停滞提醒（K5）、prompt 快照（K6）与 workflow WebSearch 预算（N06）在 Node 侧的新文件，按上游 3.18.2 对应文件移植。apps/nibi-cli 仍是 managed:false 的遗留应用，文件落在既有 core/subagent、core/runtime、contracts/interfaces、 bootstrap/app 与 dynamic-workflow/analysis 布局里；接管整包不在本次范围。
 
   - id: tier2-r05-l11-node-unmanaged-files
     rule: unmanaged-new-file
@@ -1764,10 +1747,7 @@ exceptions:
       - apps/nibi-cli/packages/bootstrap/src/nibi-protocol/session-data/permanent-deletion.ts
       - packages/services/src/session/tasksDatabase/permanent-deletion-v8.ts
     reason: >-
-      Tier 2 平台项：归档会话永久删除（R05，迁移 0026 的 SQL 常量、session-data-files、
-      V4 preview/execute 编排）与 CLI 内存诊断（L11，bootstrap/nibi-protocol/memory-diagnostics）。
-      apps/nibi-cli 仍是 managed:false 的遗留应用，文件落在既有 adapters/storage 与
-      bootstrap/nibi-protocol 布局里；接管整包不在本次范围。
+      Tier 2 平台项：归档会话永久删除（R05，迁移 0026 的 SQL 常量、session-data-files、 V4 preview/execute 编排）与 CLI 内存诊断（L11，bootstrap/nibi-protocol/memory-diagnostics）。 apps/nibi-cli 仍是 managed:false 的遗留应用，文件落在既有 adapters/storage 与 bootstrap/nibi-protocol 布局里；接管整包不在本次范围。
 
   - id: tier2-u36-u04-login-webview-unmanaged-files
     rule: unmanaged-new-file
@@ -1775,18 +1755,14 @@ exceptions:
       - packages/ui/src/v4/editorIdentity.ts
       - packages/ui/src/login/NibiAuthWebviewDialog.tsx
     reason: >-
-      U36 队列编辑锁的编辑器身份（sessionStorage + Web Locks）与同批在改的桌面主登录页内嵌
-      OAuth WebView 对话框。ui 仍是 managed:false 的遗留大区，按路径准入这两个新文件；
-      接管 packages/ui 不在本次范围。
+      U36 队列编辑锁的编辑器身份（sessionStorage + Web Locks）与同批在改的桌面主登录页内嵌 OAuth WebView 对话框。ui 仍是 managed:false 的遗留大区，按路径准入这两个新文件； 接管 packages/ui 不在本次范围。
 
   - id: windows-runtime-host-build-script
     rule: unmanaged-new-file
     paths:
       - packages/desktop/scripts/build-windows-runtime-host.mjs
     reason: >-
-      Windows-only 原生 helper 的构建入口；packages/desktop/scripts 位于 desktop 源码模块
-      之外，是构建工具而不是产品代码。helper 的运行时契约由 managed 模块
-      windows-runtime-host 承载，这里只准入构建脚本本身。
+      Windows-only 原生 helper 的构建入口；packages/desktop/scripts 位于 desktop 源码模块 之外，是构建工具而不是产品代码。helper 的运行时契约由 managed 模块 windows-runtime-host 承载，这里只准入构建脚本本身。
 
   - id: unified-summary-grouping-ui-model
     rule: unmanaged-new-file
@@ -1794,9 +1770,7 @@ exceptions:
       - packages/ui/src/v4/conversationSummaryGroups.ts
       - packages/ui/src/v4/useContinuousGroupKeys.ts
     reason: >-
-      U02/U11 统一摘要分组按上游 fec97590 移植的纯模型与连续分组身份 Hook，必须与
-      现有 v4 时间线投影同目录；ui 包整体仍是 managed:false 的遗留渲染层，接管整包
-      不在本次范围。
+      U02/U11 统一摘要分组按上游 fec97590 移植的纯模型与连续分组身份 Hook，必须与 现有 v4 时间线投影同目录；ui 包整体仍是 managed:false 的遗留渲染层，接管整包 不在本次范围。
 
   - id: tier2-u22-u30-u06-ui-unmanaged-files
     rule: unmanaged-new-file
@@ -1809,10 +1783,7 @@ exceptions:
       - packages/ui/src/v4/ConversationSessionSourceHint.tsx
       - packages/ui/src/v4/agentRuntimeExitNotice.ts
     reason: >-
-      U22 Runtime 意外退出横幅、U30 跨会话来源、手机端 OpenSession 导航桥与 U06 受管
-      worktree 的 UI 投影/菜单/Hook。它们按上游 fec97590 对应文件移植，分别落在既有
-      lib、v4 与新增 managed-worktrees 目录；ui 仍是 managed:false 的遗留渲染层，
-      按路径准入这些新文件，接管整包不在本次范围。
+      U22 Runtime 意外退出横幅、U30 跨会话来源、手机端 OpenSession 导航桥与 U06 受管 worktree 的 UI 投影/菜单/Hook。它们按上游 fec97590 对应文件移植，分别落在既有 lib、v4 与新增 managed-worktrees 目录；ui 仍是 managed:false 的遗留渲染层， 按路径准入这些新文件，接管整包不在本次范围。
 
   - id: startup-shared-client-configs-fetcher
     rule: unmanaged-new-file
@@ -1820,20 +1791,14 @@ exceptions:
       - packages/desktop/src/main/sharedClientConfigsFetcher.ts
       - packages/desktop/src/main/forceUpdateLkg.ts
     reason: >-
-      启动路径的强更 gate 与 Desktop 灰度裁决读同一个 /api/v1/client/configs；共享请求层只做
-      in-flight 复用与成功响应短缓存，避免冷启动两次网络往返和首窗被重复等待。强更 LKG 只在
-      成功且 code=0 的响应后落盘，网络失败时按最近一次裁决兜底，带 7 天过期。每个消费者仍从
-      原始 payload 解析自己的字段，不缓存灰度结论。desktop 主进程仍是 managed:false 的遗留
-      模块，按路径准入这两个文件，接管整目录不在本次范围。
+      启动路径的强更 gate 与 Desktop 灰度裁决读同一个 /api/v1/client/configs；共享请求层只做 in-flight 复用与成功响应短缓存，避免冷启动两次网络往返和首窗被重复等待。强更 LKG 只在 成功且 code=0 的响应后落盘，网络失败时按最近一次裁决兜底，带 7 天过期。每个消费者仍从 原始 payload 解析自己的字段，不缓存灰度结论。desktop 主进程仍是 managed:false 的遗留 模块，按路径准入这两个文件，接管整目录不在本次范围。
 
   - id: perf-settings-section-keep-alive
     rule: unmanaged-new-file
     paths:
       - packages/ui/src/settings/SettingsSectionKeepAlive.tsx
     reason: >-
-      设置页分区保活/懒加载的通用容器（只保留当前与最近访问的一个分区，隐藏用
-      hidden/inert/aria-hidden），只服务于 SettingsPage 的渲染生命周期。ui 仍是
-      managed:false 的遗留渲染层，按路径准入该文件，接管整包不在本次范围。
+      设置页分区保活/懒加载的通用容器（只保留当前与最近访问的一个分区，隐藏用 hidden/inert/aria-hidden），只服务于 SettingsPage 的渲染生命周期。ui 仍是 managed:false 的遗留渲染层，按路径准入该文件，接管整包不在本次范围。
 
   - id: cua-native-cursor-label-presentation
     rule: unmanaged-new-file
@@ -1841,8 +1806,4 @@ exceptions:
       - packages/desktop/src/main/windowsCuaCursorLabel.ts
       - packages/desktop/src/host/cuaActivitySnapshot.ts
     reason: >-
-      CUA 原生光标旁的展示层新增两个文件：标签透明窗口（跟随 Helper 活动落点、无焦点、
-      鼠标穿透）与「Helper 快照 → 展示事件」的纯映射（曾漏转 nativeCursor 导致双光标）。
-      两者只服务桌面展示，不新增跨模块依赖（仅用已有 shared 契约与 Electron），
-      desktop 主进程仍是 managed:false 的遗留模块，按路径准入这两个文件，
-      接管整个 desktop/src 不在本次范围。
+      CUA 原生光标旁的展示层新增两个文件：标签透明窗口（跟随 Helper 活动落点、无焦点、 鼠标穿透）与「Helper 快照 → 展示事件」的纯映射（曾漏转 nativeCursor 导致双光标）。 两者只服务桌面展示，不新增跨模块依赖（仅用已有 shared 契约与 Electron）， desktop 主进程仍是 managed:false 的遗留模块，按路径准入这两个文件， 接管整个 desktop/src 不在本次范围。
