@@ -1298,14 +1298,9 @@ export function GitActionMenu({
     });
   }, [openCommitDialog, openPushDialog, primaryActionId, primaryActionDisabled]);
 
-  const handleStatusRowContainerClick = useCallback(() => {
-    handlePrimaryAction();
-  }, [handlePrimaryAction]);
-
   return (
     <>
       <div
-        onClick={isStatusRowTrigger && !triggerIconOnly ? handleStatusRowContainerClick : undefined}
         className={cn(
           // macOS/Windows 小窗口下，顶部 Git 主按钮的中文文案会和分支入口、窗口控制区挤在同一行。
           // 在 header 容器变窄时只隐藏主按钮文字，保留图标入口，避免丢失核心 Git 操作。
@@ -1314,7 +1309,7 @@ export function GitActionMenu({
           "flex h-7 items-center overflow-hidden rounded-lg border border-border bg-input transition-colors hover:border-border-hover @max-[560px]/workspace-header:w-7 @max-[560px]/workspace-header:justify-center",
           triggerIconOnly && "w-7 justify-center",
           isStatusRowTrigger &&
-            "h-8 w-full justify-start rounded-lg border-0 bg-transparent hover:border-transparent hover:bg-hover @max-[560px]/workspace-header:w-full @max-[560px]/workspace-header:justify-start",
+            "h-8 w-full justify-start rounded-lg border-0 bg-transparent hover:border-transparent @max-[560px]/workspace-header:w-full @max-[560px]/workspace-header:justify-start",
           className,
         )}
       >
@@ -1330,10 +1325,11 @@ export function GitActionMenu({
           className={cn(
             "h-7 rounded-lg border-0 gap-1 px-1.5 @max-[560px]/workspace-header:w-7 @max-[560px]/workspace-header:px-0 @max-[560px]/workspace-header:[&>span]:hidden",
             triggerIconOnly && "w-7 px-0 [&>span]:hidden",
+            // 修复原因：status-row 交互直接由原生 Button 承担，移除外层 div 点击和禁用态 hover 背景。
             isStatusRowTrigger &&
-              "h-8 min-w-0 w-full justify-start gap-2 px-2 text-left text-ui-base hover:bg-transparent hover:text-foreground @max-[560px]/workspace-header:w-auto @max-[560px]/workspace-header:[&>span]:inline",
+              "h-8 min-w-0 w-full justify-start gap-2 px-2 text-left text-ui-base hover:bg-hover hover:text-foreground @max-[560px]/workspace-header:w-full @max-[560px]/workspace-header:[&>span]:inline",
           )}
-          onClick={isStatusRowTrigger && !triggerIconOnly ? undefined : handlePrimaryAction}
+          onClick={handlePrimaryAction}
         >
           {/* 主按钮进入 pending 时直接替换左侧动作图标，避免在紧凑头部里额外追加 loading 图标把按钮挤宽。*/}
           {triggerPending ? (

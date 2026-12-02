@@ -133,6 +133,7 @@ vi.mock("@/components/ui/dropdown-menu.js", () => ({
     createElement("div", { "data-testid": "dropdown-menu-content" }, children),
   DropdownMenuItem: ({ children }: { children: ReactNode }) =>
     createElement("button", { "data-testid": "dropdown-menu-item" }, children),
+  DropdownMenuSeparator: () => createElement("hr", { "data-testid": "dropdown-menu-separator" }),
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => children,
 }));
 

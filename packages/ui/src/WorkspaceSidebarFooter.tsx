@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import {
+  ArrowLeft,
   Copy,
   PencilRuler,
   Gem,
@@ -507,7 +508,12 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
               disabled={!onSettingsButtonClick}
               onClick={onSettingsButtonClick}
             >
-              <Settings className="size-4" />
+              {/* 修复原因：在设置/商店视图下底部按钮语义为“返回”，沿用齿轮图标会导致语义冲突，切换为返回箭头。 */}
+              {settingsButtonMode === "back" ? (
+                <ArrowLeft className="size-4" aria-hidden="true" />
+              ) : (
+                <Settings className="size-4" aria-hidden="true" />
+              )}
             </Button>
           </ControlHintTooltip>
         </div>

@@ -237,22 +237,36 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: var(--nibi-rail-stop-bg);
-  opacity: 0;
+  background: var(--nibi-rail-fill-end);
+  /* 原因：静止态若 opacity 为 0 且 input range 又隐藏原生 thumb，用户打开菜单只能看到纯装饰条；
+     静止保持清晰可辨的离散刻度点与当前档位高亮球，悬停/聚焦再进一步放大反馈。 */
+  opacity: 0.42;
   transition:
     opacity 320ms ease,
     scale 220ms ease-out,
+    box-shadow 220ms ease,
     background-color 320ms ease;
+}
+
+.composer-thinking-stop[data-filled="true"] {
+  opacity: 0.72;
+}
+
+.composer-thinking-stop[data-current="true"] {
+  opacity: 1;
+  scale: 1.5;
+  background: var(--nibi-rail-stop-bg);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--nibi-rail-fill-end) 36%, transparent);
 }
 
 .composer-thinking-feather[data-hovering="true"] .composer-thinking-stop,
 .composer-thinking-feather:has(input:focus-visible) .composer-thinking-stop {
-  opacity: 0.45;
+  opacity: 0.58;
 }
 
 .composer-thinking-feather[data-hovering="true"] .composer-thinking-stop[data-filled="true"],
 .composer-thinking-feather:has(input:focus-visible) .composer-thinking-stop[data-filled="true"] {
-  opacity: 0.75;
+  opacity: 0.85;
 }
 
 .composer-thinking-feather[data-hovering="true"] .composer-thinking-stop[data-near="true"],
@@ -260,7 +274,7 @@
 .composer-thinking-feather:has(input:focus-visible)
   .composer-thinking-stop[data-current="true"] {
   opacity: 1;
-  scale: 1.55;
+  scale: 1.75;
 }
 
 

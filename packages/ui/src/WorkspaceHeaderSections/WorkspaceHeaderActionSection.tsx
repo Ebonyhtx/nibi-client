@@ -82,7 +82,10 @@ export function WorkspaceHeaderActionSection({
         />
       ) : null}
       {showWindowControls && (keepRightControlsPinned || !isSidePaneOpen) ? (
-        <DesktopWindowControls />
+        /* 修复原因：桌面工具图标 [|] 与右侧 Windows 窗控（- □ ×）原先紧贴易误触，增加发丝分隔线留出视觉区隔。 */
+        <div className="ml-1 flex items-center border-l border-border/50 pl-1">
+          <DesktopWindowControls />
+        </div>
       ) : null}
     </div>
   );

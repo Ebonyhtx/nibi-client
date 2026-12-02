@@ -56,6 +56,7 @@ import { ProjectComposerMenu, ProjectDirectoryProvider } from "@/project-sidebar
 import { DesktopTopOverlay } from "@/DesktopTopOverlay.js";
 import { DesktopWindowControls } from "@/DesktopWindowControls.js";
 import { DesktopWindowFrame } from "@/DesktopWindowFrame.js";
+import { WorkspaceHelpMenuButton } from "@/WorkspaceHelpMenuButton.js";
 import { WorkspacePluginPreview } from "@/workspace-plugin-preview/index.js";
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import { GitBranchSwitcher } from "@/GitBranchSwitcher.js";
@@ -2514,17 +2515,24 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     ) : (
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-2 [app-region:drag]">
         {topOverlayNode}
-        {usesInlineWindowControls ? (
-          <div className="flex shrink-0 items-center [app-region:no-drag]">
-            <DesktopWindowControls />
-          </div>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-0.5 [app-region:no-drag]">
+          {/* 原因：Automations / PluginStore 等无 TaskHeader 的视图仍需保留顶栏帮助入口，避免进入扩展视图后丢失诊断/预装工具菜单。 */}
+          <WorkspaceHelpMenuButton isDesktop={Boolean(isDesktop)} />
+          {usesInlineWindowControls ? <DesktopWindowControls /> : null}
+        </div>
       </div>
     )
   ) : null;
 
   const wideBodyContent = (
     <>
+        {useFolioTopBar && isSidebarPanelVisible ? (
+          <div
+            aria-hidden="true"
+            onClick={handleToggleSidebar}
+            className="hidden max-md:block absolute inset-0 z-30 bg-background/50 backdrop-blur-[1px]"
+          />
+        ) : null}
         <div
           ref={workspaceSidebarPanelElementRef}
           data-panel=""
@@ -2532,6 +2540,11 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
           id="sidebar"
           className={cn(
             "w-[var(--workspace-sidebar-panel-width)] max-w-[50%] flex-none overflow-hidden duration-200 ease-out transition-[width,opacity] data-[workspace-sidebar-resizing=true]:transition-opacity",
+            // 修复原因：桌面窄窗（480px–767px）若继续内联占据 264px 侧栏，右侧主画布会被挤出视口导致发送按钮被裁切；
+            // 仅在 <768px 的非远控壳层改为左侧浮层抽屉，宽窗维持既有可拖拽分栏；折叠态禁用指针与可见性防误命中。
+            !isSidebarPanelVisible && !isWebRemoteControlShell && "invisible pointer-events-none",
+            useFolioTopBar &&
+              "max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:!max-w-[85vw] max-md:bg-sidebar max-md:shadow-xl",
             // 修复原因：拖动侧栏宽度时如果继续过渡 width，会让指针移动和实际宽度之间产生滞后。
             // 拖拽 active 通过 DOM 标记切 transition，避免 pointerdown/up 为了切 class 重渲染整棵 workspace。
             isWebRemoteControlShell &&
@@ -2558,6 +2571,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
               !renderWebRemoteNavigationPanel && "max-md:hidden",
             )}
             aria-hidden={!isSidebarPanelVisible || !renderWebRemoteNavigationPanel}
+            inert={!isSidebarPanelVisible || !renderWebRemoteNavigationPanel}
           >
             <ScopedErrorBoundary
               scope="workspace-sidebar"
@@ -2596,7 +2610,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
               "after:pointer-events-none after:absolute after:rounded-full after:bg-foreground-subtlest/50 platform-mac-desktop:after:bg-resize-handle platform-windows-desktop:after:bg-resize-handle platform-linux-desktop:after:bg-resize-handle after:opacity-0 after:transition-opacity after:content-[''] after:inset-y-[var(--workspace-panel-radius)] after:w-0.5",
               "hover:after:opacity-100 data-[separator=hover]:after:opacity-100 data-[separator=active]:after:opacity-100 focus-visible:after:opacity-100 [[data-workspace-sidebar-resizing=true]_&]:after:opacity-100",
               hasDesktopPanelInset && "after:inset-y-[var(--workspace-resize-handle-inset)]",
-              isWebRemoteControlShell && "max-md:hidden",
+              (isWebRemoteControlShell || useFolioTopBar) && "max-md:hidden",
             )}
           />
         ) : null}
@@ -2616,9 +2630,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
           data-panel=""
           id="content"
           className={cn(
-            "flex min-w-[320px] flex-1 flex-col",
+            "flex min-w-0 md:min-w-[320px] flex-1 flex-col",
             useFolioTopBar
-              ? cn("pr-2.5 pb-2.5", !isSidebarPanelVisible && "pl-2.5")
+              ? cn("pr-2.5 pb-2.5", !isSidebarPanelVisible ? "pl-2.5" : "max-md:pl-2.5")
               : hasDesktopPanelInset
                 ? isWindowsDesktop
                   ? "pr-1.5 pb-1.5"

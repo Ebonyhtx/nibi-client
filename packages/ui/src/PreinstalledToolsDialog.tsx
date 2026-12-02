@@ -367,13 +367,14 @@ function BundleCard({
           installed: formatMegabytes(installedBytes),
         })}
       </p>
-      {status.kind !== "ready" && state.cdnConfigured ? (
+      {/* 原因：清单只读态顶部已有警告说明禁止改动本地目录；此时不渲染主 CTA「准备」，避免禁用实心主按钮造成可点击错觉。 */}
+      {status.kind !== "ready" && state.cdnConfigured && state.catalogAvailable ? (
         <div className="mt-3">
           <Button
             type="button"
             variant="default"
             size="sm"
-            disabled={pending || !state.catalogAvailable}
+            disabled={pending}
             data-testid="preinstalled-tools-bundle-install"
             data-action={status.kind}
             onClick={() => void handlePrepare()}
@@ -637,15 +638,15 @@ export function PreinstalledToolsDialogView({
                 ))}
               </div>
             ) : null}
-            <section className="space-y-3">
-              <p
-                className="text-ui-sm font-medium text-foreground"
-                data-testid="preinstalled-tools-installed-section"
-              >
-                {text("installedSection")}
-              </p>
-              {state.catalogAvailable && state.tools ? (
-                state.tools.length > 0 ? (
+            {state.catalogAvailable ? (
+              <section className="space-y-3">
+                <p
+                  className="text-ui-sm font-medium text-foreground"
+                  data-testid="preinstalled-tools-installed-section"
+                >
+                  {text("installedSection")}
+                </p>
+                {state.tools && state.tools.length > 0 ? (
                   <ul className="rounded-xl border border-card-border bg-card px-4 py-1">
                     {state.tools.map((tool) => (
                       <InstalledRow
@@ -663,9 +664,9 @@ export function PreinstalledToolsDialogView({
                   >
                     {text("empty")}
                   </p>
-                )
-              ) : null}
-            </section>
+                )}
+              </section>
+            ) : null}
             <Diagnostics state={state} />
           </>
         ) : loadFailed ? (

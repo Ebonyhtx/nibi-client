@@ -1017,6 +1017,7 @@ export function AnimatedSidePanePanel({
   const panelContent = (
     <div
       aria-hidden={!isVisible}
+      inert={!isVisible && !isScreenshotSurfaceActive}
       data-workspace-side-frame={mobileOverlay ? undefined : "true"}
       className={cn(
         // 独立外框放在内容层：关闭仍保留 Browser Guest 和 tab 实例，不改变面板持久化边界。

@@ -702,6 +702,7 @@ function ConversationTimelineImpl({
   const hideTurnNavigatorRef = useRef(hideTurnNavigator);
   hideTurnNavigatorRef.current = hideTurnNavigator;
   const [turnNavigatorContainerWidthPx, setTurnNavigatorContainerWidthPx] = useState(0);
+  const [timelineContainerHeightPx, setTimelineContainerHeightPx] = useState(0);
   const turnNavigatorJumpFrameRef = useRef<number | null>(null);
   const turnNavigatorHydrationAttemptRef = useRef<{
     attemptCount: number;
@@ -785,27 +786,34 @@ function ConversationTimelineImpl({
     // rail 改由 CSS container query 隐藏后，完整历史补拉失去了同一宽度
     // 资格边界，手机远控与窄分屏也会请求全部 rows。这里仅同步只读分页资格；
     // rail 的显隐、占位与过渡仍完全由 CSS 裁决，不恢复 composer 几何测量。
-    const commitWidth = (width: number) => {
+    const commitDimensions = (width: number, height: number) => {
       const normalizedWidth = Math.max(0, Math.round(width));
+      const normalizedHeight = Math.max(0, Math.round(height));
       setTurnNavigatorContainerWidthPx((current) =>
         current === normalizedWidth ? current : normalizedWidth,
       );
+      setTimelineContainerHeightPx((current) =>
+        current === normalizedHeight ? current : normalizedHeight,
+      );
     };
-    const readWidth = () => commitWidth(element.clientWidth);
-    readWidth();
+    const readDimensions = () => commitDimensions(element.clientWidth, element.clientHeight);
+    readDimensions();
 
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver((entries) => {
         const entry = entries[0];
         const borderBox = entry?.borderBoxSize?.[0];
-        commitWidth(borderBox?.inlineSize ?? entry?.contentRect.width ?? element.clientWidth);
+        commitDimensions(
+          borderBox?.inlineSize ?? entry?.contentRect.width ?? element.clientWidth,
+          borderBox?.blockSize ?? entry?.contentRect.height ?? element.clientHeight,
+        );
       });
       observer.observe(element);
       return () => observer.disconnect();
     }
 
-    window.addEventListener("resize", readWidth);
-    return () => window.removeEventListener("resize", readWidth);
+    window.addEventListener("resize", readDimensions);
+    return () => window.removeEventListener("resize", readDimensions);
   }, []);
 
   useEffect(() => {
@@ -2121,18 +2129,29 @@ function ConversationTimelineImpl({
         )}
       >
         <div
+          data-compact-draft-hero={
+            responsiveCenteredEmptyLayout &&
+            timelineContainerHeightPx > 0 &&
+            timelineContainerHeightPx < 560
+              ? "true"
+              : undefined
+          }
           className={cn(
             // 固定高度断点会在窗口跨过临界值时让问候语与 composer 整组跳动。
             // 顶部留白按视口高度伸缩，输入框的位置不再受下方推荐列表高度影响；
             // 空间不足时顶部可收缩到底线，底部继续随内容自然排布。
             responsiveCenteredEmptyLayout
-              ? // Bugfix 根因：动态修改原生窗口下限会把内容换行反馈到窗口拖动，产生阻尼；
-                // 容器保留固有最小高度，由外层 timeline 统一承接受限高度下的溢出内容。
-                // max-h-full 是这条布局的关键：容器只有 min-h-full 时会随内容长到 836px，
-                // 顶部的 29dvh 占位因此没有可收缩的约束，1200×800 下 composer 底边被裁、
-                // 必须滚动。限制到可用高度后，before 的 shrink 才生效（232→134），
-                // 整组自适应上提、刚好放下；大屏内容不足时仍保留 29dvh 留白。
-                "flex min-h-full max-h-full flex-col items-center px-4 before:block before:min-h-[52px] before:w-full before:shrink before:basis-[29dvh] before:content-[''] after:block after:min-h-4 after:w-full after:flex-1 after:content-['']"
+              ? timelineContainerHeightPx > 0 && timelineContainerHeightPx < 560
+                ? // 原因：底栏终端与侧栏同开时，可视高度缩减至 ~480px；若继续保留 max-h-full 与全尺寸大鸟，
+                  // 会直接裁切输入框底部工具栏或第 2 行快捷筹码；紧凑分支放开高度限制以完整显示或平滑滚动。
+                  "flex min-h-full flex-col items-center px-4 before:block before:min-h-1 before:w-full before:shrink before:basis-1 before:content-[''] after:block after:min-h-1 after:w-full after:flex-1 after:content-['']"
+                : // Bugfix 根因：动态修改原生窗口下限会把内容换行反馈到窗口拖动，产生阻尼；
+                  // 容器保留固有最小高度，由外层 timeline 统一承接受限高度下的溢出内容。
+                  // max-h-full 是这条布局的关键：容器只有 min-h-full 时会随内容长到 836px，
+                  // 顶部的 29dvh 占位因此没有可收缩的约束，1200×800 下 composer 底边被裁、
+                  // 必须滚动。限制到可用高度后，before 的 shrink 才生效（232→134），
+                  // 整组自适应上提、刚好放下；大屏内容不足时仍保留 29dvh 留白。
+                  "flex min-h-full max-h-full flex-col items-center px-4 before:block before:min-h-[52px] before:w-full before:shrink before:basis-[29dvh] before:content-[''] after:block after:min-h-4 after:w-full after:flex-1 after:content-['']"
               : centeredEmptyLayout
                 ? "flex min-h-full max-h-full flex-col items-center justify-center gap-4 px-4"
                 : "flex min-h-full flex-col",

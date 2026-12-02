@@ -98,9 +98,9 @@ export function ProviderDetailFeedbackBoundary({ children }: { children: ReactNo
     <ProviderDetailFeedbackContext.Provider value={contextValue}>
       {children}
       {/* 整页滚动后，内容底部可能在屏外；覆盖层不占高度，sticky 以 main 视口定位反馈。 */}
-      <div className="pointer-events-none absolute inset-3 flex flex-col justify-end sm:inset-4">
+      <div className="pointer-events-none absolute inset-3 flex flex-col items-end justify-end sm:inset-4">
         <div
-          className="sticky bottom-3 z-20 flex flex-col gap-2 sm:bottom-4"
+          className="sticky bottom-3 z-20 flex w-full max-w-sm flex-col gap-2 sm:bottom-4"
           data-testid="provider-detail-feedback-viewport"
           aria-live="polite"
         >
@@ -110,7 +110,7 @@ export function ProviderDetailFeedbackBoundary({ children }: { children: ReactNo
               role={item.state === "failure" ? "alert" : "status"}
               data-provider-detail-feedback-state={item.state}
               className={cn(
-                "pointer-events-auto flex min-h-11 w-full items-center gap-3 rounded-xl border px-3 py-2.5 backdrop-blur-sm",
+                "pointer-events-auto flex min-h-10 w-full items-center gap-2.5 rounded-xl border px-3 py-2 backdrop-blur-sm",
                 item.state === "success" &&
                   (item.successEmphasis
                     ? "border-success/30 bg-success/10 text-success shadow-md"

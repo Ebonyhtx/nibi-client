@@ -373,7 +373,13 @@ export function AppearanceSectionContent({
           description={intl.formatMessage({
             id: "settings.motionEnabledDescription",
           })}
-          control={<Switch checked={motionEnabled} onCheckedChange={setMotionEnabled} />}
+          control={
+            <Switch
+              aria-label={intl.formatMessage({ id: "settings.motionEnabled" })}
+              checked={motionEnabled}
+              onCheckedChange={setMotionEnabled}
+            />
+          }
         />
       </SettingsGroupCard>
 
@@ -420,6 +426,7 @@ export function AppearanceSectionContent({
           })}
           control={
             <Switch
+              aria-label={intl.formatMessage({ id: "settings.showLineNumbers" })}
               checked={codePreviewSettings.showLineNumbers}
               onCheckedChange={(checked) =>
                 setCodePreviewSettings({ showLineNumbers: checked })
@@ -435,6 +442,7 @@ export function AppearanceSectionContent({
           })}
           control={
             <Switch
+              aria-label={intl.formatMessage({ id: "settings.wrapLongLines" })}
               checked={codePreviewSettings.wrapLongLines}
               onCheckedChange={(checked) =>
                 setCodePreviewSettings({ wrapLongLines: checked })

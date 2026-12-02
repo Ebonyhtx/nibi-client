@@ -476,7 +476,12 @@ export function ProjectComposerMenu({
             })}
             {visibleProjects.length === 0 && !error ? (
               <div className="px-2 py-2 text-ui-base text-foreground-subtlest">
-                {intl.formatMessage({ id: "chat.empty.workspaceSearchEmpty" })}
+                {intl.formatMessage({
+                  /* 修复原因：未输入筛选词时显示“未找到匹配的项目”与实际无项目状态不符，区分搜索空态和无项目空态。 */
+                  id: workspaceSearchQuery.trim()
+                    ? "chat.empty.workspaceSearchEmpty"
+                    : "bots.allowedWorkspaces.none",
+                })}
               </div>
             ) : null}
           </div>

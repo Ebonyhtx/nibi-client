@@ -68,7 +68,12 @@ function ArchiveManagementContent() {
           data-testid="archive-delete-all"
           variant="ghost"
           disabled={state.busy || state.loading || Boolean(state.error) || !rows.length}
-          className="bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface"
+          /* 修复原因：零条归档时仍铺设淡粉红 destructive 背景像可疑警示块，空态改用中性 muted 样式。 */
+          className={
+            rows.length > 0
+              ? "bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface"
+              : "text-foreground-subtle"
+          }
           onClick={(event) =>
             void state.run(rows, "delete", event.currentTarget.getBoundingClientRect())
           }

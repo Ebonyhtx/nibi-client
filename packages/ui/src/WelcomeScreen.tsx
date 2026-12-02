@@ -54,22 +54,25 @@ export function WelcomeScreen({ onComplete, onOpenModelSettings, onDismiss }: We
       {/* 原生拖拽命中不受 pointer-events/z-index 约束；拖拽层必须避开窗控，且先于 no-drag 区声明。 */}
       <div className="pointer-events-none absolute left-0 top-0 right-0 z-10 flex h-12 items-center [app-region:drag] platform-windows-desktop:right-[134px] platform-linux-desktop:right-[134px]" />
       <DesktopOverlayWindowControls />
-      <section className="relative z-10 flex w-full max-w-sm flex-col gap-10 rounded-2xl border border-border/80 bg-card/94 p-8 text-ui-base/relaxed shadow-[var(--nibi-shadow-popover)] backdrop-blur-md sm:p-10">
-        <LoginPanel
-          active
-          onComplete={onComplete}
-          {...(onOpenModelSettings ? { onOpenModelSettings } : {})}
-        />
-      </section>
-      {onDismiss ? (
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="absolute bottom-6 left-1/2 z-10 -translate-x-1/2 rounded-full px-4 py-2 text-ui-sm text-foreground-subtle transition-colors hover:bg-surface hover:text-foreground"
-        >
-          {intl.formatMessage({ id: "login.dismiss.later" })}
-        </button>
-      ) : null}
+      {/* 修复原因：“稍后再说”原先绝对定位在视口底部且无底色边框，短窗口易与卡片接近且对比度偏弱；收入居中栈并补半透明胶囊描边。 */}
+      <div className="relative z-10 flex w-full max-w-sm flex-col items-center gap-3">
+        <section className="flex w-full flex-col gap-10 rounded-2xl border border-border/80 bg-card/94 p-8 text-ui-base/relaxed shadow-[var(--nibi-shadow-popover)] backdrop-blur-md sm:p-10">
+          <LoginPanel
+            active
+            onComplete={onComplete}
+            {...(onOpenModelSettings ? { onOpenModelSettings } : {})}
+          />
+        </section>
+        {onDismiss ? (
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="inline-flex min-h-9 items-center justify-center rounded-full border border-border/60 bg-card/75 px-5 py-2 text-ui-sm text-foreground-subtle backdrop-blur-sm transition-colors hover:border-border-hover hover:bg-card hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
+          >
+            {intl.formatMessage({ id: "login.dismiss.later" })}
+          </button>
+        ) : null}
+      </div>
     </main>
   );
 }

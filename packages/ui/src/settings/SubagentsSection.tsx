@@ -7,7 +7,7 @@ import {
 } from "@/settings-scope/index.js";
 /* eslint-disable max-lines -- 子智能体管理页集中维护作用域列表、表单和启用状态，避免状态分散 */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Check, Plus, Trash2 } from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
 import { completeNewModelSelection } from "@nibi/provider";
 import {
   NIBI_AGENT_PROVIDER,
@@ -1906,19 +1906,13 @@ export function SubagentsSection({
             {groupedAgents.user.length > 0 ? (
               renderAgentList(groupedAgents.user)
             ) : (
+              /* 修复原因：区分“搜索无匹配”与“未创建自定义子智能体”文案，且右上角已有主按钮「创建」，空态卡不再重复堆第二个主按钮。 */
               <PluginInstallEmptyState
-                title={intl.formatMessage({ id: "settings.subagents.empty" })}
+                title={intl.formatMessage({ id: "settings.subagents.emptyUser" })}
                 description={intl.formatMessage({
                   id: "settings.subagents.addDescription",
                 })}
-                actions={
-                  canManageUserAgents ? (
-                    <Button type="button" variant="default" size="lg" onClick={handleAddNew}>
-                      <Plus data-icon="inline-start" aria-hidden="true" />
-                      {intl.formatMessage({ id: "settings.create.action" })}
-                    </Button>
-                  ) : null
-                }
+                actions={null}
               />
             )}
           </section>

@@ -74,7 +74,7 @@ import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useConfigWorkspaceServices as useWorkspaceServices } from "@/workspace-config-catalog/index.js";
 import type { ConfigWorkspaceTarget } from "@/workspace-config-catalog/index.js";
 import { getPluginWorkspaceKey } from "@/settings/PluginScopeMenu.js";
-import { ExternalLink, Import, Plus } from "lucide-react";
+import { ExternalLink, Import } from "lucide-react";
 import { SettingsSegmentedTabs } from "@/settings/SettingsSegmentedTabs.js";
 import { selectPluginsForScope } from "@/settings/pluginCapabilityProjection.js";
 
@@ -1685,30 +1685,16 @@ export function McpSettingsSection({
                 id: "settings.plugin.mcp.emptyInstalledDescription",
               })}
               actions={
-                <>
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="lg"
-                    onClick={() => {
-                      handleCreate();
-                    }}
-                  >
-                    <Plus data-icon="inline-start" aria-hidden="true" />
-                    {intl.formatMessage({
-                      id: "settings.plugin.mcp.newServer",
-                    })}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="lg"
-                    onClick={() => setImportDialogOpen(true)}
-                  >
-                    <Import data-icon="inline-start" aria-hidden="true" />
-                    {intl.formatMessage({ id: "settings.mcp.import.action" })}
-                  </Button>
-                </>
+                // 修复原因：右上角 SettingsResourceHeaderActions 已提供主按钮「创建」，空态卡仅保留次级「导入」入口避免上下双主 CTA 重复。
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={() => setImportDialogOpen(true)}
+                >
+                  <Import data-icon="inline-start" aria-hidden="true" />
+                  {intl.formatMessage({ id: "settings.mcp.import.action" })}
+                </Button>
               }
             />
           ) : null}

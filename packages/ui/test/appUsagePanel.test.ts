@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppUsageRange, AppUsageSnapshot } from "@nibi/shared";
 import type { IServiceAccessor } from "@nibi/services";
@@ -111,6 +111,7 @@ function createServices(): IServiceAccessor {
 }
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
 });
 
@@ -190,5 +191,26 @@ describe("AppUsageLifetimeSummaryStrip", () => {
     expect(screen.queryByText("消息数量")).toBeNull();
     expect(screen.queryByText("活跃天数")).toBeNull();
     expect(screen.queryByText("最常用模型")).toBeNull();
+  });
+
+  it("treats no_active_workspace as a clean empty state without showing error notice", async () => {
+    const emptyServices = {
+      usageStatsService: {
+        getAppUsageSnapshot: vi.fn(async () => {
+          throw new Error("no_active_workspace");
+        }),
+      },
+    } as unknown as IServiceAccessor;
+
+    render(
+      createElement(
+        ServiceProvider,
+        { services: emptyServices },
+        createElement(NibiIntlProvider, { initialLocale: "zh-CN" }, createElement(AppUsagePanel)),
+      ),
+    );
+
+    await screen.findByText("还没有可展示的数据");
+    expect(screen.queryByText(/无法读取用量统计/)).toBeNull();
   });
 });

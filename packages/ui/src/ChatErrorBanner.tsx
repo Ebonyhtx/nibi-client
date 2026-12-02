@@ -274,7 +274,9 @@ export function ChatErrorBanner({
           ) : (
             <InfoIcon aria-hidden="true" className="size-4 shrink-0" />
           )}
-          <div className="min-w-0 truncate font-medium">{localizedErrorMessage}</div>
+          <div className="min-w-0 truncate font-medium" title={localizedErrorMessage}>
+            {localizedErrorMessage}
+          </div>
         </div>
 
         {modelConfigMissing ? (

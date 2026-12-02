@@ -506,7 +506,9 @@ export function PluginStoreCard({
           </div>
         ) : null}
         {description ? (
-          <div className="mt-0.5 truncate text-ui-sm text-foreground-subtle">{description}</div>
+          <div className="mt-0.5 line-clamp-2 text-ui-sm leading-5 text-foreground-subtle">
+            {description}
+          </div>
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">

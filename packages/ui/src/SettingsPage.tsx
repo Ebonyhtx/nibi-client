@@ -2002,7 +2002,8 @@ export function SettingsPage({
                             ) : null}
                           </div>
                           {activeSection === "dataSync" ? (
-                            <div className="mt-2 flex items-center gap-1.5 text-ui-base text-foreground-subtle">
+                            /* 修复原因：原 flex-row 包裹整段说明与 Info 按钮，窄宽下会在句末孤立换行且按钮垂直错位；改为内联流式排版。 */
+                            <div className="mt-2 text-ui-base leading-6 text-foreground-subtle">
                               <span>
                                 {intl.formatMessage({
                                   id: "settings.dataSync.headerDescription",
@@ -2013,7 +2014,7 @@ export function SettingsPage({
                                   <TooltipTrigger asChild>
                                     <button
                                       type="button"
-                                      className="inline-flex size-5 items-center justify-center rounded-md text-foreground-subtle transition-colors hover:bg-surface-hover hover:text-foreground"
+                                      className="ml-1.5 inline-flex size-5 items-center justify-center rounded-md align-text-bottom text-foreground-subtle transition-colors hover:bg-surface-hover hover:text-foreground"
                                       aria-label={intl.formatMessage({
                                         id: "settings.dataSync.helpLabel",
                                       })}

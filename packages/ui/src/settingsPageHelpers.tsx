@@ -447,7 +447,11 @@ export function GeneralSectionContent({
             id: "settings.notificationDescription",
           })}
           control={
-            <Switch checked={notificationEnabled} onCheckedChange={setNotificationEnabled} />
+            <Switch
+              aria-label={intl.formatMessage({ id: "settings.notification" })}
+              checked={notificationEnabled}
+              onCheckedChange={setNotificationEnabled}
+            />
           }
         />
         <SettingsRow
@@ -458,6 +462,7 @@ export function GeneralSectionContent({
           })}
           control={
             <Switch
+              aria-label={intl.formatMessage({ id: "settings.notificationSound" })}
               checked={notificationSoundEnabled}
               disabled={!notificationEnabled}
               onCheckedChange={setNotificationSoundEnabled}
@@ -479,6 +484,7 @@ export function GeneralSectionContent({
             }
             control={
               <Switch
+                aria-label={intl.formatMessage({ id: "settings.closeToTrayOnWindows" })}
                 checked={closeToTrayOnWindows}
                 // Linux 上托盘能力未知（探测中）或确认不可用时都锁定，防止误开导致关窗失联
                 //（spec：docs/desktop/linux-close-to-tray.md）。
@@ -609,6 +615,7 @@ export function GeneralSectionContent({
           description={intl.formatMessage({ id: "settings.terminalProfileDescription" })}
           control={
             <Switch
+              aria-label={intl.formatMessage({ id: "settings.terminalProfile" })}
               checked={terminalInheritSystemProfile}
               onCheckedChange={(checked) => {
                 void onTerminalInheritSystemProfileChange(checked);

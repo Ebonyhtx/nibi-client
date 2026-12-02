@@ -246,6 +246,15 @@ describe("PreinstalledToolsDialogView（用户视图：能力包 + 已装列表�
 
     const unconfigured = render({ ...state, cdnConfigured: false });
     expect(unconfigured).not.toContain('data-testid="preinstalled-tools-bundle-install"');
+
+    // 清单不可用时隐藏“准备”CTA 与孤立的“已准备工具”空段落，仅保留不可用提示。
+    const unavailableCatalog = render({
+      ...state,
+      catalogAvailable: false,
+      tools: null,
+    });
+    expect(unavailableCatalog).not.toContain('data-testid="preinstalled-tools-bundle-install"');
+    expect(unavailableCatalog).not.toContain('data-testid="preinstalled-tools-installed-section"');
   });
 
   it("部分安装显示补全；可更新显示更新；全部就绪不出现按钮", () => {

@@ -958,9 +958,9 @@ export function AutomationsSection({
       ) : (
         <div
           className={cn(
-            "flex flex-col gap-8",
-            // 列表态提示栏与 action row 旧间距为 16px，小于设计稿要求的 20px。
-            hasAnyTasks ? "mt-5" : "mt-8",
+            /* 修复原因：空态卡 + 双行模板卡在 800px 标准桌面高度下若纵向留白过大，底部第 2 行模板卡片下缘会被视口裁切；收紧组间距与空卡高度确保首屏完整可见。 */
+            "flex flex-col gap-5",
+            hasAnyTasks ? "mt-4" : "mt-5",
           )}
         >
           <div className="flex w-full flex-col gap-4">
@@ -1170,7 +1170,7 @@ export function AutomationsSection({
                 /* 空状态沿用预览里的横向空卡：栖息鸟 + 时钟，文案与创建入口保持原位。 */
                 <div
                   data-automations-empty-state
-                  className="flex h-[226px] w-full items-center justify-center rounded-2xl border border-card-border bg-background px-6"
+                  className="flex h-[184px] w-full items-center justify-center rounded-2xl border border-card-border bg-background px-6"
                 >
                   <div className="flex flex-col items-center gap-4 sm:flex-row sm:gap-8">
                     <NibiEmptyStateArt variant="automation" className="size-32" />
@@ -1237,14 +1237,14 @@ export function AutomationsSection({
                 {intl.formatMessage({ id: "automations.templates.unavailable" })}
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {automationTemplates.scheduled.map((template) => {
                   return (
                     <button
                       key={template.id}
                       type="button"
                       onClick={() => handleUseTemplate(template)}
-                      className="group flex min-h-[114px] flex-col gap-2 overflow-hidden rounded-xl border border-card-border bg-card p-3 text-left shadow-[var(--nibi-shadow-card)] transition-[background-color,border-color,box-shadow,translate] duration-150 ease-out hover:-translate-y-0.5 hover:border-border-hover hover:bg-card hover:shadow-[var(--nibi-shadow-card-hover)] motion-reduce:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
+                      className="group flex min-h-[104px] flex-col gap-2 overflow-hidden rounded-xl border border-card-border bg-card p-3 text-left shadow-[var(--nibi-shadow-card)] transition-[background-color,border-color,box-shadow,translate] duration-150 ease-out hover:-translate-y-0.5 hover:border-border-hover hover:bg-card hover:shadow-[var(--nibi-shadow-card-hover)] motion-reduce:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
                     >
                       <div className="flex min-w-0 items-center gap-1 text-foreground">
                         <span className="flex size-5 shrink-0 items-center justify-center">

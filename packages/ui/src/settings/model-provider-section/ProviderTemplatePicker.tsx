@@ -56,13 +56,8 @@ export function ProviderTemplatePicker({
   // NIBI：不再特殊对待任何模板——GLM 卡片与其它供应商同组、同地位（内容侧已完成去品牌：
   // 云端清单由服务端转换，随包快照同源）。
   // 原先"智谱模板分组整组隐藏"（zhipuIds + NIBI_SHOW_ZHIPU_TEMPLATES）已移除。
+  const catalogTemplates = filterVisibleProviderTemplates(templates);
   const customLabel = intl.formatMessage({ id: "settings.modelProvider.newProviderName" });
-  const groups = [
-    {
-      id: "other",
-      templates: filterVisibleProviderTemplates(templates),
-    },
-  ] as const;
   const createWithFeedback = async (create: () => Promise<void>) => {
     const feedbackKey = "provider-template-create";
     dismissFeedback(feedbackKey);
@@ -103,26 +98,32 @@ export function ProviderTemplatePicker({
       </div>
 
       <div className="space-y-6">
-        {groups.map((group) => (
-          <section key={group.id} data-provider-template-group={group.id} className="space-y-3">
+        <section data-provider-template-group="custom" className="space-y-3">
+          <h3 className="text-ui-base font-medium text-foreground-subtle">
+            {intl.formatMessage({ id: "settings.modelProvider.addPureCustom" })}
+          </h3>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <ProviderTemplateCard
+              label={intl.formatMessage({ id: "settings.modelProvider.createCustomProvider" })}
+              disabled={creating}
+              testId={testId(TID_MODEL_PROVIDER_TEMPLATE_ITEM, "custom")}
+              icon={
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-hover">
+                  <PlusIcon className="size-4" aria-hidden="true" />
+                </span>
+              }
+              onClick={() => void createWithFeedback(() => onCreateCustom(customLabel))}
+            />
+          </div>
+        </section>
+
+        {catalogTemplates.length > 0 ? (
+          <section data-provider-template-group="catalog" className="space-y-3">
             <h3 className="text-ui-base font-medium text-foreground-subtle">
-              {intl.formatMessage({ id: `settings.modelProvider.templateGroup.${group.id}` })}
+              {intl.formatMessage({ id: "settings.modelProvider.addFromCatalog" })}
             </h3>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {group.id === "other" ? (
-                <ProviderTemplateCard
-                  label={intl.formatMessage({ id: "settings.modelProvider.createCustomProvider" })}
-                  disabled={creating}
-                  testId={testId(TID_MODEL_PROVIDER_TEMPLATE_ITEM, "custom")}
-                  icon={
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-hover">
-                      <PlusIcon className="size-4" aria-hidden="true" />
-                    </span>
-                  }
-                  onClick={() => void createWithFeedback(() => onCreateCustom(customLabel))}
-                />
-              ) : null}
-              {group.templates.map((template) => {
+              {catalogTemplates.map((template) => {
                 const label = resolveProviderTemplateName(
                   template.templateId,
                   template,
@@ -148,7 +149,7 @@ export function ProviderTemplatePicker({
               })}
             </div>
           </section>
-        ))}
+        ) : null}
       </div>
     </section>
   );

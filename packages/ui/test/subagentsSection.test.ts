@@ -402,6 +402,7 @@ vi.mock("@/i18n/IntlProvider.js", () => ({
           "settings.subagents.searchPlaceholder": "Search subagents",
           "settings.subagents.userScopeDesktopOnly": "Subagents are desktop only.",
           "settings.subagents.empty": "No subagents found",
+          "settings.subagents.emptyUser": "No custom subagents yet",
           "settings.subagents.group.user": "Installed",
           "settings.subagents.group.plugin": "Plugin subagents",
           "settings.subagents.group.plugin.hint": "Plugin agents are read-only.",

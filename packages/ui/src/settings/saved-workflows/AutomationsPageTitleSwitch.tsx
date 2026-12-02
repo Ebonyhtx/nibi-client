@@ -67,7 +67,7 @@ export function AutomationsPageTitleSwitch({
     <div
       role="tablist"
       aria-label={intl.formatMessage({ id: "automations.pageTab.ariaLabel" })}
-      className="flex items-baseline gap-5"
+      className="flex items-baseline gap-4"
       onKeyDown={handleKeyDown}
     >
       {AUTOMATIONS_PAGE_TABS.map((tab) => {
@@ -82,8 +82,11 @@ export function AutomationsPageTitleSwitch({
             data-testid={testId(TID_AUTOMATIONS_PAGE_TAB, tab)}
             onClick={() => onValueChange(tab)}
             className={cn(
-              "rounded-md font-display text-[30px] font-semibold leading-[1.3] tracking-[-0.015em] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused",
-              active ? "text-foreground" : "text-foreground-subtle hover:text-foreground",
+              "relative rounded-md pb-1 font-display text-[30px] font-semibold leading-[1.3] tracking-[-0.015em] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused",
+              /* 修复原因：两个大号标题并排仅靠颜色区隔，窄视野不够醒目；补充克制的底边指示线明确当前激活视图。 */
+              active
+                ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary"
+                : "text-foreground-subtle hover:text-foreground",
             )}
           >
             {intl.formatMessage({ id: `automations.pageTab.${tab}` })}

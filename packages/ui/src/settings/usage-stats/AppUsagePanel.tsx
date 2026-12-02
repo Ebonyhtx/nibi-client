@@ -31,6 +31,10 @@ const AppUsageModelUsagePieChart = lazy(() =>
   })),
 );
 
+function isNoActiveWorkspaceError(error: string | null | undefined): boolean {
+  return error?.trim() === "no_active_workspace";
+}
+
 export function AppUsagePanel() {
   const { intl, locale } = useNibiIntl();
   const [range, setRange] = useState<AppUsageRange>("7d");
@@ -68,7 +72,8 @@ export function AppUsagePanel() {
           </div>
           <AppUsageRangeTabs range={range} onRangeChange={setRange} />
         </div>
-        {error ? <UsageStatsErrorNotice error={error} /> : null}
+        {/* 修复原因：首次安装或尚未打开任何工作区时 `getAppUsageSnapshot` 会返回 no_active_workspace，属于正常空态而非网络或供应商异常。 */}
+        {error && !isNoActiveWorkspaceError(error) ? <UsageStatsErrorNotice error={error} /> : null}
         <UsageEmptyState
           title={intl.formatMessage({ id: "settings.usage.emptyTitle" })}
           description={intl.formatMessage({
@@ -91,7 +96,7 @@ export function AppUsagePanel() {
         </div>
         <AppUsageRangeTabs range={range} onRangeChange={setRange} />
       </div>
-      {error ? <UsageStatsErrorNotice error={error} /> : null}
+      {error && !isNoActiveWorkspaceError(error) ? <UsageStatsErrorNotice error={error} /> : null}
 
       <UsageChartLoadBoundary
         scope="settings.usage.app-daily-model-chart"

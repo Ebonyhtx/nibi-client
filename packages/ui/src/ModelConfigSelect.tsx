@@ -557,7 +557,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           data-testid="composer-model-search"
           aria-label={intl.formatMessage({ id: "chat.toolbar.model.searchPlaceholder" })}
           placeholder={intl.formatMessage({ id: "chat.toolbar.model.searchPlaceholder" })}
-          className="rounded-full border-transparent bg-transparent pl-7 pr-7 text-ui-sm hover:border-border focus-visible:border-border focus-visible:bg-transparent"
+          className="rounded-full border-border/65 bg-surface/55 pl-7 pr-7 text-ui-sm hover:border-border focus-visible:border-input-border-focused focus-visible:bg-input"
           onChange={(event) => setModelSearchQuery(event.target.value)}
           onKeyDown={(event) => {
             // 字符键必须 stopPropagation：Radix Menu content 的 typeahead 会按输入内容抢焦点。

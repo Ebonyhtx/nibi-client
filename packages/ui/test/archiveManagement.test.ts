@@ -362,7 +362,9 @@ it("ArchiveManagement 工具栏挂载更多菜单：触发按钮落在筛选行�
       '[data-testid="archive-filters"] [data-testid="archived-tasks-actions"]',
     ),
   ).not.toBeNull();
-  expect(container.querySelector('[data-testid="archive-delete-all"]')).not.toBeNull();
+  const deleteAllButton = container.querySelector('[data-testid="archive-delete-all"]')!;
+  expect(deleteAllButton).not.toBeNull();
+  expect(deleteAllButton.className).toContain("bg-destructive-surface");
 
   fireEvent.keyDown(screen.getByTestId("archived-tasks-actions"), { key: "ArrowDown" });
   expect(await screen.findByTestId("delete-all-archived-tasks")).toBeTruthy();
@@ -409,7 +411,7 @@ it("空归档时更多菜单入口禁用", () => {
   };
   const { container } = render(createElement(ArchiveManagement));
   expect(screen.getByTestId("archived-tasks-actions").hasAttribute("disabled")).toBe(true);
-  expect(
-    container.querySelector('[data-testid="archive-delete-all"]')!.hasAttribute("disabled"),
-  ).toBe(true);
+  const emptyDeleteAllButton = container.querySelector('[data-testid="archive-delete-all"]')!;
+  expect(emptyDeleteAllButton.hasAttribute("disabled")).toBe(true);
+  expect(emptyDeleteAllButton.className).not.toContain("bg-destructive-surface");
 });

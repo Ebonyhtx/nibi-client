@@ -335,7 +335,7 @@ export function ModelProviderSection({
       addProviderLabel={intl.formatMessage({ id: "settings.modelProvider.addProviderAction" })}
       onAddProvider={() => setTemplatePickerOpen(true)}
       navigationGroups={navigationGroups}
-      selectedNodeKey={selectedNodeKey}
+      selectedNodeKey={templatePickerOpen ? null : selectedNodeKey}
       onSelectNavItem={(item: ModelProviderNavGroup["items"][number]) => {
         setInvalidProviderTarget(false);
         setSelectedNodeKey(item.key);

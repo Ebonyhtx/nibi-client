@@ -6,6 +6,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
+import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { AutomationSwitchToggle } from "@/settings/AutomationSwitchToggle.js";
 import {
@@ -94,12 +95,18 @@ export function AutomationKeepAwakeNotice({
       data-automations-keep-awake
       className="flex min-h-11 w-full items-center gap-3 overflow-hidden rounded-[10px] bg-surface px-3 py-3 text-foreground-subtle"
     >
-      <span
-        className="flex size-5 shrink-0 items-center justify-center"
-        aria-hidden="true"
+      {/* 修复原因：原仅装饰性渲染 info 图标却无 tooltip/按键反馈，补上键盘与悬停可触发说明浮层。 */}
+      <ControlHintTooltip
+        title={intl.formatMessage({ id: "settings.keepAwakeWhileRunningDescription" })}
       >
-        <AutomationInfoIcon className="size-4" />
-      </span>
+        <button
+          type="button"
+          aria-label={intl.formatMessage({ id: "settings.keepAwakeWhileRunningDescription" })}
+          className="flex size-5 shrink-0 items-center justify-center rounded-md text-foreground-subtle transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
+        >
+          <AutomationInfoIcon className="size-4" />
+        </button>
+      </ControlHintTooltip>
       <p className="min-w-0 flex-1 text-ui-base leading-5">
         {intl.formatMessage({ id: "settings.keepAwakeWhileRunning" })}
       </p>

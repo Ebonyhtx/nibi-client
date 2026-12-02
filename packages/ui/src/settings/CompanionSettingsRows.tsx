@@ -35,6 +35,7 @@ export function CompanionSettingsRows() {
             })}
             control={
               <Switch
+                aria-label={intl.formatMessage({ id: "settings.companion.visible" })}
                 checked={preferences.visible}
                 onCheckedChange={(checked) => setCompanionPreference("visible", checked)}
               />
@@ -74,6 +75,7 @@ export function CompanionSettingsRows() {
             })}
             control={
               <Switch
+                aria-label={intl.formatMessage({ id: "settings.companion.follow" })}
                 checked={preferences.follow}
                 onCheckedChange={(checked) => setCompanionPreference("follow", checked)}
               />
@@ -87,6 +89,7 @@ export function CompanionSettingsRows() {
             })}
             control={
               <Switch
+                aria-label={intl.formatMessage({ id: "settings.companion.feathers" })}
                 checked={preferences.feathers}
                 onCheckedChange={(checked) => setCompanionPreference("feathers", checked)}
               />

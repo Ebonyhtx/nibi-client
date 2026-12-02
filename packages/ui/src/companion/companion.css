@@ -30,6 +30,24 @@
   --companion-shadow: rgba(0, 0, 0, 0.44);
 }
 
+/* 修复原因：Mist 浅冷灰蓝主题下沿用暖米色光晕与暖棕配色会出现黄斑，Obsidian 下沿用棕金色鸟羽与主题冷青/冷蓝体系不协调。 */
+.theme-nibi-mist .companion-anchor {
+  --companion-ink: #171c24;
+  --companion-ochre: #266161;
+  --companion-indigo: #526d7a;
+  --companion-perch: rgba(23, 28, 36, 0.24);
+  --companion-halo: rgba(240, 246, 249, 0.72);
+  --companion-shadow: rgba(23, 28, 36, 0.12);
+}
+
+.theme-nibi-obsidian .companion-anchor {
+  --companion-ink: #e4ebf3;
+  --companion-ochre: #5ec2b6;
+  --companion-indigo: #8ca4be;
+  --companion-perch: rgba(140, 164, 190, 0.28);
+  --companion-halo: rgba(94, 194, 182, 0.085);
+}
+
 .companion-dock {
   position: absolute;
   inset: 0;

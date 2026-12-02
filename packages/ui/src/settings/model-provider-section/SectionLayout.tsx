@@ -43,11 +43,15 @@ export function ModelProviderSectionLayout({
   const refreshButtonLoading = shouldShowModelProviderRefreshLoading({
     customLoading,
   });
+  const hasNavigationColumn =
+    customLoading || navigationGroups.some((group) => group.items.length > 0);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-ui-base leading-6 text-foreground-subtle">{description}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="min-w-0 flex-1 text-ui-base leading-6 text-foreground-subtle">
+          {description}
+        </p>
         <SettingsResourceHeaderActions
           onRefresh={onRefresh}
           onNew={onAddProvider}
@@ -60,22 +64,28 @@ export function ModelProviderSectionLayout({
 
       <div className="overflow-clip rounded-xl border border-border bg-card">
         <div
-          className="grid min-h-[36rem] grid-cols-[56px_minmax(0,1fr)] gap-0 md:grid-cols-[224px_minmax(0,1fr)]"
+          className={
+            hasNavigationColumn
+              ? "grid min-h-[36rem] grid-cols-[56px_minmax(0,1fr)] gap-0 md:grid-cols-[224px_minmax(0,1fr)]"
+              : "grid min-h-[36rem] grid-cols-1 gap-0"
+          }
           data-model-provider-split-panel="true"
         >
-          <div
-            className="min-w-0 border-r border-border"
-            data-model-provider-navigation-scroll="true"
-          >
-            <ModelProviderSectionNavigation
-              navigationGroups={navigationGroups}
-              selectedNodeKey={selectedNodeKey}
-              customLoading={customLoading}
-              onSelectNavItem={onSelectNavItem}
-              onReorderProviderIds={onReorderProviderIds}
-              reorderableProviderIds={reorderableProviderIds}
-            />
-          </div>
+          {hasNavigationColumn ? (
+            <div
+              className="min-w-0 border-r border-border"
+              data-model-provider-navigation-scroll="true"
+            >
+              <ModelProviderSectionNavigation
+                navigationGroups={navigationGroups}
+                selectedNodeKey={selectedNodeKey}
+                customLoading={customLoading}
+                onSelectNavItem={onSelectNavItem}
+                onReorderProviderIds={onReorderProviderIds}
+                reorderableProviderIds={reorderableProviderIds}
+              />
+            </div>
+          ) : null}
           <div
             className="relative min-w-0 p-4 pb-20 sm:p-6 sm:pb-24"
             data-model-provider-detail-scroll="true"

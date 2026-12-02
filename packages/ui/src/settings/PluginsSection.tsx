@@ -1073,14 +1073,17 @@ function PluginList({
             <SettingsResourceHeaderActions onRefresh={() => void refreshAfterPluginChange()} />
             {configScope === "user" ? (
               <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid={TID_PLUGIN_STORE_BROWSE}
-                  onClick={onAdd}
-                >
-                  {intl.formatMessage({ id: "settings.plugin.plugins.browse" })}
-                </Button>
+                {/* 修复原因：未安装插件时空态卡片内已有主 CTA「浏览插件」，标题栏再放一个仅保留唯一入口避免双 CTA 视觉重复。 */}
+                {installedPluginCount > 0 || showUnavailableComputerUse ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-testid={TID_PLUGIN_STORE_BROWSE}
+                    onClick={onAdd}
+                  >
+                    {intl.formatMessage({ id: "settings.plugin.plugins.browse" })}
+                  </Button>
+                ) : null}
                 <PluginAddMenu
                   testId="plugin-settings-add"
                   onCreateTask={onCreateTask}
@@ -1129,7 +1132,13 @@ function PluginList({
             })}
             actions={
               onAdd ? (
-                <Button type="button" variant="default" size="lg" onClick={onAdd}>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="lg"
+                  data-testid={TID_PLUGIN_STORE_BROWSE}
+                  onClick={onAdd}
+                >
                   <Plus aria-hidden="true" data-icon="inline-start" />
                   {intl.formatMessage({
                     id: "settings.plugin.plugins.browse",

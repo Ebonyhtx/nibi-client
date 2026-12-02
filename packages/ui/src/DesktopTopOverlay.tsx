@@ -154,23 +154,25 @@ export function DesktopTopOverlay({
             )}
           >
             {usesCustomCaptionArea && (
-              <DesktopTopOverlayActionButton
-                title={toggleSidebarTitle}
-                shortcut={toggleSidebarShortcutLabel}
-                ariaLabel={toggleSidebarTitle}
-                testId="desktop-top-logo-sidebar-toggle"
-                buttonClassName="group relative overflow-hidden rounded-lg"
-                onClick={onToggleSidebar}
-              >
+              <>
                 <span
                   aria-hidden="true"
                   data-desktop-logo-visual
-                  className="flex size-5 items-center justify-center transition-opacity duration-150 group-hover:opacity-0 group-focus-visible:opacity-0"
+                  className="pointer-events-none flex size-6 items-center justify-center rounded-md"
                 >
                   <NibiStartupLogoBadge size="titlebar" animated={false} />
                 </span>
-                <SidebarToggleIcon className="absolute inset-0 m-auto size-4 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100" />
-              </DesktopTopOverlayActionButton>
+                <DesktopTopOverlayActionButton
+                  title={toggleSidebarTitle}
+                  shortcut={toggleSidebarShortcutLabel}
+                  ariaLabel={toggleSidebarTitle}
+                  testId="desktop-top-logo-sidebar-toggle"
+                  buttonClassName="rounded-lg"
+                  onClick={onToggleSidebar}
+                >
+                  <SidebarToggleIcon className="size-4" />
+                </DesktopTopOverlayActionButton>
+              </>
             )}
 
             {isMacDesktop && (

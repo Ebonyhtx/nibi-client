@@ -133,10 +133,13 @@ body,
     transparent 70%
   );
   --nibi-paper-grain-opacity: 0.024;
-  /* 状态胶囊（输入框上方）与详情浮层的两级投影：胶囊沿用上游亮主题语义（无投影，
-     与输入框默认态一致）；浮层用小偏移、宽扩散、低透明度的柔和面板投影。 */
-  --shadow-composer-soft: 0 0 #0000;
-  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 8%);
+  /* 状态胶囊（输入框上方）与详情浮层的两级投影：亮纸面下给胶囊增加极微暖墨落影与上缘高光，
+     让胶囊与下方输入面拉开清晰层次；浮层用小偏移、宽扩散的柔和面板投影。 */
+  --shadow-composer-soft:
+    0 1px 2px rgba(28, 43, 66, 0.05), 0 4px 10px -4px rgba(28, 43, 66, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --shadow-status-panel:
+    0 2px 6px rgba(28, 43, 66, 0.05), 0 12px 28px -6px rgba(28, 43, 66, 0.11);
 }
 
 :is(.dark, .theme-nibi-dark) {
@@ -457,23 +460,23 @@ html[data-document-hidden] *::after {
   --color-success-foreground: #ffffff;
   --color-idle-task: #8a6fb0;
   --color-idle-task-surface: rgba(138, 111, 176, 0.12);
-  --color-destructive: #c25b4e;
+  --color-destructive: #b04033;
   --color-destructive-foreground: #ffffff;
   --color-warning: #c98a2c;
   --color-feedback-privacy-hint: #b07a3a;
   --color-warning-foreground: #ffffff;
   --color-warning-surface: color-mix(in oklab, #c98a2c 12%, transparent);
   --color-warning-surface-foreground: #805416;
-  --color-destructive-surface: color-mix(in oklab, #c25b4e 12%, transparent);
+  --color-destructive-surface: color-mix(in oklab, #b04033 12%, transparent);
   --color-destructive-surface-foreground: #983d33;
   --color-diff-added: #3f8f5f;
   --color-diff-added-foreground: #ffffff;
-  --color-diff-removed: #c25b4e;
+  --color-diff-removed: #b04033;
   --color-diff-removed-foreground: #ffffff;
   --color-git-none: var(--color-foreground);
   --color-git-modified: #c98a2c;
   --color-git-added: #3f8f5f;
-  --color-git-deleted: #c25b4e;
+  --color-git-deleted: #b04033;
   --color-git-renamed: #4a79b8;
   --color-git-untracked: #3f8f5f;
   --color-git-ignored: var(--color-foreground-subtlest);
@@ -482,7 +485,7 @@ html[data-document-hidden] *::after {
   --color-tooltip: #f3ead8;
   --color-tooltip-foreground: #142d52;
   --color-tooltip-tag: #e7dbc8;
-  --color-tooltip-tag-foreground: #5d6c84;
+  --color-tooltip-tag-foreground: #3f4d64;
   --color-tag: #ece1cf;
   --color-remote-ssh-surface: rgba(74, 121, 184, 0.12);
   --color-remote-ssh-foreground: #375c8d;
@@ -646,7 +649,7 @@ html[data-document-hidden] *::after {
   --color-foreground: #e6e0d6;
   --color-foreground-subtle: color-mix(in oklab, #e6e0d6 70%, transparent);
   --color-remote-foreground-muted: #a89e90;
-  --color-foreground-subtlest: color-mix(in oklab, #e6e0d6 54%, transparent);
+  --color-foreground-subtlest: color-mix(in oklab, #e6e0d6 64%, transparent);
   --lucide-subtlest-opacity: 0.48;
   --color-foreground-inverse: #181714;
   --color-success: #74b98a;
@@ -842,23 +845,23 @@ html[data-document-hidden] *::after {
   --color-success-foreground: #ffffff;
   --color-idle-task: #8a6fb0;
   --color-idle-task-surface: rgba(138, 111, 176, 0.12);
-  --color-destructive: #c25b4e;
+  --color-destructive: #b04033;
   --color-destructive-foreground: #ffffff;
   --color-warning: #c98a2c;
   --color-feedback-privacy-hint: #b07a3a;
   --color-warning-foreground: #ffffff;
   --color-warning-surface: color-mix(in oklab, #c98a2c 12%, transparent);
   --color-warning-surface-foreground: #805416;
-  --color-destructive-surface: color-mix(in oklab, #c25b4e 12%, transparent);
+  --color-destructive-surface: color-mix(in oklab, #b04033 12%, transparent);
   --color-destructive-surface-foreground: #983d33;
   --color-diff-added: #3f8f5f;
   --color-diff-added-foreground: #ffffff;
-  --color-diff-removed: #c25b4e;
+  --color-diff-removed: #b04033;
   --color-diff-removed-foreground: #ffffff;
   --color-git-none: var(--color-foreground);
   --color-git-modified: #c98a2c;
   --color-git-added: #3f8f5f;
-  --color-git-deleted: #c25b4e;
+  --color-git-deleted: #b04033;
   --color-git-renamed: #4a79b8;
   --color-git-untracked: #3f8f5f;
   --color-git-ignored: var(--color-foreground-subtlest);
@@ -867,7 +870,7 @@ html[data-document-hidden] *::after {
   --color-tooltip: #f3ead8;
   --color-tooltip-foreground: #142d52;
   --color-tooltip-tag: #e7dbc8;
-  --color-tooltip-tag-foreground: #5d6c84;
+  --color-tooltip-tag-foreground: #3f4d64;
   --color-tag: #ece1cf;
   --color-remote-ssh-surface: rgba(74, 121, 184, 0.12);
   --color-remote-ssh-foreground: #375c8d;
@@ -1026,7 +1029,7 @@ html[data-document-hidden] *::after {
   --color-foreground: #e6e0d6;
   --color-foreground-subtle: color-mix(in oklab, #e6e0d6 70%, transparent);
   --color-remote-foreground-muted: #a89e90;
-  --color-foreground-subtlest: color-mix(in oklab, #e6e0d6 54%, transparent);
+  --color-foreground-subtlest: color-mix(in oklab, #e6e0d6 64%, transparent);
   --lucide-subtlest-opacity: 0.48;
   --color-foreground-inverse: #181714;
   --color-success: #74b98a;
@@ -1153,9 +1156,9 @@ html[data-document-hidden] *::after {
   --color-progress-surface: rgba(94, 194, 182, 0.16);
   --color-progress-surface-foreground: #8edbd1;
   --color-foreground: #e4ebf3;
-  --color-foreground-subtle: color-mix(in oklab, #e4ebf3 70%, transparent);
+  --color-foreground-subtle: color-mix(in oklab, #e4ebf3 76%, transparent);
   --color-remote-foreground-muted: #8ca4be;
-  --color-foreground-subtlest: color-mix(in oklab, #e4ebf3 54%, transparent);
+  --color-foreground-subtlest: color-mix(in oklab, #e4ebf3 68%, transparent);
   --color-foreground-inverse: #0a0d12;
   --color-feedback-info: #5ec2b6;
   --color-icon-blue: #7ab8df;
@@ -1337,7 +1340,7 @@ html[data-document-hidden] *::after {
   --color-tooltip: #f0f3f6;
   --color-tooltip-foreground: #171c24;
   --color-tooltip-tag: #e3e8ee;
-  --color-tooltip-tag-foreground: #4c5b6e;
+  --color-tooltip-tag-foreground: #3a4859;
   --color-tag: #eaeef3;
   --color-markdown-inline-code: var(--color-tag);
   --color-git-renamed: #4a799c;
@@ -1447,42 +1450,40 @@ html[data-document-hidden] *::after {
   }
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-scrollbar-thumb) var(--color-scrollbar-track);
+/* 修复原因：Chromium 一旦声明了标准 scrollbar-color/scrollbar-width 就会禁用 ::-webkit-scrollbar，
+   使浅色桌面端回退到 Windows 带上下箭头的厚滚动条；仅在不支持 ::-webkit-scrollbar 的内核用标准属性。 */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-scrollbar-thumb) var(--color-scrollbar-track);
+  }
 }
 
-@supports not (scrollbar-color: auto) {
-  * {
-    scrollbar-width: auto;
-  }
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
 
-  *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
+*::-webkit-scrollbar-track {
+  background: var(--color-scrollbar-track);
+}
 
-  *::-webkit-scrollbar-track {
-    background: var(--color-scrollbar-track);
-  }
+*::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  min-width: 32px;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background: var(--color-scrollbar-thumb);
+  background-clip: padding-box;
+}
 
-  *::-webkit-scrollbar-thumb {
-    min-height: 32px;
-    min-width: 32px;
-    border: 2px solid transparent;
-    border-radius: 9999px;
-    background: var(--color-scrollbar-thumb);
-    background-clip: padding-box;
-  }
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--color-scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
 
-  *::-webkit-scrollbar-thumb:hover {
-    background: var(--color-scrollbar-thumb-hover);
-    background-clip: padding-box;
-  }
-
-  *::-webkit-scrollbar-corner {
-    background: transparent;
-  }
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /*
@@ -1634,6 +1635,24 @@ html[data-document-hidden] *::after {
 
 .dark .nibi-new-conversation-loop {
   background-image: url("./assets/nibi/nibi-loop-dark.png");
+  /* 暗色底上提亮冷灰背景中的鸟环与羽冠轮廓，避免深色主题几乎不可见。 */
+  filter: drop-shadow(0 0 18px color-mix(in oklab, var(--color-brand) 16%, transparent));
+}
+
+.theme-nibi-obsidian .nibi-new-conversation-loop {
+  filter: brightness(1.25) drop-shadow(0 0 22px color-mix(in oklab, var(--color-brand) 24%, transparent));
+}
+
+[data-compact-draft-hero="true"] [data-testid="chat-empty"] > div {
+  margin-bottom: 0.25rem;
+  gap: 0.375rem;
+}
+
+[data-compact-draft-hero="true"] .nibi-new-conversation-loop {
+  transform: scale(0.46);
+  transform-origin: center bottom;
+  margin-top: -104px;
+  margin-bottom: -8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4050,10 +4069,147 @@ html[data-nibi-motion="off"] .nibi-working-label {
 }
 
 html[data-nibi-motion="off"] [data-motion-transition],
-html[data-nibi-motion="off"] .nibi-atelier-composer {
+html[data-nibi-motion="off"] .nibi-atelier-composer,
+html[data-nibi-motion="off"] .nibi-status-capsule,
+html[data-nibi-motion="off"] .nibi-capsule-rail > [data-status-capsule]::before {
   transition: none !important;
 }
 
 html[data-nibi-motion="off"] .nibi-draft-prompt-waterfall {
   animation: none !important;
+}
+
+/* ── 纸墨工坊 · 共轨灵动胶囊舱与纯净详情浮层 ─────────────────────────────── */
+.nibi-capsule-rail {
+  background: color-mix(in oklab, var(--color-card) 86%, var(--color-surface));
+  border-color: color-mix(in oklab, var(--color-border-hover) 68%, var(--color-input-border));
+  box-shadow: var(--shadow-composer-soft);
+}
+
+.nibi-status-capsule {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nibi-status-capsule:hover {
+  background: color-mix(in oklab, var(--color-hover) 75%, transparent);
+}
+
+/* 多胶囊共轨时仅在真实相邻渲染的段之间绘制 12px 发丝分隔线；单胶囊不出现多余竖线，
+   悬停或展开的当前段两侧发丝平滑隐去，避免高亮内药丸与分割线碰撞。 */
+.nibi-capsule-rail > [data-status-capsule]:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  left: -1.5px;
+  top: 50%;
+  width: 1px;
+  height: 12px;
+  transform: translateY(-50%);
+  background: color-mix(in oklab, var(--color-border-hover) 64%, transparent);
+  pointer-events: none;
+  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nibi-capsule-rail > [data-status-capsule][data-state="open"]::before,
+.nibi-capsule-rail > [data-status-capsule][data-state="open"] + [data-status-capsule]::before,
+.nibi-capsule-rail > [data-status-capsule]:hover::before,
+.nibi-capsule-rail > [data-status-capsule]:hover + [data-status-capsule]::before {
+  opacity: 0;
+}
+
+@container (max-width: 420px) {
+  .nibi-capsule-rail > [data-status-capsule]:not(:first-child)::before {
+    display: none;
+  }
+}
+
+.nibi-status-capsule[data-capsule-tone="idle"] {
+  opacity: 0.78;
+}
+
+.nibi-status-capsule[data-capsule-tone="idle"]:hover,
+.nibi-status-capsule[data-capsule-tone="idle"][data-state="open"] {
+  opacity: 1;
+}
+
+.nibi-status-capsule[data-capsule-tone="verified"] {
+  background: color-mix(in oklab, var(--color-success) 9%, transparent);
+}
+
+.nibi-status-capsule[data-capsule-tone="warning"] {
+  background: color-mix(in oklab, var(--color-warning) 9%, transparent);
+}
+
+.nibi-status-capsule[data-capsule-tone="destructive"] {
+  background: color-mix(in oklab, var(--color-destructive) 9%, transparent);
+}
+
+.nibi-status-capsule[data-state="open"] {
+  background: var(--color-card);
+  box-shadow:
+    0 1px 2px rgba(28, 43, 66, 0.08),
+    0 0 0 1px color-mix(in oklab, var(--color-border-hover) 58%, transparent);
+}
+
+:is(.dark, .theme-nibi-dark, .theme-nibi-obsidian) .nibi-status-capsule[data-state="open"] {
+  background: color-mix(in oklab, var(--color-card) 88%, var(--color-hover));
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(216, 230, 245, 0.07),
+    0 0 0 1px color-mix(in oklab, var(--color-border-hover) 62%, transparent);
+}
+
+.nibi-status-capsule[data-capsule-tone="verified"][data-state="open"] {
+  background: color-mix(in oklab, var(--color-success) 13%, var(--color-card));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-success) 42%, var(--color-border-hover));
+}
+
+.nibi-status-capsule[data-capsule-tone="warning"][data-state="open"] {
+  background: color-mix(in oklab, var(--color-warning) 12%, var(--color-card));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-warning) 44%, var(--color-border-hover));
+}
+
+.nibi-status-capsule[data-capsule-tone="destructive"][data-state="open"] {
+  background: color-mix(in oklab, var(--color-destructive) 12%, var(--color-card));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-destructive) 44%, var(--color-border-hover));
+}
+
+.composer-status-popover {
+  background: color-mix(in oklab, var(--color-popover) 97%, var(--color-card));
+  border-color: color-mix(in oklab, var(--color-border-hover) 55%, var(--color-popover-border));
+}
+
+/* 不设标准 scrollbar-width，避免 Chromium 121+ 禁用自定义细滚动条，让溢出内容始终可见细刻度滑块。 */
+.composer-status-popover::-webkit-scrollbar {
+  width: 5px;
+}
+
+.composer-status-popover::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.composer-status-popover::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--color-foreground-subtlest) 42%, transparent);
+}
+
+.composer-status-popover::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--color-foreground-subtlest) 65%, transparent);
+}
+
+.nibi-capsule-popover-header {
+  border-bottom: 1px solid color-mix(in oklab, var(--color-border) 55%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-status-capsule,
+  .nibi-capsule-rail > [data-status-capsule]::before {
+    transition: none;
+  }
 }
