@@ -49,7 +49,7 @@ function ConversationHeaderImpl({ title, onClosePane, workspaceBadge }: Conversa
               data-testid={TID_V4_PANE_WORKSPACE_BADGE}
               data-remote={workspaceBadge.remote ? "true" : "false"}
               title={workspaceBadge.workspacePath}
-              className="pointer-events-auto flex h-7 max-w-[10rem] shrink items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-popover)] px-2 font-mono text-ui-base text-[var(--color-foreground-subtle)] shadow-md"
+              className="pointer-events-auto flex h-7 max-w-[10rem] shrink items-center gap-1 rounded-full border border-popover-border/80 bg-popover/92 px-2.5 font-mono text-ui-xs text-foreground-subtle shadow-[var(--nibi-shadow-card)] backdrop-blur-md"
             >
               <span className="truncate">{workspaceBadge.label}</span>
               {workspaceBadge.remote ? (
@@ -73,7 +73,7 @@ function ConversationHeaderImpl({ title, onClosePane, workspaceBadge }: Conversa
               }
               title={intl.formatMessage({ id: "v4Pane.closePaneTitle" })}
               aria-label={intl.formatMessage({ id: "v4Pane.closePane" })}
-              className="pointer-events-auto bg-[var(--color-popover)] shadow-md"
+              className="pointer-events-auto rounded-full border-popover-border/80 bg-popover/92 shadow-[var(--nibi-shadow-card)] backdrop-blur-md hover:bg-card"
             >
               <XIcon className="size-4" />
             </Button>

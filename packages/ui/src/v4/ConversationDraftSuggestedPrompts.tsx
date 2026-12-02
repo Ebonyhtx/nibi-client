@@ -125,9 +125,9 @@ const SuggestedPromptCard = forwardRef<HTMLButtonElement, SuggestedPromptCardPro
           <span
             data-draft-suggested-prompt-text="true"
             className={cn(
-              "font-display text-foreground",
+              "text-foreground",
               compact
-                ? "nibi-serif-icon-align block truncate text-[13px] font-medium leading-[1.4]"
+                ? "block truncate text-ui-caption font-medium leading-[1.4]"
                 : "line-clamp-2 break-words text-ui-base font-semibold leading-[1.4]",
             )}
           >
@@ -228,7 +228,7 @@ function DraftSuggestedPluginActionPopoverContent({
       data-anchor-item-id={state.anchorItemId}
       className={cn(
         // 固定 80px 确认态只容得下一行标题，较长的本地化 Plugin 名称换行后会把按钮挤出并被裁切。
-        "h-auto w-60 max-w-[calc(100vw-2rem)] border-popover-border bg-popover p-3 shadow-md",
+        "h-auto w-60 max-w-[calc(100vw-2rem)] border-popover-border bg-popover/96 p-3 shadow-[var(--nibi-shadow-popover)] backdrop-blur-md",
         isConfirmation ? "gap-3" : "gap-0",
       )}
     >

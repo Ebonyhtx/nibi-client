@@ -5,6 +5,7 @@ import {
   getHighlightedLightweightDiffLine,
   HighlightedLightweightDiffPreview,
 } from "@/components/ui/highlighted-lightweight-diff-preview.js";
+import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
 import { inferCodeLanguage, type PatchCodeViewerSource } from "@/lib/codeViewer.js";
 import { getPlainTextPatchPreviewLines } from "@/lib/patchDiffPreview.js";
 import type { CodePreviewSettings } from "@/lib/codePreviewSettings.js";
@@ -61,7 +62,7 @@ export const EditInlineDiffContent = memo(function EditInlineDiffContent({
 
   return (
     <div className="space-y-3">
-      <div
+      <ScrollFadeViewport
         className="mb-2 max-h-60 overflow-auto rounded-xl border border-card-border bg-card shadow-[var(--nibi-shadow-card)]"
         data-inline-diff-preview
       >
@@ -78,7 +79,7 @@ export const EditInlineDiffContent = memo(function EditInlineDiffContent({
           path={preview.path ?? preview.title}
           theme={highlightTheme}
         />
-      </div>
+      </ScrollFadeViewport>
     </div>
   );
 });

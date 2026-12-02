@@ -291,6 +291,40 @@ export function historyPrefetchTriggerPx(viewportHeight: number): number {
   );
 }
 
+export const COMPOSER_MESSAGE_MASK_FADE_PX = 40;
+export const COMPOSER_MESSAGE_MASK_TRANSPARENT_HEIGHT_PX = 96;
+export const COMPOSER_FLOATING_DOCK_MASK_FADE_PX = 8;
+
+export interface ComposerMessageMaskStops {
+  opaqueEndPx: number;
+  transparentStartPx: number;
+}
+
+/**
+ * 解析时间线底部消息层渐隐遮罩边界。
+ * 贴底时不启用遮罩以免淡出末条消息；离底上滚后，浮窗模式仅用 8px 微羽化消解边缘锯齿而不侵占阅读行，sticky 模式让出输入区高度。
+ */
+export function resolveComposerMessageMaskStops(input: {
+  floatingComposerDock: boolean;
+  metrics: TimelineScrollMetrics;
+}): ComposerMessageMaskStops | null {
+  if (isAtBottom(input.metrics)) {
+    return null;
+  }
+  const viewportHeight = Math.max(0, input.metrics.viewportHeight);
+  const transparentHeight = input.floatingComposerDock
+    ? 0
+    : COMPOSER_MESSAGE_MASK_TRANSPARENT_HEIGHT_PX;
+  const fadePx = input.floatingComposerDock
+    ? COMPOSER_FLOATING_DOCK_MASK_FADE_PX
+    : COMPOSER_MESSAGE_MASK_FADE_PX;
+  const transparentStartPx = Math.max(0, viewportHeight - transparentHeight);
+  return {
+    transparentStartPx,
+    opaqueEndPx: Math.max(0, transparentStartPx - fadePx),
+  };
+}
+
 /** scroll 事件是否应触发 loadOlder（到顶 + 可拉 + 非在途）。 */
 export function shouldTriggerLoadOlder(input: {
   scrollTop: number;

@@ -187,7 +187,7 @@ function ConversationShareSelectionPanelImpl({
           data-testid="conversation-share-selection-panel"
           data-conversation-share-left-navigation="true"
           data-conversation-share-mode-motion="selection-panel"
-          className="group/share-selection-panel absolute left-4 z-30 flex h-auto w-[20rem] flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-md ring-1 ring-inset ring-popover-border max-md:left-2 max-md:w-[min(20rem,calc(100vw-1rem))]"
+          className="group/share-selection-panel absolute left-4 z-30 flex h-auto w-[20rem] flex-col overflow-hidden rounded-xl bg-popover/96 text-popover-foreground shadow-[var(--nibi-shadow-popover)] ring-1 ring-inset ring-popover-border backdrop-blur-md max-md:left-2 max-md:w-[min(20rem,calc(100vw-1rem))]"
           style={PANEL_LAYOUT_STYLE}
           initial={motionConfig.initial}
           animate={motionConfig.animate}

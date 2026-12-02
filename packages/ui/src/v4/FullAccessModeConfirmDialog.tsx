@@ -64,7 +64,7 @@ export function FullAccessModeConfirmDialog({
       <DialogContent
         showCloseButton={false}
         data-testid="full-access-mode-confirm-dialog"
-        className="gap-4 rounded-2xl border border-border bg-popover p-5 shadow-xl sm:max-w-md"
+        className="gap-4 rounded-2xl border border-popover-border bg-popover/96 p-5 shadow-[var(--nibi-shadow-popover)] backdrop-blur-md sm:max-w-md"
         onOpenAutoFocus={(event) => {
           // 根因：确认按钮在勾选前禁用，若焦点落到禁用的主按钮，键盘用户会以为弹窗不可操作。
           // 把初始焦点放在风险勾选项上，读屏先读出承诺文本，Tab 后才到达可执行按钮。

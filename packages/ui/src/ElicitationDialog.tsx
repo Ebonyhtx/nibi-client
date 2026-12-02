@@ -967,7 +967,7 @@ function ElicitationDialogContent({
         ref={cardRef}
         tabIndex={activeOptionIndex < 0 ? 0 : -1}
         data-elicitation-dialog-card="true"
-        className="relative z-1 flex w-full max-h-[min(72dvh,42rem)] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-xs outline-none"
+        className="relative z-1 flex w-full max-h-[min(72dvh,42rem)] flex-col overflow-hidden rounded-2xl border border-popover-border bg-popover/96 shadow-[var(--nibi-shadow-popover)] backdrop-blur-md outline-none"
         onMouseEnter={() => reportFirstInteraction("panelHover")}
         onKeyDown={handleCardKeyDown}
       >

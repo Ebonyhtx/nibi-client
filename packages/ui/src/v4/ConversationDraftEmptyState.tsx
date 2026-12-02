@@ -269,7 +269,7 @@ export function ConversationDraftEmptyState({
       <div className="relative flex items-center justify-center">
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-6 rounded-full bg-radial from-primary/14 via-primary/4 to-transparent blur-2xl"
+          className="pointer-events-none absolute inset-6 rounded-full bg-radial from-primary/10 via-primary/3 to-transparent blur-2xl"
         />
         <NibiEmptyStateLogo
           className={cn("relative z-10 -mb-10", logoReady ? "opacity-100" : "opacity-0")}

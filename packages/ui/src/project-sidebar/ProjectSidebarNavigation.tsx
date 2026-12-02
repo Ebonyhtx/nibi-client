@@ -50,13 +50,13 @@ function SidebarBentoNavTile({ item, twoCol }: { item: SidebarBentoTileItem; two
           aria-hidden="true"
         />
         {twoCol ? trailingIndicator : (
-          <span className="nibi-serif-icon-align min-w-0 truncate font-display text-[13px] font-medium leading-[1.35] tracking-[0.005em]">
+          <span className="min-w-0 truncate text-ui-caption font-medium leading-[1.35]">
             {item.label}
           </span>
         )}
       </span>
       {twoCol ? (
-        <span className="w-full truncate font-display text-[13px] font-medium leading-[1.35] tracking-[0.005em]">
+        <span className="w-full truncate text-ui-caption font-medium leading-[1.35]">
           {item.label}
         </span>
       ) : (

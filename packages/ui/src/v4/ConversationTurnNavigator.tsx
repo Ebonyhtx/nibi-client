@@ -111,7 +111,8 @@ const ConversationTurnNavigatorRailItem = memo(function ConversationTurnNavigato
           >
             <span
               className={cn(
-                "block h-0.5 w-3 origin-left rounded-full transition-[height,opacity,transform,background-color] duration-150 ease-out motion-reduce:transition-none",
+                "block w-3 origin-left rounded-full transition-[height,opacity,transform,background-color] duration-150 ease-out motion-reduce:transition-none",
+                colorTone === "focus" || showScrollActiveColor ? "h-0.5" : "h-[1.5px]",
                 colorTone === "focus"
                   ? "bg-primary"
                   : colorTone === "muted" &&
@@ -123,7 +124,9 @@ const ConversationTurnNavigatorRailItem = memo(function ConversationTurnNavigato
                   ? 0.96
                   : item.isRunning
                     ? Math.max(opacity, 0.78)
-                    : opacity,
+                    : colorTone === "focus"
+                      ? opacity
+                      : Math.min(opacity * 0.85, 0.65),
                 transform: `scaleX(${scaleX})`,
               }}
             />
@@ -134,7 +137,7 @@ const ConversationTurnNavigatorRailItem = memo(function ConversationTurnNavigato
           side="right"
           sideOffset={8}
           data-testid={testId(TID_V4_TURN_NAVIGATOR_TOOLTIP, item.key)}
-          className="w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-popover-border bg-popover p-3.5 text-popover-foreground shadow-[var(--nibi-shadow-popover)]"
+          className="w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-popover-border/85 bg-popover/96 p-3.5 text-popover-foreground shadow-[var(--nibi-shadow-popover)] backdrop-blur-md"
         >
           <div className="space-y-2.5">
             <div className="flex items-start gap-2">

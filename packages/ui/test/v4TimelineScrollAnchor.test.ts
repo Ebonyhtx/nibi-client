@@ -14,6 +14,7 @@ import {
   prependScrollAdjustment,
   prependVirtualAnchorAdjustment,
   reconcileFollowingForContentAnchor,
+  resolveComposerMessageMaskStops,
   resolveFollowingAfterScroll,
   shouldAdjustVirtualizerForItemSizeChange,
   shouldShowBackToBottom,
@@ -455,5 +456,26 @@ describe("shouldTriggerLoadOlder", () => {
         loadingOlder: true,
       }),
     ).toBe(false);
+  });
+
+  it("resolveComposerMessageMaskStops：贴底关闭遮罩，离底区分浮窗轻羽化与 sticky 让位", () => {
+    expect(
+      resolveComposerMessageMaskStops({
+        floatingComposerDock: true,
+        metrics: metrics(1400, 600, 2000),
+      }),
+    ).toBeNull();
+    expect(
+      resolveComposerMessageMaskStops({
+        floatingComposerDock: true,
+        metrics: metrics(500, 600, 2000),
+      }),
+    ).toEqual({ opaqueEndPx: 592, transparentStartPx: 600 });
+    expect(
+      resolveComposerMessageMaskStops({
+        floatingComposerDock: false,
+        metrics: metrics(500, 600, 2000),
+      }),
+    ).toEqual({ opaqueEndPx: 464, transparentStartPx: 504 });
   });
 });

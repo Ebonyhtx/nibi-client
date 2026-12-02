@@ -78,6 +78,7 @@ describe("EditInlineDiffContent", () => {
     );
 
     expect(html).toContain("data-inline-diff-preview");
+    expect(html).toContain('data-scroll-mask="none"');
     expect(html).toContain("data-lightweight-diff-preview");
     expect(html).toContain('data-inline-diff-highlight-language="typescript"');
     expect(html).toContain('data-inline-diff-highlight-theme="github-dark"');

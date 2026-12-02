@@ -24,6 +24,7 @@ import {
 } from "react";
 import type { BundledTheme } from "shiki";
 import { CodeViewer } from "@/components/ui/code-viewer.js";
+import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { FileDisplayIcon, resolveFileDisplayDescriptor } from "@/lib/fileDisplay.js";
 import { isMermaidLanguage, shouldRenderMermaidCodeBlock } from "@/lib/mermaidLanguage.js";
@@ -330,47 +331,53 @@ export const CodeBlock = ({
     [code, isWrapped, mermaidPreviewSvg, openMermaidPreview, toggleWrapLongLines],
   );
 
+  const bodyContent = shouldRenderMermaid ? (
+    <Suspense fallback={null}>
+      <MermaidBlock
+        code={code}
+        theme={appTheme}
+        onOpenPreview={openMermaidPreview}
+        onPreviewSvgChange={setMermaidPreviewSvg}
+        // className={cn(children ? "border-t border-border" : null)}
+      />
+    </Suspense>
+  ) : (
+    <CodeViewer
+      code={code}
+      enableSyntaxHighlighting={enableSyntaxHighlighting}
+      language={language}
+      showLineNumbers={showLineNumbers}
+      theme={theme}
+      wrapLongLines={isWrapped}
+      focusedRange={focusedRange}
+      focusRequestId={focusRequestId}
+      markedLines={markedLines}
+      className="bg-transparent"
+      fontSizePx={fontSizePx}
+      // markdown 代码块外层是 bg-card，但 CodeViewer 默认把 @pierre/diffs 背景设成 background。
+      // 这里仅覆盖 markdown CodeBlock 入口，避免侧边栏文件预览的背景层级被一起改掉。
+      style={
+        {
+          "--diffs-bg": "var(--color-card)",
+          "--diffs-light-bg": "var(--color-card)",
+          "--diffs-dark-bg": "var(--color-card)",
+          "--diffs-gap-block": "0px",
+        } as CSSProperties
+      }
+    />
+  );
+
   return (
     <CodeBlockContext.Provider value={contextValue}>
       <CodeBlockContainer className={className} language={language} {...props}>
         {children}
-        <div className={cn("p-2.5 pt-2 pb-3", contentClassName)}>
-          {shouldRenderMermaid ? (
-            <Suspense fallback={null}>
-              <MermaidBlock
-                code={code}
-                theme={appTheme}
-                onOpenPreview={openMermaidPreview}
-                onPreviewSvgChange={setMermaidPreviewSvg}
-                // className={cn(children ? "border-t border-border" : null)}
-              />
-            </Suspense>
-          ) : (
-            <CodeViewer
-              code={code}
-              enableSyntaxHighlighting={enableSyntaxHighlighting}
-              language={language}
-              showLineNumbers={showLineNumbers}
-              theme={theme}
-              wrapLongLines={isWrapped}
-              focusedRange={focusedRange}
-              focusRequestId={focusRequestId}
-              markedLines={markedLines}
-              className="bg-transparent"
-              fontSizePx={fontSizePx}
-              // markdown 代码块外层是 bg-card，但 CodeViewer 默认把 @pierre/diffs 背景设成 background。
-              // 这里仅覆盖 markdown CodeBlock 入口，避免侧边栏文件预览的背景层级被一起改掉。
-              style={
-                {
-                  "--diffs-bg": "var(--color-card)",
-                  "--diffs-light-bg": "var(--color-card)",
-                  "--diffs-dark-bg": "var(--color-card)",
-                  "--diffs-gap-block": "0px",
-                } as CSSProperties
-              }
-            />
-          )}
-        </div>
+        {contentClassName ? (
+          <ScrollFadeViewport className={cn("p-2.5 pt-2 pb-3", contentClassName)}>
+            {bodyContent}
+          </ScrollFadeViewport>
+        ) : (
+          <div className="p-2.5 pt-2 pb-3">{bodyContent}</div>
+        )}
         {shouldRenderMermaid && mermaidPreviewSvg ? (
           <Suspense fallback={null}>
             <DiagramPreviewDialog

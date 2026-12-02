@@ -129,10 +129,10 @@ body,
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --nibi-paper-wash: radial-gradient(
     ellipse 85% 42% at 50% 0%,
-    rgba(255, 253, 247, 0.72),
-    transparent 70%
+    rgba(255, 253, 247, 0.58) 0%,
+    rgba(255, 253, 247, 0.24) 42%,
+    transparent 74%
   );
-  --nibi-paper-grain-opacity: 0.024;
   /* 状态胶囊（输入框上方）与详情浮层的两级投影：亮纸面下给胶囊增加极微暖墨落影与上缘高光，
      让胶囊与下方输入面拉开清晰层次；浮层用小偏移、宽扩散的柔和面板投影。 */
   --shadow-composer-soft:
@@ -176,11 +176,12 @@ body,
     rgba(230, 194, 142, 0.05),
     transparent 68%
   );
-  --nibi-paper-grain-opacity: 0.03;
-  /* 深色纸案上低透明度投影几乎不可见，但保留上游语义的小偏移软阴影；
-     浮层面板投影加深一档才能在暗色上托住层级。 */
-  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
-  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 32%);
+  /* 深色纸案上为共轨胶囊与悬浮返回钮补充轻暗影与微弱暖墨顶缘高光，避免在暗底上隐身。 */
+  --shadow-composer-soft:
+    0 1px 3px rgba(0, 0, 0, 0.28), 0 6px 14px -4px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 245, 228, 0.065);
+  --shadow-status-panel:
+    0 6px 20px -2px rgba(0, 0, 0, 0.42), 0 18px 42px -12px rgba(0, 0, 0, 0.62);
 }
 
 /*
@@ -1234,10 +1235,12 @@ html[data-document-hidden] *::after {
     rgba(94, 194, 182, 0.05),
     transparent 68%
   );
-  --nibi-paper-grain-opacity: 0.022;
-  /* 同 nibi-dark：胶囊软阴影走上游深色语义；浮层面板投影按石青纸案加深。 */
-  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
-  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 36%);
+  /* 冷曜石底面：为共轨胶囊与返回钮补足冷调微高光与深影。 */
+  --shadow-composer-soft:
+    0 1px 3px rgba(0, 0, 0, 0.34), 0 6px 16px -4px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(216, 230, 245, 0.07);
+  --shadow-status-panel:
+    0 6px 22px -2px rgba(0, 0, 0, 0.48), 0 18px 44px -12px rgba(0, 0, 0, 0.68);
   --nibi-feather-1: #5ec2b6;
   --nibi-feather-2: #7ab8df;
   --nibi-feather-3: #74b98a;
@@ -1382,13 +1385,16 @@ html[data-document-hidden] *::after {
     0 4px 10px -4px rgba(38, 97, 97, 0.26);
   --nibi-paper-wash: radial-gradient(
     ellipse 85% 36% at 50% 0%,
-    rgba(255, 255, 255, 0.8),
-    transparent 70%
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(255, 255, 255, 0.16) 44%,
+    transparent 74%
   );
-  --nibi-paper-grain-opacity: 0.018;
-  /* 海沫青浅色纸案：胶囊走上游「其他主题」软阴影；浮层投影贴本主题的淡墨语言。 */
-  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
-  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 10%);
+  /* 石膏灰纸案：补足白纸顶缘高光与冷墨微落影，统一四套主题的共轨胶囊材质。 */
+  --shadow-composer-soft:
+    0 1px 2px rgba(23, 28, 36, 0.045), 0 4px 10px -4px rgba(23, 28, 36, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --shadow-status-panel:
+    0 2px 6px rgba(23, 28, 36, 0.045), 0 12px 28px -6px rgba(23, 28, 36, 0.11);
   --nibi-feather-1: #266161;
   --nibi-feather-2: #4b8c8c;
   --nibi-feather-3: #4d8c68;
@@ -1633,14 +1639,19 @@ html[data-document-hidden] *::after {
   animation: nibi-new-conversation-loop 4.5s step-end infinite;
 }
 
+.theme-nibi-mist .nibi-new-conversation-loop {
+  /* 石膏灰冷调纸面上略微收敛暖米色调，保持品牌插画与冷青底纸融为一体。 */
+  filter: saturate(0.92) contrast(1.03);
+}
+
 .dark .nibi-new-conversation-loop {
   background-image: url("./assets/nibi/nibi-loop-dark.png");
-  /* 暗色底上提亮冷灰背景中的鸟环与羽冠轮廓，避免深色主题几乎不可见。 */
-  filter: drop-shadow(0 0 18px color-mix(in oklab, var(--color-brand) 16%, transparent));
+  /* 暗色底上略微提亮外环并压实对比，让鸟环轮廓从暖炭/曜石纸面上清透浮现。 */
+  filter: brightness(1.18) contrast(1.06) drop-shadow(0 0 18px color-mix(in oklab, var(--color-brand) 16%, transparent));
 }
 
 .theme-nibi-obsidian .nibi-new-conversation-loop {
-  filter: brightness(1.25) drop-shadow(0 0 22px color-mix(in oklab, var(--color-brand) 24%, transparent));
+  filter: brightness(1.24) contrast(1.06) drop-shadow(0 0 20px color-mix(in oklab, var(--color-brand) 20%, transparent));
 }
 
 [data-compact-draft-hero="true"] [data-testid="chat-empty"] > div {
@@ -3955,22 +3966,6 @@ html[data-nibi-motion="off"] .nibi-working-label {
   }
 }
 
-/* 原因：Newsreader Variable 含深拉丁降部，使紧邻图标的中文衬线字墨在 flex 居中时整体偏高约 3.5px。
- * 使用 text-box 裁掉字体幽灵行距，并用 overflow-x: clip + overflow-y: visible 防止 truncate 竖向裁切上下延字形。 */
-.nibi-serif-icon-align {
-  text-box: trim-both cap alphabetic;
-  padding-block: 0.1875rem;
-  overflow-x: clip;
-  overflow-y: visible;
-}
-
-@supports not (text-box: trim-both cap alphabetic) {
-  .nibi-serif-icon-align {
-    padding-block: 0;
-    transform: translateY(1.5px);
-  }
-}
-
 [data-v4-draft-greeting="true"] {
   font-family: var(--font-display);
   letter-spacing: -0.015em;
@@ -4081,7 +4076,7 @@ html[data-nibi-motion="off"] .nibi-draft-prompt-waterfall {
 
 /* ── 纸墨工坊 · 共轨灵动胶囊舱与纯净详情浮层 ─────────────────────────────── */
 .nibi-capsule-rail {
-  background: color-mix(in oklab, var(--color-card) 86%, var(--color-surface));
+  background: color-mix(in oklab, var(--color-surface) 64%, var(--color-card));
   border-color: color-mix(in oklab, var(--color-border-hover) 68%, var(--color-input-border));
   box-shadow: var(--shadow-composer-soft);
 }
@@ -4153,16 +4148,16 @@ html[data-nibi-motion="off"] .nibi-draft-prompt-waterfall {
 .nibi-status-capsule[data-state="open"] {
   background: var(--color-card);
   box-shadow:
-    0 1px 2px rgba(28, 43, 66, 0.08),
-    0 0 0 1px color-mix(in oklab, var(--color-border-hover) 58%, transparent);
+    0 1px 3px rgba(28, 43, 66, 0.1),
+    0 0 0 1px color-mix(in oklab, var(--color-primary) 28%, var(--color-border-hover));
 }
 
 :is(.dark, .theme-nibi-dark, .theme-nibi-obsidian) .nibi-status-capsule[data-state="open"] {
-  background: color-mix(in oklab, var(--color-card) 88%, var(--color-hover));
+  background: color-mix(in oklab, var(--color-hover) 62%, var(--color-card));
   box-shadow:
-    0 1px 4px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(216, 230, 245, 0.07),
-    0 0 0 1px color-mix(in oklab, var(--color-border-hover) 62%, transparent);
+    0 1px 4px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 0 0 1px color-mix(in oklab, var(--color-primary) 34%, var(--color-border-hover));
 }
 
 .nibi-status-capsule[data-capsule-tone="verified"][data-state="open"] {

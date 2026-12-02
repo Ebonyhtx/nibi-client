@@ -91,6 +91,7 @@ import {
   prependScrollAdjustment,
   prependVirtualAnchorAdjustment,
   reconcileFollowingForContentAnchor,
+  resolveComposerMessageMaskStops,
   resolveFollowingAfterScroll,
   shouldAdjustVirtualizerForItemSizeChange,
   shouldShowBackToBottom,
@@ -115,8 +116,6 @@ const EMPTY_PENDING_GUIDES: readonly QueueItem[] = [];
 // 虚拟单位是一整轮（user + assistant/tool 全量）。overscan 前后各两轮即可覆盖
 // 滚动一屏的挂载需求；更大的值会把长正文放大成大量不可见 Markdown/测高工作。
 const ROW_OVERSCAN = 2;
-const COMPOSER_MESSAGE_MASK_FADE_PX = 40;
-const COMPOSER_MESSAGE_MASK_TRANSPARENT_HEIGHT_PX = 96;
 const USER_SCROLL_INTENT_TTL_MS = 1200;
 const LAYOUT_SCROLL_GUARD_MS = 250;
 const CONTENT_WIDTH_RESIZE_SETTLE_MS = 120;
@@ -1085,30 +1084,23 @@ function ConversationTimelineImpl({
     const messageLayer = messageLayerRef.current;
     if (!messageLayer) return;
 
-    if (
-      // 浮窗形态下输入区不在滚动视口内，消息不会经过输入框，底部遮罩只会吃掉消息。
-      floatingComposerDockRef.current ||
-      isAtBottom({
+    const viewportHeight = element.clientHeight;
+    const stops = resolveComposerMessageMaskStops({
+      floatingComposerDock: floatingComposerDockRef.current,
+      metrics: {
         scrollTop: element.scrollTop,
-        viewportHeight: element.clientHeight,
+        viewportHeight,
         contentHeight: element.scrollHeight,
-      })
-    ) {
-      // 贴底时消息已经位于正常文档流末尾，不会经过 sticky composer；
-      // 继续保留 mask 会无意义地淡出最后一条消息，只有离底滚动时才需要遮罩。
+      },
+    });
+    if (!stops) {
       messageLayer.style.maskImage = "none";
       messageLayer.style.webkitMaskImage = "none";
       return;
     }
 
-    const viewportHeight = element.clientHeight;
-    const transparentStart = Math.max(
-      0,
-      viewportHeight - COMPOSER_MESSAGE_MASK_TRANSPARENT_HEIGHT_PX,
-    );
-    const opaqueEnd = Math.max(0, transparentStart - COMPOSER_MESSAGE_MASK_FADE_PX);
     const viewportTopInLayer = Math.max(0, element.scrollTop - messageLayer.offsetTop);
-    const maskImage = `linear-gradient(to bottom, black 0, black ${opaqueEnd}px, transparent ${transparentStart}px, transparent 100%)`;
+    const maskImage = `linear-gradient(to bottom, black 0, black ${stops.opaqueEndPx}px, transparent ${stops.transparentStartPx}px, transparent 100%)`;
 
     // dock 的透明 padding 能保留分屏 focus ring，但消息会从留白透出；
     // mask 必须随 scroll viewport 对齐且只裁消息层，不能裁掉 sticky composer 与按钮。
@@ -2347,7 +2339,7 @@ function ConversationTimelineImpl({
       </div>
       {backToBottomVisible && !bottomDock ? (
         <ConversationBackToBottomButton
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 shadow-sm"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2"
           label={intl.formatMessage({ id: "chat.scrollToBottom" })}
           onClick={handleBackToBottom}
         />

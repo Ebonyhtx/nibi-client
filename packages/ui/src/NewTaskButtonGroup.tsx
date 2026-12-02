@@ -37,10 +37,10 @@ export function NewTaskButtonGroup({
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <MessageCirclePlus className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <span className="nibi-serif-icon-align truncate font-display text-[14px] font-semibold leading-[1.4] tracking-[0.01em]">
+        <span className="truncate text-ui-base font-medium leading-[1.4]">
           {intl.formatMessage({ id: "taskList.newThread" })}
         </span>
-        <span className="ml-auto hidden shrink-0 font-mono text-[11px] font-normal text-foreground-subtlest sm:inline">
+        <span className="ml-auto hidden shrink-0 font-mono text-ui-xs font-normal text-foreground-subtlest sm:inline">
           {newTaskShortcutLabel}
         </span>
       </div>

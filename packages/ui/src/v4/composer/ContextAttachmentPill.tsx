@@ -73,7 +73,7 @@ export function ContextAttachmentPill({
       <AttachmentHoverCardContent
         align={contentAlign}
         side="top"
-        className="w-80 rounded-xl border border-border bg-tooltip p-1 text-tooltip-foreground shadow-md ring-0"
+        className="w-80 rounded-xl border border-popover-border/85 bg-tooltip/96 p-1 text-tooltip-foreground shadow-[var(--nibi-shadow-popover)] backdrop-blur-md ring-0"
       >
         <div className="max-h-64 overflow-y-auto">{children}</div>
       </AttachmentHoverCardContent>
