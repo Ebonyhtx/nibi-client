@@ -1,4 +1,5 @@
 import { readdirSync, unlinkSync } from "node:fs";
+import { readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 export const LOG_RETENTION_DAYS = 14;
@@ -32,10 +33,7 @@ function parseLogDateFromFileName(fileName: string): Date | null {
   return parsed;
 }
 
-function getLogRetentionCutoffDate(
-  now: Date,
-  retentionDays: number = LOG_RETENTION_DAYS,
-): Date {
+function getLogRetentionCutoffDate(now: Date, retentionDays: number = LOG_RETENTION_DAYS): Date {
   const cutoff = getStartOfLocalDay(now);
   cutoff.setDate(cutoff.getDate() - Math.max(retentionDays - 1, 0));
   return cutoff;
@@ -93,6 +91,43 @@ export function cleanupExpiredLogFiles(
         failedFiles.push(entry.name);
       }
     }
+
+    return { deletedFiles, failedFiles };
+  } catch {
+    return { deletedFiles: [], failedFiles: [] };
+  }
+}
+
+export async function cleanupExpiredLogFilesAsync(
+  logDir: string,
+  options?: {
+    now?: Date;
+    retentionDays?: number;
+  },
+): Promise<LogRetentionCleanupResult> {
+  const now = options?.now ?? new Date();
+  const retentionDays = options?.retentionDays ?? LOG_RETENTION_DAYS;
+
+  try {
+    const entries = await readdir(logDir, { withFileTypes: true });
+    const expiredNames = entries
+      .filter(
+        (entry) => entry.isFile() && shouldDeleteExpiredLogFile(entry.name, now, retentionDays),
+      )
+      .map((entry) => entry.name);
+    const deletedFiles: string[] = [];
+    const failedFiles: string[] = [];
+
+    await Promise.all(
+      expiredNames.map(async (name) => {
+        try {
+          await unlink(join(logDir, name));
+          deletedFiles.push(name);
+        } catch {
+          failedFiles.push(name);
+        }
+      }),
+    );
 
     return { deletedFiles, failedFiles };
   } catch {

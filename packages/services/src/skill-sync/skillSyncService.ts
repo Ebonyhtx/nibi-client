@@ -1,7 +1,6 @@
 /* eslint-disable max-lines -- skill 同步服务集中维护候选扫描、远端判重和导入流程，避免拆分时扩大远端同步回归面。 */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { cp, lstat, mkdir, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
+import { access, cp, lstat, mkdir, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -26,6 +25,15 @@ import { createSkillDataSyncMethods } from "#src/data-sync/node.js";
 
 const SKILL_FILE_NAME = "SKILL.md";
 const DEFAULT_MAX_ARCHIVE_BYTES = 20 * 1024 * 1024;
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function createSkillSyncService(options?: { maxArchiveBytes?: number }): ISkillSyncService {
   const maxArchiveBytes = options?.maxArchiveBytes ?? DEFAULT_MAX_ARCHIVE_BYTES;
@@ -53,19 +61,21 @@ export function createSkillSyncService(options?: { maxArchiveBytes?: number }): 
         ]),
       );
       return {
-        statuses: directoryNames.map((directoryName) => {
-          const path = resolveSkillSyncPathWithin(root, directoryName);
-          if (existsSync(path)) {
-            return { directoryName, exists: true, path };
-          }
-          const requestedName = requestedSkillNameByDirectory.get(directoryName);
-          const existingPath = requestedName
-            ? existingSkillPathByName.get(normalizeSkillNameKey(requestedName))
-            : undefined;
-          return existingPath
-            ? { directoryName, exists: true, path: existingPath }
-            : { directoryName, exists: false };
-        }),
+        statuses: await Promise.all(
+          directoryNames.map(async (directoryName) => {
+            const path = resolveSkillSyncPathWithin(root, directoryName);
+            if (await pathExists(path)) {
+              return { directoryName, exists: true, path };
+            }
+            const requestedName = requestedSkillNameByDirectory.get(directoryName);
+            const existingPath = requestedName
+              ? existingSkillPathByName.get(normalizeSkillNameKey(requestedName))
+              : undefined;
+            return existingPath
+              ? { directoryName, exists: true, path: existingPath }
+              : { directoryName, exists: false };
+          }),
+        ),
       };
     },
     async exportSkillsArchive(params): Promise<SkillSyncArchiveExportResult> {
@@ -184,7 +194,7 @@ async function dedupeCandidatesByCanonicalSkillPath(
 }
 
 async function collectUserSkillCandidatesInRoot(root: string): Promise<SkillSyncCandidate[]> {
-  if (!existsSync(root)) {
+  if (!(await pathExists(root))) {
     return [];
   }
   const candidates: SkillSyncCandidate[] = [];
@@ -215,7 +225,7 @@ async function collectUserSkillCandidatesInRoot(root: string): Promise<SkillSync
 
 async function collectCoveredSkillDirectoryNamesInRoot(root: string): Promise<Set<string>> {
   const directoryNames = new Set<string>();
-  if (!existsSync(root)) {
+  if (!(await pathExists(root))) {
     return directoryNames;
   }
   const stack: Array<{ directoryPath: string; relativePath: string; depth: number }> = [
@@ -362,7 +372,7 @@ async function computeDirectorySize(
 
 async function collectSkillDirectoryPathByName(root: string): Promise<Map<string, string>> {
   const result = new Map<string, string>();
-  if (!existsSync(root)) {
+  if (!(await pathExists(root))) {
     return result;
   }
   for await (const skillPath of walkSkillMarkdownPaths(root)) {
@@ -426,7 +436,7 @@ async function importArchive(
 
       const metadata = parseSkillMetadata(skillContent, directoryName);
       const nameKey = normalizeSkillNameKey(metadata.name);
-      if (existsSync(targetPath)) {
+      if (await pathExists(targetPath)) {
         results.push({
           name: metadata.name,
           directoryName,
@@ -491,7 +501,7 @@ async function collectExtractedSkillDirectories(root: string): Promise<
     if (!current) {
       continue;
     }
-    if (current.relativePath && existsSync(join(current.directoryPath, SKILL_FILE_NAME))) {
+    if (current.relativePath && (await pathExists(join(current.directoryPath, SKILL_FILE_NAME)))) {
       directories.push({
         directoryName: current.relativePath,
         sourcePath: current.directoryPath,

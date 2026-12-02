@@ -1,16 +1,21 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveTerminalFontProfile } from "../src/terminal/terminalProfile.js";
+import {
+  resolveTerminalFontProfile,
+  resolveTerminalFontProfileAsync,
+} from "../src/terminal/terminalProfile.js";
 
 vi.mock("node:child_process", () => ({
+  execFile: vi.fn(),
   execFileSync: vi.fn(),
 }));
 
 const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 const tempDirs: string[] = [];
+const execFileMock = vi.mocked(execFile);
 const execFileSyncMock = vi.mocked(execFileSync);
 
 function makeTempDir(prefix: string): string {
@@ -24,6 +29,7 @@ function setProcessPlatform(platform: NodeJS.Platform) {
 }
 
 afterEach(() => {
+  execFileMock.mockReset();
   execFileSyncMock.mockReset();
 
   if (originalPlatformDescriptor) {
@@ -306,5 +312,44 @@ describe("terminalProfile", () => {
 
     expect(profile.source).toBe("fallback");
     expect(profile.fontFamily).toContain("monospace");
+  });
+
+  it("resolves macOS plist profiles asynchronously via execFile without blocking sync calls", async () => {
+    setProcessPlatform("darwin");
+    const home = makeTempDir("nibi-terminal-profile-async-home-");
+    const preferencesDir = join(home, "Library", "Preferences");
+    mkdirSync(preferencesDir, { recursive: true });
+    writeFileSync(join(preferencesDir, "com.googlecode.iterm2.plist"), "plist", "utf8");
+    execFileMock.mockImplementation((_file, _args, _options, callback) => {
+      const cb = typeof _options === "function" ? _options : callback;
+      cb?.(
+        null,
+        JSON.stringify({
+          "New Bookmarks": [
+            {
+              Name: "Default",
+              "Default Bookmark": true,
+              "Normal Font": "JetBrainsMono-Regular 13",
+            },
+          ],
+        }),
+        "",
+      );
+      return {} as ReturnType<typeof execFile>;
+    });
+
+    const profile = await resolveTerminalFontProfileAsync({
+      settings: {
+        terminalFontFamily: undefined,
+        terminalInheritSystemProfile: true,
+      },
+      env: { HOME: home },
+    });
+
+    expect(execFileSyncMock).not.toHaveBeenCalled();
+    expect(execFileMock).toHaveBeenCalledTimes(1);
+    expect(profile.source).toBe("system");
+    expect(profile.fontFamily).toContain("JetBrainsMono Regular");
+    expect(profile.fontSize).toBe(13);
   });
 });

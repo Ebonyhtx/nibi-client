@@ -7,7 +7,7 @@ import type { IPty } from "node-pty";
 import type { ISettingService } from "../setting/setting.js";
 import type { ITerminalService, TerminalWindowsPtyInfo } from "./terminal.js";
 import {
-  resolveTerminalFontProfile,
+  resolveTerminalFontProfileAsync,
   type TerminalFontFamilySource,
   type TerminalThemeProfile,
 } from "./terminalProfile.js";
@@ -411,11 +411,7 @@ export function createTerminalService(dependencies: {
   }
 
   const service: ITerminalService & { disposeAll(): void } = {
-    async create(params: {
-      cols: number;
-      rows: number;
-      cwd?: string;
-    }): Promise<{
+    async create(params: { cols: number; rows: number; cwd?: string }): Promise<{
       id: string;
       shell: string;
       fontFamily: string;
@@ -428,13 +424,11 @@ export function createTerminalService(dependencies: {
       const shell = resolveTerminalShell();
       const cwd = resolveTerminalCwd(params.cwd);
       const env = resolveTerminalEnv();
-      const terminalProfileSettings = await dependencies.settingService
-        .get()
-        .catch(() => ({
-          terminalFontFamily: undefined,
-          terminalInheritSystemProfile: true,
-        }));
-      const fontProfile = resolveTerminalFontProfile({
+      const terminalProfileSettings = await dependencies.settingService.get().catch(() => ({
+        terminalFontFamily: undefined,
+        terminalInheritSystemProfile: true,
+      }));
+      const fontProfile = await resolveTerminalFontProfileAsync({
         settings: terminalProfileSettings,
         env: process.env,
       });
@@ -457,7 +451,9 @@ export function createTerminalService(dependencies: {
           env,
         });
       } catch (error) {
-        throw new Error(`Failed to start terminal with shell '${shell}' in '${cwd}': ${getErrorMessage(error)}`);
+        throw new Error(
+          `Failed to start terminal with shell '${shell}' in '${cwd}': ${getErrorMessage(error)}`,
+        );
       }
 
       p.onData((data) => terminalOutput.push(data));

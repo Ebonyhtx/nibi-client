@@ -5,16 +5,9 @@
  * 当前支持 macOS / Windows。Linux 后续再补。
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
-import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { execFile, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join, win32 as pathWin32 } from "node:path";
 import { app, nativeImage } from "electron";
@@ -29,6 +22,22 @@ import {
 
 const require = createRequire(import.meta.url);
 const WINDOWS_EXPLORER_PATH = pathWin32.join(process.env.WINDIR ?? "C:/Windows", "explorer.exe");
+
+function execFileText(
+  file: string,
+  args: readonly string[],
+  options: { encoding: "utf8"; timeout: number },
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, [...args], options, (error, stdout) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
 
 export interface EditorDef {
   id: string;
@@ -385,14 +394,14 @@ function getIcnsModule(): typeof import("@fiahfy/icns") | null {
   return cachedIcnsModule;
 }
 
-function readAppBundleInfoPlist(appPath: string): AppBundleInfoPlist | null {
+async function readAppBundleInfoPlist(appPath: string): Promise<AppBundleInfoPlist | null> {
   try {
     const infoPlistPath = join(appPath, "Contents", "Info.plist");
-    const raw = execFileSync("plutil", ["-convert", "json", "-o", "-", infoPlistPath], {
+    const stdout = await execFileText("plutil", ["-convert", "json", "-o", "-", infoPlistPath], {
       encoding: "utf8",
       timeout: 3000,
     });
-    return JSON.parse(raw) as AppBundleInfoPlist;
+    return JSON.parse(stdout) as AppBundleInfoPlist;
   } catch (error) {
     logger.warn("[editors] 读取 Info.plist 失败，图标将回退到 file icon", {
       appPath,
@@ -402,8 +411,8 @@ function readAppBundleInfoPlist(appPath: string): AppBundleInfoPlist | null {
   }
 }
 
-function resolveAppIconPath(appPath: string): ResolvedAppIconPath {
-  const plist = readAppBundleInfoPlist(appPath);
+async function resolveAppIconPath(appPath: string): Promise<ResolvedAppIconPath> {
+  const plist = await readAppBundleInfoPlist(appPath);
   if (!plist) {
     return {
       candidateIconNames: [],
@@ -442,12 +451,16 @@ function resolveAppIconPath(appPath: string): ResolvedAppIconPath {
       // Ghostty 这类应用会同时存在同名资源目录和真正的 .icns 文件。
       // 之前这里只判断 existsSync，先命中目录后就会把目录当成图标文件读，
       // 最终解析失败并退回成发白的系统 file icon。这里要求候选路径必须是文件。
-      if (existsSync(candidatePath) && statSync(candidatePath).isFile()) {
-        return {
-          candidateIconNames: iconNames,
-          path: candidatePath,
-          reason: "resolved",
-        };
+      try {
+        if ((await stat(candidatePath)).isFile()) {
+          return {
+            candidateIconNames: iconNames,
+            path: candidatePath,
+            reason: "resolved",
+          };
+        }
+      } catch {
+        // 忽略不存在或不可访问的候选图标路径
       }
     }
   }
@@ -459,11 +472,11 @@ function resolveAppIconPath(appPath: string): ResolvedAppIconPath {
   };
 }
 
-function loadNativeImageFromIcnsViaPackage(
+async function loadNativeImageFromIcnsViaPackage(
   editorId: string,
   appPath: string,
   icnsPath: string,
-): Electron.NativeImage | null {
+): Promise<Electron.NativeImage | null> {
   const icnsModule = getIcnsModule();
   if (!icnsModule) {
     return null;
@@ -472,7 +485,7 @@ function loadNativeImageFromIcnsViaPackage(
   const { Icns } = icnsModule;
 
   try {
-    const icnsBuffer = readFileSync(icnsPath);
+    const icnsBuffer = await readFile(icnsPath);
     const icns = Icns.from(icnsBuffer);
     const pngCandidates = icns.images
       .map((image): ParsedIcnsPngCandidate | null => {
@@ -526,22 +539,22 @@ function loadNativeImageFromIcnsViaPackage(
   }
 }
 
-function loadNativeImageFromIcnsViaSips(
+async function loadNativeImageFromIcnsViaSips(
   editorId: string,
   appPath: string,
   icnsPath: string,
-): Electron.NativeImage | null {
+): Promise<Electron.NativeImage | null> {
   const tempRootDir = join(getNibiDataRootDir(), "editor-icon");
-  mkdirSync(tempRootDir, { recursive: true });
-  const tempDirPath = mkdtempSync(join(tempRootDir, "icon-"));
+  await mkdir(tempRootDir, { recursive: true });
+  const tempDirPath = await mkdtemp(join(tempRootDir, "icon-"));
   const tempPngPath = join(tempDirPath, "icon.png");
 
   try {
-    execFileSync("sips", ["-s", "format", "png", icnsPath, "--out", tempPngPath], {
+    await execFileText("sips", ["-s", "format", "png", icnsPath, "--out", tempPngPath], {
       encoding: "utf8",
       timeout: 5000,
     });
-    const pngBuffer = readFileSync(tempPngPath);
+    const pngBuffer = await readFile(tempPngPath);
     const icon = nativeImage.createFromBuffer(pngBuffer);
     if (icon.isEmpty()) {
       logger.warn("[editors] sips 已输出 PNG，但 nativeImage 仍为空", {
@@ -563,24 +576,24 @@ function loadNativeImageFromIcnsViaSips(
     return null;
   } finally {
     try {
-      rmSync(tempDirPath, { recursive: true, force: true });
+      await rm(tempDirPath, { recursive: true, force: true });
     } catch {
       // 临时目录清理失败不影响图标加载
     }
   }
 }
 
-function loadNativeImageFromIcns(
+async function loadNativeImageFromIcns(
   editorId: string,
   appPath: string,
   icnsPath: string,
-): Electron.NativeImage | null {
+): Promise<Electron.NativeImage | null> {
   // Electron 的 nativeImage 不适合直接读取 .icns，
   // 这里优先用 npm 包解析出 PNG icon，减少每个图标都起系统子进程的成本；
   // 只有遇到老格式或包解析不到的 case，才回退到 macOS 的 sips。
   return (
-    loadNativeImageFromIcnsViaPackage(editorId, appPath, icnsPath) ??
-    loadNativeImageFromIcnsViaSips(editorId, appPath, icnsPath)
+    (await loadNativeImageFromIcnsViaPackage(editorId, appPath, icnsPath)) ??
+    (await loadNativeImageFromIcnsViaSips(editorId, appPath, icnsPath))
   );
 }
 
@@ -589,7 +602,7 @@ function loadNativeImageFromIcns(
  * 然后把 .icns 转成 PNG，再生成可用于菜单的真实图标。
  * 如果解析不到真实图标，再 fallback 到 Electron 的 app.getFileIcon。
  */
-export function getAppIconDataUrl(editorId: string, appPath: string): Promise<string | null> {
+export async function getAppIconDataUrl(editorId: string, appPath: string): Promise<string | null> {
   if (process.platform !== "darwin") {
     return app
       .getFileIcon(appPath, { size: "normal" })
@@ -604,13 +617,13 @@ export function getAppIconDataUrl(editorId: string, appPath: string): Promise<st
       });
   }
   // Step 1: 尝试从 .icns 文件加载真实 app 图标
-  const resolvedIcon = resolveAppIconPath(appPath);
+  const resolvedIcon = await resolveAppIconPath(appPath);
   if (resolvedIcon.path) {
-    const icon = loadNativeImageFromIcns(editorId, appPath, resolvedIcon.path);
+    const icon = await loadNativeImageFromIcns(editorId, appPath, resolvedIcon.path);
     if (icon && !icon.isEmpty()) {
       // 缩放到合适大小（32x32 用于菜单显示）
       const resized = icon.resize({ width: 32, height: 32 });
-      return Promise.resolve(`data:image/png;base64,${resized.toPNG().toString("base64")}`);
+      return `data:image/png;base64,${resized.toPNG().toString("base64")}`;
     }
   } else {
     logger.info("[editors] 未解析到真实 app 图标，图标将回退到 file icon", {

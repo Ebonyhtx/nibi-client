@@ -1,7 +1,7 @@
 import { mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatTimestamp, hostResponseMessageSchema } from "@nibi/shared";
-import { cleanupExpiredLogFiles, LOG_RETENTION_DAYS } from "./logRetention.js";
+import { cleanupExpiredLogFilesAsync, LOG_RETENTION_DAYS } from "./logRetention.js";
 import { getAppConfigDir, maybeThrowInjectedFsFault } from "@nibi/services/node";
 
 type HostResponseParseResult = ReturnType<typeof hostResponseMessageSchema.safeParse>;
@@ -47,15 +47,16 @@ function ensureLogDirSync(dir: string): void {
 const LOG_DIR = getLogDir();
 ensureLogDirSync(LOG_DIR);
 
-const logRetentionResult = cleanupExpiredLogFiles(LOG_DIR);
-if (logRetentionResult.failedFiles.length > 0) {
-  safeConsoleWrite(
-    "warn",
-    `[log-retention] failed to delete expired logs from ${LOG_DIR}:`,
-    logRetentionResult.failedFiles,
-    `retentionDays=${LOG_RETENTION_DAYS}`,
-  );
-}
+void cleanupExpiredLogFilesAsync(LOG_DIR).then((logRetentionResult) => {
+  if (logRetentionResult.failedFiles.length > 0) {
+    safeConsoleWrite(
+      "warn",
+      `[log-retention] failed to delete expired logs from ${LOG_DIR}:`,
+      logRetentionResult.failedFiles,
+      `retentionDays=${LOG_RETENTION_DAYS}`,
+    );
+  }
+});
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -97,8 +98,7 @@ let cachedDateDayKey = -1;
 let cachedDateText = "";
 
 function formatDate(date: Date): string {
-  const dayKey =
-    date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate();
+  const dayKey = date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate();
   if (dayKey === cachedDateDayKey) {
     return cachedDateText;
   }

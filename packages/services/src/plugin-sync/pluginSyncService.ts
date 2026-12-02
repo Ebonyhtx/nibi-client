@@ -1,6 +1,5 @@
 /* eslint-disable max-lines -- plugin 同步需要集中维护候选扫描、归档安全、远端判重和配置写入，拆分会增加远端同步回归面。 */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -11,10 +10,7 @@ import type {
   PluginSyncRemoteStatus,
 } from "@nibi/shared";
 import { PLUGIN_DATA_SYNC_MAX_ITEM_BYTES } from "@nibi/shared";
-import {
-  PLUGIN_MANIFEST_RELATIVE_PATHS,
-  flattenPluginManifest,
-} from "@nibi/shared";
+import { PLUGIN_MANIFEST_RELATIVE_PATHS, flattenPluginManifest } from "@nibi/shared";
 import type { IPluginSyncService } from "./pluginSync.js";
 import {
   createPluginSyncArchive,
@@ -93,30 +89,32 @@ export function createPluginSyncService(options?: {
       const targetRoot = getUserNibiPluginRoot();
       const existingPluginPathById = await collectConfiguredInlinePluginPathById();
       return {
-        statuses: params.plugins.map((plugin): PluginSyncRemoteStatus => {
-          const directoryName = normalizePluginSyncRelativePath(plugin.directoryName);
-          const pluginId = normalizePluginId(plugin.pluginId);
-          const targetPath = resolvePluginSyncPathWithin(targetRoot, directoryName);
-          if (existsSync(targetPath)) {
-            return {
-              pluginId,
-              directoryName,
-              exists: true,
-              path: targetPath,
-              reason: "targetExists",
-            };
-          }
-          const existingPath = existingPluginPathById.get(normalizePluginIdKey(pluginId));
-          return existingPath
-            ? {
+        statuses: await Promise.all(
+          params.plugins.map(async (plugin): Promise<PluginSyncRemoteStatus> => {
+            const directoryName = normalizePluginSyncRelativePath(plugin.directoryName);
+            const pluginId = normalizePluginId(plugin.pluginId);
+            const targetPath = resolvePluginSyncPathWithin(targetRoot, directoryName);
+            if (await pathExists(targetPath)) {
+              return {
                 pluginId,
                 directoryName,
                 exists: true,
-                path: existingPath,
-                reason: "samePluginId",
-              }
-            : { pluginId, directoryName, exists: false };
-        }),
+                path: targetPath,
+                reason: "targetExists",
+              };
+            }
+            const existingPath = existingPluginPathById.get(normalizePluginIdKey(pluginId));
+            return existingPath
+              ? {
+                  pluginId,
+                  directoryName,
+                  exists: true,
+                  path: existingPath,
+                  reason: "samePluginId",
+                }
+              : { pluginId, directoryName, exists: false };
+          }),
+        ),
       };
     },
     async exportPluginsArchive(params) {
@@ -375,7 +373,7 @@ async function importMarketplaceSourceArchiveInternal(
     }
     const targetRoot = join(getUserNibiPluginRoot(), MARKETPLACE_SOURCE_ROOT_DIRECTORY);
     const targetPath = resolvePluginSyncPathWithin(targetRoot, directoryName);
-    if (existsSync(targetPath)) {
+    if (await pathExists(targetPath)) {
       return {
         marketplaceId: metadata.marketplaceId,
         path: targetPath,
@@ -461,7 +459,7 @@ async function importPluginsArchive(
         if (normalizePluginIdKey(manifest.pluginId) !== normalizePluginIdKey(pluginId)) {
           throw new Error(`plugin manifest id mismatch: ${manifest.pluginId} !== ${pluginId}`);
         }
-        if (existsSync(targetPath)) {
+        if (await pathExists(targetPath)) {
           results.push({
             name: manifest.name,
             pluginId,
@@ -492,7 +490,7 @@ async function importPluginsArchive(
           errorOnExist: true,
           force: false,
         });
-        if (existsSync(targetPath)) {
+        if (await pathExists(targetPath)) {
           throw new Error(`plugin target already exists: ${targetPath}`);
         }
         await rename(stagingPath, targetPath);
@@ -600,7 +598,7 @@ async function loadMarketplaceSource(
   }
   if (sourceKind === "directory") {
     const sourceRoot = readRequiredString(source.path, "marketplace source directory path");
-    const manifestPath = findMarketplaceManifestPath(sourceRoot);
+    const manifestPath = await findMarketplaceManifestPath(sourceRoot);
     if (!manifestPath) {
       throw new Error(`marketplace manifest not found in directory: ${sourceRoot}`);
     }
@@ -673,12 +671,17 @@ function readMarketplacePluginRoot(value: Record<string, unknown>): { pluginRoot
   return {};
 }
 
-function findMarketplaceManifestPath(sourceRoot: string): string | null {
+async function findMarketplaceManifestPath(sourceRoot: string): Promise<string | null> {
   const candidates = [
     join(sourceRoot, "marketplace.json"),
     join(sourceRoot, ".claude-plugin", "marketplace.json"),
   ];
-  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+  for (const candidate of candidates) {
+    if (await pathExists(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 function resolveMarketplacePluginClosure(
@@ -789,7 +792,7 @@ async function resolveLocalMarketplacePluginFallback(
       `cannot mirror local marketplace plugin source without source root: ${entry.name}`,
     );
   }
-  const pluginBaseDir = resolveMarketplacePluginBaseDir(loaded);
+  const pluginBaseDir = await resolveMarketplacePluginBaseDir(loaded);
   const fallbackPath = resolvePluginSyncPathWithin(pluginBaseDir, entry.name, {
     unsafePathLabel: "unsafe marketplace plugin source path",
   });
@@ -824,7 +827,7 @@ async function resolveLocalMarketplacePluginSourcePath(
       `cannot mirror local marketplace plugin source without source root: ${sourcePath}`,
     );
   }
-  const pluginBaseDir = resolveMarketplacePluginBaseDir(loaded);
+  const pluginBaseDir = await resolveMarketplacePluginBaseDir(loaded);
   const relativePath = resolvePluginSyncPathWithin(pluginBaseDir, relativeSourcePath, {
     unsafePathLabel: "unsafe marketplace plugin source path",
   });
@@ -844,7 +847,9 @@ async function assertLocalMarketplacePluginSourceRoot(pluginRoot: string): Promi
   return pluginRoot;
 }
 
-function resolveMarketplacePluginBaseDir(loaded: MarketplaceSourceLoadResult): string {
+async function resolveMarketplacePluginBaseDir(
+  loaded: MarketplaceSourceLoadResult,
+): Promise<string> {
   const sourceRoot = loaded.sourceRoot;
   if (!sourceRoot) {
     throw new Error("cannot resolve marketplace plugin source root");
@@ -855,7 +860,7 @@ function resolveMarketplacePluginBaseDir(loaded: MarketplaceSourceLoadResult): s
   const pluginRoot = resolvePluginSyncPathWithin(sourceRoot, loaded.manifest.pluginRoot, {
     unsafePathLabel: "unsafe marketplace pluginRoot",
   });
-  return existsSync(pluginRoot) ? pluginRoot : sourceRoot;
+  return (await pathExists(pluginRoot)) ? pluginRoot : sourceRoot;
 }
 
 function buildMirroredMarketplaceManifest(

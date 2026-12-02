@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AppSettings } from "@nibi/shared";
@@ -28,6 +29,7 @@ type TerminalFontDetector = {
   id: string;
   platforms?: readonly NodeJS.Platform[];
   detect: (env: NodeJS.ProcessEnv) => TerminalDetectedProfile | null;
+  detectAsync: (env: NodeJS.ProcessEnv) => Promise<TerminalDetectedProfile | null>;
 };
 
 const FONT_FAMILY_FALLBACKS = [
@@ -160,6 +162,15 @@ function readJsoncFile(filePath: string): Record<string, unknown> | null {
   }
 }
 
+async function readJsoncFileAsync(filePath: string): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = await readFile(filePath, "utf8");
+    return parseJsonc(raw);
+  } catch {
+    return null;
+  }
+}
+
 function readNestedString(value: unknown, pathSegments: readonly string[]): string | null {
   let current: unknown = value;
   for (const segment of pathSegments) {
@@ -171,6 +182,21 @@ function readNestedString(value: unknown, pathSegments: readonly string[]): stri
   return typeof current === "string" ? normalizeFontFamily(current) : null;
 }
 
+function parseObjectContent(
+  raw: string,
+  parser: (raw: string) => unknown,
+): Record<string, unknown> | null {
+  try {
+    const parsed = parser(raw);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function readObjectFile(
   filePath: string,
   parser: (raw: string) => unknown,
@@ -180,28 +206,34 @@ function readObjectFile(
   }
 
   try {
-    const parsed = parser(readFileSync(filePath, "utf8"));
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
+    return parseObjectContent(readFileSync(filePath, "utf8"), parser);
   } catch {
     return null;
   }
-
-  return null;
 }
 
-function detectWindowsTerminalFontFamily(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
-  if (process.platform !== "win32") {
+async function readObjectFileAsync(
+  filePath: string,
+  parser: (raw: string) => unknown,
+): Promise<Record<string, unknown> | null> {
+  try {
+    return parseObjectContent(await readFile(filePath, "utf8"), parser);
+  } catch {
     return null;
+  }
+}
+
+function getWindowsTerminalSettingsCandidates(env: NodeJS.ProcessEnv): string[] {
+  if (process.platform !== "win32") {
+    return [];
   }
 
   const localAppData = env.LOCALAPPDATA?.trim() || env.APPDATA?.trim();
   if (!localAppData) {
-    return null;
+    return [];
   }
 
-  const candidates = [
+  return [
     join(
       localAppData,
       "Packages",
@@ -218,38 +250,18 @@ function detectWindowsTerminalFontFamily(env: NodeJS.ProcessEnv): TerminalDetect
     ),
     join(localAppData, "Microsoft", "Windows Terminal", "settings.json"),
   ];
+}
 
-  for (const filePath of candidates) {
-    const parsed = readJsoncFile(filePath);
-    if (!parsed) {
-      continue;
-    }
-
-    const defaultProfileId = readNestedString(parsed, ["defaultProfile"]);
-    const profiles = parsed.profiles as Record<string, unknown> | undefined;
-    const list = Array.isArray(profiles?.list) ? profiles?.list : [];
-    if (defaultProfileId) {
-      for (const item of list) {
-        const profile = item as Record<string, unknown> | undefined;
-        if (!profile || profile.guid !== defaultProfileId) {
-          continue;
-        }
-        const fontFamily = readNestedString(profile, ["font", "face"]);
-        if (fontFamily) {
-          return { fontFamily };
-        }
-      }
-    }
-
-    const defaults = profiles?.defaults as Record<string, unknown> | undefined;
-    const defaultsFont = readNestedString(defaults, ["font", "face"]);
-    if (defaultsFont) {
-      return { fontFamily: defaultsFont };
-    }
-
+function extractWindowsTerminalProfileFromSettings(
+  parsed: Record<string, unknown>,
+): TerminalDetectedProfile | null {
+  const defaultProfileId = readNestedString(parsed, ["defaultProfile"]);
+  const profiles = parsed.profiles as Record<string, unknown> | undefined;
+  const list = Array.isArray(profiles?.list) ? profiles?.list : [];
+  if (defaultProfileId) {
     for (const item of list) {
       const profile = item as Record<string, unknown> | undefined;
-      if (!profile) {
+      if (!profile || profile.guid !== defaultProfileId) {
         continue;
       }
       const fontFamily = readNestedString(profile, ["font", "face"]);
@@ -259,14 +271,53 @@ function detectWindowsTerminalFontFamily(env: NodeJS.ProcessEnv): TerminalDetect
     }
   }
 
+  const defaults = profiles?.defaults as Record<string, unknown> | undefined;
+  const defaultsFont = readNestedString(defaults, ["font", "face"]);
+  if (defaultsFont) {
+    return { fontFamily: defaultsFont };
+  }
+
+  for (const item of list) {
+    const profile = item as Record<string, unknown> | undefined;
+    if (!profile) {
+      continue;
+    }
+    const fontFamily = readNestedString(profile, ["font", "face"]);
+    if (fontFamily) {
+      return { fontFamily };
+    }
+  }
+
   return null;
 }
 
-function detectVsCodeTerminalFontFamily(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+function detectWindowsTerminalFontFamily(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+  for (const filePath of getWindowsTerminalSettingsCandidates(env)) {
+    const parsed = readJsoncFile(filePath);
+    if (!parsed) continue;
+    const profile = extractWindowsTerminalProfileFromSettings(parsed);
+    if (profile) return profile;
+  }
+  return null;
+}
+
+async function detectWindowsTerminalFontFamilyAsync(
+  env: NodeJS.ProcessEnv,
+): Promise<TerminalDetectedProfile | null> {
+  for (const filePath of getWindowsTerminalSettingsCandidates(env)) {
+    const parsed = await readJsoncFileAsync(filePath);
+    if (!parsed) continue;
+    const profile = extractWindowsTerminalProfileFromSettings(parsed);
+    if (profile) return profile;
+  }
+  return null;
+}
+
+function getVsCodeSettingsCandidates(env: NodeJS.ProcessEnv): string[] {
   const homeDir = resolveHomeDir(env);
   const appData = env.APPDATA?.trim();
   const xdgConfigHome = env.XDG_CONFIG_HOME?.trim();
-  const candidates = [
+  return [
     appData && join(appData, "Code", "User", "settings.json"),
     appData && join(appData, "Code - Insiders", "User", "settings.json"),
     xdgConfigHome && join(xdgConfigHome, "Code", "User", "settings.json"),
@@ -276,73 +327,135 @@ function detectVsCodeTerminalFontFamily(env: NodeJS.ProcessEnv): TerminalDetecte
     join(homeDir, "Library", "Application Support", "Code", "User", "settings.json"),
     join(homeDir, "Library", "Application Support", "Code - Insiders", "User", "settings.json"),
   ].filter((candidate): candidate is string => Boolean(candidate));
+}
 
-  for (const filePath of candidates) {
-    const parsed = readJsoncFile(filePath);
-    const fontFamily = readNestedString(parsed, ["terminal.integrated.fontFamily"]);
+function detectVsCodeTerminalFontFamily(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+  for (const filePath of getVsCodeSettingsCandidates(env)) {
+    const fontFamily = readNestedString(readJsoncFile(filePath), [
+      "terminal.integrated.fontFamily",
+    ]);
     if (fontFamily) {
       return { fontFamily };
     }
   }
-
   return null;
 }
 
-function detectKittyFontFamily(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+async function detectVsCodeTerminalFontFamilyAsync(
+  env: NodeJS.ProcessEnv,
+): Promise<TerminalDetectedProfile | null> {
+  for (const filePath of getVsCodeSettingsCandidates(env)) {
+    const fontFamily = readNestedString(await readJsoncFileAsync(filePath), [
+      "terminal.integrated.fontFamily",
+    ]);
+    if (fontFamily) {
+      return { fontFamily };
+    }
+  }
+  return null;
+}
+
+function getKittyConfCandidates(env: NodeJS.ProcessEnv): string[] {
   const homeDir = resolveHomeDir(env);
   const xdgConfigHome = env.XDG_CONFIG_HOME?.trim() || join(homeDir, ".config");
-  const candidates = [
+  return [
     join(xdgConfigHome, "kitty", "kitty.conf"),
     join(homeDir, "Library", "Application Support", "kitty", "kitty.conf"),
   ];
+}
 
-  for (const filePath of candidates) {
-    if (!existsSync(filePath)) {
-      continue;
-    }
+function extractKittyFontProfile(raw: string): TerminalDetectedProfile | null {
+  const match = raw.match(/^\s*font_family\s+(.+)$/m);
+  const fontFamily = normalizeFontFamily(match?.[1]);
+  return fontFamily ? { fontFamily: fontFamily.replace(/^"|"$/g, "") } : null;
+}
+
+function detectKittyFontFamily(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+  for (const filePath of getKittyConfCandidates(env)) {
+    if (!existsSync(filePath)) continue;
     try {
-      const raw = readFileSync(filePath, "utf8");
-      const match = raw.match(/^\s*font_family\s+(.+)$/m);
-      const fontFamily = normalizeFontFamily(match?.[1]);
-      if (fontFamily) {
-        return { fontFamily: fontFamily.replace(/^"|"$/g, "") };
-      }
+      const profile = extractKittyFontProfile(readFileSync(filePath, "utf8"));
+      if (profile) return profile;
     } catch {
       // continue
     }
   }
-
   return null;
 }
 
-function detectAlacrittyFontFamily(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+async function detectKittyFontFamilyAsync(
+  env: NodeJS.ProcessEnv,
+): Promise<TerminalDetectedProfile | null> {
+  for (const filePath of getKittyConfCandidates(env)) {
+    try {
+      const profile = extractKittyFontProfile(await readFile(filePath, "utf8"));
+      if (profile) return profile;
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
+function getAlacrittyCandidates(env: NodeJS.ProcessEnv): {
+  tomlCandidates: string[];
+  yamlCandidates: string[];
+} {
   const homeDir = resolveHomeDir(env);
   const xdgConfigHome = env.XDG_CONFIG_HOME?.trim() || join(homeDir, ".config");
-  const tomlCandidates = [
-    join(xdgConfigHome, "alacritty", "alacritty.toml"),
-    join(homeDir, ".alacritty.toml"),
-  ];
-  const yamlCandidates = [
-    join(xdgConfigHome, "alacritty", "alacritty.yml"),
-    join(xdgConfigHome, "alacritty", "alacritty.yaml"),
-  ];
+  return {
+    tomlCandidates: [
+      join(xdgConfigHome, "alacritty", "alacritty.toml"),
+      join(homeDir, ".alacritty.toml"),
+    ],
+    yamlCandidates: [
+      join(xdgConfigHome, "alacritty", "alacritty.yml"),
+      join(xdgConfigHome, "alacritty", "alacritty.yaml"),
+    ],
+  };
+}
 
+function detectAlacrittyFontFamily(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+  const { tomlCandidates, yamlCandidates } = getAlacrittyCandidates(env);
   for (const filePath of tomlCandidates) {
-    const parsed = readObjectFile(filePath, parseToml);
-    const fontFamily = readNestedString(parsed, ["font", "normal", "family"]);
-    if (fontFamily) {
-      return { fontFamily };
-    }
+    const fontFamily = readNestedString(readObjectFile(filePath, parseToml), [
+      "font",
+      "normal",
+      "family",
+    ]);
+    if (fontFamily) return { fontFamily };
   }
-
   for (const filePath of yamlCandidates) {
-    const parsed = readObjectFile(filePath, parseYaml);
-    const fontFamily = readNestedString(parsed, ["font", "normal", "family"]);
-    if (fontFamily) {
-      return { fontFamily };
-    }
+    const fontFamily = readNestedString(readObjectFile(filePath, parseYaml), [
+      "font",
+      "normal",
+      "family",
+    ]);
+    if (fontFamily) return { fontFamily };
   }
+  return null;
+}
 
+async function detectAlacrittyFontFamilyAsync(
+  env: NodeJS.ProcessEnv,
+): Promise<TerminalDetectedProfile | null> {
+  const { tomlCandidates, yamlCandidates } = getAlacrittyCandidates(env);
+  for (const filePath of tomlCandidates) {
+    const fontFamily = readNestedString(await readObjectFileAsync(filePath, parseToml), [
+      "font",
+      "normal",
+      "family",
+    ]);
+    if (fontFamily) return { fontFamily };
+  }
+  for (const filePath of yamlCandidates) {
+    const fontFamily = readNestedString(await readObjectFileAsync(filePath, parseYaml), [
+      "font",
+      "normal",
+      "family",
+    ]);
+    if (fontFamily) return { fontFamily };
+  }
   return null;
 }
 
@@ -351,21 +464,25 @@ const TERMINAL_FONT_DETECTORS: readonly TerminalFontDetector[] = [
     id: "windows-terminal",
     platforms: ["win32"],
     detect: detectWindowsTerminalFontFamily,
+    detectAsync: detectWindowsTerminalFontFamilyAsync,
   },
   {
     id: "vscode",
     detect: detectVsCodeTerminalFontFamily,
+    detectAsync: detectVsCodeTerminalFontFamilyAsync,
   },
   ...createMacOsTerminalProfileDetectors(),
   {
     id: "kitty",
     platforms: ["darwin", "linux", "freebsd", "openbsd"],
     detect: detectKittyFontFamily,
+    detectAsync: detectKittyFontFamilyAsync,
   },
   {
     id: "alacritty",
     platforms: ["darwin", "linux", "freebsd", "openbsd"],
     detect: detectAlacrittyFontFamily,
+    detectAsync: detectAlacrittyFontFamilyAsync,
   },
 ];
 
@@ -383,11 +500,26 @@ function detectSystemTerminalProfile(env: NodeJS.ProcessEnv): TerminalDetectedPr
   return null;
 }
 
-export function resolveTerminalFontProfile(input: TerminalFontProfileInput): TerminalFontProfile {
-  const env = input.env ?? process.env;
-  const customFontFamily = normalizeFontFamily(input.settings.terminalFontFamily);
-  const detectedProfile =
-    input.settings.terminalInheritSystemProfile !== false ? detectSystemTerminalProfile(env) : null;
+async function detectSystemTerminalProfileAsync(
+  env: NodeJS.ProcessEnv,
+): Promise<TerminalDetectedProfile | null> {
+  for (const detector of TERMINAL_FONT_DETECTORS) {
+    if (detector.platforms && !detector.platforms.includes(process.platform)) {
+      continue;
+    }
+    const profile = normalizeDetectedProfile(await detector.detectAsync(env));
+    if (profile) {
+      return profile;
+    }
+  }
+
+  return null;
+}
+
+function finalizeResolvedTerminalFontProfile(
+  customFontFamily: string | null,
+  detectedProfile: TerminalDetectedProfile | null,
+): TerminalFontProfile {
   if (customFontFamily) {
     return {
       fontFamily: dedupeFontFamilyStack(customFontFamily),
@@ -412,4 +544,24 @@ export function resolveTerminalFontProfile(input: TerminalFontProfileInput): Ter
     fontFamily: FONT_FAMILY_FALLBACKS.join(", "),
     source: "fallback",
   };
+}
+
+export function resolveTerminalFontProfile(input: TerminalFontProfileInput): TerminalFontProfile {
+  const env = input.env ?? process.env;
+  const customFontFamily = normalizeFontFamily(input.settings.terminalFontFamily);
+  const detectedProfile =
+    input.settings.terminalInheritSystemProfile !== false ? detectSystemTerminalProfile(env) : null;
+  return finalizeResolvedTerminalFontProfile(customFontFamily, detectedProfile);
+}
+
+export async function resolveTerminalFontProfileAsync(
+  input: TerminalFontProfileInput,
+): Promise<TerminalFontProfile> {
+  const env = input.env ?? process.env;
+  const customFontFamily = normalizeFontFamily(input.settings.terminalFontFamily);
+  const detectedProfile =
+    input.settings.terminalInheritSystemProfile !== false
+      ? await detectSystemTerminalProfileAsync(env)
+      : null;
+  return finalizeResolvedTerminalFontProfile(customFontFamily, detectedProfile);
 }

@@ -1,13 +1,31 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { TerminalDetectedProfile, TerminalThemeProfile } from "./terminalProfileTypes.js";
+
+function execFileText(
+  file: string,
+  args: readonly string[],
+  options: { encoding: "utf8"; windowsHide?: boolean; timeout: number; maxBuffer?: number },
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, [...args], options, (error, stdout) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
 
 type TerminalProfileDetector = {
   id: string;
   platforms?: readonly NodeJS.Platform[];
   detect: (env: NodeJS.ProcessEnv) => TerminalDetectedProfile | null;
+  detectAsync: (env: NodeJS.ProcessEnv) => Promise<TerminalDetectedProfile | null>;
 };
 
 const MACOS_PLIST_READ_TIMEOUT_MS = 2_000;
@@ -45,28 +63,55 @@ function readNestedString(value: unknown, pathSegments: readonly string[]): stri
   return typeof current === "string" ? normalizeFontFamily(current) : null;
 }
 
+function parseMacOsPlistJson(raw: string): Record<string, unknown> | null {
+  const parsed = JSON.parse(raw) as unknown;
+  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+    return parsed as Record<string, unknown>;
+  }
+  return null;
+}
+
+const MACOS_PLIST_EXEC_OPTIONS = {
+  encoding: "utf8",
+  windowsHide: true,
+  timeout: MACOS_PLIST_READ_TIMEOUT_MS,
+  maxBuffer: 2 * 1024 * 1024,
+} as const;
+
 function readMacOsPlistFile(filePath: string): Record<string, unknown> | null {
   if (process.platform !== "darwin" || !existsSync(filePath)) {
     return null;
   }
 
   try {
-    const raw = execFileSync("plutil", ["-convert", "json", "-o", "-", filePath], {
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: MACOS_PLIST_READ_TIMEOUT_MS,
-      maxBuffer: 2 * 1024 * 1024,
-    });
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
+    const raw = execFileSync(
+      "plutil",
+      ["-convert", "json", "-o", "-", filePath],
+      MACOS_PLIST_EXEC_OPTIONS,
+    );
+    return parseMacOsPlistJson(raw);
   } catch {
     // macOS 终端来源只是 best-effort 插件，plist 缺失、二进制格式异常或 plutil 失败都应静默跳过。
     return null;
   }
+}
 
-  return null;
+async function readMacOsPlistFileAsync(filePath: string): Promise<Record<string, unknown> | null> {
+  if (process.platform !== "darwin") {
+    return null;
+  }
+
+  try {
+    await access(filePath);
+    const stdout = await execFileText(
+      "plutil",
+      ["-convert", "json", "-o", "-", filePath],
+      MACOS_PLIST_EXEC_OPTIONS,
+    );
+    return parseMacOsPlistJson(stdout);
+  } catch {
+    return null;
+  }
 }
 
 function normalizeMacOsFontName(value: string | null | undefined): string | null {
@@ -279,11 +324,9 @@ function hasDetectedProfile(profile: TerminalDetectedProfile): boolean {
   return Boolean(profile.fontFamily || profile.fontSize || profile.theme);
 }
 
-function detectIterm2Profile(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
-  const homeDir = resolveHomeDir(env);
-  const plist = readMacOsPlistFile(
-    join(homeDir, "Library", "Preferences", "com.googlecode.iterm2.plist"),
-  );
+function extractIterm2Profile(
+  plist: Record<string, unknown> | null,
+): TerminalDetectedProfile | null {
   const profiles = Array.isArray(plist?.["New Bookmarks"])
     ? (plist["New Bookmarks"] as unknown[])
     : [];
@@ -315,11 +358,23 @@ function detectIterm2Profile(env: NodeJS.ProcessEnv): TerminalDetectedProfile | 
   return null;
 }
 
-function detectMacOsTerminalProfile(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
-  const homeDir = resolveHomeDir(env);
-  const plist = readMacOsPlistFile(
-    join(homeDir, "Library", "Preferences", "com.apple.Terminal.plist"),
-  );
+function resolveIterm2PlistPath(env: NodeJS.ProcessEnv): string {
+  return join(resolveHomeDir(env), "Library", "Preferences", "com.googlecode.iterm2.plist");
+}
+
+function detectIterm2Profile(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+  return extractIterm2Profile(readMacOsPlistFile(resolveIterm2PlistPath(env)));
+}
+
+async function detectIterm2ProfileAsync(
+  env: NodeJS.ProcessEnv,
+): Promise<TerminalDetectedProfile | null> {
+  return extractIterm2Profile(await readMacOsPlistFileAsync(resolveIterm2PlistPath(env)));
+}
+
+function extractMacOsTerminalProfile(
+  plist: Record<string, unknown> | null,
+): TerminalDetectedProfile | null {
   const settingsNames = [
     readNestedString(plist, ["Startup Window Settings"]),
     readNestedString(plist, ["Default Window Settings"]),
@@ -351,17 +406,35 @@ function detectMacOsTerminalProfile(env: NodeJS.ProcessEnv): TerminalDetectedPro
   return null;
 }
 
+function resolveMacOsTerminalPlistPath(env: NodeJS.ProcessEnv): string {
+  return join(resolveHomeDir(env), "Library", "Preferences", "com.apple.Terminal.plist");
+}
+
+function detectMacOsTerminalProfile(env: NodeJS.ProcessEnv): TerminalDetectedProfile | null {
+  return extractMacOsTerminalProfile(readMacOsPlistFile(resolveMacOsTerminalPlistPath(env)));
+}
+
+async function detectMacOsTerminalProfileAsync(
+  env: NodeJS.ProcessEnv,
+): Promise<TerminalDetectedProfile | null> {
+  return extractMacOsTerminalProfile(
+    await readMacOsPlistFileAsync(resolveMacOsTerminalPlistPath(env)),
+  );
+}
+
 export function createMacOsTerminalProfileDetectors(): readonly TerminalProfileDetector[] {
   return [
     {
       id: "iterm2",
       platforms: ["darwin"],
       detect: detectIterm2Profile,
+      detectAsync: detectIterm2ProfileAsync,
     },
     {
       id: "macos-terminal",
       platforms: ["darwin"],
       detect: detectMacOsTerminalProfile,
+      detectAsync: detectMacOsTerminalProfileAsync,
     },
   ];
 }

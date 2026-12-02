@@ -49,6 +49,7 @@ export async function prepareTasksIndexStorage(
   await mkdir(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   let failure: unknown;
+  let dbCloseError: unknown;
   let migration: DatabaseMigrationFacts | undefined;
   try {
     db.exec("PRAGMA busy_timeout = 25");
@@ -97,14 +98,15 @@ export async function prepareTasksIndexStorage(
         /* 不可扩展异常仍保留原错误。 */
       }
     }
-    throw error;
   } finally {
     try {
       db.close();
     } catch (error) {
-      if (!failure) throw error;
+      dbCloseError = error;
     }
   }
+  if (failure) throw failure;
+  if (dbCloseError) throw dbCloseError;
   markTasksStorageMigrated(path);
   const repos = [
     // 启动入口才开启占位行自愈：tasks-index 是全局共享库，惰性副仓库/测试实例不得清理。
@@ -119,14 +121,13 @@ export async function prepareTasksIndexStorage(
     new AutomationRepo(path, LOCK_WAIT_MS),
   ];
   let preparationFailure: unknown;
+  let closeFailure: unknown;
   try {
     // 这些是原本就在初始化时执行的修复，不创建新的迁移或改变已有事务边界。
     for (const repo of repos) await repo.ensureReady();
   } catch (error) {
     preparationFailure = error;
-    throw error;
   } finally {
-    let closeFailure: unknown;
     for (const repo of repos) {
       try {
         repo.close({ throwOnError: true });
@@ -134,8 +135,9 @@ export async function prepareTasksIndexStorage(
         closeFailure ??= error;
       }
     }
-    if (!preparationFailure && closeFailure) throw closeFailure;
   }
+  if (preparationFailure) throw preparationFailure;
+  if (closeFailure) throw closeFailure;
   markTasksStoragePrepared(path);
   report("ready", migration);
 }

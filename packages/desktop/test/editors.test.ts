@@ -219,4 +219,72 @@ describe("file application detection cache", () => {
       expect(resolveFileApplicationPath).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("macOS converts .icns icon asynchronously via plutil and sips without execFileSync", async () => {
+    const { mkdir, mkdtemp, rm, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const tempDir = await mkdtemp(join(tmpdir(), "nibi-editor-icon-"));
+    try {
+      const appPath = join(tempDir, "Dummy.app");
+      await mkdir(join(appPath, "Contents", "Resources"), { recursive: true });
+      await writeFile(
+        join(appPath, "Contents", "Resources", "app.icns"),
+        Buffer.from("not-valid-icns"),
+      );
+      setProcessPlatform("darwin");
+
+      const execFileSyncSpy = vi.fn();
+      const execFileSpy = vi.fn(
+        (
+          file: string,
+          args: string[],
+          _options: unknown,
+          callback?: (err: Error | null, stdout?: string, stderr?: string) => void,
+        ) => {
+          if (file === "plutil") {
+            callback?.(null, JSON.stringify({ CFBundleIconFile: "app" }), "");
+          } else if (file === "sips") {
+            const outIndex = args.indexOf("--out");
+            const outPath = outIndex >= 0 ? args[outIndex + 1] : undefined;
+            if (outPath) {
+              void writeFile(outPath, Buffer.from("png-bytes")).then(() =>
+                callback?.(null, "", ""),
+              );
+            } else {
+              callback?.(new Error("missing --out"));
+            }
+          } else {
+            callback?.(new Error(`unexpected command: ${file}`));
+          }
+          return {} as never;
+        },
+      );
+      vi.doMock("node:child_process", async () => {
+        const actual =
+          await vi.importActual<typeof import("node:child_process")>("node:child_process");
+        return {
+          ...actual,
+          execFile: execFileSpy,
+          execFileSync: execFileSyncSpy,
+        };
+      });
+
+      const { nativeImage } = await import("electron");
+      vi.mocked(nativeImage.createFromBuffer).mockReturnValue({
+        isEmpty: () => false,
+        resize: () => ({ toPNG: () => Buffer.from("resized-icon") }),
+      } as never);
+
+      const { getAppIconDataUrl } = await import("../src/main/editors.js");
+      const dataUrl = await getAppIconDataUrl("dummy", appPath);
+      expect(dataUrl).toBe(
+        `data:image/png;base64,${Buffer.from("resized-icon").toString("base64")}`,
+      );
+      expect(execFileSyncSpy).not.toHaveBeenCalled();
+      expect(execFileSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });
