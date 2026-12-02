@@ -159,7 +159,17 @@ export function filterPluginHooksByScope(
 export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionProps) {
   const { intl, locale } = useNibiIntl();
   const confirmDialog = useConfirmDialog();
-  const hooksState = useHooksStore();
+  const hooks = useHooksStore((state) => state.hooks);
+  const hooksLoading = useHooksStore((state) => state.loading);
+  const hooksError = useHooksStore((state) => state.error);
+  const loadedWorkspaceKey = useHooksStore((state) => state.loadedWorkspaceKey);
+  const operatingHookId = useHooksStore((state) => state.operatingHookId);
+  const initializeHooks = useHooksStore((state) => state.initialize);
+  const addHook = useHooksStore((state) => state.addHook);
+  const updateHook = useHooksStore((state) => state.updateHook);
+  const deleteHook = useHooksStore((state) => state.deleteHook);
+  const toggleHook = useHooksStore((state) => state.toggleHook);
+  const importHook = useHooksStore((state) => state.importHook);
   const plugins = usePluginManagementStore((state) => state.plugins);
   const availablePlugins = usePluginManagementStore((state) => state.availablePlugins);
   const installedPlugins = usePluginManagementStore((state) => state.installedPlugins);
@@ -254,20 +264,20 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
 
   const editableHooks = useMemo(
     () =>
-      hooksState.hooks.filter(
+      hooks.filter(
         (hook) =>
           (isEditableHook(hook) || isReadOnlyNibiHook(hook)) &&
           (hook.location?.scope ?? "user") === activeScope,
       ),
-    [activeScope, hooksState.hooks],
+    [activeScope, hooks],
   );
   const compatibilityHooks = useMemo(
     () =>
-      hooksState.hooks.filter(
+      hooks.filter(
         (hook) =>
           isInCompatibilitySection(hook) && (hook.location?.scope ?? "user") === activeScope,
       ),
-    [activeScope, hooksState.hooks],
+    [activeScope, hooks],
   );
   const pluginHooks = useMemo(
     () => buildPluginHookRows(plugins, installedPlugins, marketplaceAvailabilityKnown),
@@ -314,7 +324,7 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
 
   useEffect(() => {
     if (!targetServiceResolution.rpcReady) return;
-    void hooksState.initialize(
+    void initializeHooks(
       targetWorkspacePath ?? undefined,
       targetWorkspaceIdentity,
       hooksService,
@@ -323,7 +333,7 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
   }, [
     hooksService,
     cacheAuthorityKey,
-    hooksState.initialize,
+    initializeHooks,
     targetServiceResolution.rpcReady,
     targetWorkspaceIdentity,
     targetWorkspacePath,
@@ -349,7 +359,7 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
   const handleRefresh = useCallback(async () => {
     if (!targetServiceResolution.rpcReady) return;
     await Promise.all([
-      hooksState.initialize(
+      initializeHooks(
         targetWorkspacePath ?? undefined,
         targetWorkspaceIdentity,
         hooksService,
@@ -367,7 +377,7 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
   }, [
     hooksService,
     cacheAuthorityKey,
-    hooksState.initialize,
+    initializeHooks,
     initializePlugins,
     pluginManagementService,
     targetServiceResolution.rpcReady,
@@ -412,10 +422,10 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
     async (config: HookConfig) => {
       try {
         if (editingHook) {
-          await hooksState.updateHook(editingHook.id, config, hooksService);
+          await updateHook(editingHook.id, config, hooksService);
           await invalidateDraft("hook-updated");
         } else {
-          await hooksState.addHook(config, hooksService);
+          await addHook(config, hooksService);
           await invalidateDraft("hook-added");
         }
         closeForm();
@@ -423,14 +433,7 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
         toast(error instanceof Error ? error.message : String(error));
       }
     },
-    [
-      closeForm,
-      editingHook,
-      hooksService,
-      hooksState.addHook,
-      hooksState.updateHook,
-      invalidateDraft,
-    ],
+    [closeForm, editingHook, hooksService, addHook, updateHook, invalidateDraft],
   );
   const handleCreateHook = useCallback(() => {
     openForm({ hook: null });
@@ -449,39 +452,39 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
       });
       if (!confirmed) return;
       try {
-        await hooksState.deleteHook(hook.id, hooksService);
+        await deleteHook(hook.id, hooksService);
         await invalidateDraft("hook-deleted");
         closeForm();
       } catch (error) {
         toast(error instanceof Error ? error.message : String(error));
       }
     },
-    [closeForm, confirmDialog, hooksService, hooksState.deleteHook, intl, invalidateDraft],
+    [closeForm, confirmDialog, hooksService, deleteHook, intl, invalidateDraft],
   );
 
   const handleToggle = useCallback(
     async (hook: Hook, enabled: boolean) => {
       try {
-        await hooksState.toggleHook(hook.id, enabled, hooksService);
+        await toggleHook(hook.id, enabled, hooksService);
         await invalidateDraft(enabled ? "hook-enabled" : "hook-disabled");
       } catch (error) {
         toast(error instanceof Error ? error.message : String(error));
       }
     },
-    [hooksService, hooksState.toggleHook, invalidateDraft],
+    [hooksService, toggleHook, invalidateDraft],
   );
 
   const handleImport = useCallback(
     async (hook: Hook) => {
       try {
-        await hooksState.importHook(hook.id, hooksService);
+        await importHook(hook.id, hooksService);
         await invalidateDraft("hook-imported");
         toast(intl.formatMessage({ id: "settings.hooks.imported" }));
       } catch (error) {
         toast(error instanceof Error ? error.message : String(error));
       }
     },
-    [hooksService, hooksState.importHook, intl, invalidateDraft],
+    [hooksService, importHook, intl, invalidateDraft],
   );
 
   if (form && targetServiceResolution.rpcReady) {
@@ -516,15 +519,15 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
     );
   }
 
-  const loading = hooksState.loading || pluginsLoading;
-  const error = hooksState.error || pluginsError;
+  const loading = hooksLoading || pluginsLoading;
+  const error = hooksError || pluginsError;
   const visibleCount =
     filteredEditableHooks.length + filteredCompatibilityHooks.length + filteredPluginHooks.length;
   const totalCount = editableHooks.length + compatibilityHooks.length + scopedPluginHooks.length;
   const hasSearchResultEmpty = Boolean(normalizedQuery) && visibleCount === 0;
   const showWorkspaceHookTrustNotice = shouldShowWorkspaceHookTrustNotice({
     hooks: editableHooks,
-    loadedWorkspaceKey: hooksState.loadedWorkspaceKey,
+    loadedWorkspaceKey,
     rpcReady: targetServiceResolution.rpcReady,
     targetWorkspaceKey,
   });
@@ -580,7 +583,7 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
         <HooksList
           compatibilityHooks={filteredCompatibilityHooks}
           editableHooks={filteredEditableHooks}
-          operatingHookId={hooksState.operatingHookId}
+          operatingHookId={operatingHookId}
           pluginHooks={filteredPluginHooks}
           showInstalledSection={!normalizedQuery}
           installedEmptyTitle={intl.formatMessage({

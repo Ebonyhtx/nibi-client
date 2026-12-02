@@ -72,6 +72,9 @@ interface TaskListItemProps {
   intl: TaskListItemIntl;
   actionsDisabled?: boolean;
   actionsDisabledReason?: string;
+  virtualOffsetY?: number;
+  virtualIndex?: number;
+  virtualRef?: (element: HTMLLIElement | null) => void;
 }
 
 export function shouldShowRemoteConnectionOverlay(params: {
@@ -130,6 +133,9 @@ function areTaskListItemPropsEqual(left: TaskListItemProps, right: TaskListItemP
     left.intl === right.intl &&
     left.actionsDisabled === right.actionsDisabled &&
     left.actionsDisabledReason === right.actionsDisabledReason &&
+    left.virtualOffsetY === right.virtualOffsetY &&
+    left.virtualIndex === right.virtualIndex &&
+    left.virtualRef === right.virtualRef &&
     left.onSelectTask === right.onSelectTask &&
     left.onArchiveTaskInline === right.onArchiveTaskInline &&
     left.onCancelArchiveConfirm === right.onCancelArchiveConfirm &&
@@ -164,6 +170,9 @@ export const MemoTaskItem = memo(function TaskListItem({
   intl,
   actionsDisabled = false,
   actionsDisabledReason,
+  virtualOffsetY,
+  virtualIndex,
+  virtualRef,
 }: TaskListItemProps) {
   const [hoverActionsVisible, setHoverActionsVisible] = useState(false);
   const [focusActionsVisible, setFocusActionsVisible] = useState(false);
@@ -525,9 +534,20 @@ export const MemoTaskItem = memo(function TaskListItem({
   // 触屏端的错误、未读和 loading 状态会被 Pin 永久替换。
   const shouldRenderPinAction =
     showPinAction && (showPinnedState || shouldSuppressWorkspaceTaskMetadata);
+  const setMergedItemRef = useCallback(
+    (node: HTMLLIElement | null) => {
+      itemRef.current = node;
+      virtualRef?.(node);
+    },
+    [virtualRef],
+  );
   const taskRow = (
     <li
-      ref={itemRef}
+      ref={setMergedItemRef}
+      data-index={virtualIndex}
+      style={
+        virtualOffsetY !== undefined ? { transform: `translateY(${virtualOffsetY}px)` } : undefined
+      }
       data-testid={testId(TID_TASK_ITEM, task.taskId)}
       data-task-item-key={taskItemKey}
       data-mobile-active-task={isMobileActive ? "true" : undefined}
@@ -557,6 +577,7 @@ export const MemoTaskItem = memo(function TaskListItem({
       }}
       className={cn(
         "group/task-item flex cursor-pointer gap-2 rounded-xl pl-2.5 pr-2 py-1.5 transition-[color,background-color,border-color,box-shadow] duration-150",
+        virtualOffsetY !== undefined && "absolute left-0 top-0 w-full",
         // 默认行 32px 时前置槽整行居中；长出工作流运行行后行体是两行的纵向列，槽改为对齐首行。
         variant === "timeline"
           ? "items-start py-1.5"

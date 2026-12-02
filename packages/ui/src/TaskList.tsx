@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- TaskList 同时承接 workspace 列表渲染、行内操作和外部数据源兼容，先集中收口避免 UI 结构漂移。 */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Settings2 } from "lucide-react";
 import type { NibiTaskMeta } from "@nibi/shared";
 import { TID_TASK_LIST, TID_TASK_EMPTY, TID_TASK_SETTINGS_BUTTON } from "@nibi/shared/test-ids";
@@ -24,6 +25,21 @@ export { deriveTaskLeadingIndicator } from "@/lib/taskListItemPresentation.js";
 // 默认参数里的 [] 会在每次 TaskList render 时创建新数组；
 // 任务流刷新期间这会放大 memo 子组件的等价数据判断成本。
 const EMPTY_PINNED_TASKS: NibiTaskMeta[] = [];
+const TASK_LIST_VIRTUALIZATION_THRESHOLD = 80;
+const TASK_LIST_ROW_ESTIMATE_PX = 34;
+const TASK_LIST_VIRTUALIZATION_OVERSCAN = 12;
+
+function findNearestVerticalScrollContainer(element: HTMLElement): HTMLElement | null {
+  let current = element.parentElement;
+  while (current) {
+    const overflowY = window.getComputedStyle(current).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
 
 // 父级 App/Shell 可能因 stream 状态更新重渲，但列表 props 本身未变。
 // TaskList 先整体 memo，避免无关父 render 重新遍历任务并触发 MemoTaskItem props 计算。
@@ -373,7 +389,14 @@ export const TaskList = memo(function TaskList({
     [contextMenuTaskId, taskLookup],
   );
 
-  function renderTaskItem(task: (typeof visibleSourceTasks)[number]) {
+  function renderTaskItem(
+    task: (typeof visibleSourceTasks)[number],
+    virtualMeta?: {
+      offsetY: number;
+      index: number;
+      ref: (element: HTMLLIElement | null) => void;
+    },
+  ) {
     const isPinned = pinnedTaskIdSet.has(task.taskId);
     return (
       <MemoTaskItem
@@ -403,9 +426,71 @@ export const TaskList = memo(function TaskList({
         actionsDisabled={Boolean(readOnlyReason)}
         actionsDisabledReason={readOnlyReason}
         intl={intl}
+        virtualOffsetY={virtualMeta?.offsetY}
+        virtualIndex={virtualMeta?.index}
+        virtualRef={virtualMeta?.ref}
       />
     );
   }
+
+  const taskListRef = useRef<HTMLUListElement | null>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const shouldVirtualize = visibleSourceTasks.length > TASK_LIST_VIRTUALIZATION_THRESHOLD;
+
+  const updateScrollMetrics = useCallback(() => {
+    const listElement = taskListRef.current;
+    if (!listElement) {
+      return;
+    }
+    const container = findNearestVerticalScrollContainer(listElement);
+    setScrollElement(container);
+    if (!container) {
+      setScrollMargin(0);
+      return;
+    }
+    setScrollMargin(
+      listElement.getBoundingClientRect().top -
+        container.getBoundingClientRect().top +
+        container.scrollTop,
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!shouldVirtualize) {
+      setScrollElement(null);
+      setScrollMargin(0);
+      return undefined;
+    }
+    updateScrollMetrics();
+    const listElement = taskListRef.current;
+    const resizeObserver =
+      typeof ResizeObserver === "undefined" || !listElement
+        ? null
+        : new ResizeObserver(updateScrollMetrics);
+    if (listElement) {
+      resizeObserver?.observe(listElement);
+    }
+    const raf = window.requestAnimationFrame(updateScrollMetrics);
+    window.addEventListener("resize", updateScrollMetrics);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", updateScrollMetrics);
+      resizeObserver?.disconnect();
+    };
+  }, [shouldVirtualize, updateScrollMetrics, visibleSourceTasks.length]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: shouldVirtualize && scrollElement ? visibleSourceTasks.length : 0,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => TASK_LIST_ROW_ESTIMATE_PX,
+    getItemKey: (index) => visibleSourceTasks[index]?.taskId ?? index,
+    overscan: TASK_LIST_VIRTUALIZATION_OVERSCAN,
+    scrollMargin,
+    initialOffset: () => scrollElement?.scrollTop ?? 0,
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const useVirtualizedList = shouldVirtualize && scrollElement !== null && virtualRows.length > 0;
 
   return (
     <div data-testid={TID_TASK_LIST} className={"flex flex-col gap-2"}>
@@ -475,7 +560,29 @@ export const TaskList = memo(function TaskList({
               }}
             >
               <ContextMenuTrigger asChild>
-                <ul className="space-y-0.5">{visibleSourceTasks.map(renderTaskItem)}</ul>
+                <ul
+                  ref={taskListRef}
+                  className={useVirtualizedList ? "relative w-full" : "space-y-0.5"}
+                  style={
+                    useVirtualizedList
+                      ? { height: `${rowVirtualizer.getTotalSize()}px`, overflowAnchor: "none" }
+                      : undefined
+                  }
+                >
+                  {useVirtualizedList
+                    ? virtualRows.map((virtualRow) => {
+                        const task = visibleSourceTasks[virtualRow.index];
+                        if (!task) {
+                          return null;
+                        }
+                        return renderTaskItem(task, {
+                          offsetY: virtualRow.start - scrollMargin,
+                          index: virtualRow.index,
+                          ref: rowVirtualizer.measureElement,
+                        });
+                      })
+                    : visibleSourceTasks.map((task) => renderTaskItem(task))}
+                </ul>
               </ContextMenuTrigger>
               {contextMenuTask ? (
                 <TaskListItemContextMenuContent

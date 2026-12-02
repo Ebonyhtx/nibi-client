@@ -37,9 +37,7 @@ import {
   useDynamicWorkflowAvailabilityLoader,
   useDynamicWorkflowUserModeSync,
 } from "@/hooks/useDynamicWorkflowAvailability.js";
-const DirectoryBrowser = lazy(() =>
-  import("@/DirectoryBrowser.js").then((module) => ({ default: module.DirectoryBrowser })),
-);
+import { DirectoryBrowser } from "@/DirectoryBrowser.js";
 import { attachRemoteProjectWorkspace, resolveEntryProject } from "@/project-sidebar/index.js";
 import { useTabPersistence, type WorkspacePersistenceGate } from "@/hooks/useTabPersistence.js";
 import { useOAuth } from "@/hooks/useOAuth.js";
@@ -53,7 +51,7 @@ const SettingsPage = lazy(() =>
   import("@/SettingsPage.js").then((module) => ({ default: module.SettingsPage })),
 );
 import { setPendingSettingsSectionIntent } from "@/lib/settingsNavigation.js";
-import { type LoginCompleteReason } from "@/WelcomeScreen.js";
+import type { LoginCompleteReason } from "@/WelcomeScreen.js";
 
 const WelcomeScreen = lazy(() =>
   import("@/WelcomeScreen.js").then((module) => ({ default: module.WelcomeScreen })),
@@ -1503,16 +1501,14 @@ function RootInner({
       resetKeys={["directory-browser"]}
       variant="silent"
     >
-      <Suspense fallback={null}>
-        <DirectoryBrowser
-          services={services}
-          onCancel={() => setDirectoryBrowserOpen(false)}
-          onSelect={(path) => {
-            setDirectoryBrowserOpen(false);
-            void handleSelectProject(path);
-          }}
-        />
-      </Suspense>
+      <DirectoryBrowser
+        services={services}
+        onCancel={() => setDirectoryBrowserOpen(false)}
+        onSelect={(path) => {
+          setDirectoryBrowserOpen(false);
+          void handleSelectProject(path);
+        }}
+      />
     </ScopedErrorBoundary>
   ) : null;
 

@@ -1,7 +1,7 @@
 import type { MarkdownSelectionTarget } from "@/lib/conversationSelectionReference.js";
 /* eslint-disable max-lines -- PreviewPane 内容路由同时承载文本、图片、媒体、Office、PDF 和 PPTX 渲染。 */
 import type { BundledTheme } from "shiki";
-import { useMemo, type Ref, type SyntheticEvent, type UIEventHandler } from "react";
+import { lazy, Suspense, useMemo, type Ref, type SyntheticEvent, type UIEventHandler } from "react";
 import type { FileBinaryPreview, FileMediaPreview, FileTextSlice } from "@nibi/shared";
 import { inferCodeLanguage } from "@/lib/codeViewer.js";
 import type { CodeViewerSource } from "@/lib/codeViewer.js";
@@ -13,8 +13,16 @@ import { CodeContent } from "@/previewPaneCodeContent.js";
 import { ImagePreviewContent, SvgPreviewContent } from "@/previewPaneImageContent.js";
 import type { WorkspaceFileDragPayload } from "@/lib/workspaceFileDrag.js";
 import { PreviewPaneMediaContent } from "@/previewPaneMediaContent.js";
-import { PdfPreviewContent } from "@/previewPanePdfContent.js";
-import { PptxPreviewContent } from "@/previewPanePptxContent.js";
+const PdfPreviewContent = lazy(() =>
+  import("@/previewPanePdfContent.js").then((module) => ({
+    default: module.PdfPreviewContent,
+  })),
+);
+const PptxPreviewContent = lazy(() =>
+  import("@/previewPanePptxContent.js").then((module) => ({
+    default: module.PptxPreviewContent,
+  })),
+);
 import { PatchFallbackContent } from "@/previewPanePatchFallbackContent.js";
 import { DiffViewer } from "@/components/ui/diff-viewer.js";
 import type { PdfViewerLabels, PdfViewerSource } from "@/components/ui/pdf-viewer.js";
@@ -22,7 +30,11 @@ import type { PptxPreviewViewerLabels } from "@/components/ui/pptx-preview-viewe
 import type { CodeCommentPreview, CodeCommentRange } from "@/lib/codeCommentContext.js";
 import type { Theme } from "@/useTheme.js";
 import type { OfficeFilePreviewKind } from "@/lib/officeFilePreview.js";
-import { PreviewPaneOfficeContent } from "@/previewPaneOfficeContent.js";
+const PreviewPaneOfficeContent = lazy(() =>
+  import("@/previewPaneOfficeContent.js").then((module) => ({
+    default: module.PreviewPaneOfficeContent,
+  })),
+);
 import type { PptxElementReferenceSource } from "@/lib/pptxElementReference.js";
 import type { MediaCodeViewerSource, PptxReferencePreviewNavigation } from "@/lib/codeViewer.js";
 import { resolveCodeReviewContentProjection } from "@/previewPaneCodeReview.js";
@@ -356,20 +368,38 @@ export function PreviewPaneContent({
       );
     }
 
-    return <PdfPreviewContent source={pdfViewerSource} labels={pdfViewerLabels} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="p-3 text-ui-base text-foreground-subtle">
+            {intl.formatMessage({ id: "codeViewer.loadingPdf" })}
+          </div>
+        }
+      >
+        <PdfPreviewContent source={pdfViewerSource} labels={pdfViewerLabels} />
+      </Suspense>
+    );
   }
 
   if (source.type === "file" && officePreviewKind) {
     return (
-      <PreviewPaneOfficeContent
-        error={error}
-        kind={officePreviewKind}
-        loading={loadingOfficePreview}
-        onOpenBrowserUrl={onOpenBrowserUrl}
-        preview={officePreview}
-        resolvedTheme={resolvedTheme}
-        sourcePath={source.path}
-      />
+      <Suspense
+        fallback={
+          <div className="p-3 text-ui-base text-foreground-subtle">
+            {intl.formatMessage({ id: "codeViewer.loadingFile" })}
+          </div>
+        }
+      >
+        <PreviewPaneOfficeContent
+          error={error}
+          kind={officePreviewKind}
+          loading={loadingOfficePreview}
+          onOpenBrowserUrl={onOpenBrowserUrl}
+          preview={officePreview}
+          resolvedTheme={resolvedTheme}
+          sourcePath={source.path}
+        />
+      </Suspense>
     );
   }
 
@@ -396,15 +426,23 @@ export function PreviewPaneContent({
     }
 
     return (
-      <PptxPreviewContent
-        data={pptxPreviewData}
-        labels={pptxViewerLabels}
-        fileName={source.path}
-        onOpenBrowserUrl={onOpenBrowserUrl}
-        {...(pptxReferenceSource ? { referenceSource: pptxReferenceSource } : {})}
-        {...(pptxReferenceNavigation ? { referenceNavigation: pptxReferenceNavigation } : {})}
-        referenceNavigationReady={pptxReferenceNavigationReady}
-      />
+      <Suspense
+        fallback={
+          <div className="p-3 text-ui-base text-foreground-subtle">
+            {intl.formatMessage({ id: "codeViewer.loadingPptx" })}
+          </div>
+        }
+      >
+        <PptxPreviewContent
+          data={pptxPreviewData}
+          labels={pptxViewerLabels}
+          fileName={source.path}
+          onOpenBrowserUrl={onOpenBrowserUrl}
+          {...(pptxReferenceSource ? { referenceSource: pptxReferenceSource } : {})}
+          {...(pptxReferenceNavigation ? { referenceNavigation: pptxReferenceNavigation } : {})}
+          referenceNavigationReady={pptxReferenceNavigationReady}
+        />
+      </Suspense>
     );
   }
 

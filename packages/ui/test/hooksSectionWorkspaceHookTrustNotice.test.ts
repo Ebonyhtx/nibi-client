@@ -39,7 +39,8 @@ const serviceResolutionMock = vi.hoisted(() => ({
 }));
 
 vi.mock("@/store/hooksStore.js", () => ({
-  useHooksStore: () => hooksStateMock,
+  useHooksStore: (selector?: (state: typeof hooksStateMock) => unknown) =>
+    selector ? selector(hooksStateMock) : hooksStateMock,
 }));
 
 vi.mock("@/store/pluginManagementStore.js", () => ({
