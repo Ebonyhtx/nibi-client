@@ -238,7 +238,7 @@ const QueueRow = memo(function QueueRow({
       data-edit-locked={lockedByEdit ? "true" : "false"}
       data-edit-lock-owner={editLockOwner ?? undefined}
       className={cn(
-        "relative flex items-center gap-2 rounded-xl px-1.5 py-1 pr-1 transition-colors hover:bg-hover/30",
+        "group/queue-row relative flex items-center gap-2 rounded-xl px-1.5 py-1 pr-1 transition-colors hover:bg-hover/30",
         isDragging ? "bg-hover/40 shadow-sm" : null,
         editPending ? "opacity-60" : null,
       )}
@@ -331,12 +331,13 @@ const QueueRow = memo(function QueueRow({
       {onSendNow && !lockedByEdit ? (
         <Button
           type="button"
-          variant="secondary"
-          size="default"
+          variant="ghost"
+          size="sm"
           data-icon="inline-start"
           data-testid={testId(TID_V4_QUEUE_ITEM_SEND_NOW, item.queueItemId)}
           data-queue-item-id={item.queueItemId}
           disabled={rowLocked}
+          className="h-7 shrink-0 rounded-full px-2 text-ui-xs font-medium text-foreground-subtle opacity-45 transition-opacity group-hover/queue-row:opacity-100 group-focus-within/queue-row:opacity-100 hover:bg-primary/10 hover:text-primary [@media(hover:none)]:opacity-100"
           onClick={() =>
             runUserAction({
               input: {
@@ -364,6 +365,7 @@ const QueueRow = memo(function QueueRow({
             data-queue-item-id={item.queueItemId}
             aria-label={intl.formatMessage({ id: "chat.queue.edit" })}
             disabled={rowLocked}
+            className="text-foreground-subtle opacity-35 transition-opacity group-hover/queue-row:opacity-100 group-focus-within/queue-row:opacity-100 [@media(hover:none)]:opacity-100"
             onClick={() => void onEditItem(item.queueItemId)}
           >
             <PencilIcon className="size-4" />
@@ -380,6 +382,7 @@ const QueueRow = memo(function QueueRow({
             data-queue-item-id={item.queueItemId}
             aria-label={intl.formatMessage({ id: "chat.queue.remove" })}
             disabled={rowLocked}
+            className="text-foreground-subtle opacity-35 transition-opacity group-hover/queue-row:opacity-100 group-focus-within/queue-row:opacity-100 [@media(hover:none)]:opacity-100"
             onClick={() => onDeleteItem(item.queueItemId)}
           >
             <Trash2Icon className="size-4" />

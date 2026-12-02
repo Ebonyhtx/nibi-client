@@ -20,6 +20,11 @@ const queueTarget: ComposerEditTarget = {
   workspaceKey: "/workspace",
   queueItemId: "queue-1",
 };
+const goalTarget: ComposerEditTarget = {
+  kind: "goal",
+  sessionId: "session-a",
+  workspaceKey: "/workspace",
+};
 
 function renderBar(props: Parameters<typeof ComposerEditBar>[0], locale = "zh-CN") {
   return createElement(
@@ -143,5 +148,24 @@ describe("ComposerEditBar", () => {
     expect(enabledBtn.disabled).toBe(false);
     fireEvent.click(enabledBtn);
     expect(onRewind).toHaveBeenCalledTimes(1);
+  });
+
+  it("Goal 编辑头带与队列风格一致且不带重置按钮", () => {
+    const onCancel = vi.fn();
+    render(renderBar({ target: goalTarget, state: "editing", onCancel }));
+    const bar = screen.getByTestId("v4-composer-edit-bar");
+    expect(bar.getAttribute("data-edit-target-kind")).toBe("goal");
+    expect(bar.getAttribute("data-edit-target-id")).toBe("goal");
+    expect(bar.textContent).toContain("正在编辑长期目标");
+    expect(screen.queryByTestId("v4-composer-edit-rewind")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("v4-composer-edit-cancel"));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    render(renderBar({ target: goalTarget, state: "editing", onCancel }, "en-US"));
+    expect(screen.getByTestId("v4-composer-edit-bar").textContent).toContain(
+      "Editing long-term goal",
+    );
   });
 });

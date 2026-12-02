@@ -76,6 +76,7 @@ import {
   AttachmentPreview,
 } from "@/components/ai-elements/attachments.js";
 import { Button } from "@/components/ui/button.js";
+import { toast } from "@/components/ui/toast.js";
 import {
   Dialog,
   DialogClose,
@@ -1762,6 +1763,7 @@ function ConversationComposerImpl({
       conversationTelemetry,
       draftConfig,
       createSubmissionFromComposer,
+      intl,
       submissionReady,
       remoteAvailable,
       runtimeBlocked,
@@ -2633,13 +2635,22 @@ function ConversationComposerImpl({
       runtimeBlocked,
       draftConfig,
       handleConfigPickerOpenChange,
-      isWebRemoteControl,
       onSwitchMode,
       provider,
       remoteSessionId,
       workspaceIdentity,
       workspacePath,
     ],
+  );
+  const planAction = useMemo(
+    () =>
+      runtimeBlocked || isEditScope
+        ? undefined
+        : {
+            active: draftConfig?.planEnabled ?? false,
+            onToggle: () => onSwitchMode(draftConfig?.planEnabled ? "plan-off" : "plan"),
+          },
+    [draftConfig?.planEnabled, isEditScope, onSwitchMode, runtimeBlocked],
   );
   const isBlockedByInteraction = blockingRequestId !== null;
 
@@ -2804,6 +2815,7 @@ function ConversationComposerImpl({
           showMentionButton
           topContent={topContentNode}
           attachmentAction={runtimeBlocked ? undefined : attachmentAction}
+          planAction={planAction}
           inputTestId={TID_V4_COMPOSER_INPUT}
           inputApiRef={inputApiRef}
           promptHistory={promptHistory}

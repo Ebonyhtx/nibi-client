@@ -1,5 +1,6 @@
 import type {
   ComposerEditTarget,
+  ComposerGoalEditTarget,
   ComposerQueueItemEditTarget,
   ComposerUserQueryEditTarget,
 } from "./contract.js";
@@ -15,7 +16,12 @@ export interface ComposerEditTargetIdentity {
 export function composerEditTargetIdentity(target: ComposerEditTarget): ComposerEditTargetIdentity {
   return {
     kind: target.kind,
-    id: target.kind === "userQuery" ? String(target.rowId) : target.queueItemId,
+    id:
+      target.kind === "userQuery"
+        ? String(target.rowId)
+        : target.kind === "queueItem"
+          ? target.queueItemId
+          : "goal",
     key: composerEditTargetKey(target),
   };
 }
@@ -38,6 +44,10 @@ export function isQueueItemEditTarget(
   target: ComposerEditTarget,
 ): target is ComposerQueueItemEditTarget {
   return target.kind === "queueItem";
+}
+
+export function isGoalEditTarget(target: ComposerEditTarget): target is ComposerGoalEditTarget {
+  return target.kind === "goal";
 }
 
 export function isSameComposerEditTarget(

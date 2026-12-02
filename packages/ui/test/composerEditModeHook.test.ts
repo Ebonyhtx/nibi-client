@@ -258,6 +258,42 @@ describe("useComposerEditMode", () => {
     expect(result.current.state.status).toBe("idle");
   });
 
+  it("支持在主输入框编辑长期目标并在发送结算后复位", async () => {
+    const goalTarget = {
+      kind: "goal" as const,
+      sessionId: "session-a",
+      workspaceKey: "/workspace",
+    };
+    const { options, submit } = makeOptions();
+    const { result } = renderHook(() => useComposerEditMode(options));
+    await act(async () => {
+      const outcome = await result.current.beginGoal(goalTarget, { text: "旧长期目标" });
+      expect(outcome).toBe("started");
+    });
+
+    expect(result.current.isActive).toBe(true);
+    expect(result.current.draftScopeId).toContain(COMPOSER_EDIT_SCOPE_MARKER);
+    expect(result.current.state.draft?.text).toBe("旧长期目标");
+    expect(resolveComposerEditInvalidReason(snapshotWith(), goalTarget, "editor-1")).toBeNull();
+
+    await act(async () => {
+      const outcome = await result.current.submitComposer({
+        text: "新长期目标",
+        attachments: [],
+      });
+      expect(outcome).toEqual({ status: "accepted" });
+    });
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: goalTarget,
+        text: "新长期目标",
+      }),
+    );
+
+    act(() => result.current.onComposerSubmissionSettled("sent"));
+    expect(result.current.state.status).toBe("idle");
+  });
+
   it("宿主返回 editLockLost 时保留编辑正文并进入 invalid", async () => {
     const { options, submit } = makeOptions();
     submit.mockResolvedValueOnce({ status: "rejected", reason: "editLockLost" });

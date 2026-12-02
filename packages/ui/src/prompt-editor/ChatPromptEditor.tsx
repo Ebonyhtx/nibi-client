@@ -64,6 +64,7 @@ export function ChatPromptEditor({
   inputLeadingContent,
   leadingActions,
   attachmentAction,
+  planAction,
   betweenCancelAndSubmitAction,
   submitControl,
   inputTestId,
@@ -123,6 +124,11 @@ export function ChatPromptEditor({
     onSelect: () => void;
     testId?: string;
     menuItemTestId?: string;
+  };
+  /** 计划模式状态开关（在 `+` 菜单顶部展示，与工具栏「计划」轻标记共用同一草稿状态）。 */
+  planAction?: {
+    active: boolean;
+    onToggle: () => void;
   };
   /** 行内编辑专用：固定插在取消与主提交之间的第二动作。 */
   betweenCancelAndSubmitAction?: ReactNode;
@@ -188,7 +194,8 @@ export function ChatPromptEditor({
   const workspaceFileDragHint = intl.formatMessage({
     id: "chat.composer.workspaceFileDragHint",
   });
-  const hasActionMenu = Boolean(attachmentAction) || showMentionButton || showSlashButton;
+  const hasActionMenu =
+    Boolean(attachmentAction) || Boolean(planAction) || showMentionButton || showSlashButton;
 
   useEffect(() => {
     if (!syncInitialValueOnMount) {
@@ -381,6 +388,7 @@ export function ChatPromptEditor({
         actionMenuTitle={actionMenuTitle}
         excludedSlashCommandNames={excludedSlashCommandNames}
         attachmentAction={attachmentAction}
+        planAction={planAction}
         disabled={disabled}
         disabledReason={disabledReason}
         inputApiRef={resolvedInputApiRef}

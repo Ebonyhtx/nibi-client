@@ -16,6 +16,7 @@ import type {
 import { composerEditScopeId, composerEditTargetKey, isComposerEditScopeId } from "./contract.js";
 import {
   composerEditRowId,
+  isGoalEditTarget,
   isQueueItemEditTarget,
   isSameComposerEditTarget,
   isUserQueryEditTarget,
@@ -77,6 +78,10 @@ export interface ComposerEditModeController {
     target: Extract<ComposerEditTarget, { kind: "queueItem" }>,
     draft: ComposerEditDraft,
   ): Promise<ComposerEditBeginResult>;
+  beginGoal(
+    target: Extract<ComposerEditTarget, { kind: "goal" }>,
+    draft: ComposerEditDraft,
+  ): Promise<ComposerEditBeginResult>;
   cancel(): void;
   requestFocus(): void;
   requestRewind(): void;
@@ -100,6 +105,7 @@ export function resolveComposerEditInvalidReason(
   options: { queueLockObserved?: boolean } = {},
 ): ComposerEditInvalidReason | null {
   if (!snapshot || snapshot.sessionId !== target.sessionId) return null;
+  if (isGoalEditTarget(target)) return null;
   if (isUserQueryEditTarget(target)) {
     const row = snapshot.rows.window.find((candidate) => candidate.rowId === target.rowId);
     if (!row) return null;
@@ -213,6 +219,11 @@ export function useComposerEditMode(
   );
   const beginQueueItem = useCallback(
     (target: Extract<ComposerEditTarget, { kind: "queueItem" }>, draft: ComposerEditDraft) =>
+      beginTarget(target, draft),
+    [beginTarget],
+  );
+  const beginGoal = useCallback(
+    (target: Extract<ComposerEditTarget, { kind: "goal" }>, draft: ComposerEditDraft) =>
       beginTarget(target, draft),
     [beginTarget],
   );
@@ -334,6 +345,7 @@ export function useComposerEditMode(
     editingUserQueryRowId: isActive && state.target ? composerEditRowId(state.target) : null,
     beginUserQuery,
     beginQueueItem,
+    beginGoal,
     cancel,
     requestFocus,
     requestRewind,

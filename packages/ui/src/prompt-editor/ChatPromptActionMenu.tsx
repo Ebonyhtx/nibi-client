@@ -9,7 +9,16 @@ import { getSessionMentionWorkspaceScope } from "@/mentions/mentionPanelRouting.
 import { useChatViewActiveTaskProvider } from "@/v4/activeTaskProvider.js";
 import { useMemo, useRef, useState, type MutableRefObject } from "react";
 import type { EditorState } from "lexical";
-import { GoalIcon, Info, PaperclipIcon, PlusIcon, Workflow } from "lucide-react";
+import {
+  CheckIcon,
+  GoalIcon,
+  Info,
+  LightbulbIcon,
+  Minimize2Icon,
+  PaperclipIcon,
+  PlusIcon,
+  Workflow,
+} from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
@@ -23,11 +32,12 @@ import { PluginMentionOptionContent } from "@/mentions/components/PluginMentionO
 import { usePluginsMentionProvider } from "@/mentions/providers/pluginsMentionProvider.js";
 
 /**
- * 「添加」分区里紧随附件之后的命令快捷项，选中即插入与 `/` 面板相同的命令标签。
- * 两者都只在消息开头解析/展开，所以只对严格空草稿提供。
+ * 「添加」分区里的常用斜杠命令快捷项：选中只将指令标签插回输入框开头，绝不自动发送，
+ * 由用户确认后再自行发送或一键删去；已有正文时保持正文与其它附件不丢失。
  */
 const QUICK_COMMANDS = {
   goal: { id: "add-goal", labelId: "chat.goalBanner.label", Icon: GoalIcon },
+  compact: { id: "add-compact", labelId: "chat.composer.addCompact", Icon: Minimize2Icon },
   workflow: { id: "add-workflow", labelId: "chat.composer.addWorkflow", Icon: Workflow },
 } as const;
 type QuickCommand = keyof typeof QUICK_COMMANDS;
@@ -35,6 +45,7 @@ type QuickCommand = keyof typeof QUICK_COMMANDS;
 export function ChatPromptActionMenu({
   actionMenuTitle,
   attachmentAction,
+  planAction,
   disabled,
   disabledReason,
   inputApiRef,
@@ -51,6 +62,10 @@ export function ChatPromptActionMenu({
     onSelect: () => void;
     testId?: string;
     menuItemTestId?: string;
+  };
+  planAction?: {
+    active: boolean;
+    onToggle: () => void;
   };
   disabled?: boolean;
   disabledReason?: string;
@@ -117,54 +132,97 @@ export function ChatPromptActionMenu({
     })),
   );
   const mentionItems = [...plugins.items, ...contextGroups.flatMap((group) => group.items)];
-  const attachmentCount = attachmentAction ? 1 : 0;
-  const options = [
-    ...(attachmentAction ? [{ disabled: false }] : []),
-    ...quickCommands.map(() => ({ disabled: false })),
-    ...mentionItems,
+  const planLabel = intl.formatMessage({ id: "chat.slash.app.plan.label" });
+  const addEntries = [
+    ...(attachmentAction
+      ? [
+          {
+            id: "attach-files",
+            label: attachmentAction.label,
+            content: (
+              <>
+                <PaperclipIcon className="size-4 shrink-0" />
+                <span
+                  className="truncate text-ui-base font-medium"
+                  data-testid={attachmentAction.menuItemTestId}
+                >
+                  {attachmentAction.label}
+                </span>
+              </>
+            ),
+            onSelect: () => {
+              attachmentAction.onSelect();
+            },
+          },
+        ]
+      : []),
+    ...(planAction
+      ? [
+          {
+            id: "toggle-plan",
+            label: planLabel,
+            content: (
+              <>
+                <LightbulbIcon className="size-4 shrink-0" />
+                <span className="truncate text-ui-base font-medium">{planLabel}</span>
+                {planAction.active ? (
+                  <CheckIcon className="ml-auto size-4 shrink-0 text-primary" />
+                ) : null}
+              </>
+            ),
+            onSelect: () => {
+              restoreEditorFocusRef.current = true;
+              planAction.onToggle();
+            },
+          },
+        ]
+      : []),
+    ...quickCommands.map((command) => {
+      const { id, labelId, Icon } = QUICK_COMMANDS[command];
+      const label = intl.formatMessage({ id: labelId });
+      return {
+        id,
+        label,
+        content: (
+          <>
+            <Icon className="size-4 shrink-0" />
+            <span className="truncate text-ui-base font-medium">{label}</span>
+            <code className="ml-auto shrink-0 font-mono text-ui-xs text-foreground-subtlest">
+              /{command}
+            </code>
+          </>
+        ),
+        onSelect: () => {
+          const item = buildSlashApplyMentionPayload({
+            id: `slash:${command}`,
+            trigger: "/",
+            value: command,
+            label: `/${command}`,
+            description: "",
+          });
+          restoreEditorFocusRef.current = true;
+          const api = inputApiRef.current;
+          if (api?.prependMentionIfMissing) {
+            api.prependMentionIfMissing(item);
+          } else {
+            api?.insertMention(item, selectionStateRef.current);
+          }
+        },
+      };
+    }),
   ];
+  const options = [...addEntries.map(() => ({ disabled: false })), ...mentionItems];
   const sections: MentionPanelSection[] = [
     {
       id: "add",
       title: intl.formatMessage({ id: "chat.composer.addSection" }),
       emptyText: "",
-      options: [
-        ...(attachmentAction
-          ? [
-              {
-                id: "attach-files",
-                label: attachmentAction.label,
-                description: "",
-                content: (
-                  <>
-                    <PaperclipIcon className="size-4 shrink-0" />
-                    <span
-                      className="truncate text-ui-base font-medium"
-                      data-testid={attachmentAction.menuItemTestId}
-                    >
-                      {attachmentAction.label}
-                    </span>
-                  </>
-                ),
-              },
-            ]
-          : []),
-        ...quickCommands.map((command) => {
-          const { id, labelId, Icon } = QUICK_COMMANDS[command];
-          const label = intl.formatMessage({ id: labelId });
-          return {
-            id,
-            label,
-            description: "",
-            content: (
-              <>
-                <Icon className="size-4 shrink-0" />
-                <span className="truncate text-ui-base font-medium">{label}</span>
-              </>
-            ),
-          };
-        }),
-      ],
+      options: addEntries.map(({ id, label, content }) => ({
+        id,
+        label,
+        description: "",
+        content,
+      })),
     },
     {
       id: "plugins",
@@ -196,20 +254,12 @@ export function ChatPromptActionMenu({
   const selectOption = (index: number) => {
     if (disabled || !options[index] || options[index].disabled) return;
     setOpen(false);
-    if (attachmentAction && index === 0) {
-      attachmentAction.onSelect();
+    const addEntry = addEntries[index];
+    if (addEntry) {
+      addEntry.onSelect();
       return;
     }
-    const command = quickCommands[index - attachmentCount];
-    const item = command
-      ? buildSlashApplyMentionPayload({
-          id: `slash:${command}`,
-          trigger: "/",
-          value: command,
-          label: `/${command}`,
-          description: "",
-        })
-      : mentionItems[index - attachmentCount - quickCommands.length];
+    const item = mentionItems[index - addEntries.length];
     if (!item) return;
     restoreEditorFocusRef.current = true;
     inputApiRef.current?.insertMention(item, selectionStateRef.current);
@@ -220,16 +270,18 @@ export function ChatPromptActionMenu({
       open={open && !disabled}
       onOpenChange={(nextOpen) => {
         if (nextOpen) {
-          // 打开瞬间快照，菜单打开期间候选不平移，键盘选择不会错位。
-          // /goal 仍是消息开头命令且是会话级目标：仅新会话空草稿提供，避免在消息中间插入后被忽略。
-          // /workflow 同样只在消息开头展开，但不绑定会话状态：任意会话空草稿都提供；
-          // 命令目录以 CLI catalog 为权威，catalog 缺 workflow（插件被禁用）时不提供，
-          // 否则会把 CLI 不会展开的裸文本发给模型。
-          const emptyDraft = inputApiRef.current?.getText() === "";
+          // 常用命令通过前置插槽写入，允许在空白草稿或纯文本草稿前快捷补全；
+          // 已有前导斜杠命令时不再叠加第二条斜杠指令：
+          // - goal：Plan 模式或副屏排除时不显示；
+          // - compact：仅已有会话展示，写入输入框后等用户确认再发；
+          // - workflow：仍以 CLI catalog 为权威，防止插入无定义的裸文本。
+          const currentText = inputApiRef.current?.getText() ?? "";
+          const hasLeadingSlash = /^\s*\//u.test(currentText);
           const offered = (command: QuickCommand, available: boolean) =>
-            emptyDraft && available && !excludedSlashCommandNames?.includes(command);
+            !hasLeadingSlash && available && !excludedSlashCommandNames?.includes(command);
           setQuickCommands([
-            ...(offered("goal", sessionId === null) ? (["goal"] as const) : []),
+            ...(offered("compact", sessionId !== null) ? (["compact"] as const) : []),
+            ...(offered("goal", !planAction?.active) ? (["goal"] as const) : []),
             ...(offered(
               "workflow",
               slashCommands.some((entry) => normalizeSlashCommandValue(entry.name) === "workflow"),

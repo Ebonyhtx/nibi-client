@@ -306,6 +306,7 @@ import {
   type ComposerEditSubmitInput,
   type ComposerEditSubmitResult,
   type ComposerEditWorkspaceRewind,
+  type ComposerGoalEditTarget,
   type ComposerQueueItemEditTarget,
   type ComposerUserQueryEditTarget,
 } from "@/composer-edit-mode/contract.js";
@@ -3834,7 +3835,47 @@ export function SessionPane({
       if (input.target.workspaceKey !== workspaceKey) {
         return { status: "rejected", reason: "failed" };
       }
-      const command = buildComposerEditSubmitCommand(input);
+      if (input.target.kind === "goal") {
+        const trimmed = input.text.trim();
+        if (!trimmed) {
+          return { status: "rejected", reason: "failed" };
+        }
+        if (input.attachments.length > 0) {
+          toast(intl.formatMessage({ id: "chat.goal.unsupportedWithAttachments" }));
+          return { status: "rejected", reason: "failed" };
+        }
+        const editConfig = composerEditDraftRef.current?.config;
+        const submission =
+          (editConfig
+            ? createComposerSubmissionConfig(editConfig, modelSelectionView)
+            : null) ?? createSubmissionFromComposer();
+        if (!submission) {
+          logger.warn("[v4-pane] editGoal 缺少有效 Submission 配置");
+          return { status: "rejected", reason: "failed" };
+        }
+        if (submission.planEnabled) {
+          toast(intl.formatMessage({ id: "chat.goal.planModeBlocked" }));
+          return { status: "rejected", reason: "failed" };
+        }
+        const ack = await dispatchCommand(
+          "sendGoalCommand",
+          {
+            text: trimmed,
+            displayText: `/goal ${trimmed}`,
+            ...submission,
+          },
+          sessionId,
+        );
+        if (ack.status === "accepted" || ack.status === "noop") {
+          return { status: "accepted" };
+        }
+        logger.warn(`[v4-pane] editGoal 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
+        return { status: "rejected", reason: "failed" };
+      }
+      const command = buildComposerEditSubmitCommand({
+        ...input,
+        target: input.target,
+      });
       if (input.target.kind === "userQuery") {
         let payload = command.payload;
         const targetRowId = input.target.rowId;
@@ -3925,7 +3966,10 @@ export function SessionPane({
     },
     [
       clearQueueEditOperation,
+      createSubmissionFromComposer,
       dispatchCommand,
+      intl,
+      modelSelectionView,
       sessionId,
       workspaceIdentity,
       workspaceKey,
@@ -4845,6 +4889,42 @@ export function SessionPane({
     });
   }, [dispatchCommand, sessionId]);
 
+  const handleBeginGoalEdit = useCallback(() => {
+    if (!ENABLE_COMPOSER_EDIT_MODE) return;
+    const current = snapshotRef.current;
+    if (!sessionId || !current?.goal || readOnly || selectionSideChat) return;
+    const editDraftMode = submissionModeSchema.safeParse(draftConfig?.mode);
+    const draft: ComposerEditDraft = {
+      text: current.goal.objective,
+      config: {
+        ...(editDraftMode.success && editDraftMode.data !== "plan"
+          ? { mode: editDraftMode.data }
+          : {}),
+        planEnabled: draftConfig?.planEnabled ?? false,
+        ...(draftConfig?.modelSelection ? { modelSelection: draftConfig.modelSelection } : {}),
+      },
+    };
+    const editTarget: ComposerGoalEditTarget = {
+      kind: "goal",
+      sessionId,
+      workspaceKey,
+    };
+    void composerEditMode.beginGoal(editTarget, draft).then((result) => {
+      if (result === "stale" || result === "failed" || result === "disabled") {
+        logger.warn(`[v4-pane] goal 编辑未开始: ${result}`, editTarget);
+      }
+    });
+  }, [
+    composerEditMode.beginGoal,
+    draftConfig?.mode,
+    draftConfig?.modelSelection,
+    draftConfig?.planEnabled,
+    readOnly,
+    selectionSideChat,
+    sessionId,
+    workspaceKey,
+  ]);
+
   // 主、辅对话可同时 focused（各自布局的可见态），不能据此争抢窗口 Esc。
   // 面板打开时按 DOM 归属隔离；关闭时由 Shell 授权主区接收对话外 Esc，避免焦点离开输入框后无法停止。
   // 保留窗口冒泡阶段，让 mention/slash 的 preventDefault 和 dialog 优先处理。
@@ -5603,6 +5683,11 @@ export function SessionPane({
       parentSessionId={sessionId ?? undefined}
       onRefreshGit={onRefreshGit}
       onOpenGitReview={onOpenGitReview}
+      onEditGoal={
+        ENABLE_COMPOSER_EDIT_MODE && !readOnly && !selectionSideChat
+          ? handleBeginGoalEdit
+          : undefined
+      }
       onPauseGoal={
         !readOnly && snapshot?.availability.pauseGoal.allowed ? handlePauseGoal : undefined
       }
@@ -5802,7 +5887,9 @@ export function SessionPane({
   // 目录失效仍禁止输入；只读态没有输入区，状态胶囊行是这块 pane 唯一的状态入口。
   const conversationBottomDockContent = readOnly ? (
     sessionId && statusCapsules ? (
-      <ComposerStatusRow key={sessionId}>{statusCapsules}</ComposerStatusRow>
+      <ComposerStatusRow key={sessionId} compactBottom>
+        {statusCapsules}
+      </ComposerStatusRow>
     ) : null
   ) : (
     <>

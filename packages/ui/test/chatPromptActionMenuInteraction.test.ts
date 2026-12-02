@@ -73,6 +73,10 @@ function setup(
   text = "",
   excludedSlashCommandNames: readonly string[] = [],
   workflowInCatalog = false,
+  options?: {
+    withPrepend?: boolean;
+    planAction?: { active: boolean; onToggle: () => void };
+  },
 ) {
   // 命令目录以 CLI catalog 为权威：仅当 catalog 含 workflow 时 + 菜单才提供工作流。
   mocks.slashCommands.mockReturnValue(
@@ -89,10 +93,12 @@ function setup(
     mock.mockReturnValue({ items, title, loading: false, error: null, emptyText: "" });
   }
   const savedState = {};
+  const prependMentionIfMissing = options?.withPrepend ? vi.fn(() => true) : undefined;
   const api = {
     getText: () => text,
     getEditorState: vi.fn(() => savedState),
     insertMention: vi.fn(),
+    ...(prependMentionIfMissing ? { prependMentionIfMissing } : {}),
     focus: vi.fn(),
   };
   const onSelect = vi.fn();
@@ -100,6 +106,7 @@ function setup(
     createElement(ChatPromptActionMenu, {
       actionMenuTitle: "Add context",
       attachmentAction: attachment ? { label: "Attachments", onSelect } : undefined,
+      planAction: options?.planAction,
       inputApiRef: { current: api as unknown as LexicalChatInputHandle },
       workspacePath: "/workspace",
       workspaceIdentity: "remote:test",
@@ -110,7 +117,16 @@ function setup(
     }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Add context" }));
-  return { ...result, api, savedState, onSelect, pluginItems, fileItems, sessionItems };
+  return {
+    ...result,
+    api,
+    prependMentionIfMissing,
+    savedState,
+    onSelect,
+    pluginItems,
+    fileItems,
+    sessionItems,
+  };
 }
 afterEach(() => {
   cleanup();
@@ -143,69 +159,95 @@ describe("plus menu wiring", () => {
       expect(api.insertMention).toHaveBeenCalledWith(expect.objectContaining({ id }), savedState);
     },
   );
-  it("inserts canonical goal when attachment is unavailable", () => {
-    const { api, savedState } = setup(false, null);
+  it("inserts canonical goal in both new draft and existing session without sending", () => {
+    const draft = setup(false, null);
     expect(screen.queryByText("attach-files")).toBeNull();
     fireEvent.click(screen.getByText("add-goal"));
-    expect(api.insertMention).toHaveBeenCalledWith(
+    expect(draft.api.insertMention).toHaveBeenCalledWith(
       expect.objectContaining({ category: "commands", markdown: "/goal", value: "goal" }),
-      savedState,
+      draft.savedState,
+    );
+
+    cleanup();
+    const active = setup(true, "session-1", "已有目标文案", [], false, { withPrepend: true });
+    fireEvent.click(screen.getByText("add-goal"));
+    expect(active.prependMentionIfMissing).toHaveBeenCalledWith(
+      expect.objectContaining({ category: "commands", markdown: "/goal", value: "goal" }),
     );
   });
-  it.each([
-    [null, "draft text"],
-    ["session-1", ""],
-    ["session-1", "message"],
-  ] as const)("hides Goal for session=%s text=%s", (sessionId, text) => {
-    setup(true, sessionId, text);
-    expect(screen.queryByText("add-goal")).toBeNull();
-  });
-  it("offers Workflow right after Goal in an empty new draft when the catalog has it", () => {
-    const { api, savedState } = setup(true, null, "", [], true);
+  it("shows Compact only in existing sessions and inserts /compact instead of auto-sending", () => {
+    setup(true, null);
+    expect(screen.queryByText("add-compact")).toBeNull();
+
+    cleanup();
+    const active = setup(true, "session-1", "", [], true, {
+      withPrepend: true,
+      planAction: { active: false, onToggle: vi.fn() },
+    });
     expect(
       [...document.querySelectorAll('[data-section="add"] button')].map((e) => e.textContent),
-    ).toEqual(["attach-files", "add-goal", "add-workflow"]);
+    ).toEqual(["attach-files", "toggle-plan", "add-compact", "add-goal", "add-workflow"]);
+
+    fireEvent.click(screen.getByText("add-compact"));
+    expect(active.prependMentionIfMissing).toHaveBeenCalledWith(
+      expect.objectContaining({ category: "commands", markdown: "/compact", value: "compact" }),
+    );
+  });
+  it("toggles Plan mode cleanly and hides Goal while Plan mode is enabled", () => {
+    const onToggle = vi.fn();
+    const { api } = setup(true, "session-1", "", [], false, {
+      planAction: { active: true, onToggle },
+    });
+    expect(screen.queryByText("add-goal")).toBeNull();
+    expect(screen.getByText("toggle-plan")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("toggle-plan"));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(api.insertMention).not.toHaveBeenCalled();
+  });
+  it("offers Workflow when catalog has it and keeps mention indices aligned across quick actions", () => {
+    const { api } = setup(true, "session-1", "", [], true, {
+      planAction: { active: false, onToggle: vi.fn() },
+    });
     fireEvent.click(screen.getByText("add-workflow"));
     expect(api.insertMention).toHaveBeenCalledWith(
       expect.objectContaining({ category: "commands", markdown: "/workflow", value: "workflow" }),
-      savedState,
-    );
-  });
-  it("offers Workflow without Goal in an existing session with an empty draft", () => {
-    const { api } = setup(false, "session-1", "", [], true);
-    expect(screen.queryByText("add-goal")).toBeNull();
-    fireEvent.click(screen.getByText("add-workflow"));
-    expect(api.insertMention).toHaveBeenCalledWith(
-      expect.objectContaining({ markdown: "/workflow" }),
       expect.anything(),
     );
-  });
-  it("keeps mention indices aligned when Workflow is the only quick command", () => {
-    const { api } = setup(true, "session-1", "", [], true);
+
+    cleanup();
+    const mentionRes = setup(true, "session-1", "", [], true, {
+      planAction: { active: false, onToggle: vi.fn() },
+    });
     fireEvent.click(screen.getByText("enabled"));
-    expect(api.insertMention).toHaveBeenCalledWith(
+    expect(mentionRes.api.insertMention).toHaveBeenCalledWith(
       expect.objectContaining({ id: "enabled" }),
       expect.anything(),
     );
   });
   it.each([
-    ["non-empty draft", null, "draft text", [], true],
     ["catalog without workflow", null, "", [], false],
     ["excluded name", "session-1", "", ["workflow"], true],
   ] as const)("hides Workflow for %s", (_label, sessionId, text, excluded, inCatalog) => {
     setup(true, sessionId, text, excluded, inCatalog);
     expect(screen.queryByText("add-workflow")).toBeNull();
   });
-  it("respects side chat Goal exclusions", () => {
-    setup(true, null, "", ["goal"]);
+  it("respects side chat Goal and Compact exclusions", () => {
+    setup(true, "session-1", "", ["goal", "compact"]);
     expect(screen.queryByText("add-goal")).toBeNull();
+    expect(screen.queryByText("add-compact")).toBeNull();
   });
-  it("hides Goal for whitespace-only drafts", () => {
-    setup(true, null, "  ");
+  it("hides quick slash commands when draft already starts with a slash command", () => {
+    setup(true, "session-1", "/goal 已有目标", [], true, {
+      planAction: { active: false, onToggle: vi.fn() },
+    });
+    expect(screen.getByText("toggle-plan")).toBeTruthy();
     expect(screen.queryByText("add-goal")).toBeNull();
+    expect(screen.queryByText("add-compact")).toBeNull();
+    expect(screen.queryByText("add-workflow")).toBeNull();
   });
   it("omits an empty Add section", () => {
-    setup(false, "session-1");
+    setup(false, null, "", ["goal"]);
     expect(document.querySelector('[data-section="add"]')).toBeNull();
   });
   it("calls the attachment action once without inserting a mention", () => {
@@ -215,7 +257,7 @@ describe("plus menu wiring", () => {
     expect(api.insertMention).not.toHaveBeenCalled();
   });
   it("rejects conflicts and skips them during keyboard navigation", () => {
-    const { api } = setup();
+    const { api } = setup(true, "session-1", "", ["goal", "compact"]);
     fireEvent.click(screen.getByText("conflict"));
     expect(api.insertMention).not.toHaveBeenCalled();
     const dialog = screen.getByRole("dialog");

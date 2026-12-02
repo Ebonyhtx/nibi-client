@@ -27,13 +27,14 @@ import {
   ArrowRightIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
+  ChevronUpIcon,
   CircleCheckBigIcon,
   CircleIcon,
   FileDiffIcon,
   GoalIcon,
   HourglassIcon,
-  ListChecksIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
   SquareIcon,
   SquareTerminalIcon,
@@ -128,6 +129,8 @@ export interface ConversationStatusPanelProps {
   onOpenGitReview?: (sourceId?: GitChangeSourceId) => void;
   onPauseGoal?: () => void;
   onResumeGoal?: () => void;
+  /** 在主输入框编辑长目标；宿主切入 composer-edit-mode 并在提交时走 `sendGoalCommand`，与编辑队列消息一致。 */
+  onEditGoal?: () => void;
   onOpenBackgroundBash?: (work: BackgroundWorkSummary) => void;
   onCancelBackgroundWork?: (workId: string) => void;
   onOpenSubagentSession?: (request: OpenSubagentSideTabRequest) => void;
@@ -154,14 +157,25 @@ const StatusCapsuleContext = createContext<{
   setOpen: Dispatch<SetStateAction<string | null>>;
 } | null>(null);
 
-export function ComposerStatusRow({ children }: { children: ReactNode }) {
+export function ComposerStatusRow({
+  children,
+  className,
+  compactBottom = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  compactBottom?: boolean;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const row = useRef<HTMLDivElement>(null);
   const [hiddenLabels, setHiddenLabels] = useState<string[]>([]);
   useLayoutEffect(() => {
     const element = row.current;
     if (!element) return;
-    // 按完整文案计算所需宽度，不用折叠后的宽度判断恢复，避免显隐反复跳动。
+    // 修复原因：1) getComputedStyle.maxWidth 为 "none" 时 parseFloat 返回 NaN，导致 Math.min 返回 NaN
+    // 并跳过窄屏折叠；改以 Number.isFinite 回退 Infinity。
+    // 2) 用 WeakSet 记录已监听按钮，避免每次 measure 重复调用 resize.observe。
+    const observed = new WeakSet<HTMLElement>();
     const measure = () => {
       const buttons = [...element.querySelectorAll<HTMLElement>("[data-status-capsule]")];
       const sizes = buttons.map((button) => {
@@ -172,35 +186,61 @@ export function ComposerStatusRow({ children }: { children: ReactNode }) {
         const textWidth = title ? range.getBoundingClientRect().width : 0;
         const icon = button.firstElementChild?.getBoundingClientRect().width ?? 0;
         const secondary = button.querySelector("[data-status-capsule-secondary]");
+        const parsedGap = parseFloat(css.columnGap);
+        const columnGap = Number.isFinite(parsedGap) ? parsedGap : 0;
+        const gapCount = secondary ? 2 : 1;
         const fixed =
           icon +
           (secondary?.getBoundingClientRect().width ?? 0) +
-          parseFloat(css.paddingLeft) +
-          parseFloat(css.paddingRight) +
-          parseFloat(css.borderLeftWidth) +
-          parseFloat(css.borderRightWidth) +
-          parseFloat(css.columnGap) * (secondary ? 2 : 1);
+          (parseFloat(css.paddingLeft) || 0) +
+          (parseFloat(css.paddingRight) || 0) +
+          (parseFloat(css.borderLeftWidth) || 0) +
+          (parseFloat(css.borderRightWidth) || 0) +
+          columnGap * gapCount;
+        const parsedMax = parseFloat(css.maxWidth);
         return {
           id: button.dataset.statusCapsule!,
           full: fixed + textWidth,
-          max: parseFloat(css.maxWidth),
+          max: Number.isFinite(parsedMax) ? parsedMax : Number.POSITIVE_INFINITY,
         };
       });
+      const rowCss = getComputedStyle(element);
+      const parentCss = element.parentElement ? getComputedStyle(element.parentElement) : null;
+      const availableWidth = element.parentElement
+        ? Math.max(
+            0,
+            element.parentElement.clientWidth -
+              (parseFloat(parentCss?.paddingLeft ?? "0") || 0) -
+              (parseFloat(parentCss?.paddingRight ?? "0") || 0) -
+              (parseFloat(rowCss.paddingLeft) || 0) -
+              (parseFloat(rowCss.paddingRight) || 0) -
+              (parseFloat(rowCss.borderLeftWidth) || 0) -
+              (parseFloat(rowCss.borderRightWidth) || 0),
+          )
+        : element.clientWidth;
+      const parsedRowGap = parseFloat(rowCss.columnGap);
+      const rowGap = Number.isFinite(parsedRowGap) ? parsedRowGap : 0;
       const total =
         sizes.reduce((sum, item) => sum + Math.min(item.full, item.max), 0) +
-        Math.max(0, sizes.length - 1) * parseFloat(getComputedStyle(element).columnGap);
+        Math.max(0, sizes.length - 1) * rowGap;
       const next = sizes
         .filter(
           (item) =>
             ["todo", "git", "activity"].includes(item.id) &&
-            (total > element.clientWidth + 0.5 || item.full > item.max + 0.5),
+            (total > availableWidth + 0.5 || item.full > item.max + 0.5),
         )
         .map((item) => item.id);
       setHiddenLabels((previous) => (previous.join() === next.join() ? previous : next));
-      buttons.forEach((button) => resize.observe(button));
+      buttons.forEach((button) => {
+        if (!observed.has(button)) {
+          observed.add(button);
+          resize.observe(button);
+        }
+      });
     };
     const resize = new ResizeObserver(measure);
     resize.observe(element);
+    if (element.parentElement) resize.observe(element.parentElement);
     const mutation = new MutationObserver(measure);
     mutation.observe(element, { childList: true, characterData: true, subtree: true });
     measure();
@@ -212,12 +252,17 @@ export function ComposerStatusRow({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({ open, setOpen, hiddenLabels }), [open, hiddenLabels]);
   return (
     <StatusCapsuleContext.Provider value={value}>
-      <div className="@container min-w-0 max-w-full px-3">
+      <div className="@container flex w-full min-w-0 max-w-full justify-center px-3">
         <div
           ref={row}
           data-testid="composer-status-row"
-          // 与输入框底部 pb-4、滚动按钮 mb-4 对齐；不叠加顶部 padding。
-          className="flex min-w-0 max-w-full items-center justify-center gap-2 pb-4 empty:hidden @max-[640px]:gap-1"
+          // 修复原因：采用共轨灵动胶囊舱收束 1～4 项可变可见状态；empty:hidden 保证无内容时不占高度；
+          // 只读态外层 dock 已有 pb-4，通过 compactBottom 消除双倍底边距。
+          className={cn(
+            "nibi-capsule-rail inline-flex min-w-0 max-w-full flex-wrap items-center justify-center gap-x-0.5 gap-y-1 rounded-full border-[0.5px] p-0.5 backdrop-blur-md empty:hidden @max-[420px]:gap-1 @max-[420px]:rounded-2xl",
+            compactBottom ? "mb-0" : "mb-3",
+            className,
+          )}
         >
           {children}
         </div>
@@ -227,28 +272,68 @@ export function ComposerStatusRow({ children }: { children: ReactNode }) {
 }
 
 function StatusCapsuleTitle({ title }: { title: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [overflow, setOverflow] = useState(false);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    // Goal 标题保留溢出淡出；其他胶囊由状态栏统一决定折叠。
-    const measure = () => setOverflow(element.scrollWidth > element.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [title]);
+  // 修复原因：超长 Goal 标题改为原生省略号并保留右侧间距，避免渐变裁切残字贴近累计耗时槽。
+  return <span className="block min-w-0 truncate pr-0.5">{title}</span>;
+}
+
+function StatusPopoverHeader({
+  right,
+  title,
+}: {
+  right?: ReactNode;
+  title: ReactNode;
+}) {
   return (
-    <span
-      ref={ref}
-      className={cn(
-        "block min-w-0 overflow-hidden whitespace-nowrap",
-        overflow && "[mask-image:linear-gradient(to_right,black_calc(100%_-_1rem),transparent)]",
-      )}
+    <div className="nibi-capsule-popover-header sticky -top-2 z-10 -mx-2 -mt-2 mb-1.5 flex min-h-8 items-center justify-between gap-2 bg-popover/96 px-4 pb-1.5 pt-2 backdrop-blur-md">
+      <span className="truncate font-display text-ui-xs font-medium text-foreground-subtle">
+        {title}
+      </span>
+      {right ? (
+        <span className="flex shrink-0 items-center gap-1.5 text-ui-xs tabular-nums text-foreground-subtle">
+          {right}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function TodoProgressRingIcon({
+  active = false,
+  completed,
+  total,
+}: {
+  active?: boolean;
+  completed: number;
+  total: number;
+}) {
+  const ratio = total > 0 ? Math.max(0, Math.min(1, completed / total)) : 0;
+  const radius = 5.5;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - ratio);
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      className={cn("size-4 shrink-0", active ? "text-primary" : "text-foreground-subtle")}
+      fill="none"
     >
-      {title}
-    </span>
+      <circle cx="8" cy="8" r={radius} className="stroke-border" strokeWidth="1.6" />
+      {ratio > 0 ? (
+        <circle
+          cx="8"
+          cy="8"
+          r={radius}
+          className="stroke-current transition-[stroke-dashoffset] duration-200"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 8 8)"
+        />
+      ) : active ? (
+        <circle cx="8" cy="8" r="2.1" className="fill-current" />
+      ) : null}
+    </svg>
   );
 }
 
@@ -260,6 +345,8 @@ export function StatusCapsule({
   children,
   tone,
   attention = false,
+  accessibleDetail,
+  tooltip,
   dataAttributes,
 }: {
   id: string;
@@ -267,8 +354,10 @@ export function StatusCapsule({
   secondary?: ReactNode;
   icon: ReactNode;
   children: ReactNode;
-  tone?: "warning" | "destructive";
+  tone?: "active" | "verified" | "idle" | "warning" | "destructive";
   attention?: boolean;
+  accessibleDetail?: string;
+  tooltip?: string;
   dataAttributes?: Record<`data-${string}`, string | number | undefined>;
 }) {
   const shared = useContext(StatusCapsuleContext);
@@ -287,6 +376,19 @@ export function StatusCapsule({
   useEffect(() => {
     if (attention) trigger.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [attention]);
+  const collapsedAriaLabel =
+    hideLabel && typeof label === "string"
+      ? accessibleDetail
+        ? `${label} · ${accessibleDetail}`
+        : label
+      : undefined;
+  const resolvedTooltip =
+    tooltip ??
+    (typeof label === "string"
+      ? accessibleDetail
+        ? `${label} · ${accessibleDetail}`
+        : label
+      : accessibleDetail);
   return (
     <Popover
       open={open}
@@ -296,14 +398,15 @@ export function StatusCapsule({
         <Button
           ref={trigger}
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
           data-status-capsule={id}
+          data-capsule-tone={tone}
           {...dataAttributes}
-          aria-label={hideLabel && typeof label === "string" ? label : undefined}
-          // 基础 Button 的 bg-clip-padding 会让边框下方缺少背景；胶囊局部覆盖以保持边缘连续。
+          title={resolvedTooltip}
+          aria-label={collapsedAriaLabel}
           className={cn(
-            "relative grid h-8 min-w-min max-w-64 shrink gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border backdrop-blur-md pl-2 pr-2.5 text-ui-base shadow-(--shadow-composer-soft) @max-[640px]:gap-1",
+            "nibi-status-capsule relative grid h-7 min-w-min max-w-64 shrink gap-1.5 rounded-full border-0 bg-transparent px-2.5 text-ui-base shadow-none @max-[640px]:gap-1 @max-[640px]:px-2",
             // flex 的 min-w-0 会把外框缩得比固定图标与数字更窄；Grid 最小列宽保护这些槽位。
             hideLabel
               ? "grid-cols-[auto_auto] shrink-0"
@@ -318,12 +421,14 @@ export function StatusCapsule({
             className={cn(
               "flex h-4 shrink-0 items-center justify-center",
               id === "activity" ? "min-w-4" : "w-4",
+              tone === "active" ? "text-primary" : "text-foreground-subtle",
             )}
           >
             {icon}
           </span>
           <span
             data-capsule-label
+            aria-hidden={hideLabel || undefined}
             className={cn(
               "min-w-0 text-ui-base",
               hideLabel
@@ -343,23 +448,26 @@ export function StatusCapsule({
           ) : null}
         </Button>
       </PopoverTrigger>
-      {open ? (
-        <PopoverContent
-          side="top"
-          align="center"
-          collisionPadding={12}
-          data-status-capsule-content={id}
-          className={cn(
-            "composer-status-popover w-80 max-w-[calc(100vw-1.5rem)] max-h-[min(60dvh,var(--radix-popover-content-available-height))] overflow-y-auto rounded-xl p-2",
-            // 详情浮层用面板级柔和投影，与胶囊的输入框级阴影分开；不用共享浮层的 popover 阴影。
-            "shadow-(--shadow-status-panel)",
-            // 操作区分隔线已提供间距，避免叠加共享浮层的 gap-4。
-            (id === "git" || id === "activity") && "gap-0",
-          )}
-        >
-          {children}
-        </PopoverContent>
-      ) : null}
+      {/* 交由 Radix Presence 控制挂卸载，使关闭动效完整；切兄弟段时不提前 dismiss 导致闪烁。 */}
+      <PopoverContent
+        side="top"
+        align="center"
+        collisionPadding={12}
+        data-status-capsule-content={id}
+        onPointerDownOutside={(event) => {
+          const target = event.target;
+          if (target instanceof Element && target.closest("[data-status-capsule]")) {
+            event.preventDefault();
+          }
+        }}
+        className={cn(
+          "composer-status-popover w-80 max-w-[calc(100vw-1.5rem)] max-h-[min(76dvh,var(--radix-popover-content-available-height))] gap-0 overflow-y-auto rounded-xl p-2",
+          // 详情浮层用面板级柔和投影，与共轨胶囊的轻投影分开；不用共享浮层的 popover 阴影。
+          "shadow-(--shadow-status-panel)",
+        )}
+      >
+        {children}
+      </PopoverContent>
     </Popover>
   );
 }
@@ -464,7 +572,7 @@ function RunningWorkCancelButton({
         id: "chat.summaryPanel.stopRunningBackgroundTask",
       })}
       onClick={handleClick}
-      className="pointer-events-auto relative z-[2] ml-auto h-6 shrink-0 px-1.5 text-ui-base text-foreground"
+      className="pointer-events-auto relative z-[2] ml-auto h-7 shrink-0 px-2 text-ui-sm text-foreground [@media(hover:none)]:h-9"
     >
       <SquareIcon aria-hidden className="size-3 fill-current" />
       {intl.formatMessage({ id: "chat.statusPanel.runningStop" })}
@@ -525,7 +633,7 @@ function RunningStatusItem({
       ) : null}
       <SquareTerminalIcon className="pointer-events-none relative z-[1] mt-0.5 size-4 shrink-0 text-foreground-subtle" />
       <div className="pointer-events-none relative z-[1] flex min-w-0 flex-1 flex-col gap-1.5">
-        <p className="line-clamp-2 text-ui-base leading-5 text-foreground">
+        <p className="line-clamp-2 break-words [overflow-wrap:anywhere] text-ui-base leading-5 text-foreground">
           {work.title}
         </p>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-base">
@@ -580,10 +688,10 @@ function WorkflowRunStopButton({
         onCancel(workId);
       }}
       className={cn(
-        "pointer-events-none absolute right-1.5 top-1.5 z-[2] h-6 gap-1 bg-menu-hover px-1.5 text-ui-sm text-foreground opacity-0 transition-opacity",
+        "pointer-events-none absolute right-1.5 top-1.5 z-[2] h-7 gap-1 bg-menu-hover px-2 text-ui-sm text-foreground opacity-0 transition-opacity",
         "hover:bg-[image:linear-gradient(var(--color-hover),var(--color-hover))]",
         "group-hover/wf-run:pointer-events-auto group-hover/wf-run:opacity-100 group-focus-within/wf-run:pointer-events-auto group-focus-within/wf-run:opacity-100",
-        "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:size-8 [@media(hover:none)]:bg-transparent [@media(hover:none)]:p-0 [@media(hover:none)]:text-foreground-subtle [@media(hover:none)]:opacity-100",
+        "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:size-9 [@media(hover:none)]:bg-transparent [@media(hover:none)]:p-0 [@media(hover:none)]:text-foreground-subtle [@media(hover:none)]:opacity-100",
       )}
     >
       <SquareIcon aria-hidden className="size-2.5 fill-current [@media(hover:none)]:size-3" />
@@ -789,7 +897,7 @@ function RunningSubagentRow({
         />
       </span>
       <div className="pointer-events-none relative z-[1] flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="line-clamp-2 text-ui-base leading-5 text-foreground">
+        <span className="line-clamp-2 break-words [overflow-wrap:anywhere] text-ui-base leading-5 text-foreground">
           {subagent.title}
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-base">
@@ -844,7 +952,7 @@ function EndedBashWorkRow({
     >
       <SquareTerminalIcon className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="line-clamp-2 text-ui-base leading-5 text-foreground">{work.title}</p>
+        <p className="line-clamp-2 break-words [overflow-wrap:anywhere] text-ui-base leading-5 text-foreground">{work.title}</p>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-ui-base">
           <span
             className={cn(
@@ -869,13 +977,19 @@ function EndedBashWorkRow({
 }
 
 /** 本轮已结束的 workflow run 结果行：状态词收尾，详情仍走历史目录。 */
-function EndedWorkflowRunRow({ run }: { run: WorkflowRunState }) {
+function EndedWorkflowRunRow({
+  modelTitle,
+  run,
+}: {
+  modelTitle?: string;
+  run: WorkflowRunState;
+}) {
   const { intl } = useNibiIntl();
   const statusWord = intl.formatMessage({
     id: `chat.toolCall.workflow.run.status.${run.status}`,
   });
-  const name =
-    run.toolCallId ?? intl.formatMessage({ id: "chat.toolCall.workflow.fallbackName" });
+  // 修复原因：不把内部 toolCallId 暴露给用户；优先显示联接到的人类可读标题，缺失时走通用工作流名称。
+  const name = modelTitle ?? intl.formatMessage({ id: "chat.toolCall.workflow.fallbackName" });
   return (
     <li
       data-workflow-run-id={run.runId}
@@ -884,7 +998,7 @@ function EndedWorkflowRunRow({ run }: { run: WorkflowRunState }) {
     >
       <Workflow className="mt-0.5 size-4 shrink-0 text-foreground-subtle" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="line-clamp-2 text-ui-base leading-5 text-foreground">{name}</p>
+        <p className="line-clamp-2 break-words [overflow-wrap:anywhere] text-ui-base leading-5 text-foreground">{name}</p>
         <span
           className={cn(
             "text-ui-base",
@@ -949,7 +1063,7 @@ function PlanStatusIcon({ status }: { status: PlanState["items"][number]["status
     return (
       <ArrowRightIcon
         aria-hidden
-        className="mt-0.5 size-3.5 shrink-0 text-foreground"
+        className="mt-0.5 size-3.5 shrink-0 text-primary"
       />
     );
   }
@@ -966,18 +1080,21 @@ function PlanStatusItemRows({ items }: { items: PlanState["items"] }) {
     <li
       key={item.id}
       data-plan-status={item.status}
-      className="flex min-h-8 items-start gap-2 rounded-lg px-2 py-1.5 text-ui-base hover:bg-[var(--color-hover)]"
+      className={cn(
+        "flex min-h-8 items-start gap-2 rounded-lg px-2 py-1.5 text-ui-base hover:bg-[var(--color-hover)]",
+        item.status === "inProgress" && "bg-primary/6 font-medium",
+      )}
     >
       <PlanStatusIcon status={item.status} />
-      <span
-        title={item.content}
-        className={cn(
-          "line-clamp-2 min-w-0 flex-1 break-words leading-5",
-          item.status === "completed"
-            ? "text-foreground-subtlest line-through"
-            : "text-foreground",
-        )}
-      >
+        <span
+          title={item.content}
+          className={cn(
+            "line-clamp-2 min-w-0 flex-1 break-words leading-5",
+            item.status === "completed"
+              ? "text-foreground-subtlest/75 line-through decoration-foreground-subtlest/45"
+              : "text-foreground",
+          )}
+        >
         {item.content}
       </span>
     </li>
@@ -1016,6 +1133,7 @@ function GitStatusDetails({
 
   return (
     <div className="space-y-0">
+      <StatusPopoverHeader title={intl.formatMessage({ id: "chat.capsule.header.git" })} />
       <button
         type="button"
         disabled={!canOpenReview}
@@ -1034,8 +1152,18 @@ function GitStatusDetails({
           {intl.formatMessage({ id: "chat.statusPanel.changes" })}
         </span>
         <span className="shrink-0 font-mono tabular-nums">
-          <span className="text-diff-added">+{git.added}</span>{" "}
-          <span className="text-diff-removed">-{git.removed}</span>
+          <span
+            className="text-diff-added"
+            title={intl.formatMessage({ id: "chat.capsule.diffAdded" }, { count: git.added })}
+          >
+            +{git.added}
+          </span>{" "}
+          <span
+            className="text-diff-removed"
+            title={intl.formatMessage({ id: "chat.capsule.diffRemoved" }, { count: git.removed })}
+          >
+            -{git.removed}
+          </span>
         </span>
       </button>
       <GitBranchSwitcher
@@ -1045,7 +1173,7 @@ function GitStatusDetails({
         dirtyFileCount={git.dirtyFileCount}
         onRefreshGit={onRefreshGit}
         className="w-full px-0 pt-0"
-        triggerClassName="flex h-8 w-full min-w-0 justify-start gap-2 rounded-lg px-2 text-left text-ui-base text-foreground hover:bg-[var(--color-hover)] hover:text-foreground [&>span]:max-w-[calc(100%-3.5rem)] [&_svg:first-child]:text-foreground"
+        triggerClassName="flex h-8 w-full min-w-0 justify-start gap-2 rounded-lg px-2 text-left text-ui-base text-foreground hover:bg-[var(--color-hover)] hover:text-foreground [&>span]:!max-w-none [&>span]:flex-1 [&_svg:first-child]:text-foreground"
         popoverClassName="w-72 max-w-[calc(100vw-2rem)]"
         branchListClassName="max-h-56"
         // 胶囊浮层固定向上展开；内层分支弹窗跟随同一方向，避免向下弹进输入框。
@@ -1065,17 +1193,21 @@ function GitStatusDetails({
   );
 }
 
-/** Goal 详情：完整目标正文打头，一行「已运行 {duration}」+ 暂停／恢复，下方既有轮次记录。 */
+/** Goal 详情：完整目标正文打头，一行「已运行 {duration}」+ 编辑／暂停／恢复，下方既有轮次记录。 */
 function GoalStatusDetails({
   model,
+  onEditGoal,
   onPauseGoal,
   onResumeGoal,
 }: {
   model: ConversationStatusPanelModel;
+  onEditGoal?: () => void;
   onPauseGoal?: () => void;
   onResumeGoal?: () => void;
 }) {
   const { intl } = useNibiIntl();
+  const shared = useContext(StatusCapsuleContext);
+  const [expandedForObjective, setExpandedForObjective] = useState<string | null>(null);
   const goal = model.goal;
   const isPausable =
     goal?.status === "active" || goal?.status === "verifying" || goal?.status === "notSatisfied";
@@ -1102,7 +1234,7 @@ function GoalStatusDetails({
         type="button"
         variant="ghost"
         size="icon-sm"
-        className="size-6 shrink-0"
+        className="size-7 shrink-0 [@media(hover:none)]:size-9"
         data-goal-action="pause"
         disabled={!onPauseGoal}
         aria-label={intl.formatMessage({ id: "chat.target.pause" })}
@@ -1117,7 +1249,7 @@ function GoalStatusDetails({
         type="button"
         variant="ghost"
         size="icon-sm"
-        className="size-6 shrink-0"
+        className="size-7 shrink-0 [@media(hover:none)]:size-9"
         data-goal-action="resume"
         disabled={!onResumeGoal}
         aria-label={intl.formatMessage({ id: "chat.target.resume" })}
@@ -1133,15 +1265,54 @@ function GoalStatusDetails({
     />
   ) : null;
 
+  const canExpandObjective = goal.objective.trim().length > 110 || goal.objective.includes("\n");
+  const objectiveExpanded = expandedForObjective === goal.objective;
+  const completedIterationCount = iterationRows.filter((row) => row.completed).length;
+
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      {/* 完整目标正文打头；短标题只活在胶囊上，浮层里不再重复。 */}
+      <StatusPopoverHeader
+        title={intl.formatMessage({ id: "chat.capsule.header.goal" })}
+        right={
+          iterationRows.length > 0
+            ? `${completedIterationCount}/${iterationRows.length}`
+            : undefined
+        }
+      />
+      {/* 完整目标正文打头；短标题只活在胶囊上，浮层里不再重复；超长正文可按需展开阅读。 */}
       <p
         data-goal-objective={goal.objective}
-        className="line-clamp-3 min-w-0 break-words px-2 py-1 text-ui-base leading-5 text-foreground"
+        className={cn(
+          "min-w-0 break-words px-2 py-1 text-ui-base leading-5 text-foreground",
+          !objectiveExpanded && "line-clamp-3",
+        )}
       >
         {goal.objective}
       </p>
+      {canExpandObjective ? (
+        <button
+          type="button"
+          data-goal-objective-toggle=""
+          className="ml-0.5 inline-flex self-start items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium text-foreground-subtle transition-colors hover:bg-[var(--color-hover)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
+          onClick={() =>
+            setExpandedForObjective((current) =>
+              current === goal.objective ? null : goal.objective,
+            )
+          }
+        >
+          <span>
+            {intl.formatMessage({
+              id: objectiveExpanded
+                ? "chat.capsule.goal.collapseObjective"
+                : "chat.capsule.goal.expandObjective",
+            })}
+          </span>
+          <ChevronUpIcon
+            aria-hidden="true"
+            className={cn("size-3 transition-transform", !objectiveExpanded && "rotate-180")}
+          />
+        </button>
+      ) : null}
       <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1">
         <span
           className="shrink-0 text-ui-sm tabular-nums text-foreground-subtle"
@@ -1149,7 +1320,28 @@ function GoalStatusDetails({
         >
           {intl.formatMessage({ id: "chat.capsule.goalElapsed" }, { duration: elapsed })}
         </span>
-        {control ? <span className="ml-auto flex shrink-0 items-center">{control}</span> : null}
+        <span className="ml-auto flex shrink-0 items-center gap-0.5">
+          {onEditGoal ? (
+            <ControlHintTooltip title={intl.formatMessage({ id: "chat.capsule.goal.edit" })}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 shrink-0 [@media(hover:none)]:size-9"
+                data-goal-action="edit"
+                aria-label={intl.formatMessage({ id: "chat.capsule.goal.edit" })}
+                onClick={() => {
+                  // 修复原因：与队列消息编辑风格统一，先关闭浮层再拉起主输入框 editBar 编辑目标。
+                  shared?.setOpen(null);
+                  onEditGoal();
+                }}
+              >
+                <PencilIcon className="size-3.5" />
+              </Button>
+            </ControlHintTooltip>
+          ) : null}
+          {control}
+        </span>
       </div>
       {iterationRows.length > 0 ? (
         <ul className="min-w-0 space-y-0">
@@ -1214,6 +1406,7 @@ function ConversationStatusPanelImpl({
   parentSessionId,
   onRefreshGit,
   onOpenGitReview,
+  onEditGoal,
   onPauseGoal,
   onResumeGoal,
   onOpenBackgroundBash,
@@ -1310,10 +1503,33 @@ function ConversationStatusPanelImpl({
           : goalStatus === "failed"
             ? intl.formatMessage({ id: "chat.capsule.goal.failed" })
             : null;
+  const goalElapsedSeconds = goal ? getConversationGoalElapsedSeconds(goal, now) : 0;
+  const goalDetailLabel = goalIsActive
+    ? formatDurationUnits(goalElapsedSeconds, intl.formatMessage)
+    : goalStatus === "verified"
+      ? intl.formatMessage({ id: "chat.goalVerification.complete" })
+      : goalStatusWord ?? undefined;
+  const goalFullObjective = goal?.objective.trim() ?? "";
+  const goalTooltip =
+    goalTitle && goalFullObjective && goalFullObjective !== goalTitle
+      ? `${goalTitle} — ${goalFullObjective}`
+      : goalTitle ?? undefined;
+  const goalTone = goalIsActive
+    ? "active"
+    : goalStatus === "verified"
+      ? "verified"
+      : goalStatus === "paused" || goalStatus === "notSatisfied"
+        ? "warning"
+        : goalStatus === "failed"
+          ? "destructive"
+          : undefined;
   const goalCapsule =
     goal && goalTitle ? (
       <StatusCapsule
         id="goal"
+        tone={goalTone}
+        accessibleDetail={goalDetailLabel}
+        tooltip={goalTooltip}
         icon={
           goalStatus === "verified" ? (
             <CircleCheckBigIcon className="size-4 text-success" />
@@ -1324,11 +1540,8 @@ function ConversationStatusPanelImpl({
         label={goalTitle}
         secondary={
           goalIsActive ? (
-            <span data-goal-elapsed-seconds={getConversationGoalElapsedSeconds(goal, now)}>
-              {formatDurationUnits(
-                getConversationGoalElapsedSeconds(goal, now),
-                intl.formatMessage,
-              )}
+            <span data-goal-elapsed-seconds={goalElapsedSeconds}>
+              {formatDurationUnits(goalElapsedSeconds, intl.formatMessage)}
             </span>
           ) : goalStatus === "verified" ? (
             // verified 只显示与面板一致的绿色完成图标（图标槽已带），不再补「已完成」文字。
@@ -1338,7 +1551,12 @@ function ConversationStatusPanelImpl({
           )
         }
       >
-        <GoalStatusDetails model={model} onPauseGoal={onPauseGoal} onResumeGoal={onResumeGoal} />
+        <GoalStatusDetails
+          model={model}
+          onEditGoal={onEditGoal}
+          onPauseGoal={onPauseGoal}
+          onResumeGoal={onResumeGoal}
+        />
       </StatusCapsule>
     ) : null;
 
@@ -1348,19 +1566,31 @@ function ConversationStatusPanelImpl({
   const todoIsAllCompleted = Boolean(
     todo && todo.totalCount > 0 && todo.completedCount >= todo.totalCount,
   );
-  const todoWord = todoHasInProgress
-    ? intl.formatMessage({ id: "chat.capsule.todo.running" })
-    : todo && todo.completedCount > 0
-      ? intl.formatMessage({ id: "chat.capsule.todo.completed" })
-      : intl.formatMessage({ id: "chat.capsule.todo.pending" });
+  // 修复原因：部分完成且当前无执行项时不再误标「已完成」，改按「全部完成 > 执行中 > 已推进 > 待处理」语义分层。
+  const todoWord = todoIsAllCompleted
+    ? intl.formatMessage({ id: "chat.capsule.todo.completed" })
+    : todoHasInProgress
+      ? intl.formatMessage({ id: "chat.capsule.todo.running" })
+      : todo && todo.completedCount > 0
+        ? intl.formatMessage({ id: "chat.capsule.todo.partial" })
+        : intl.formatMessage({ id: "chat.capsule.todo.pending" });
+  const todoPercent =
+    todo && todo.totalCount > 0 ? Math.round((todo.completedCount / todo.totalCount) * 100) : 0;
   const todoCapsule = todo ? (
     <StatusCapsule
       id="todo"
+      tone={todoIsAllCompleted ? "verified" : todoHasInProgress ? "active" : undefined}
+      accessibleDetail={`${todo.completedCount}/${todo.totalCount}`}
+      tooltip={`${todoWord} (${todo.completedCount}/${todo.totalCount})`}
       icon={
         todoIsAllCompleted ? (
           <CheckCircle2Icon className="size-4 text-success" />
         ) : (
-          <ListChecksIcon className="size-4" />
+          <TodoProgressRingIcon
+            active={todoHasInProgress}
+            completed={todo.completedCount}
+            total={todo.totalCount}
+          />
         )
       }
       label={todoWord}
@@ -1370,6 +1600,22 @@ function ConversationStatusPanelImpl({
         </span>
       }
     >
+      <StatusPopoverHeader
+        title={intl.formatMessage({ id: "chat.capsule.header.todo" })}
+        right={`${todoPercent}%`}
+      />
+      <div
+        aria-hidden="true"
+        className="mx-2 mb-2 mt-0.5 h-0.5 overflow-hidden rounded-full bg-border/60"
+      >
+        <div
+          className={cn(
+            "h-full rounded-full transition-[width] duration-200",
+            todoIsAllCompleted ? "bg-success" : "bg-primary",
+          )}
+          style={{ width: `${Math.min(100, todoPercent)}%` }}
+        />
+      </div>
       {/* 浮层完整渲染权威清单（保持投影原序），取代旧面板的三项聚焦窗口。 */}
       <ul className="space-y-0 pb-1">
         <PlanStatusItemRows items={todo.displayItems} />
@@ -1379,26 +1625,38 @@ function ConversationStatusPanelImpl({
 
   // ── Git 胶囊 ────────────────────────────────────────────────────────────────
   const canRenderGit = Boolean(model.git && gitSummary && onRefreshGit);
+  const gitLabel = model.git
+    ? model.git.dirtyFileCount > 0
+      ? intl.formatMessage(
+          { id: "chat.capsule.files" },
+          { count: String(model.git.dirtyFileCount) },
+        )
+      : intl.formatMessage({ id: "chat.statusPanel.changes" })
+    : "";
   const gitCapsule =
     canRenderGit && model.git ? (
       <StatusCapsule
         id="git"
+        accessibleDetail={`+${model.git.added} -${model.git.removed}`}
+        tooltip={`${gitLabel} (+${model.git.added} / -${model.git.removed})`}
         icon={<FileDiffIcon className="size-4" />}
-        label={
-          model.git.dirtyFileCount > 0
-            ? intl.formatMessage(
-                { id: "chat.capsule.files" },
-                { count: String(model.git.dirtyFileCount) },
-              )
-            : intl.formatMessage({ id: "chat.statusPanel.changes" })
-        }
+        label={gitLabel}
         secondary={
           <>
-            {/* 颜色不是唯一状态说明：增删两数带文字标题。 */}
-            <span className="text-diff-added" title={intl.formatMessage({ id: "chat.capsule.fileChanged" })}>
+            {/* 颜色不是唯一状态说明：增删两数各自展示语义化的行数说明。 */}
+            <span
+              className="text-diff-added"
+              title={intl.formatMessage({ id: "chat.capsule.diffAdded" }, { count: model.git.added })}
+            >
               +{model.git.added}
             </span>
-            <span className="text-diff-removed" title={intl.formatMessage({ id: "chat.capsule.fileChanged" })}>
+            <span
+              className="text-diff-removed"
+              title={intl.formatMessage(
+                { id: "chat.capsule.diffRemoved" },
+                { count: model.git.removed },
+              )}
+            >
               -{model.git.removed}
             </span>
           </>
@@ -1449,6 +1707,14 @@ function ConversationStatusPanelImpl({
         ? activity.failedCount
         : activity.completedCount;
   const activityNow = useSecondClock(activity.runningCount > 0);
+  const activityTone =
+    activity.result === "failed"
+      ? "destructive"
+      : activity.result === "running"
+        ? "active"
+        : activity.result === "completed"
+          ? "idle"
+          : undefined;
   const activityCapsule =
     activity.runningCount > 0 || activity.endedCount > 0 || hasHistoryEntry ? (
       <StatusCapsule
@@ -1462,11 +1728,21 @@ function ConversationStatusPanelImpl({
         }}
         icon={<MonitorActivityIcon className="size-4" />}
         label={activityLabel}
+        accessibleDetail={typeof activityCount === "number" ? String(activityCount) : undefined}
+        tooltip={
+          typeof activityCount === "number" ? `${activityLabel} (${activityCount})` : activityLabel
+        }
         secondary={
           typeof activityCount === "number" ? <span>{activityCount}</span> : null
         }
-        tone={activity.result === "failed" ? "destructive" : undefined}
+        tone={activityTone}
       >
+        <StatusPopoverHeader title={intl.formatMessage({ id: "chat.capsule.header.activity" })} />
+        {activity.runningCount > 0 ? (
+          <p className="px-2 pb-1 pt-0.5 text-ui-xs font-medium text-foreground-subtle">
+            {intl.formatMessage({ id: "chat.capsule.activity.sectionRunning" })}
+          </p>
+        ) : null}
         {activity.runningBashWorks.length > 0 ? (
           <ul className="space-y-0">
             {activity.runningBashWorks.map((work) => (
@@ -1526,6 +1802,9 @@ function ConversationStatusPanelImpl({
               activity.runningCount > 0 && "border-t border-border/50 pt-2",
             )}
           >
+            <p className="px-2 pb-1 pt-0.5 text-ui-xs font-medium text-foreground-subtle">
+              {intl.formatMessage({ id: "chat.capsule.activity.sectionEnded" })}
+            </p>
             {activity.endedBashWorks.length > 0 ? (
               <ul className="space-y-0">
                 {activity.endedBashWorks.map((work) => (
@@ -1534,9 +1813,18 @@ function ConversationStatusPanelImpl({
               </ul>
             ) : null}
             {activity.endedWorkflowRuns.length > 0 ? (
-              <ul className="space-y-0">
+              <ul
+                className={cn(
+                  "space-y-0",
+                  activity.endedBashWorks.length > 0 && "mt-1 border-t border-border/50 pt-1",
+                )}
+              >
                 {activity.endedWorkflowRuns.map((run) => (
-                  <EndedWorkflowRunRow key={run.runId} run={run} />
+                  <EndedWorkflowRunRow
+                    key={run.runId}
+                    run={run}
+                    modelTitle={activity.endedWorkflowTitleByRunId[run.runId]}
+                  />
                 ))}
               </ul>
             ) : null}
@@ -1562,7 +1850,7 @@ function ConversationStatusPanelImpl({
             />
             <EndedDirectoryRow
               count={hasWorkflowDirectory ? endedWorkflowRunCount : 0}
-              icon={<CheckCircle2Icon className="size-4 shrink-0 text-foreground-subtle" />}
+              icon={<Workflow className="size-4 shrink-0 text-foreground-subtle" />}
               label={intl.formatMessage({ id: "chat.statusPanel.endedWorkflows" })}
               separated={
                 activity.runningCount + activity.endedCount > 0 || hasSubagentDirectory

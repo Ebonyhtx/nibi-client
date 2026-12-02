@@ -20,6 +20,7 @@ const {
   layerMock,
   queueProps,
   sendCommandMock,
+  statusPanelProps,
   timelineProps,
 } = vi.hoisted(() => ({
   composerProps: [] as Array<Record<string, unknown>>,
@@ -50,6 +51,7 @@ const {
       status: "accepted",
     }),
   ),
+  statusPanelProps: [] as Array<{ onEditGoal?: () => void }>,
   timelineProps: [] as Array<{
     bottomDock?: ReactNode;
     scrollMemoryKey?: string | null;
@@ -98,6 +100,9 @@ const servicesMock = vi.hoisted(() => ({
   nibiTaskService: {
     restartWorkspaceProcess: vi.fn(),
   },
+  projectService: {
+    resolveSessionDirectories: vi.fn(async () => ({ projectId: null })),
+  },
 }));
 
 vi.mock("@/components/ui/toast.js", () => ({ toast: toastMock }));
@@ -145,12 +150,18 @@ vi.mock("@/store/StoreProvider.js", () => ({
   useNibiStoreWithDefault: (_selector: unknown, fallback: unknown) => fallback,
 }));
 
+const draftConfigControlMock = vi.hoisted(() => ({
+  modelSelectionRead: { state: { status: "loading" } as Record<string, unknown>, reload: vi.fn() },
+  draftConfig: {} as Record<string, unknown>,
+}));
+
 vi.mock("@/v4/composer/useDraftConfigControl.js", () => ({
   buildDraftCreateConfigPayload: () => ({}),
   useDraftConfigControl: () => ({
-    modelSelectionRead: { state: { status: "loading" }, reload: vi.fn() },
+    draftConfig: draftConfigControlMock.draftConfig,
+    modelSelectionRead: draftConfigControlMock.modelSelectionRead,
     captureAcceptedModelSelection: () => vi.fn(),
-    draftConfigRef: { current: {} },
+    draftConfigRef: { current: draftConfigControlMock.draftConfig },
     draftConfigSeedSignal: 0,
     handleDraftSelectModel: vi.fn(),
     handleDraftSelectThought: vi.fn(),
@@ -170,7 +181,12 @@ vi.mock("@/v4/ConversationComposer.js", async () => {
   return {
     ConversationComposer: (props: Record<string, unknown>) => {
       composerProps.push(props);
-      return React.createElement("div", { "data-testid": "mock-composer" });
+      return React.createElement(
+        Fragment,
+        null,
+        props.statusContent as ReactNode,
+        React.createElement("div", { "data-testid": "mock-composer" }),
+      );
     },
   };
 });
@@ -205,7 +221,10 @@ vi.mock("@/v4/ConversationStatusPanel.js", async () => {
   return {
     ComposerStatusRow: ({ children }: { children: React.ReactNode }) =>
       React.createElement("div", null, children),
-    ConversationStatusPanel: () => React.createElement("div", { "data-testid": "mock-status" }),
+    ConversationStatusPanel: (props: Record<string, unknown>) => {
+      statusPanelProps.push(props as (typeof statusPanelProps)[number]);
+      return React.createElement("div", { "data-testid": "mock-status" });
+    },
   };
 });
 
@@ -429,7 +448,10 @@ afterEach(() => {
   }));
   headerProps.length = 0;
   queueProps.length = 0;
+  statusPanelProps.length = 0;
   timelineProps.length = 0;
+  draftConfigControlMock.modelSelectionRead = { state: { status: "loading" }, reload: vi.fn() };
+  draftConfigControlMock.draftConfig = {};
   projectionState.current = null;
   delete (globalThis as { document?: unknown }).document;
   delete (globalThis as { window?: unknown }).window;
@@ -1272,6 +1294,119 @@ describe("SessionPane user query editing", () => {
 
     expect(headerProps.at(-1)?.onRename).toBeUndefined();
     expect(headerProps.at(-1)?.onDelete).toBeUndefined();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("opens goal editing in the main composer with editBar and dispatches sendGoalCommand on save", async () => {
+    const selection = {
+      providerId: "provider-a",
+      modelId: "model-a",
+      options: { reasoningLevel: "high" },
+    };
+    draftConfigControlMock.modelSelectionRead = {
+      state: {
+        status: "ready",
+        view: {
+          revision: 1,
+          providers: [
+            {
+              providerId: "provider-a",
+              config: {},
+              models: [
+                {
+                  modelId: "model-a",
+                  config: {
+                    optionSpecs: { reasoningLevel: { values: ["low", "high"], map: "{}" } },
+                  },
+                },
+              ],
+            },
+          ],
+          preferredSelection: selection,
+        },
+      },
+      reload: vi.fn(),
+    };
+    draftConfigControlMock.draftConfig = {
+      mode: "build",
+      planEnabled: false,
+      modelSelection: selection,
+    };
+
+    const snapshotWithGoal: ConversationSnapshot = {
+      ...makeSnapshot(),
+      goal: {
+        objective: "旧长期目标文案",
+        status: "active",
+        iteration: 1,
+        verifications: [],
+      },
+    };
+    projectionState.current = {
+      status: "live",
+      snapshot: snapshotWithGoal,
+      subscriptionId: "sub-1",
+      lastError: null,
+      optimisticCommands: [],
+      loadingOlder: false,
+    };
+    const root: Root = createRoot(installMinimalDom());
+
+    await act(async () => {
+      root.render(
+        createElement(
+          NibiIntlProvider,
+          { initialLocale: "zh-CN" },
+          createElement(SessionPane, {
+            paneId: "workspace-main",
+            sessionId: "session-1",
+            workspacePath: "/workspace",
+          }),
+        ),
+      );
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      expect(statusPanelProps.length).toBeGreaterThan(0);
+      statusPanelProps.at(-1)?.onEditGoal?.();
+      await flushMicrotasks();
+    });
+
+    const editingComposer = composerProps.at(-1);
+    expect(editingComposer?.editBar).toBeTruthy();
+    expect(String(editingComposer?.draftScopeId)).toContain("composer-edit:");
+    expect((editingComposer?.composerDraft as { text?: string } | undefined)?.text).toBe(
+      "旧长期目标文案",
+    );
+
+    await act(async () => {
+      const result = await (
+        editingComposer?.onSendText as
+          | ((text: string, options?: Record<string, unknown>) => Promise<unknown>)
+          | undefined
+      )?.("  新长期目标文案  ", { attachments: [] });
+      expect(result).toBe("sent");
+      composerProps.at(-1)?.onSubmissionSettled?.("sent");
+      await flushMicrotasks();
+    });
+
+    expect(sendCommandMock).toHaveBeenCalledTimes(1);
+    expect(sendCommandMock.mock.calls[0]?.[0]).toMatchObject({
+      type: "sendGoalCommand",
+      sessionId: "session-1",
+      payload: {
+        text: "新长期目标文案",
+        displayText: "/goal 新长期目标文案",
+        mode: "build",
+        planEnabled: false,
+        modelSelection: selection,
+      },
+    });
+    expect(composerProps.at(-1)?.editBar).toBeUndefined();
 
     await act(async () => {
       root.unmount();

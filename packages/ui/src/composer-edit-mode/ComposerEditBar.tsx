@@ -36,7 +36,9 @@ export function ComposerEditBar({
   const title =
     target.kind === "userQuery"
       ? intl.formatMessage({ id: "chat.composerEdit.title.userQuery" })
-      : intl.formatMessage({ id: "chat.composerEdit.title.queueItem" });
+      : target.kind === "queueItem"
+        ? intl.formatMessage({ id: "chat.composerEdit.title.queueItem" })
+        : intl.formatMessage({ id: "chat.composerEdit.title.goal" });
   const effectiveRewindDisabled =
     rewindDisabled ||
     state === "submitting" ||

@@ -397,6 +397,8 @@ export interface ConversationActivityCapsuleSummary {
   /** 本轮（未收起）已结束明细：Bash 与 workflow run；Subagent 无明细投影。 */
   endedBashWorks: BackgroundWorkSummary[];
   endedWorkflowRuns: WorkflowRunState[];
+  /** 已结束 workflow run 的权威展示标题（按 workId ≡ runId 联接自 backgroundWorks）。 */
+  endedWorkflowTitleByRunId: Readonly<Record<string, string>>;
   endedCount: number;
   failedCount: number;
   stoppedCount: number;
@@ -436,6 +438,12 @@ export function buildActivityCapsuleSummary(input: {
       work.status !== "running" &&
       !dismissed?.workIds.includes(work.workId),
   );
+  const endedWorkflowTitleByRunId: Record<string, string> = {};
+  for (const work of input.backgroundWorks ?? []) {
+    if (work.kind === "workflow" && work.title && work.title !== work.workId) {
+      endedWorkflowTitleByRunId[work.workId] = work.title;
+    }
+  }
   // 已结束的 workflow run：pending/running 之外的都是终态，按已收起身份清单过滤。
   const endedWorkflowRuns = (input.workflowRuns ?? []).filter(
     (run) =>
@@ -482,6 +490,7 @@ export function buildActivityCapsuleSummary(input: {
     runningCount,
     endedBashWorks,
     endedWorkflowRuns,
+    endedWorkflowTitleByRunId,
     endedCount,
     failedCount,
     stoppedCount,

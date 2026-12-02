@@ -15,6 +15,7 @@ export type {
   ComposerEditWorkspaceMode,
   ComposerEditWorkspaceRewind,
   ComposerEditWorkspaceRewindReason,
+  ComposerGoalEditTarget,
   ComposerQueueItemEditTarget,
   ComposerUserQueryEditTarget,
 } from "./contract.js";
@@ -31,6 +32,7 @@ export {
   composerEditQueueItemId,
   composerEditRowId,
   composerEditTargetIdentity,
+  isGoalEditTarget,
   isQueueItemEditTarget,
   isSameComposerEditTarget,
   isUserQueryEditTarget,

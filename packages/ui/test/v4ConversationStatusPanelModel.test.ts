@@ -758,6 +758,38 @@ describe("buildActivityCapsuleSummary", () => {
     });
     expect(workflowRunOpenTarget({ runId: "r", title: "名字" })).toBeNull();
   });
+
+  it("joins human-readable workflow titles onto ended runs and drops placeholder runId titles", () => {
+    const backgroundWorks = [
+      backgroundWork({
+        workId: "dwfrun-named",
+        kind: "workflow",
+        title: "文档发布工作流",
+        status: "resultPending",
+        endedAt: 900,
+      }),
+      backgroundWork({
+        workId: "dwfrun-placeholder",
+        kind: "workflow",
+        title: "dwfrun-placeholder",
+        status: "resultPending",
+        endedAt: 900,
+      }),
+    ];
+    const workflowRuns = [
+      workflowRun({ runId: "dwfrun-named", toolCallId: "tool-1", status: "completed" }),
+      workflowRun({ runId: "dwfrun-placeholder", toolCallId: "tool-2", status: "errored" }),
+    ];
+    const summary = buildActivityCapsuleSummary({
+      model: capsuleModel({ backgroundWorks, workflowRuns }),
+      backgroundWorks,
+      workflowRuns,
+    });
+
+    expect(summary.endedWorkflowTitleByRunId).toEqual({
+      "dwfrun-named": "文档发布工作流",
+    });
+  });
 });
 
 describe("通用模式 Git 投影", () => {

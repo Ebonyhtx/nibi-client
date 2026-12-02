@@ -27,7 +27,16 @@ export interface ComposerQueueItemEditTarget {
   queueItemId: string;
 }
 
-export type ComposerEditTarget = ComposerUserQueryEditTarget | ComposerQueueItemEditTarget;
+export interface ComposerGoalEditTarget {
+  kind: "goal";
+  sessionId: string;
+  workspaceKey: string;
+}
+
+export type ComposerEditTarget =
+  | ComposerUserQueryEditTarget
+  | ComposerQueueItemEditTarget
+  | ComposerGoalEditTarget;
 
 /**
  * 投影驱动的失效原因：
@@ -134,9 +143,13 @@ export function composerEditSessionKey(workspaceKey: string, sessionId: string):
 
 /** 目标身份只用于比较/请求去重，不进入协议。 */
 export function composerEditTargetKey(target: ComposerEditTarget): string {
-  return `${target.workspaceKey}\u0000${target.sessionId}\u0000${target.kind}\u0000${
-    target.kind === "userQuery" ? target.rowId : target.queueItemId
-  }`;
+  const targetId =
+    target.kind === "userQuery"
+      ? target.rowId
+      : target.kind === "queueItem"
+        ? target.queueItemId
+        : "goal";
+  return `${target.workspaceKey}\u0000${target.sessionId}\u0000${target.kind}\u0000${targetId}`;
 }
 
 export function composerEditScopeId(target: ComposerEditTarget): string {
@@ -151,7 +164,11 @@ export function isComposerEditScopeId(scopeId: string): boolean {
  * 网络/宿主侧命令的唯一构造点。路由测试与 SessionPane 共用这里，避免两边对
  * editUserQuery / editQueueItem 的字段集合产生分叉。
  */
-export function buildComposerEditSubmitCommand(input: ComposerEditSubmitInput): {
+export function buildComposerEditSubmitCommand(
+  input: Omit<ComposerEditSubmitInput, "target"> & {
+    target: ComposerUserQueryEditTarget | ComposerQueueItemEditTarget;
+  },
+): {
   type: "editUserQuery" | "editQueueItem";
   payload: Record<string, unknown>;
 } {

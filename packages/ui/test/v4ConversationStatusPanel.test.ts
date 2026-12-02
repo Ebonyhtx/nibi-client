@@ -487,4 +487,204 @@ describe("ConversationStatusPanel capsules", () => {
     );
     expect(ids).toEqual(["goal", "todo", "git", "activity"]);
   });
+
+  it("distinguishes partial todo completion from full completion", async () => {
+    await renderPanel({
+      workspacePath: "/repo",
+      plan: planState({
+        items: [
+          { id: "1", content: "第一步已完成", status: "completed" },
+          { id: "2", content: "第二步待开始", status: "pending" },
+        ],
+      }),
+    });
+
+    expect(screen.getByText("chat.capsule.todo.partial")).toBeTruthy();
+    expect(capsule("todo").getAttribute("data-capsule-tone")).toBeNull();
+    expect(document.querySelector("[data-status-capsule-secondary]")?.textContent).toBe("1/2");
+
+    cleanup();
+    await renderPanel({
+      workspacePath: "/repo",
+      plan: planState({
+        items: [
+          { id: "1", content: "第一步已完成", status: "completed" },
+          { id: "2", content: "第二步已完成", status: "completed" },
+        ],
+      }),
+    });
+
+    expect(screen.getByText("chat.capsule.todo.completed")).toBeTruthy();
+    expect(capsule("todo").getAttribute("data-capsule-tone")).toBe("verified");
+  });
+
+  it("renders joined workflow title or fallback name on ended runs without exposing toolCallId", async () => {
+    await renderPanel({
+      workspacePath: "/repo",
+      backgroundWorks: [
+        backgroundWork({
+          workId: "dwfrun-named",
+          kind: "workflow",
+          title: "多代理归档任务",
+          status: "resultPending",
+          endedAt: 900,
+        }),
+      ],
+      workflowRuns: [
+        workflowRun({
+          runId: "dwfrun-named",
+          toolCallId: "internal-tool-call-1",
+          status: "completed",
+        }),
+        workflowRun({
+          runId: "dwfrun-unnamed",
+          toolCallId: "internal-tool-call-2",
+          status: "errored",
+        }),
+      ],
+    });
+
+    await openCapsule("activity");
+    const popoverText =
+      document.querySelector('[data-status-capsule-content="activity"]')?.textContent ?? "";
+    expect(popoverText).toContain("多代理归档任务");
+    expect(popoverText).toContain("chat.toolCall.workflow.fallbackName");
+    expect(popoverText).not.toContain("internal-tool-call-1");
+    expect(popoverText).not.toContain("internal-tool-call-2");
+  });
+
+  it("expands and collapses long goal objectives inside the goal popover", async () => {
+    const longObjective = `${"长目标说明段落。".repeat(20)}结尾验证`;
+    await renderPanel({
+      workspacePath: "/repo",
+      goal: goalState({ objective: longObjective }),
+    });
+
+    await openCapsule("goal");
+    const objectiveEl = document.querySelector("[data-goal-objective]") as HTMLElement;
+    expect(objectiveEl.className).toContain("line-clamp-3");
+
+    const toggle = document.querySelector("[data-goal-objective-toggle]") as HTMLButtonElement;
+    expect(toggle).not.toBeNull();
+    fireEvent.click(toggle);
+    expect(objectiveEl.className).not.toContain("line-clamp-3");
+
+    fireEvent.click(toggle);
+    expect(objectiveEl.className).toContain("line-clamp-3");
+  });
+
+  it("preserves secondary count in aria-label when capsule label collapses and sets distinct diff hints", async () => {
+    const RangeProto = Range.prototype as unknown as {
+      getBoundingClientRect: () => DOMRect;
+    };
+    const originalRect = RangeProto.getBoundingClientRect;
+    RangeProto.getBoundingClientRect = () =>
+      ({
+        width: 180,
+        height: 16,
+        top: 0,
+        left: 0,
+        right: 180,
+        bottom: 16,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    try {
+      await renderPanel({
+        workspacePath: "/repo",
+        plan: planState(),
+        gitSummary: repositorySummary,
+        gitDirtyFileCount: 2,
+        gitWorktreeChangeSummary: { added: 12, removed: 3 },
+        onRefreshGit: vi.fn(),
+      });
+
+      await waitFor(() => {
+        expect(capsule("todo").getAttribute("aria-label")).toBe("chat.capsule.todo.running · 1/3");
+      });
+      expect(capsule("git").getAttribute("aria-label")).toBe("chat.capsule.files:2 · +12 -3");
+      expect(document.querySelector(".text-diff-added")?.getAttribute("title")).toBe(
+        "chat.capsule.diffAdded:12",
+      );
+      expect(document.querySelector(".text-diff-removed")?.getAttribute("title")).toBe(
+        "chat.capsule.diffRemoved:3",
+      );
+    } finally {
+      RangeProto.getBoundingClientRect = originalRect;
+    }
+  });
+
+  it("closes the goal popover and triggers composer goal edit mode without in-popover textarea", async () => {
+    const onEditGoal = vi.fn();
+    await renderPanel({
+      workspacePath: "/repo",
+      goal: goalState({ objective: "旧长目标文案" }),
+      onEditGoal,
+    });
+
+    await openCapsule("goal");
+    expect(document.querySelector('[data-status-capsule-content="goal"]')).not.toBeNull();
+    const editTrigger = document.querySelector<HTMLButtonElement>('[data-goal-action="edit"]');
+    expect(editTrigger).not.toBeNull();
+    fireEvent.click(editTrigger!);
+
+    expect(onEditGoal).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-goal-edit-input]")).toBeNull();
+    await waitFor(() => {
+      expect(document.querySelector('[data-status-capsule-content="goal"]')).toBeNull();
+    });
+  });
+
+  it("handles 0, 1, 2, and 4 visible segments cleanly on the shared rail", async () => {
+    // 0 颗：空轨道兜底隐藏，无胶囊节点。
+    await renderPanel({ workspacePath: "/repo" });
+    const emptyRow = screen.getByTestId("composer-status-row");
+    expect(emptyRow.className).toContain("nibi-capsule-rail");
+    expect(emptyRow.className).toContain("empty:hidden");
+    expect(document.querySelectorAll("[data-status-capsule]")).toHaveLength(0);
+
+    // 1 颗：仅 Goal。
+    cleanup();
+    await renderPanel({ workspacePath: "/repo", goal: goalState() });
+    expect(document.querySelectorAll("[data-status-capsule]")).toHaveLength(1);
+    expect(capsule("goal")).toBeTruthy();
+
+    // 2 颗子集：仅 Goal + Activity（Todo 与 Git 均缺席）。
+    cleanup();
+    await renderPanel({
+      workspacePath: "/repo",
+      goal: goalState(),
+      backgroundWorks: [backgroundWork({ workId: "bash-subset" })],
+    });
+    const twoCapsules = Array.from(document.querySelectorAll("[data-status-capsule]")).map(
+      (node) => node.getAttribute("data-status-capsule"),
+    );
+    expect(twoCapsules).toEqual(["goal", "activity"]);
+
+    // 4 颗全显并可直接跨分段无缝切换详情浮层。
+    cleanup();
+    await renderPanel({
+      workspacePath: "/repo",
+      goal: goalState(),
+      plan: planState(),
+      gitSummary: repositorySummary,
+      gitDirtyFileCount: 1,
+      gitWorktreeChangeSummary: { added: 3, removed: 1 },
+      onRefreshGit: vi.fn(),
+      backgroundWorks: [backgroundWork({ workId: "bash-full" })],
+    });
+    const fourCapsules = Array.from(document.querySelectorAll("[data-status-capsule]")).map(
+      (node) => node.getAttribute("data-status-capsule"),
+    );
+    expect(fourCapsules).toEqual(["goal", "todo", "git", "activity"]);
+
+    await openCapsule("goal");
+    fireEvent.click(capsule("todo"));
+    await waitFor(() => {
+      expect(document.querySelector('[data-status-capsule-content="goal"]')).toBeNull();
+      expect(document.querySelector('[data-status-capsule-content="todo"]')).not.toBeNull();
+    });
+  });
 });
