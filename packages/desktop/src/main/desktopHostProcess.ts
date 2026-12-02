@@ -14,7 +14,6 @@ import {
   type HostSessionCreateTelemetryResponse,
   type HostPluginTelemetryResponse,
   type HostQuitBlocker,
-  type RemoteTarget,
   type TaskRealtimeHostDeliveryKind,
   type WorkspacePurpose,
   formatNibiHostProcessName,

@@ -47,11 +47,9 @@ import {
   ipcMain,
   MessageChannelMain,
   nativeImage,
-  nativeTheme,
   net,
   protocol,
   session,
-  shell,
   webContents,
 } from "electron";
 import { randomUUID } from "node:crypto";
@@ -73,9 +71,6 @@ import {
   getNibiDataRootDir,
   normalizeRuntimeProcessEnv,
   setDataBaseDir,
-  migrateApplicationStorage,
-  resolveDefaultNibiAgentCommand,
-  startupStorage,
 } from "@nibi/services/node";
 import {
   desktopMenuMessageIds,
@@ -166,12 +161,17 @@ import {
   applyAppIcon,
   applyWindowsTitleBarTheme,
   getWindowOverlayTheme,
+  resolveSecondaryWindowBackgroundColor,
 } from "./desktopWindowChrome.js";
 import { resolveWindowsAppUserModelIdForFlavor } from "../../scripts/desktop-product-identity.mjs";
 import type { DesktopWindowSize } from "./desktopWindowSize.js";
 import { maybeWarnArchitectureMismatch } from "./desktopArchitectureGuard.js";
 import { maybeBlockStartupForForceUpdate } from "./forceUpdateGuard.js";
-import { createDesktopTray, updateWindowsDesktopTrayMenu } from "./desktopTray.js";
+import {
+  createDesktopTray,
+  destroyDesktopTray,
+  updateWindowsDesktopTrayMenu,
+} from "./desktopTray.js";
 import {
   createCloseToTrayCapabilityMonitor,
   resolveCloseToTrayBootstrapValue,
@@ -1312,6 +1312,7 @@ async function prepareAppQuit(reason: string, kind: AppShutdownKind = "normal"):
 
 function exitPreparedApp(reason: string): never | void {
   logger.info(`[app-quit] exiting prepared app (${reason})`);
+  destroyDesktopTray();
   if (process.env.NIBI_E2E_RUN_ID?.trim()) {
     flushMainE2ECoverage((error) => {
       logger.warn("[e2e-coverage] main coverage flush failed", error);
@@ -1930,7 +1931,7 @@ function openUpdateStatusWindow() {
           }
         : {}),
     transparent: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#181714" : "#fcf9f2",
+    backgroundColor: resolveSecondaryWindowBackgroundColor(),
     title: "",
     icon: iconPath,
     parent: parentWindow,
@@ -1986,7 +1987,7 @@ function openUpdateStatusWindow() {
       `[auto-update] update status window shown visible=${win.isVisible()} focused=${win.isFocused()} bounds=${JSON.stringify(win.getBounds())}`,
     );
   };
-  win.webContents.on("dom-ready", () => {
+  win.webContents.once("dom-ready", () => {
     logger.info("[auto-update] update status window dom-ready");
     syncAutoUpdaterStateToWindow(win);
     syncReadyUpdateToWindow(win);
@@ -2173,6 +2174,10 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
   return win;
 }
 
+const gotTheLock = app.requestSingleInstanceLock(createDeepLinkSingleInstanceData(process.argv));
+if (!gotTheLock) {
+  app.quit();
+} else {
 registerDeepLinkProtocol(logger, { iconPath: linuxDesktopIntegrationIconPath });
 app.on("open-url", (event, url) => {
   event.preventDefault();
@@ -2196,10 +2201,6 @@ app.on("open-url", (event, url) => {
     resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
   });
 });
-const gotTheLock = app.requestSingleInstanceLock(createDeepLinkSingleInstanceData(process.argv));
-if (!gotTheLock) {
-  app.quit();
-}
 app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
   if (
     handleSecondInstanceWorkspaceRequest({
@@ -2372,22 +2373,16 @@ app.whenReady().then(async () => {
   }).catch((error) => {
     logger.warn("[open-folder] Windows Explorer 右键菜单安装失败", { error });
   });
-  let autoUpdaterNetworkPolicyError: Error | null = null;
-  try {
-    const networkPolicyReport = await applyDesktopChromiumNetworkPolicies(
-      session,
-      bootstrapSettings ?? {},
-      logger,
-    );
-    autoUpdaterNetworkPolicyError = networkPolicyReport.autoUpdaterPolicyError;
-  } catch (error) {
-    autoUpdaterNetworkPolicyError = error instanceof Error ? error : new Error(String(error));
-    logger.warn("[desktop-network] Chromium network policy bootstrap failed:", error);
-  }
-  if (autoUpdaterNetworkPolicyError) {
-    // 更新器不允许改用 defaultSession。把失败交给 autoUpdater，让检查/下载以明确错误终止。
-    setAutoUpdaterNetworkPolicyFailure(autoUpdaterNetworkPolicyError);
-  }
+  const networkPolicyPromise = applyDesktopChromiumNetworkPolicies(
+    session,
+    bootstrapSettings ?? {},
+    logger,
+  )
+    .then((networkPolicyReport) => networkPolicyReport.autoUpdaterPolicyError)
+    .catch((error) => {
+      logger.warn("[desktop-network] Chromium network policy bootstrap failed:", error);
+      return error instanceof Error ? error : new Error(String(error));
+    });
 
   // 内置浏览器权限闸门（CNVD 未授权访问修复）：必须在任何 guest attach 前完成注册。
   // 弹窗桥把策略决策点接到主窗口 UI；store 落盘「访问此网站时允许/阻止」的站点同意记录。
@@ -2396,8 +2391,9 @@ app.whenReady().then(async () => {
   setActiveEmbeddedBrowserPermissionUiBridge(embeddedBrowserPermissionUiBridge);
   // 会员购买页分区：敏感权限默认拒绝（站点是我们自己的，无需用户级授权弹窗）。
   applyMembershipWebviewSessionPolicy();
-  try {
-    await applyEmbeddedBrowserPermissionPolicy(session.fromPartition(EMBEDDED_BROWSER_PARTITION), {
+  const permissionPolicyPromise = applyEmbeddedBrowserPermissionPolicy(
+    session.fromPartition(EMBEDDED_BROWSER_PARTITION),
+    {
       logger,
       prompt: embeddedBrowserPermissionUiBridge.promptPermission,
       devicePicker: embeddedBrowserPermissionUiBridge.devicePicker,
@@ -2405,13 +2401,18 @@ app.whenReady().then(async () => {
       store: createEmbeddedBrowserSitePermissionStore(
         join(app.getPath("userData"), "embedded-browser-site-permissions.json"),
       ),
-    });
-  } catch (error) {
+    },
+  ).catch((error) => {
     logger.warn("[embedded-browser-permission] policy bootstrap failed:", error);
-  }
+  });
 
-  await hydratePendingPostUpdateReleaseNotes(mainSettingService);
+  const releaseNotesPromise = hydratePendingPostUpdateReleaseNotes(mainSettingService);
   logWindowsBundledRuntimeIntegrityDiagnostic();
+  const skipForceUpdateForLocalDevRuntime = !app.isPackaged;
+  const forceUpdateEndpointOriginPromise =
+    NIBI_PRODUCT_FLAVOR === "production" && !skipForceUpdateForLocalDevRuntime
+      ? resolveCurrentNibiEndpointOrigin()
+      : Promise.resolve<string | undefined>(undefined);
 
   // 启动自动更新检查（后台执行，不阻塞主界面）
   // Preview 身份无论连接哪个后端都不自动更新：stable feed 上只分发正式 Nibi 安装包，
@@ -2708,9 +2709,18 @@ app.whenReady().then(async () => {
     listSSHConfigAliases,
   });
 
-  // 有界等待 ARMS init（含渲染进程注入监听）：正常情况下仍在首窗前完成以避免零上报；
-  // SDK/网络异常最多等 2s，之后按无遥测注入继续启动，不能把首窗无限挡在遥测初始化上。
-  await waitForArmsStartupInit();
+  // 有界等待 ARMS init 与独立的启动策略准备并行完成，避免串行叠加延迟。
+  const [autoUpdaterNetworkPolicyError, , , , forceUpdateEndpointOrigin] = await Promise.all([
+    networkPolicyPromise,
+    permissionPolicyPromise,
+    releaseNotesPromise,
+    waitForArmsStartupInit(),
+    forceUpdateEndpointOriginPromise,
+  ]);
+  if (autoUpdaterNetworkPolicyError) {
+    // 更新器不允许改用 defaultSession。把失败交给 autoUpdater，让检查/下载以明确错误终止。
+    setAutoUpdaterNetworkPolicyFailure(autoUpdaterNetworkPolicyError);
+  }
 
   // 只有 init 真正成功后才首次写入 user.name（落 device_mid）；2s 内没等到也异步补写。
   void armsInitPromise.then(
@@ -2772,13 +2782,12 @@ app.whenReady().then(async () => {
   // 分支不 bump 版本），会被 release minimalVersion 误判为"需强制升级"而启动秒退。force-update
   // 是面向打包发布客户端的安全门，对未打包 dev 运行时无意义。打包版 app.isPackaged === true，
   // gate 照常生效，对真实用户零影响。
-  const skipForceUpdateForLocalDevRuntime = !app.isPackaged;
   const forceUpdateGuardResult =
-    NIBI_PRODUCT_FLAVOR === "production" && !skipForceUpdateForLocalDevRuntime
+    forceUpdateEndpointOrigin !== undefined
       ? await maybeBlockStartupForForceUpdate({
           locale: currentApplicationLocale,
           logger,
-          endpointOrigin: await resolveCurrentNibiEndpointOrigin(),
+          endpointOrigin: forceUpdateEndpointOrigin,
           // 强更提示不替用户自动重启；有运行中任务时由提示窗口显示“完成任务后再安装”。
           getRunningTaskCount: getRunningAgentSessionCount,
           // 与两个灰度 rollout 共用同一个 /client/configs 请求：同一份响应里有
@@ -2911,3 +2920,4 @@ app.on("before-quit", (event) => {
 app.on("activate", () => {
   void primaryWindowCoordinator.ensurePrimaryWindow("app-activate");
 });
+}

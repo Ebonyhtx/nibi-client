@@ -3324,17 +3324,12 @@ export class BrowserGuestManager {
         request.controller.abort(new DOMException("window closed", "AbortError"));
       }
     }
-    for (const tab of this.tabs.values()) {
+    for (const tab of Array.from(this.tabs.values())) {
       if (tab.owner.windowId !== windowId) continue;
-      this.detachAndCloseGuest(tab);
-      this.residencyCoordinator.remove(tab.tabId);
-      this.restoredTabClaims.delete(tab.tabId);
-      // closeWindow 走快速路径不经过 closeTab；per-tab 截图状态若不在此清理，
-      // 迟到 settle 的回调会按 tabId 污染恢复流程可能复用的新 tab 计数。decrement 对
-      // 已删除的 key 是 no-op，前提是条目先在这里删干净。
-      this.inFlightScreenshots.delete(tab.tabId);
-      this.abandonedScreenshotCaptures.delete(tab.tabId);
-      this.tabs.delete(tab.tabId);
+      tab.lifecycle = "closed";
+      // closeWindow 走快速路径不经过 closeTab（不加 closedTabIds tombstone，以便复用 tabId），
+      // 仍需清理 waiters/downloads/scope 指针和截图状态，避免残留回调污染复用新 tab。
+      this.releaseTabResources(tab);
     }
     this.naturalViewportByWindow.delete(windowId);
   }
@@ -3351,11 +3346,7 @@ export class BrowserGuestManager {
     this.closeTab(tab, notifyRenderer);
   }
 
-  private closeTab(tab: ManagedTab, notifyRenderer = true): void {
-    if (tab.lifecycle === "closed") return;
-    this.abortRecordings((entry) => entry.tabId === tab.tabId, "tab closed");
-    tab.lifecycle = "closed";
-    this.markClosedTabId(tab.tabId);
+  private releaseTabResources(tab: ManagedTab): void {
     // tab 已不可再执行命令；不必为一个可能永久不回包的旧 CDP capture 保留 manager 引用。
     this.inFlightScreenshots.delete(tab.tabId);
     this.abandonedScreenshotCaptures.delete(tab.tabId);
@@ -3373,10 +3364,18 @@ export class BrowserGuestManager {
     const key = scopeKey(tab.owner);
     if (this.activeTabByScope.get(key) === tab.tabId) this.activeTabByScope.delete(key);
     if (this.defaultTabByScope.get(key) === tab.tabId) this.defaultTabByScope.delete(key);
-    if (notifyRenderer) this.onCloseTabRequested?.(tab.tabId, tab.owner);
     this.residencyCoordinator.remove(tab.tabId);
     this.restoredTabClaims.delete(tab.tabId);
     this.tabs.delete(tab.tabId);
+  }
+
+  private closeTab(tab: ManagedTab, notifyRenderer = true): void {
+    if (tab.lifecycle === "closed") return;
+    this.abortRecordings((entry) => entry.tabId === tab.tabId, "tab closed");
+    tab.lifecycle = "closed";
+    this.markClosedTabId(tab.tabId);
+    this.releaseTabResources(tab);
+    if (notifyRenderer) this.onCloseTabRequested?.(tab.tabId, tab.owner);
   }
 
   /**

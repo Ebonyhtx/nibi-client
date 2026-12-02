@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline' http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
     <title>Resource Manager</title>
     <style>
       html,
@@ -25,6 +29,7 @@
       }
     </style>
     <script>
+      (globalThis.__zod_globalConfig ??= {}).jitless = true;
       (() => {
         try {
           const prefs = JSON.parse(localStorage.getItem("nibi:prefs") || "null");

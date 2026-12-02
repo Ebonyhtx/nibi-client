@@ -35,8 +35,17 @@ function getLogDir() {
 }
 
 // 启动时确保日志目录存在
+const ensuredLogDirs = new Set<string>();
+function ensureLogDirSync(dir: string): void {
+  if (ensuredLogDirs.has(dir)) {
+    return;
+  }
+  mkdirSync(dir, { recursive: true });
+  ensuredLogDirs.add(dir);
+}
+
 const LOG_DIR = getLogDir();
-mkdirSync(LOG_DIR, { recursive: true });
+ensureLogDirSync(LOG_DIR);
 
 const logRetentionResult = cleanupExpiredLogFiles(LOG_DIR);
 if (logRetentionResult.failedFiles.length > 0) {
@@ -84,11 +93,43 @@ function safeConsoleWrite(level: LogLevel, ...args: unknown[]): void {
   }
 }
 
+let cachedDateDayKey = -1;
+let cachedDateText = "";
+
 function formatDate(date: Date): string {
+  const dayKey =
+    date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate();
+  if (dayKey === cachedDateDayKey) {
+    return cachedDateText;
+  }
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
   const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  cachedDateDayKey = dayKey;
+  cachedDateText = `${y}-${m}-${d}`;
+  return cachedDateText;
+}
+
+function appendLogLineWithDirRetry(dir: string, filePath: string, line: string): void {
+  ensureLogDirSync(dir);
+  try {
+    maybeThrowInjectedFsFault({ operation: "appendFile", path: filePath });
+    appendFileSync(filePath, line);
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === "ENOENT"
+    ) {
+      ensuredLogDirs.delete(dir);
+      ensureLogDirSync(dir);
+      maybeThrowInjectedFsFault({ operation: "appendFile", path: filePath });
+      appendFileSync(filePath, line);
+      return;
+    }
+    throw error;
+  }
 }
 
 function write(level: LogLevel, source: string, ...args: unknown[]) {
@@ -98,15 +139,13 @@ function write(level: LogLevel, source: string, ...args: unknown[]) {
   const message = args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ");
   const line = `[${ts}] [${level}] [pid:${pid}] [${source}] ${message}\n`;
   const logDir = getLogDir();
-  mkdirSync(logDir, { recursive: true });
   const filePath = join(logDir, `${formatDate(now)}.log`);
 
   // 同时保留 console 输出，方便开发调试；console 也加时间戳和 PID，与文件格式对齐
   safeConsoleWrite(level, `[${ts}] [pid:${pid}] [${source}]`, ...args);
 
   try {
-    maybeThrowInjectedFsFault({ operation: "appendFile", path: filePath });
-    appendFileSync(filePath, line);
+    appendLogLineWithDirRetry(logDir, filePath, line);
   } catch {
     // 日志写入失败不应影响应用运行
   }
@@ -119,16 +158,13 @@ function writeDedicated(filePrefix: string, level: LogLevel, source: string, ...
   const message = args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ");
   const line = `[${ts}] [${level}] [pid:${pid}] [${source}] ${message}\n`;
   const logDir = getLogDir();
-  mkdirSync(logDir, { recursive: true });
   // Bugfix: 远控 relay trace 与主日志混放时，目录内文件会快速增多，人工排查不直观。
   // 这里把高频 trace 分流到 logs 子目录，避免影响主日志浏览与导出定位。
   const dedicatedDir = join(logDir, "web-remote-control");
-  mkdirSync(dedicatedDir, { recursive: true });
   const filePath = join(dedicatedDir, `${filePrefix}-${formatDate(now)}.log`);
 
   try {
-    maybeThrowInjectedFsFault({ operation: "appendFile", path: filePath });
-    appendFileSync(filePath, line);
+    appendLogLineWithDirRetry(dedicatedDir, filePath, line);
   } catch {
     // 日志写入失败不应影响应用运行
   }

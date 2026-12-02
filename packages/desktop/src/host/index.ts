@@ -85,7 +85,6 @@ import {
   disposeServiceResourcesAndWait,
   AutomationRepo,
   createServiceLogger,
-  buildTaskChangeSummary,
   createHostApiNetworkTransport,
   createSettingServiceWithMigrations,
   getNibiDataRootDir,
@@ -261,15 +260,20 @@ process.title = formatNibiHostProcessName(process.env["NIBI_PROCESS_LABEL"]);
 
 type HostLogLevel = "info" | "warn" | "error";
 
+const FEEDBACK_LOG_ARCHIVE_TIMEOUT_MS = 120_000;
+const LOCAL_MEDIA_PREVIEW_AUTH_TIMEOUT_MS = 15_000;
+
 interface PendingFeedbackLogArchiveRequest {
   resolve: (archive: { path: string; size: number }) => void;
   reject: (error: Error) => void;
   onProgress?: (event: { processedBytes: number; totalBytes: number }) => void;
+  timeoutTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface PendingLocalMediaPreviewPathAuthorization {
   resolve: (path: string) => void;
   reject: (error: Error) => void;
+  timeoutTimer?: ReturnType<typeof setTimeout>;
 }
 
 const pendingFeedbackLogArchiveRequests = new Map<string, PendingFeedbackLogArchiveRequest>();
@@ -279,13 +283,33 @@ const pendingLocalMediaPreviewPathAuthorizations = new Map<
   PendingLocalMediaPreviewPathAuthorization
 >();
 
+function disposePendingHostIpcRequests(reason: string): void {
+  const disposeError = new Error(`Host disposed before response (${reason})`);
+  for (const [requestId, pending] of pendingFeedbackLogArchiveRequests) {
+    pendingFeedbackLogArchiveRequests.delete(requestId);
+    if (pending.timeoutTimer) clearTimeout(pending.timeoutTimer);
+    pending.reject(disposeError);
+  }
+  for (const [requestId, pending] of pendingLocalMediaPreviewPathAuthorizations) {
+    pendingLocalMediaPreviewPathAuthorizations.delete(requestId);
+    if (pending.timeoutTimer) clearTimeout(pending.timeoutTimer);
+    pending.reject(disposeError);
+  }
+}
+
 function authorizeLocalMediaPreviewPath(path: string): Promise<string> {
   if (!parentPort) {
     return Promise.reject(new Error("parentPort unavailable"));
   }
   const requestId = randomUUID();
   return new Promise<string>((resolve, reject) => {
-    pendingLocalMediaPreviewPathAuthorizations.set(requestId, { resolve, reject });
+    const entry: PendingLocalMediaPreviewPathAuthorization = { resolve, reject };
+    entry.timeoutTimer = setTimeout(() => {
+      if (!pendingLocalMediaPreviewPathAuthorizations.delete(requestId)) return;
+      reject(new Error("本地视频预览路径授权超时"));
+    }, LOCAL_MEDIA_PREVIEW_AUTH_TIMEOUT_MS);
+    entry.timeoutTimer.unref?.();
+    pendingLocalMediaPreviewPathAuthorizations.set(requestId, entry);
     try {
       parentPort.postMessage({
         type: HostResponseTypes.LocalMediaPreviewPathAuthorizeRequest,
@@ -294,6 +318,7 @@ function authorizeLocalMediaPreviewPath(path: string): Promise<string> {
       });
     } catch (error) {
       pendingLocalMediaPreviewPathAuthorizations.delete(requestId);
+      clearTimeout(entry.timeoutTimer);
       reject(error instanceof Error ? error : new Error(String(error)));
     }
   });
@@ -403,11 +428,17 @@ function createFullFeedbackLogArchiveViaMain(
   options?.onProgress?.({ processedBytes: 0, totalBytes: 0 });
 
   return new Promise((resolve, reject) => {
-    pendingFeedbackLogArchiveRequests.set(requestId, {
+    const entry: PendingFeedbackLogArchiveRequest = {
       resolve,
       reject,
       onProgress: options?.onProgress,
-    });
+    };
+    entry.timeoutTimer = setTimeout(() => {
+      if (!pendingFeedbackLogArchiveRequests.delete(requestId)) return;
+      reject(new Error("反馈日志归档创建超时"));
+    }, FEEDBACK_LOG_ARCHIVE_TIMEOUT_MS);
+    entry.timeoutTimer.unref?.();
+    pendingFeedbackLogArchiveRequests.set(requestId, entry);
     // 问题反馈以前在 host service 内走 compactLogArchive 的 full fallback，
     // 收集范围和“导出日志”不一致，缺少 nibi-cli 日志、rollout/debug 以及导出链路脱敏。
     // 这里把完整日志打包委托给 main process 的导出日志同源逻辑，host 只拿 zip 路径继续上传。
@@ -419,6 +450,7 @@ function createFullFeedbackLogArchiveViaMain(
       });
     } catch (error) {
       pendingFeedbackLogArchiveRequests.delete(requestId);
+      clearTimeout(entry.timeoutTimer);
       reject(error instanceof Error ? error : new Error(String(error)));
     }
   });
@@ -890,6 +922,7 @@ const quitBlockerReporter = {
 
 const cuaOperationStateReporter = {
   onStateChanged(event) {
+    ensureCuaActivityPollingStarted();
     if (!parentPort) {
       return;
     }
@@ -902,6 +935,7 @@ const cuaOperationStateReporter = {
 
 const cuaActivityReporter = {
   onActivity(event) {
+    ensureCuaActivityPollingStarted();
     if (!parentPort) {
       return;
     }
@@ -980,8 +1014,18 @@ function startCuaActivityPolling(): () => void {
   };
 }
 
-// Host 进程退出时通过 stopCuaActivityPolling 显式收口（timer.unref 也防止挂住退出）。
-const stopCuaActivityPolling = startCuaActivityPolling();
+// Host 进程退出时通过 stopCuaActivityPolling 显式收口；空闲期不盲轮询命名管道，首次 CUA 活动时懒启动。
+let stopCuaActivityPollingFn: (() => void) | null = null;
+function ensureCuaActivityPollingStarted(): void {
+  if (stopCuaActivityPollingFn || hasDisposedHostResources) {
+    return;
+  }
+  stopCuaActivityPollingFn = startCuaActivityPolling();
+}
+function stopCuaActivityPolling(): void {
+  stopCuaActivityPollingFn?.();
+  stopCuaActivityPollingFn = null;
+}
 
 let untrackedPromptRpcCount = 0;
 function reportHostRunningTaskCount(): void {
@@ -2539,6 +2583,7 @@ async function disposeHostResources(reason: string): Promise<HostShutdownResult>
 
     pluginSandboxRegistrationBridge.dispose();
     stopCuaActivityPolling();
+    disposePendingHostIpcRequests(reason);
     stopHostNetworkTelemetry();
     hostNetworkCapture.setCaptureId(null);
     hostSelfResourceTelemetry.stop();
@@ -2841,6 +2886,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
       return;
     }
     pendingFeedbackLogArchiveRequests.delete(msg.requestId);
+    if (pending.timeoutTimer) clearTimeout(pending.timeoutTimer);
     if (msg.ok && msg.path && typeof msg.size === "number") {
       pending.onProgress?.({ processedBytes: msg.size, totalBytes: msg.size });
       pending.resolve({ path: msg.path, size: msg.size });
@@ -2854,6 +2900,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
     const pending = pendingLocalMediaPreviewPathAuthorizations.get(msg.requestId);
     if (!pending) return;
     pendingLocalMediaPreviewPathAuthorizations.delete(msg.requestId);
+    if (pending.timeoutTimer) clearTimeout(pending.timeoutTimer);
     if (msg.ok && msg.path) {
       logger.info("local media preview path authorization OK");
       pending.resolve(msg.path);

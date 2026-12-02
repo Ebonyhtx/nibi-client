@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' blob: http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob: file: http: https: nibi-media: nibi-browser-restore:; font-src 'self' data: blob:; media-src 'self' data: blob: file: nibi-media:; worker-src 'self' blob:; frame-src 'self' nibi-plugin-sandbox: nibi-html: blob: data: http: https:; connect-src 'self' ws: wss: http: https: blob: data: nibi-media:; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
     <title>NIBI</title>
     <style>
       html,
@@ -175,6 +179,8 @@
       }
     </style>
     <script>
+      // 渲染页禁用 Zod v4 的 new Function("") JIT 探针，使严格 CSP 不必开启 'unsafe-eval'。
+      (globalThis.__zod_globalConfig ??= {}).jitless = true;
       // 启动壳是 React 之外的一段独立脚本，读不到 store，只能自己读偏好。
       // 默认值与 @nibi/ui 的 DEFAULT_THEME 一致（浅色）；这里刻意用字面量，因为这段
       // 代码在 JS bundle 之前执行，不能 import，也不该为一个常量引入一次额外请求。
@@ -227,31 +233,19 @@
       </div>
     </div>
     <script type="module">
-      const startupLogoShell = document.querySelector(".startup-logo-shell");
       const startupLoading = document.getElementById("loading");
       const isUpdateStatusWindow =
         new URLSearchParams(window.location.search).get("windowKind") === "update-status";
-      // 关掉「界面动效」的用户不该看到启动图标的弹入动画；系统减弱动效同样停用。
-      // data-nibi-motion 由上面的 head 脚本落地，这里直接复用，不再读一遍 localStorage。
-      const reduceMotion =
-        document.documentElement.dataset.nibiMotion === "off" ||
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       let finished = false;
-      let animationDone = false;
       let reactReady = false;
 
       // 修复原因：主入口不能依赖动画结束后的动态 import；一旦导入路径在 Electron/Vite 下失败，
-      // 页面会永久停在 HTML loading。这里让主入口静态加载，只把启动壳作为动画遮罩延迟移除。
+      // 页面会永久停在 HTML loading。React commit 后直接柔和淡出启动遮罩，不额外阻塞 720ms。
       const tryFinishStartupAnimation = () => {
-        if (finished || !animationDone || !reactReady) return;
+        if (finished || !reactReady) return;
         finished = true;
         document.body.classList.add("nibi-startup-ready");
-        window.setTimeout(() => startupLoading?.remove(), 500);
-      };
-
-      const markAnimationDone = () => {
-        animationDone = true;
-        tryFinishStartupAnimation();
+        window.setTimeout(() => startupLoading?.remove(), 220);
       };
 
       const markReactReady = () => {
@@ -317,13 +311,6 @@
         startupLoading?.remove();
       } else {
         window.addEventListener("nibi-react-startup-ready", markReactReady, { once: true });
-      }
-
-      if (isUpdateStatusWindow || reduceMotion || !startupLogoShell) {
-        markAnimationDone();
-      } else {
-        startupLogoShell.addEventListener("animationend", markAnimationDone, { once: true });
-        window.setTimeout(markAnimationDone, 1000);
       }
 
       if (!isUpdateStatusWindow) {

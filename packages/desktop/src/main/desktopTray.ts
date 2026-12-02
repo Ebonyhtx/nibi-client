@@ -121,3 +121,16 @@ export function createDesktopTray(options: {
 export function updateWindowsDesktopTrayMenu() {
   rebuildDesktopTrayContextMenu?.();
 }
+
+export function destroyDesktopTray() {
+  rebuildDesktopTrayContextMenu = null;
+  if (!desktopTray) {
+    return;
+  }
+  try {
+    desktopTray.destroy?.();
+  } catch {
+    // 退出收口期间托盘可能已被系统/Electron 提前销毁。
+  }
+  desktopTray = null;
+}

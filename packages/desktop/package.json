@@ -70,7 +70,6 @@
     "@nibi/bootstrap": "workspace:*",
     "@nibi/client": "workspace:*",
     "@nibi/cua": "workspace:*",
-    "@nibi/e2e-report": "workspace:*",
     "@nibi/provider": "workspace:*",
     "@nibi/provider-node": "workspace:*",
     "@nibi/rpc": "workspace:*",
@@ -105,6 +104,7 @@
   },
   "devDependencies": {
     "@electron/asar": "^3.4.1",
+    "@nibi/e2e-report": "workspace:*",
     "@electron/rebuild": "^4.0.3",
     "@tailwindcss/vite": "^4.2.2",
     "@types/mocha": "^10.0.10",

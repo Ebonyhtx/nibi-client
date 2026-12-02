@@ -140,4 +140,31 @@ describe("desktopCronScheduler", () => {
 
     expect(heapSamples).toEqual([["scheduler", 24_576]]);
   });
+
+  it("意外退出后按退避重启 scheduler，并在 dispose 时中止等待", async () => {
+    vi.useFakeTimers();
+    const first = new MockSchedulerProcess();
+    const second = new MockSchedulerProcess();
+    vi.mocked(electronUtilityProcess.fork)
+      .mockReset()
+      .mockReturnValueOnce(first as never)
+      .mockReturnValueOnce(second as never);
+
+    const scheduler = spawnCronScheduler({
+      hostProcessLocalEnv: {},
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      resolveDispatchHost: () => null,
+    });
+
+    first.emit("exit", 1);
+    expect(electronUtilityProcess.fork).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(electronUtilityProcess.fork).toHaveBeenCalledTimes(2);
+
+    const disposing = scheduler.dispose();
+    second.emit("exit", 0);
+    await disposing;
+    vi.useRealTimers();
+  });
 });

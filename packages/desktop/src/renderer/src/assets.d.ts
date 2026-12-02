@@ -4,3 +4,7 @@
  * 这里只声明"导入即生效、无导出"，避免 renderer 类型检查报 TS2882。
  */
 declare module "*.css";
+
+interface ImportMeta {
+  env: { PROD: boolean; DEV: boolean; [key: string]: unknown };
+}

@@ -211,8 +211,8 @@ export function createRealCuaPermissionPanelWindow(deps: {
     const win = new deps.BrowserWindow({
       ...initialBounds,
       // macOS: NSPanel with NSWindowStyleMaskNonactivatingPanel —— 见上方注释，
-      // 这是「点击浮窗不把系统设置踢到后台」的必要条件。
-      type: "panel",
+      // 这是「点击浮窗不把系统设置踢到后台」的必要条件；仅在 macOS 下传 type: "panel"。
+      ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
       frame: false,
       transparent: true,
       hasShadow: true,

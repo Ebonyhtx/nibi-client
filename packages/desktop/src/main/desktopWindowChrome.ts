@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- 桌面窗口 chrome、webview 安全策略和 popup 路由共享同一 BrowserWindow 生命周期上下文。 */
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, screen, shell } from "electron";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   ContextMenuParams,
   Input,
@@ -146,6 +147,10 @@ export function getWindowOverlayTheme(): Exclude<DesktopTitleBarTheme, "system">
   return nativeTheme.shouldUseDarkColors ? "dark" : "light";
 }
 
+export function resolveSecondaryWindowBackgroundColor(): string {
+  return nativeTheme.shouldUseDarkColors ? "#181714" : "#fcf9f2";
+}
+
 export function applyWindowsTitleBarTheme(
   targetWindow: BrowserWindow,
   theme: DesktopTitleBarTheme,
@@ -201,6 +206,48 @@ function attachWindowsWindowRepaint(targetWindow: BrowserWindow) {
     // renderer 与 host 仍存活但窗口只剩宿主底色；复用 resize 的有界双帧重绘，不 reload renderer 或会话。
     scheduleRepaint();
   });
+  targetWindow.on("closed", () => {
+    if (pendingRepaintTimer !== null) {
+      clearTimeout(pendingRepaintTimer);
+      pendingRepaintTimer = null;
+    }
+  });
+}
+
+const mainRendererDir = resolve(import.meta.dirname, "../renderer");
+
+function isAllowedRendererNavigationUrl(targetUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "about:" && targetUrl === "about:blank") {
+    return true;
+  }
+  if (!app.isPackaged && process.env["ELECTRON_RENDERER_URL"]) {
+    try {
+      const devOrigin = new URL(process.env["ELECTRON_RENDERER_URL"]).origin;
+      if (parsed.origin === devOrigin) {
+        return true;
+      }
+    } catch {
+      // ignore invalid ELECTRON_RENDERER_URL
+    }
+  }
+  if (parsed.protocol === "file:") {
+    try {
+      const targetPath = resolve(fileURLToPath(parsed));
+      const baseDir = process.platform === "win32" ? mainRendererDir.toLowerCase() : mainRendererDir;
+      const normalizedTarget = process.platform === "win32" ? targetPath.toLowerCase() : targetPath;
+      const rel = relative(baseDir, normalizedTarget);
+      return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function isAllowedEmbeddedBrowserUrl(url: string): boolean {
@@ -455,6 +502,20 @@ export function createBrowserWindow(options: {
   win.on("maximize", () => syncDesktopWindowChromeState(win));
   win.on("unmaximize", () => syncDesktopWindowChromeState(win));
   attachWindowsWindowRepaint(win);
+  win.webContents.setWindowOpenHandler?.((details) => {
+    options.logger.warn("[desktop-window] blocked unexpected window.open from main renderer", {
+      url: details.url,
+    });
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, targetUrl) => {
+    if (!isAllowedRendererNavigationUrl(targetUrl)) {
+      options.logger.warn("[desktop-window] blocked unexpected main renderer navigation", {
+        targetUrl,
+      });
+      event.preventDefault();
+    }
+  });
   // will-attach 与 did-attach 按顺序配对；队列元素记录 guest 种类，did-attach 据此分派策略。
   const pendingWebviewGuestKinds: Array<
     { kind: "browser" } | { kind: "membership" } | { kind: "pluginSandbox"; sandboxId: string }
@@ -519,6 +580,7 @@ export function createBrowserWindow(options: {
 
     delete params.preload;
     delete params.nodeintegration;
+    delete params.webpreferences;
     // nodeIntegrationInSubFrames 是 guest 创建期偏好；派生 WebPreferences 与原始 attach
     // 参数都固定为 true，确保发生真实导航的子 frame 在网页脚本前加载同一 preload。
     // 无 src 的继承型空 frame 不触发 preload，由 preload 内的同源 frame 观察器接管。
@@ -568,6 +630,17 @@ export function createBrowserWindow(options: {
     // 蓝牙设备选择事件挂在 guest WebContents 上（Session 只覆盖 hid/usb/serial）；
     // 仅内置浏览器 guest 安装守卫，阻断 Electron 未监听时静默授权第一个设备的默认行为。
     if (guestKind.kind === "browser") {
+      const blockDisallowedGuestNavigation = (
+        event: { preventDefault: () => void },
+        targetUrl: string,
+      ) => {
+        if (!isAllowedEmbeddedBrowserUrl(targetUrl)) {
+          options.logger.warn(`[browser-pane] blocked unsupported webview navigation: ${targetUrl}`);
+          event.preventDefault();
+        }
+      };
+      guestWebContents.on("will-navigate", blockDisallowedGuestNavigation);
+      guestWebContents.on("will-redirect", blockDisallowedGuestNavigation);
       installEmbeddedBrowserBluetoothDeviceGuard(guestWebContents, options.logger.warn, {
         devicePicker: getEmbeddedBrowserDevicePicker(),
         hostWebContentsId: win.webContents.id,

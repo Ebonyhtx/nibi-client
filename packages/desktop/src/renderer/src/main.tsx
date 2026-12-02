@@ -2,21 +2,18 @@
 import { DatabaseStartupAdmission } from "./databaseStartupAdmission.js";
 import { initializeDesktopLocalTtft } from "./localTtftBootstrap.js";
 import { createRoot } from "react-dom/client";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
+import { AppErrorBoundary } from "@nibi/ui/error-boundary";
+import { NibiIntlProvider } from "@nibi/ui/intl";
 import {
-  AppErrorBoundary,
-  Root,
-  GlobalDatabaseStartupLoading,
-  UpdateStatusWindowRoot,
-  NibiIntlProvider,
   registerBaseWorkspaceServices,
   registerRemoteWorkspaceSession,
-  createRemoteWorkspaceDisconnectedError,
-  installDocumentHiddenMotionPause,
-  playTaskNotificationSound,
-  setStreamClientId,
-  setReactErrorArmsReporter,
-} from "@nibi/ui";
+} from "@nibi/ui/remote-workspace-session-store";
+import { createRemoteWorkspaceDisconnectedError } from "@nibi/ui/remote-workspace-service-error";
+import { installDocumentHiddenMotionPause } from "@nibi/ui/document-hidden-motion-pause";
+import { playTaskNotificationSound } from "@nibi/ui/task-notification-sound";
+import { setStreamClientId } from "@nibi/ui/stream-client-id";
+import { setReactErrorArmsReporter } from "@nibi/ui/react-error-arms-telemetry";
 import "@nibi/ui/styles.css";
 import { applyTheme, loadThemePreference } from "@nibi/ui/useTheme";
 import { connectViaMessagePort, createMessagePortServiceConnection } from "@nibi/client";
@@ -113,6 +110,24 @@ function readStringFlag(name: string): string | undefined {
   return value == null || value.trim() === "" ? undefined : value;
 }
 
+const isUpdateStatusWindow = readStringFlag("windowKind") === "update-status";
+const rootModulePromise = isUpdateStatusWindow
+  ? null
+  : import("@nibi/ui/root").then((module) => ({ default: module.Root }));
+const LazyRoot = lazy(
+  () => rootModulePromise ?? import("@nibi/ui/root").then((m) => ({ default: m.Root })),
+);
+const LazyGlobalDatabaseStartupLoading = lazy(() =>
+  import("@nibi/ui/global-database-startup-loading").then((module) => ({
+    default: module.GlobalDatabaseStartupLoading,
+  })),
+);
+const LazyUpdateStatusWindowRoot = lazy(() =>
+  import("@nibi/ui/update-status-window").then((module) => ({
+    default: module.UpdateStatusWindowRoot,
+  })),
+);
+
 const restoreSession = readBooleanFlag("restoreSession", true);
 const supportsSettings = readBooleanFlag("supportsSettings", true);
 const initialWorkspaceAbsPath = readStringFlag("initialWorkspacePath");
@@ -164,19 +179,21 @@ function renderDatabaseStartup(): void {
         initialLocale={initialLocaleFlag ? initialLocale : undefined}
         resolveSystemLocale={desktopPlatform.getSystemLocale}
       >
-        <StartupReadyNotifier />
-        <GlobalDatabaseStartupLoading
-          state={databaseStartupAdmission.state}
-          onRetry={() => {
-            if (databaseStartupAdmission.state)
-              sendStartupControl({
-                action: "retry",
-                attemptId: databaseStartupAdmission.state.attemptId,
-              });
-          }}
-          onCopy={(details) => navigator.clipboard.writeText(details)}
-          onExit={() => sendStartupControl({ action: "exit" })}
-        />
+        <Suspense fallback={null}>
+          <LazyGlobalDatabaseStartupLoading
+            state={databaseStartupAdmission.state}
+            onRetry={() => {
+              if (databaseStartupAdmission.state)
+                sendStartupControl({
+                  action: "retry",
+                  attemptId: databaseStartupAdmission.state.attemptId,
+                });
+            }}
+            onCopy={(details) => navigator.clipboard.writeText(details)}
+            onExit={() => sendStartupControl({ action: "exit" })}
+          />
+          <StartupReadyNotifier />
+        </Suspense>
       </NibiIntlProvider>
     </AppErrorBoundary>,
   );
@@ -342,22 +359,24 @@ function initializeBusinessRoot(port: MessagePort): void {
         broadcastService={services.broadcastService}
         resolveSystemLocale={desktopPlatform.getSystemLocale}
       >
-        <StartupReadyNotifier />
-        <Root
-          services={services}
-          platform={desktopPlatform}
-          isDesktop
-          assistantCodeCommentCardsEnabled
-          isMacDesktop={isMacDesktop}
-          isWindowsDesktop={isWindowsDesktop}
-          restoreSession={restoreSession}
-          supportsSettings={supportsSettings}
-          initialWorkspaceAbsPath={initialWorkspaceAbsPath}
-          initialWorkspacePurpose={
-            initialWorkspacePurpose === "conversation" ? "conversation" : "project"
-          }
-          unavailableWorkspacePath={unavailableWorkspacePath}
-        />
+        <Suspense fallback={null}>
+          <LazyRoot
+            services={services}
+            platform={desktopPlatform}
+            isDesktop
+            assistantCodeCommentCardsEnabled
+            isMacDesktop={isMacDesktop}
+            isWindowsDesktop={isWindowsDesktop}
+            restoreSession={restoreSession}
+            supportsSettings={supportsSettings}
+            initialWorkspaceAbsPath={initialWorkspaceAbsPath}
+            initialWorkspacePurpose={
+              initialWorkspacePurpose === "conversation" ? "conversation" : "project"
+            }
+            unavailableWorkspacePath={unavailableWorkspacePath}
+          />
+          <StartupReadyNotifier />
+        </Suspense>
       </NibiIntlProvider>
     </AppErrorBoundary>,
   );
@@ -377,12 +396,14 @@ if (windowKind === "update-status") {
       isWindowsDesktop={isWindowsDesktop}
       onRestart={restartAfterCrash}
     >
-      <StartupReadyNotifier />
-      <UpdateStatusWindowRoot
-        platform={desktopPlatform}
-        initialLocale={initialLocale}
-        onRequestClose={() => window.close()}
-      />
+      <Suspense fallback={null}>
+        <LazyUpdateStatusWindowRoot
+          platform={desktopPlatform}
+          initialLocale={initialLocale}
+          onRequestClose={() => window.close()}
+        />
+        <StartupReadyNotifier />
+      </Suspense>
     </AppErrorBoundary>,
   );
 }

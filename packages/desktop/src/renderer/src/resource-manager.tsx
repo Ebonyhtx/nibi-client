@@ -5,18 +5,20 @@ import type {
   StorageManagementBridge,
 } from "@nibi/shared";
 import "@nibi/ui/styles.css";
+import { ResourceManagerApp } from "@nibi/ui/resource-manager";
+import { NibiIntlProvider } from "@nibi/ui/intl";
+import { DEFAULT_THEME } from "@nibi/ui/useTheme";
+import { readPrefs } from "@nibi/ui/nibi-storage";
 import {
-  DEFAULT_THEME,
-  ResourceManagerApp,
-  NibiIntlProvider,
   applyMotionPreference,
-  applyUiFontSizePx,
   loadMotionEnabled,
-  loadUiFontSizePx,
-  readPrefs,
   subscribeToMotionStorageChanges,
+} from "@nibi/ui/motion-preference";
+import {
+  applyUiFontSizePx,
+  loadUiFontSizePx,
   subscribeToUiFontSizeStorageChanges,
-} from "@nibi/ui";
+} from "@nibi/ui/ui-font-size";
 
 declare global {
   interface Window {

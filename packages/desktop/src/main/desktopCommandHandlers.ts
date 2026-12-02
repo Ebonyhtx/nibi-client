@@ -20,10 +20,11 @@ import {
   type Locale,
 } from "@nibi/shared";
 import type { MessageBoxOptions } from "electron";
-import { app, BrowserWindow, dialog, nativeTheme, session, shell } from "electron";
+import { app, BrowserWindow, dialog, session, shell } from "electron";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { showAboutDialog } from "./about.js";
+import { resolveSecondaryWindowBackgroundColor } from "./desktopWindowChrome.js";
 import { reloadRendererInDevelopment } from "./desktopDevRelaunch.js";
 import { checkForUpdateMenuClick } from "./autoUpdater.js";
 import { resolveCuaOsSupport } from "./cuaOsSupport.js";
@@ -44,6 +45,19 @@ export const HELP_TOGGLE_DEV_TOOLS_MENU_ID = "help.toggle-dev-tools";
 export const HELP_TOGGLE_NIBI_STDIO_TAP_MENU_ID = "help.toggle-nibi-stdio-tap";
 const NIBI_ENDPOINT_PROMPT_WIDTH = 460;
 const NIBI_ENDPOINT_PROMPT_HEIGHT = 210;
+
+async function openSafeExternalUrl(url: string): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return;
+  }
+  await shell.openExternal(url);
+}
 function resolveTargetWindow(senderWindow?: BrowserWindow | null) {
   if (senderWindow && !senderWindow.isDestroyed()) {
     return senderWindow;
@@ -408,7 +422,7 @@ async function openFeedback(
     resolveTargetWindow(targetWindow)?.webContents.send(PlatformChannels.OpenFeedbackDialog);
     return;
   }
-  if (config.feedback_url) await shell.openExternal(config.feedback_url);
+  if (config.feedback_url) await openSafeExternalUrl(config.feedback_url);
 }
 
 async function openCommunity(
@@ -424,7 +438,7 @@ async function openCommunity(
     logger.warn("[community] community_urls is missing from both remote and local config");
     return;
   }
-  await shell.openExternal(communityUrl);
+  await openSafeExternalUrl(communityUrl);
 }
 
 async function promptCustomNibiEndpoint(
@@ -513,7 +527,7 @@ function showNibiEndpointPromptWindow(options: {
       resizable: false,
       minimizable: false,
       maximizable: false,
-      backgroundColor: nativeTheme.shouldUseDarkColors ? "#181714" : "#fcf9f2",
+      backgroundColor: resolveSecondaryWindowBackgroundColor(),
       title: "NIBI Endpoint",
       webPreferences: {
         contextIsolation: true,
@@ -613,7 +627,7 @@ export async function openChangelog(
   locale: Locale,
   endpointOrigin = DEFAULT_NIBI_ENDPOINT_ORIGIN,
 ) {
-  await shell.openExternal(resolveChangelogUrl(locale, endpointOrigin));
+  await openSafeExternalUrl(resolveChangelogUrl(locale, endpointOrigin));
 }
 
 async function resolveCurrentNibiEndpointOrigin(settingService: {

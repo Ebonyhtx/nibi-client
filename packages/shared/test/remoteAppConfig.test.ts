@@ -97,4 +97,28 @@ describe("remoteAppConfig", () => {
       }),
     ).toBeUndefined();
   });
+
+  it("拒绝非 http/https 协议的远端配置链接", () => {
+    expect(
+      getCommunityUrlFromConfig(
+        {
+          community_urls: {
+            "zh-CN": "javascript:alert(1)",
+            "en-US": "file:///etc/passwd",
+          },
+        },
+        "zh-CN",
+      ),
+    ).toBeUndefined();
+    expect(
+      getCommunityUrlFromConfig(
+        {
+          community_urls: {
+            "en-US": "file:///C:/Windows/System32/calc.exe",
+          },
+        },
+        "en-US",
+      ),
+    ).toBeUndefined();
+  });
 });

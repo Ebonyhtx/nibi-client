@@ -30,7 +30,7 @@ if (
   })
 ) {
   contextBridge.exposeInMainWorld(NATIVE_BRIDGE_KEY, {
-    notifyPurchaseComplete(payload: MembershipPurchaseCompletePayload) {
+    notifyPurchaseComplete(_payload: MembershipPurchaseCompletePayload) {
       try {
         ipcRenderer.sendToHost(NibiMembershipWebviewChannels.PurchaseComplete, {
           provider: "nibi",

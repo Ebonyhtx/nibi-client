@@ -1,6 +1,6 @@
 import { createMessagePortServiceConnection } from "@nibi/client";
 import { InternalChannels } from "@nibi/shared";
-import { registerSourceSettingsServices } from "@nibi/ui";
+import { registerSourceSettingsServices } from "@nibi/ui/source-settings-service-store";
 
 export function handleSourceSettingsServicePortMessage(event: MessageEvent): boolean {
   if (

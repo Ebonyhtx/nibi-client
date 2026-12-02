@@ -42,32 +42,27 @@ export interface CronSchedulerHandle {
 }
 
 const DISPOSE_FORCE_KILL_MS = 1_500;
+const CRON_SCHEDULER_RESTART_BACKOFF_MS = [500, 2_000, 5_000, 15_000, 30_000] as const;
+const CRON_SCHEDULER_STABLE_UPTIME_MS = 60_000;
 
 export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle {
-  const child = electronUtilityProcess.fork(schedulerModulePath, [], {
-    serviceName: "nibi-cron-scheduler",
-    execArgv: ["--no-warnings"],
-    env: {
-      ...buildHostProcessEnv(deps.hostProcessLocalEnv),
-      NIBI_PROCESS_LABEL: "scheduler",
-    },
-  });
-
-  deps.logger.info(`[cron-scheduler] forked scheduler process pid=${child.pid}`);
-  // 资源遥测的 scheduler 角色 pid 只有 spawn 点知道，这里登记到进程角色注册表。
-  registerSchedulerProcess(child);
+  let currentChild: ElectronUtilityProcess | null = null;
   let isDisposing = false;
   let disposePromise: Promise<void> | null = null;
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
+  let consecutiveCrashes = 0;
+  let lastStartAt = 0;
 
   const postToScheduler = (message: MainToSchedulerMessage): void => {
+    if (!currentChild) return;
     try {
-      child.postMessage(message);
+      currentChild.postMessage(message);
     } catch (error) {
       deps.logger.warn("[cron-scheduler] postMessage to scheduler failed:", error);
     }
   };
 
-  child.on("message", (raw: unknown) => {
+  const handleChildMessage = (raw: unknown): void => {
     const msg = raw as SchedulerToMainMessage;
     if (!msg || typeof msg !== "object") return;
 
@@ -137,12 +132,55 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
       return;
     }
 
-  });
+  };
 
-  child.on("exit", (code) => {
-    unregisterSchedulerProcess(child);
-    deps.logger.info(`[cron-scheduler] scheduler process exited code=${code}`);
-  });
+  const attachSchedulerProcess = (): void => {
+    const child = electronUtilityProcess.fork(schedulerModulePath, [], {
+      serviceName: "nibi-cron-scheduler",
+      execArgv: ["--no-warnings"],
+      env: {
+        ...buildHostProcessEnv(deps.hostProcessLocalEnv),
+        NIBI_PROCESS_LABEL: "scheduler",
+      },
+    });
+    currentChild = child;
+    lastStartAt = Date.now();
+    deps.logger.info(`[cron-scheduler] forked scheduler process pid=${child.pid}`);
+    // 资源遥测的 scheduler 角色 pid 只有 spawn 点知道，这里登记到进程角色注册表。
+    registerSchedulerProcess(child);
+    child.on("message", handleChildMessage);
+    child.on("exit", (code) => {
+      unregisterSchedulerProcess(child);
+      if (currentChild === child) {
+        currentChild = null;
+      }
+      deps.logger.info(`[cron-scheduler] scheduler process exited code=${code}`);
+      if (isDisposing) return;
+      if (Date.now() - lastStartAt >= CRON_SCHEDULER_STABLE_UPTIME_MS) {
+        consecutiveCrashes = 0;
+      }
+      const backoffMs = CRON_SCHEDULER_RESTART_BACKOFF_MS[consecutiveCrashes];
+      if (backoffMs === undefined) {
+        deps.logger.error(
+          `[cron-scheduler] scheduler exited repeatedly (${consecutiveCrashes} times), giving up automatic restart`,
+        );
+        return;
+      }
+      consecutiveCrashes += 1;
+      deps.logger.warn(
+        `[cron-scheduler] scheduling scheduler restart in ${backoffMs}ms (attempt ${consecutiveCrashes}/${CRON_SCHEDULER_RESTART_BACKOFF_MS.length})`,
+      );
+      restartTimer = setTimeout(() => {
+        restartTimer = null;
+        if (!isDisposing) {
+          attachSchedulerProcess();
+        }
+      }, backoffMs);
+      restartTimer.unref?.();
+    });
+  };
+
+  attachSchedulerProcess();
 
   return {
     handleCronRunResult(result) {
@@ -155,6 +193,15 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
     dispose() {
       if (disposePromise) return disposePromise;
       isDisposing = true;
+      if (restartTimer !== null) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+      const activeChild = currentChild;
+      if (!activeChild) {
+        disposePromise = Promise.resolve();
+        return disposePromise;
+      }
       postToScheduler({ type: "scheduler-dispose" });
       disposePromise = new Promise<void>((resolve) => {
         let settled = false;
@@ -166,13 +213,14 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
         };
         const timer = setTimeout(() => {
           try {
-            child.kill();
+            activeChild.kill();
           } catch {
             // 忽略。
           }
           done();
         }, DISPOSE_FORCE_KILL_MS);
-        child.once("exit", done);
+        timer.unref?.();
+        activeChild.once("exit", done);
       });
       return disposePromise;
     },

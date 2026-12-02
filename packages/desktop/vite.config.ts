@@ -22,27 +22,6 @@ const buildTimeConfigDefines = createBuildTimeConfigDefines(
 const buildMetadata = getBuildMetadata();
 const desktopRequire = createRequire(import.meta.url);
 
-interface IstanbulInstrumenter {
-  instrumentSync(sourceCode: string, filename: string): string;
-  lastFileCoverage(): unknown;
-  lastSourceMap(): object | null;
-}
-
-interface IstanbulLibInstrument {
-  createInstrumenter(options: {
-    autoWrap: boolean;
-    compact: boolean;
-    coverageGlobalScope: string;
-    coverageGlobalScopeFunc: boolean;
-    esModules: boolean;
-    parserPlugins: string[];
-    preserveComments: boolean;
-    produceSourceMap: boolean;
-  }): IstanbulInstrumenter;
-}
-
-const { createInstrumenter } = desktopRequire("istanbul-lib-instrument") as IstanbulLibInstrument;
-
 function resolveInstalledPackageRoot(packageName: string): string {
   return dirname(desktopRequire.resolve(`${packageName}/package.json`));
 }
@@ -61,6 +40,22 @@ function resolveNibiEnv(value: string | undefined): "test" | "production" {
 }
 
 function createE2EUIRendererCoveragePlugin(repoRoot: string): Plugin {
+  const { createInstrumenter } = desktopRequire("istanbul-lib-instrument") as {
+    createInstrumenter(options: {
+      autoWrap: boolean;
+      compact: boolean;
+      coverageGlobalScope: string;
+      coverageGlobalScopeFunc: boolean;
+      esModules: boolean;
+      parserPlugins: string[];
+      preserveComments: boolean;
+      produceSourceMap: boolean;
+    }): {
+      instrumentSync(sourceCode: string, filename: string): string;
+      lastFileCoverage(): unknown;
+      lastSourceMap(): object | null;
+    };
+  };
   const sourceRoots = [
     resolve(repoRoot, "packages/ui/src"),
     resolve(repoRoot, "packages/desktop/src/renderer"),
@@ -232,6 +227,7 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: "../../out/renderer",
       emptyOutDir: true,
+      modulePreload: false,
       // 生产包若直接暴露 sourceMappingURL，攻击者可在客户端侧还原业务源码。
       // 生产使用 hidden sourcemap：本地/发布流程保留 .map，不在产物里暴露映射入口。
       sourcemap: mode === "production" ? "hidden" : true,
@@ -248,6 +244,51 @@ export default defineConfig(({ mode }) => {
           ),
           // 插件 UI 沙箱的受信 shell，经 nibi-sandbox:// 提供
           "plugin-sandbox": resolve(__dirname, "src/renderer/plugin-sandbox.html"),
+        },
+        output: {
+          manualChunks(id) {
+            const normalized = id.replaceAll("\\", "/");
+            if (!normalized.includes("/node_modules/")) return undefined;
+            if (normalized.includes("/katex/") || normalized.includes("/@streamdown/math/")) {
+              return "vendor-math";
+            }
+            if (normalized.includes("/@xterm/")) {
+              return "vendor-xterm";
+            }
+            if (normalized.includes("/pdfjs-dist/") || normalized.includes("/react-pdf/")) {
+              return "vendor-pdf";
+            }
+            if (
+              normalized.includes("/docx-preview/") ||
+              normalized.includes("/@extend-ai/react-docx/") ||
+              normalized.includes("/@extend-ai/react-xlsx/") ||
+              normalized.includes("/@aiden0z/pptx-renderer/")
+            ) {
+              return "vendor-office";
+            }
+            if (normalized.includes("/recharts/") || normalized.includes("/d3-")) {
+              return "vendor-charts";
+            }
+            if (normalized.includes("/@xyflow/")) {
+              return "vendor-xyflow";
+            }
+            if (normalized.includes("/mermaid/")) {
+              return "vendor-mermaid";
+            }
+            if (normalized.includes("/@pierre/diffs/")) {
+              return "vendor-diffs";
+            }
+            if (normalized.includes("/pinyin-pro/")) {
+              return "vendor-pinyin";
+            }
+            if (normalized.includes("/qrcode/")) {
+              return "vendor-qrcode";
+            }
+            if (normalized.includes("/lexical/") || normalized.includes("/@lexical/")) {
+              return "vendor-lexical";
+            }
+            return undefined;
+          },
         },
       },
     },

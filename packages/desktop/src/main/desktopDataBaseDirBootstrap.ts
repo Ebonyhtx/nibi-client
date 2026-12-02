@@ -21,23 +21,49 @@ export function extractBootstrapDataBaseDir(rawValue: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+let cachedEarlyBootstrapSettings:
+  | {
+      settingsFile: string;
+      rawValue: unknown;
+    }
+  | undefined;
+
+export function readCachedBootstrapSettingsRaw(
+  settingsFile: string = resolveBootstrapSettingsFile(),
+): unknown {
+  if (
+    cachedEarlyBootstrapSettings &&
+    cachedEarlyBootstrapSettings.settingsFile === settingsFile
+  ) {
+    return cachedEarlyBootstrapSettings.rawValue;
+  }
+
+  let rawValue: unknown = null;
+  if (existsSync(settingsFile)) {
+    try {
+      rawValue = JSON.parse(readFileSync(settingsFile, "utf-8")) as unknown;
+    } catch {
+      rawValue = null;
+    }
+  }
+
+  cachedEarlyBootstrapSettings = { settingsFile, rawValue };
+  return rawValue;
+}
+
 function readBootstrapDataBaseDirFromDisk(
   settingsFile: string = resolveBootstrapSettingsFile(),
 ): string | null {
-  if (!existsSync(settingsFile)) {
-    return null;
-  }
-
-  try {
-    const raw = readFileSync(settingsFile, "utf-8");
-    return extractBootstrapDataBaseDir(JSON.parse(raw));
-  } catch {
-    return null;
-  }
+  return extractBootstrapDataBaseDir(readCachedBootstrapSettingsRaw(settingsFile));
 }
 
-export function applyEarlyDataBaseDirBootstrap(): string | null {
-  const dataBaseDir = readBootstrapDataBaseDirFromDisk();
+export function applyEarlyDataBaseDirBootstrap(
+  rawSettings?: unknown,
+): string | null {
+  const dataBaseDir =
+    rawSettings === undefined
+      ? readBootstrapDataBaseDirFromDisk()
+      : extractBootstrapDataBaseDir(rawSettings);
   if (dataBaseDir) {
     // 启动早期就把 dataBaseDir 注入进来，避免 logger / crashReporter 先按默认 HOME 建目录，
     // 导致后续再切换到自定义目录时，日志和 crash dump 落在两套路径里。

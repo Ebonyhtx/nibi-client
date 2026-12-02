@@ -1,4 +1,4 @@
-import { recordArmsCustomEventForE2E } from "@nibi/ui";
+import { recordArmsCustomEventForE2E } from "@nibi/ui/arms-custom-event";
 import {
   DesktopCommandIds,
   buildLocalMediaPreviewUrl,
