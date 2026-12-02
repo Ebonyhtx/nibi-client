@@ -16,7 +16,13 @@ import {
 } from "@/components/workflow-timeline/WorkflowCardChrome.js";
 import { WorkflowArtifactStrip } from "@/components/workflow-timeline/WorkflowArtifactStrip.js";
 import { workflowCardDetail } from "@/components/workflow-timeline/timeline-summary.js";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 class ContentBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
@@ -111,8 +117,13 @@ function SharedArtifact({
         ) : (
           <MessageResponse renderNibiFileCitations={false}>{text}</MessageResponse>
         )
-      ) : contentType?.startsWith("image/") && url ? (
-        <img src={url} alt={artifact.title} className="max-w-full" />
+      ) : !failed && contentType?.startsWith("image/") && url ? (
+        <img
+          src={url}
+          alt={artifact.title}
+          className="max-w-full rounded-lg"
+          onError={() => setFailed(true)}
+        />
       ) : null}
     </div>
   );
@@ -204,7 +215,12 @@ function WorkflowContent({
       </p>
       <Dialog open={runOpen} onOpenChange={setRunOpen}>
         <DialogContent className="max-h-[85vh] w-[calc(100%-2rem)] max-w-5xl overflow-y-auto">
-          <DialogTitle>{payload.name}</DialogTitle>
+          <DialogHeader>
+            <DialogTitle>{payload.name}</DialogTitle>
+            <DialogDescription className="sr-only">
+              {intl.formatMessage({ id: "conversationShare.workflowUnavailable" })}
+            </DialogDescription>
+          </DialogHeader>
           {model ? <WorkflowTimeline model={model} /> : null}
           <WorkflowArtifactStrip
             artifacts={payload.artifacts}
@@ -222,7 +238,12 @@ function WorkflowContent({
         }}
       >
         <DialogContent className="max-h-[85vh] w-[calc(100%-2rem)] max-w-5xl overflow-y-auto">
-          <DialogTitle>{selectedArtifact?.title}</DialogTitle>
+          <DialogHeader>
+            <DialogTitle>{selectedArtifact?.title}</DialogTitle>
+            <DialogDescription className="sr-only">
+              {selectedArtifact?.title ?? ""}
+            </DialogDescription>
+          </DialogHeader>
           {selectedArtifact ? (
             <SharedArtifact
               artifact={selectedArtifact}

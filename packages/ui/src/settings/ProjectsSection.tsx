@@ -798,7 +798,7 @@ function ProjectsSectionContent() {
       </div>
       {hasSelection ? (
         <div
-          className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-lg backdrop-blur"
+          className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-[var(--nibi-shadow-popover)] backdrop-blur"
           role="region"
           aria-label={selectionSummary}
           data-testid="settings-projects-selection-bar"

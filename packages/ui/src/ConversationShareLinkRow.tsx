@@ -33,10 +33,14 @@ export function ConversationShareLinkRow({
             </span>
           </div>
         ) : isPublic && shareUrl ? (
-          <button
-            type="button"
-            role="link"
-            onClick={onOpen}
+          <a
+            href={shareUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              onOpen();
+            }}
             aria-label={intl.formatMessage({ id: "conversationShare.openLink" })}
             title={shareUrl}
             className="group flex h-9 min-w-0 flex-1 items-center gap-1 rounded-lg border border-input-border bg-input px-3 text-left text-ui-base text-foreground outline-none transition-colors hover:border-input-border-hover focus-visible:border-input-border-focused focus-visible:bg-input-focused"
@@ -49,7 +53,7 @@ export function ConversationShareLinkRow({
               // Bug 根因：opacity-0 仍占用 flex 宽度，导致默认态 URL 提前截断；隐藏后仅在交互态参与布局。
               className="hidden size-4 shrink-0 group-hover:block group-focus-visible:block"
             />
-          </button>
+          </a>
         ) : null}
         <Button
           type="button"

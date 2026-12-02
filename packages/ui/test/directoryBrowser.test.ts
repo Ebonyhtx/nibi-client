@@ -11,6 +11,15 @@ vi.mock("@/components/ui/input.js", () => ({
   Input: (props: Record<string, unknown>) => createElement("input", props),
 }));
 
+vi.mock("@/components/ui/dialog.js", () => ({
+  Dialog: ({ open = true, children }: { open?: boolean; children: ReactNode }) =>
+    open ? createElement("div", { "data-testid": "mock-dialog" }, children) : null,
+  DialogContent: ({ children }: { children: ReactNode }) => createElement("div", null, children),
+  DialogDescription: ({ children }: { children: ReactNode }) =>
+    createElement("p", null, children),
+  DialogTitle: ({ children }: { children: ReactNode }) => createElement("h2", null, children),
+}));
+
 vi.mock("@/i18n/IntlProvider.js", () => ({
   useNibiIntl: () => ({
     intl: {

@@ -7,6 +7,7 @@ import {
   messageResponsePropsAreEqual,
   MessageResponse,
   openMessageFileLinkInEditor,
+  preloadMessageMathPlugin,
   resolveMessageStreamdownMode,
 } from "@/components/ai-elements/message.js";
 import { TooltipProvider } from "@/components/ui/tooltip.js";
@@ -539,7 +540,8 @@ describe("resolveMessageStreamdownMode", () => {
     ).not.toBe(base);
   });
 
-  it("renders single-dollar inline math as KaTeX", () => {
+  it("renders single-dollar inline math as KaTeX", async () => {
+    await preloadMessageMathPlugin();
     const html = renderToStaticMarkup(
       createElement(
         MessageResponse,

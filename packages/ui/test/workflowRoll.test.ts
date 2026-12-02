@@ -88,7 +88,7 @@ describe("WorkflowRoll", () => {
     expect(headings.map((heading) => heading.textContent)).toEqual(["2pending", "4done"]);
     expect(headings[0]!.className).toContain("text-foreground-subtlest");
     expect(headings[1]!.className).toContain("text-success");
-    expect(headings[1]!.getAttribute("role")).toBe("heading");
+    expect(headings[1]!.tagName).toBe("H4");
     // 每组的人数加粗、状态词照常。
     expect(headings[1]!.querySelector(".font-medium")!.textContent).toBe("4");
     const rows = view.getAllByTestId("workflow-agent-pill");

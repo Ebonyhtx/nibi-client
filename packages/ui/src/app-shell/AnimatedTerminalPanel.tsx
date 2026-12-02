@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { RefObject } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import type { IServiceAccessor } from "@nibi/services";
-import { Terminal } from "@/Terminal.js";
 import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
 import { cn } from "@/components/lib/utils.js";
 import { ResizableHandle, ResizablePanel } from "@/components/ui/resizable.js";
+
+const LazyTerminal = lazy(() =>
+  import("@/Terminal.js").then((module) => ({ default: module.Terminal })),
+);
 
 export function AnimatedTerminalPanel({
   services,
@@ -133,17 +136,19 @@ export function AnimatedTerminalPanel({
                 variant="panel"
                 className="h-full"
               >
-                <Terminal
-                  services={services}
-                  cwd={workspaceAbsPath}
-                  workspaceIdentity={workspaceIdentity}
-                  openWorkspaceKeys={openWorkspaceKeys}
-                  isVisible={isVisible}
-                  isPanelResizing={isTerminalPanelResizing}
-                  isWindowsDesktop={isWindowsDesktop}
-                  onClose={onClose}
-                  onOpenBrowserUrl={onOpenBrowserUrl}
-                />
+                <Suspense fallback={null}>
+                  <LazyTerminal
+                    services={services}
+                    cwd={workspaceAbsPath}
+                    workspaceIdentity={workspaceIdentity}
+                    openWorkspaceKeys={openWorkspaceKeys}
+                    isVisible={isVisible}
+                    isPanelResizing={isTerminalPanelResizing}
+                    isWindowsDesktop={isWindowsDesktop}
+                    onClose={onClose}
+                    onOpenBrowserUrl={onOpenBrowserUrl}
+                  />
+                </Suspense>
               </ScopedErrorBoundary>
             </div>
           ) : null}

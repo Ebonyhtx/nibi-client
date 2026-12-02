@@ -61,15 +61,13 @@ export function WorkflowRoll({
         const split = /^(\d+)(.*)$/.exec(label);
         return (
           <Fragment key={group.status}>
-            <div
-              aria-level={4}
+            <h4
               className={cn(
                 "col-span-2 mt-1 flex h-[22px] items-center gap-[5px] pl-1 font-mono text-ui-xs leading-none tabular-nums first:mt-0",
                 GROUP_TONE[group.status],
               )}
               data-roll-group={group.status}
               data-testid="workflow-roll-heading"
-              role="heading"
             >
               <GroupIcon status={group.status} />
               {split === null ? (
@@ -81,7 +79,7 @@ export function WorkflowRoll({
                 </>
               )}
               <span aria-hidden className="ml-[3px] h-px flex-1 bg-border" />
-            </div>
+            </h4>
             {group.pills.map((pill) =>
               renderRow(pill, Math.min(ROW_STAGGER_MS * index++, ROW_STAGGER_CAP_MS)),
             )}

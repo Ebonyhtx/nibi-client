@@ -157,7 +157,7 @@ function GroupedTaskRowComponent({
         "group/task-row",
         TASK_GROUP_ROW_CLASS,
         dragOverlay
-          ? "pointer-events-none cursor-grabbing border border-border bg-background shadow-lg opacity-100"
+          ? "pointer-events-none cursor-grabbing border border-border bg-background shadow-[var(--nibi-shadow-popover)] opacity-100"
           : "cursor-pointer",
         isActive ? "bg-selected" : canShowHoverActions && "hover:bg-surface-hover",
         dragging && "opacity-0",
@@ -182,7 +182,7 @@ function GroupedTaskRowComponent({
           ) : taskAttentionDisplay ? (
             <Badge
               className={cn(
-                "h-5 border-transparent bg-success/14 px-2 text-ui-base font-medium text-success dark:bg-success/18",
+                "h-5 border-transparent bg-success-surface px-2 text-ui-base font-medium text-success-surface-foreground",
                 canShowHoverActions && "group-hover/task-row:hidden",
               )}
             >
@@ -379,7 +379,7 @@ function GroupedTaskRowComponent({
               onSnoozeCountdown={snoozeInteractionAutoResolution}
             />
           ) : taskAttentionDisplay && !shouldSuppressTaskMetadata ? (
-            <Badge className="h-5 border-transparent bg-success/14 px-2 text-ui-base font-medium text-success dark:bg-success/18">
+            <Badge className="h-5 border-transparent bg-success-surface px-2 text-ui-base font-medium text-success-surface-foreground">
               {taskAttentionDisplay}
             </Badge>
           ) : null}

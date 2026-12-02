@@ -8,8 +8,7 @@ import {
   isSameWebRemoteControlStatus,
   getFailureDescription,
 } from "@/web-remote-control/domain/presentation.js";
-import { memo, useEffect, useMemo, useState } from "react";
-import QRCode from "qrcode";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import type { BotProvider, WebRemoteControlStatus } from "@nibi/shared";
 import { NIBI_PROVIDER_ID } from "@nibi/shared";
 import {
@@ -22,8 +21,11 @@ import {
   Unplug,
   XIcon,
 } from "lucide-react";
-import { BotsDialog } from "@/BotsDialog.js";
 import { ProviderIcon } from "@/BotsDialog/shared.js";
+
+const LazyBotsDialog = lazy(() =>
+  import("@/BotsDialog.js").then((module) => ({ default: module.BotsDialog })),
+);
 import { Button } from "@/components/ui/button.js";
 import { NibiWorkingIndicator } from "@/components/mobile-ui/NibiWorkingIndicator.js";
 import {
@@ -274,10 +276,13 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
     let cancelled = false;
     setQrDataUrl(null);
 
-    void QRCode.toDataURL(status.qrUrl, {
-      margin: 1,
-      width: 320,
-    })
+    void import("qrcode")
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(status.qrUrl!, {
+          margin: 1,
+          width: 320,
+        }),
+      )
       .then((dataUrl: string) => {
         if (!cancelled) {
           setQrDataUrl(dataUrl);
@@ -661,11 +666,15 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
           </div>
         </DialogContent>
       </Dialog>
-      <BotsDialog
-        open={botsDialogOpen}
-        onOpenChange={setBotsDialogOpen}
-        entryProvider={botEntryProvider}
-      />
+      {botsDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyBotsDialog
+            open={botsDialogOpen}
+            onOpenChange={setBotsDialogOpen}
+            entryProvider={botEntryProvider}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 });

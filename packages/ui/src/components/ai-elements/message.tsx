@@ -10,7 +10,6 @@ import { Button } from "../ui/button.js";
 import { ButtonGroup, ButtonGroupText } from "../ui/button-group.js";
 import { cn } from "../lib/utils.js";
 import { cjk } from "@streamdown/cjk";
-import { createMathPlugin } from "@streamdown/math";
 import type { EditorInfo, FileStat, OpenInEditorOptions } from "@nibi/shared";
 import type { UIMessage } from "ai";
 import {
@@ -417,7 +416,63 @@ export interface MessageFileLinkTarget {
 
 // @streamdown/math 默认不解析 `$...$` 行内公式，导致客户消息里块级 `$$...$$`
 // 能渲染而 `$c(\mathbf{r})$` 会原样显示；聊天消息需要兼容常见 Markdown/LaTeX 输出。
-const messageMathPlugin = createMathPlugin({ singleDollarTextMath: true });
+// 按需懒加载 @streamdown/math + katex，避免没有任何公式渲染需求时把 ~580KB KaTeX 编入首屏主包。
+type StreamdownMathPlugin = ReturnType<
+  (typeof import("@streamdown/math"))["createMathPlugin"]
+>;
+let messageMathPlugin: StreamdownMathPlugin | null = null;
+let messageMathPluginPromise: Promise<StreamdownMathPlugin | null> | null = null;
+const mathPluginListeners = new Set<() => void>();
+
+export function preloadMessageMathPlugin(): Promise<StreamdownMathPlugin | null> {
+  if (messageMathPlugin) {
+    return Promise.resolve(messageMathPlugin);
+  }
+  if (!messageMathPluginPromise) {
+    messageMathPluginPromise = import("@streamdown/math")
+      .then(({ createMathPlugin }) => {
+        messageMathPlugin = createMathPlugin({ singleDollarTextMath: true });
+        for (const listener of Array.from(mathPluginListeners)) {
+          listener();
+        }
+        return messageMathPlugin;
+      })
+      .catch(() => {
+        messageMathPluginPromise = null;
+        return null;
+      });
+  }
+  return messageMathPluginPromise;
+}
+
+function useStreamdownMathPlugin(enabled: boolean): StreamdownMathPlugin | null {
+  const [plugin, setPlugin] = useState<StreamdownMathPlugin | null>(() =>
+    enabled ? messageMathPlugin : null,
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    if (messageMathPlugin) {
+      setPlugin(messageMathPlugin);
+      return;
+    }
+    const listener = () => {
+      if (messageMathPlugin) {
+        setPlugin(messageMathPlugin);
+      }
+    };
+    mathPluginListeners.add(listener);
+    void preloadMessageMathPlugin();
+    return () => {
+      mathPluginListeners.delete(listener);
+    };
+  }, [enabled]);
+
+  return enabled ? (plugin ?? messageMathPlugin) : null;
+}
+
 let katexStylesLoaded = false;
 let katexStylesPromise: Promise<unknown> | null = null;
 
@@ -469,7 +524,6 @@ const messageCjkPlugin: typeof cjk = {
 // Custom CodeBlock & MermaidBlock replace Streamdown built-ins; omit unused @streamdown/code & @streamdown/mermaid
 // so their heavy grammars and diagram runtimes aren't pulled into the main bundle.
 const streamdownBasePlugins = { cjk: messageCjkPlugin };
-const streamdownMathPlugins = { cjk: messageCjkPlugin, math: messageMathPlugin };
 const messageLinkSafety = { enabled: false } as const;
 // `decoration-dashed` 会把原有的细圆点下划线绘制成短线段；这里只改变下划线的
 // 出现时机，继续使用 `dotted` 保留原视觉形态。
@@ -1489,6 +1543,14 @@ export const MessageResponse = memo(
       targetMarkdown.includes("\\(") ||
       targetMarkdown.includes("\\[");
     useKatexStyles(hasMathDelimiter);
+    const activeMathPlugin = useStreamdownMathPlugin(hasMathDelimiter);
+    const activePlugins = useMemo(
+      () =>
+        hasMathDelimiter && activeMathPlugin
+          ? { cjk: messageCjkPlugin, math: activeMathPlugin }
+          : streamdownBasePlugins,
+      [activeMathPlugin, hasMathDelimiter],
+    );
     const messageRemarkPlugins = useMemo<PluggableList>(
       () => [
         // 显式传 remarkPlugins 会覆盖 Streamdown 默认插件；
@@ -1777,7 +1839,7 @@ export const MessageResponse = memo(
           // 说明：这里继续关掉 Streamdown 默认链接行为，统一改由上面的自定义 a 渲染器接管。
           // 这样工作区文件链接和 http/https 外链都能走我们自己的安全分流，其它协议仍保持不可点击。
           linkSafety={messageLinkSafety}
-          plugins={hasMathDelimiter ? streamdownMathPlugins : streamdownBasePlugins}
+          plugins={activePlugins}
           controls={STREAMDOWN_CONTROLS}
           // Streamdown 的 harden 插件会在自定义 a renderer 之前把 file:// 标成 [blocked]。
           // 这里先把 file URI 规整成本地路径 href，让后续 resolveMarkdownFileLink 统一走预览/文件树打开逻辑。

@@ -7,7 +7,7 @@ type WebRemoteControlMobileChatNavigationListener = () => void;
 const listeners = new Set<WebRemoteControlMobileChatNavigationListener>();
 
 export function requestWebRemoteControlMobileChatNavigation(): void {
-  for (const listener of [...listeners]) {
+  for (const listener of Array.from(listeners)) {
     listener();
   }
 }

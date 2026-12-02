@@ -1201,63 +1201,86 @@ function ConversationShareReadonlyTimelineContent({
   unsupportedRowCount = 0,
 }: ConversationShareReadonlyTimelineProps) {
   const { intl } = useNibiIntl();
-  const rowsById = new Map(rows.map((row) => [row.rowId, row] as const));
-  const allBlocks = decodeConversationShareContentBlocks(contentBlocks).filter((block) => {
-    const row = rowsById.get(block.fallback_row_id);
-    return (
-      row?.productTurnId === block.product_turn_id &&
-      row.kind === (block.type === "tool-presentation" ? "toolCall" : "assistantText")
-    );
-  });
-  const toolSnapshots = new Map(
-    allBlocks.flatMap((block) =>
-      block.type === "tool-presentation" &&
-      rows.some(
-        (row) =>
-          row.kind === "toolCall" &&
-          row.rowId === block.fallback_row_id &&
-          row.productTurnId === block.product_turn_id,
-      )
-        ? [[block.fallback_row_id, block.payload] as const]
-        : [],
-    ),
+  const rowsById = useMemo(
+    () => new Map(rows.map((row) => [row.rowId, row] as const)),
+    [rows],
   );
-  const blocks = allBlocks
-    .filter((block) => block.type === "workflow")
-    .filter((block) =>
-      rows.some(
-        (row) =>
-          row.rowId === block.fallback_row_id &&
-          row.kind === "assistantText" &&
-          row.productTurnId === block.product_turn_id,
-      ),
-    );
-  const envelopes = (contentBlocks ?? []).flatMap((raw) => {
-    const parsed = conversationShareContentEnvelopeSchema.safeParse(raw);
-    return parsed.success &&
-      rows.some(
-        (row) =>
-          row.kind === "assistantText" &&
-          row.rowId === parsed.data.fallback_row_id &&
-          row.productTurnId === parsed.data.product_turn_id,
-      )
-      ? [parsed.data]
-      : [];
-  });
-  const claimed = new Set(envelopes.map((block) => block.fallback_row_id));
-  const claimedResources = new Set(allBlocks.flatMap((block) => block.resource_ids));
-  const fallbacks = new Map(
-    rows.flatMap((row) => (row.kind === "assistantText" ? [[row.rowId, row.text] as const] : [])),
+  const allBlocks = useMemo(
+    () =>
+      decodeConversationShareContentBlocks(contentBlocks).filter((block) => {
+        const row = rowsById.get(block.fallback_row_id);
+        return (
+          row?.productTurnId === block.product_turn_id &&
+          row.kind === (block.type === "tool-presentation" ? "toolCall" : "assistantText")
+        );
+      }),
+    [contentBlocks, rowsById],
   );
-  const allUnits = buildConversationTurnRenderUnits(rows);
-  const units = new Map(
-    buildConversationTurnRenderUnits(
-      rows.filter(
-        (row) =>
-          !claimed.has(row.rowId) &&
-          !(row.kind === "artifact" && claimedResources.has(row.artifactVersionId)),
+  const toolSnapshots = useMemo(
+    () =>
+      new Map(
+        allBlocks.flatMap((block) => {
+          if (block.type !== "tool-presentation") return [];
+          const row = rowsById.get(block.fallback_row_id);
+          return row?.kind === "toolCall" && row.productTurnId === block.product_turn_id
+            ? [[block.fallback_row_id, block.payload] as const]
+            : [];
+        }),
       ),
-    ).map((unit) => [unit.key, unit]),
+    [allBlocks, rowsById],
+  );
+  const workflowBlocks = useMemo(
+    () => allBlocks.filter((block) => block.type === "workflow"),
+    [allBlocks],
+  );
+  const blocks = useMemo(
+    () =>
+      workflowBlocks.filter((block) => {
+        const row = rowsById.get(block.fallback_row_id);
+        return row?.kind === "assistantText" && row.productTurnId === block.product_turn_id;
+      }),
+    [rowsById, workflowBlocks],
+  );
+  const envelopes = useMemo(
+    () =>
+      (contentBlocks ?? []).flatMap((raw) => {
+        const parsed = conversationShareContentEnvelopeSchema.safeParse(raw);
+        if (!parsed.success) return [];
+        const row = rowsById.get(parsed.data.fallback_row_id);
+        return row?.kind === "assistantText" && row.productTurnId === parsed.data.product_turn_id
+          ? [parsed.data]
+          : [];
+      }),
+    [contentBlocks, rowsById],
+  );
+  const claimed = useMemo(
+    () => new Set(envelopes.map((block) => block.fallback_row_id)),
+    [envelopes],
+  );
+  const claimedResources = useMemo(
+    () => new Set(allBlocks.flatMap((block) => block.resource_ids)),
+    [allBlocks],
+  );
+  const fallbacks = useMemo(
+    () =>
+      new Map(
+        rows.flatMap((row) => (row.kind === "assistantText" ? [[row.rowId, row.text] as const] : [])),
+      ),
+    [rows],
+  );
+  const allUnits = useMemo(() => buildConversationTurnRenderUnits(rows), [rows]);
+  const units = useMemo(
+    () =>
+      new Map(
+        buildConversationTurnRenderUnits(
+          rows.filter(
+            (row) =>
+              !claimed.has(row.rowId) &&
+              !(row.kind === "artifact" && claimedResources.has(row.artifactVersionId)),
+          ),
+        ).map((unit) => [unit.key, unit]),
+      ),
+    [claimed, claimedResources, rows],
   );
 
   const openShareExternalUrl = useCallback((url: string) => {
@@ -1270,17 +1293,20 @@ function ConversationShareReadonlyTimelineContent({
       // 外链来自不可信 Markdown；解析失败时保持不可操作，不交给浏览器未知协议。
     }
   }, []);
-  const labels: ReadonlyLabels = {
-    history: intl.formatMessage({ id: "conversationShare.readonly.history" }),
-    computerUse: intl.formatMessage({ id: "conversationShare.readonly.computerUse" }),
-    explore: intl.formatMessage({ id: "conversationShare.readonly.explore" }),
-    execute: intl.formatMessage({ id: "conversationShare.readonly.execute" }),
-    changes: intl.formatMessage({ id: "conversationShare.readonly.changes" }),
-    artifactPreview: intl.formatMessage({ id: "conversationShare.readonly.artifactPreview" }),
-    markerCompact: intl.formatMessage({ id: "conversationShare.readonly.markerCompact" }),
-    markerModelChange: intl.formatMessage({ id: "conversationShare.readonly.markerModelChange" }),
-    unsupportedRows: intl.formatMessage({ id: "conversationShare.readonly.unsupportedRows" }),
-  };
+  const labels = useMemo<ReadonlyLabels>(
+    () => ({
+      history: intl.formatMessage({ id: "conversationShare.readonly.history" }),
+      computerUse: intl.formatMessage({ id: "conversationShare.readonly.computerUse" }),
+      explore: intl.formatMessage({ id: "conversationShare.readonly.explore" }),
+      execute: intl.formatMessage({ id: "conversationShare.readonly.execute" }),
+      changes: intl.formatMessage({ id: "conversationShare.readonly.changes" }),
+      artifactPreview: intl.formatMessage({ id: "conversationShare.readonly.artifactPreview" }),
+      markerCompact: intl.formatMessage({ id: "conversationShare.readonly.markerCompact" }),
+      markerModelChange: intl.formatMessage({ id: "conversationShare.readonly.markerModelChange" }),
+      unsupportedRows: intl.formatMessage({ id: "conversationShare.readonly.unsupportedRows" }),
+    }),
+    [intl],
+  );
   const artifactOpenContext = useMemo<ArtifactOpenContextValue | null>(() => {
     if (
       !workspacePath ||

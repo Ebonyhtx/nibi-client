@@ -221,13 +221,11 @@ export function McpServerForm({
   }, [editorMode, onEditorModeChange]);
 
   function update(patch: Partial<FormState>) {
-    setForm((prev) => {
-      const next = { ...prev, ...patch };
-      if (editorMode === "json") {
-        setJsonDraft(formToJsonDraft(next));
-      }
-      return next;
-    });
+    const next = { ...form, ...patch };
+    setForm(next);
+    if (editorMode === "json") {
+      setJsonDraft(formToJsonDraft(next));
+    }
   }
 
   function handleSaveClick() {
@@ -464,6 +462,7 @@ export function McpServerForm({
           <div>
             <button
               type="button"
+              aria-expanded={showEnv}
               className="flex items-center gap-1 text-ui-base text-foreground-subtle hover:text-foreground"
               onClick={() => setShowEnv((v) => !v)}
             >

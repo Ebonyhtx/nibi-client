@@ -153,7 +153,7 @@ export function RemoteConnectionHistoryInput({
         </PopoverAnchor>
         <PopoverContent
           align="start"
-          className="max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-menu p-1 shadow-lg"
+          className="max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-menu p-1 shadow-[var(--nibi-shadow-popover)]"
           style={{
             width: suggestionWidth ?? "var(--radix-popover-trigger-width)",
           }}

@@ -323,23 +323,22 @@ export function ConversationFileSummaryPanel({
                 return (
                   <div key={item.path} className="w-full bg-background/50 overflow-hidden">
                     <div
-                      aria-disabled={!canReview}
                       className={cn(
-                        "flex w-full items-center gap-1 px-2 py-2 text-left transition-colors",
-                        canReview ? "cursor-pointer hover:bg-hover/30" : "cursor-default",
+                        "flex w-full items-center gap-1 px-2 py-2 transition-colors",
+                        canReview ? "hover:bg-hover/30" : "",
                       )}
-                      onClick={() => openDiff(item, context)}
-                      onKeyDown={(event) => {
-                        if (event.key !== "Enter" && event.key !== " ") return;
-                        event.preventDefault();
-                        openDiff(item, context);
-                      }}
-                      role="button"
-                      tabIndex={canReview ? 0 : -1}
                       title={item.path}
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <div className="min-w-0 flex items-center">
+                      <button
+                        type="button"
+                        disabled={!canReview}
+                        onClick={() => openDiff(item, context)}
+                        className={cn(
+                          "flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          canReview ? "cursor-pointer" : "cursor-default",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center">
                           <FileDisplayInline
                             path={item.path}
                             options={{
@@ -351,7 +350,7 @@ export function ConversationFileSummaryPanel({
                               filePathClassName: "truncate text-ui-base text-foreground-subtlest",
                             }}
                           />
-                        </div>
+                        </span>
                         {/* 修复原因：writeCount 是撤销预检使用的操作轨迹，摘要行已经用 +/- 表达最终结果；
                             在这里展示会把内部操作次数误当成变更指标，因此只在撤销弹窗保留。 */}
                         <span className="flex shrink-0 items-center gap-2 tabular-nums text-ui-base">
@@ -362,7 +361,7 @@ export function ConversationFileSummaryPanel({
                             <span className="text-diff-removed">-{item.deletions}</span>
                           ) : null}
                         </span>
-                      </div>
+                      </button>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <Button
                           type="button"

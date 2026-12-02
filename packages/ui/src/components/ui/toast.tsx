@@ -5,7 +5,7 @@
  * 调用方式：`import { toast } from "@/components/ui/toast.js"; toast("message");`
  */
 import { createRoot } from "react-dom/client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Info, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
 
@@ -185,36 +185,55 @@ export function AnchoredToastStack({
 
   useEffect(() => {
     let observedAnchor: HTMLElement | null = null;
-    const resizeObserver =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => syncPosition());
+    let rafId: number | null = null;
 
     const syncPosition = () => {
+      rafId = null;
       const anchor = document.getElementById(anchorId);
       if (anchor !== observedAnchor) {
         if (observedAnchor) resizeObserver?.unobserve(observedAnchor);
         observedAnchor = anchor;
         if (observedAnchor) resizeObserver?.observe(observedAnchor);
       }
-      setLeft(
-        observedAnchor ? resolveToastAnchorLeft(observedAnchor.getBoundingClientRect()) : null,
-      );
+      const nextLeft = observedAnchor
+        ? resolveToastAnchorLeft(observedAnchor.getBoundingClientRect())
+        : null;
+      setLeft((prev) => (prev === nextLeft ? prev : nextLeft));
     };
+    const scheduleSync = () => {
+      if (rafId !== null || typeof requestAnimationFrame !== "function") return;
+      rafId = requestAnimationFrame(syncPosition);
+    };
+    const resizeObserver =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleSync);
     syncPosition();
 
     const mutationObserver =
-      typeof MutationObserver === "undefined" ? null : new MutationObserver(syncPosition);
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver((records) => {
+            if (
+              observedAnchor &&
+              observedAnchor.isConnected &&
+              records.every((record) => observedAnchor!.contains(record.target))
+            ) {
+              return;
+            }
+            scheduleSync();
+          });
     mutationObserver?.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener("resize", syncPosition);
-    document.addEventListener("scroll", syncPosition, {
+    window.addEventListener("resize", scheduleSync);
+    document.addEventListener("scroll", scheduleSync, {
       capture: true,
       passive: true,
     });
 
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
-      window.removeEventListener("resize", syncPosition);
-      document.removeEventListener("scroll", syncPosition, true);
+      window.removeEventListener("resize", scheduleSync);
+      document.removeEventListener("scroll", scheduleSync, true);
     };
   }, [anchorId]);
 
@@ -240,22 +259,40 @@ function ToastMessage({
   isBottom?: boolean;
 }) {
   const [visible, setVisible] = useState(false);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     // 触发进入动画
-    requestAnimationFrame(() => setVisible(true));
+    const rafId = requestAnimationFrame(() => setVisible(true));
 
     if (!Number.isFinite(item.durationMs) || item.durationMs <= 0) {
-      return undefined;
+      return () => {
+        cancelAnimationFrame(rafId);
+        if (exitTimerRef.current !== null) {
+          clearTimeout(exitTimerRef.current);
+          exitTimerRef.current = null;
+        }
+      };
     }
 
     const timer = setTimeout(() => {
       setVisible(false);
       // 等退出动画结束后移除
-      setTimeout(() => onDone(item.id), TOAST_TRANSITION_DURATION_MS);
+      if (exitTimerRef.current !== null) clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = setTimeout(() => {
+        exitTimerRef.current = null;
+        onDone(item.id);
+      }, TOAST_TRANSITION_DURATION_MS);
     }, item.durationMs);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timer);
+      if (exitTimerRef.current !== null) {
+        clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
     // 持续中的 Toast 使用 duration=0；切换到终态时更新 duration，重新启动自动消失计时器。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.durationMs]);
@@ -265,7 +302,11 @@ function ToastMessage({
   const body = bodyLines.join("\n").trim();
   const dismissWithTransition = () => {
     setVisible(false);
-    window.setTimeout(() => onDone(item.id), TOAST_TRANSITION_DURATION_MS);
+    if (exitTimerRef.current !== null) clearTimeout(exitTimerRef.current);
+    exitTimerRef.current = setTimeout(() => {
+      exitTimerRef.current = null;
+      onDone(item.id);
+    }, TOAST_TRANSITION_DURATION_MS);
   };
   const handleAction = () => {
     item.onAction?.();

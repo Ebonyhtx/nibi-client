@@ -6,7 +6,14 @@ import {
   testId,
 } from "@nibi/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
 import { Input } from "@/components/ui/input.js";
+import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import type { V4UserInputViewModel } from "@/v4/pendingInteractionAdapter.js";
 import { runUserAction } from "@/lib/userActionTelemetry.js";
 
@@ -17,6 +24,7 @@ export interface V4UserInputDialogProps {
 
 /** v4 userInput 交互最小弹窗（竖切）。 */
 export function V4UserInputDialog({ model, onSubmit }: V4UserInputDialogProps) {
+  const { intl } = useNibiIntl();
   const [freeText, setFreeText] = useState("");
 
   const handleOption = useCallback(
@@ -38,14 +46,21 @@ export function V4UserInputDialog({ model, onSubmit }: V4UserInputDialogProps) {
   }, [freeText, model.freeText, model.options, onSubmit]);
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-[#12100e]/45 p-4 dark:bg-black/65 supports-[backdrop-filter]:backdrop-blur-[4px]"
-      data-testid={TID_V4_USER_INPUT_DIALOG}
-    >
-      <div className="w-full max-w-lg rounded-2xl border border-popover-border bg-popover p-5 shadow-[var(--nibi-shadow-popover)]">
-        <p className="mb-3 text-ui-base text-[var(--color-foreground)]">{model.prompt}</p>
+    <Dialog open>
+      <DialogContent
+        showCloseButton={false}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+        data-testid={TID_V4_USER_INPUT_DIALOG}
+        className="w-full max-w-lg gap-3 bg-popover/96"
+      >
+        <DialogHeader className="pr-0">
+          <DialogTitle className="text-ui-base font-medium leading-relaxed text-foreground">
+            {model.prompt}
+          </DialogTitle>
+        </DialogHeader>
         {model.options.length > 0 ? (
-          <div className="mb-3 flex flex-col gap-2">
+          <div className="flex flex-col gap-2">
             {model.options.map((option) => (
               <Button
                 key={option.optionId}
@@ -60,19 +75,24 @@ export function V4UserInputDialog({ model, onSubmit }: V4UserInputDialogProps) {
           </div>
         ) : null}
         {model.freeText ? (
-          <div className="flex flex-col gap-2">
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleFreeTextSubmit();
+            }}
+          >
             <Input
               type={model.sensitive ? "password" : "text"}
               value={freeText}
               onChange={(event) => setFreeText(event.target.value)}
+              placeholder={intl.formatMessage({ id: "chat.elicitation.customAnswer.placeholder" })}
               data-testid={TID_V4_USER_INPUT_TEXT}
             />
-            <Button type="button" onClick={handleFreeTextSubmit}>
-              提交
-            </Button>
-          </div>
+            <Button type="submit">{intl.formatMessage({ id: "common.submit" })}</Button>
+          </form>
         ) : null}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

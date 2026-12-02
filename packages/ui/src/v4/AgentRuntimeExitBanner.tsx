@@ -4,6 +4,7 @@ import {
   TID_V4_AGENT_RUNTIME_EXIT_BANNER,
   TID_V4_AGENT_RUNTIME_EXIT_DISMISS,
 } from "@nibi/shared/test-ids";
+import { Button } from "@/components/ui/button.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import {
   resolveAgentRuntimeExitBannerModel,
@@ -85,14 +86,16 @@ export const AgentRuntimeExitBanner = memo(function AgentRuntimeExitBanner({
       className="mb-3 flex w-full shrink-0 flex-wrap items-center gap-2 rounded-xl border border-card-border bg-card/95 px-3.5 py-2.5 text-ui-base text-foreground shadow-[var(--nibi-shadow-card)] backdrop-blur-md"
     >
       <p className="min-w-0 flex-1">{intl.formatMessage({ id: model.messageId })}</p>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
         data-testid={TID_V4_AGENT_RUNTIME_EXIT_DISMISS}
-        className="shrink-0 rounded-md px-2 py-1 text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
+        className="shrink-0 text-foreground-subtle hover:text-foreground"
         onClick={onDismiss}
       >
         {intl.formatMessage({ id: model.dismissLabelId })}
-      </button>
+      </Button>
     </div>
   );
 });

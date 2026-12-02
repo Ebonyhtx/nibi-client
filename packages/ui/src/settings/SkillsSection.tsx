@@ -605,28 +605,21 @@ export function SkillsSection({
             <WandSparkles className="size-4" />
           </div>
         )}
-        <div
-          role="button"
-          tabIndex={0}
-          className="min-w-0 cursor-default rounded-md outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+        <button
+          type="button"
+          className="min-w-0 cursor-default rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused focus-visible:ring-offset-2 focus-visible:ring-offset-card"
           onClick={() => setSelectedSkill(skill)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              setSelectedSkill(skill);
-            }
-          }}
         >
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="truncate text-ui-base font-medium text-foreground">{skill.name}</span>
-          </div>
-          <div className="mt-0.5 truncate text-ui-sm text-foreground-subtle">
+          </span>
+          <span className="mt-0.5 block truncate text-ui-sm text-foreground-subtle">
             {skill.description ||
               intl.formatMessage({
                 id: "settings.skills.noDescription",
               })}
-          </div>
-        </div>
+          </span>
+        </button>
         <div className="flex shrink-0 items-center gap-2">
           {skill.scope === "plugin" ? null : (
             <>

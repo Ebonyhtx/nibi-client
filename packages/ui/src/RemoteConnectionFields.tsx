@@ -1076,7 +1076,7 @@ export function RemoteConnectionFields({
                 <PopoverContent
                   align="start"
                   sideOffset={6}
-                  className="max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-menu p-1 shadow-lg"
+                  className="max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-menu p-1 shadow-[var(--nibi-shadow-popover)]"
                   style={{ width: "var(--radix-popover-trigger-width)" }}
                 >
                   <Command className="rounded-lg bg-transparent p-0 text-foreground">

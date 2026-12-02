@@ -210,11 +210,11 @@ function InlinePlanResult({
   const { intl } = useNibiIntl();
 
   return (
-    <div className="space-y-3 rounded-xl border border-outline/60 bg-muted/15 p-3">
+    <div className="space-y-3 rounded-xl border border-border/75 bg-muted/15 p-3">
       {planFilePath ? (
-        <div className="flex flex-wrap items-center gap-2 text-ui-base text-on-surface-muted">
+        <div className="flex flex-wrap items-center gap-2 text-ui-base text-foreground-subtle">
           <span>{intl.formatMessage({ id: "chat.toolCall.planFile" })}</span>
-          <span className="cursor-default rounded-md bg-muted/70 px-2 py-1 font-mono text-on-surface">
+          <span className="cursor-default rounded-md bg-muted/70 px-2 py-1 font-mono text-foreground">
             {planFilePath}
           </span>
         </div>

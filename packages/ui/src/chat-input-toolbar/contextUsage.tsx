@@ -276,7 +276,7 @@ export function ChatContextUsage({
           }
         }}
       />
-      <ContextContent className="!w-80 !rounded-xl !shadow-md" side="top" sideOffset={2}>
+      <ContextContent className="!w-80 !rounded-xl !shadow-[var(--nibi-shadow-popover)]" side="top" sideOffset={2}>
         <ContextContentBody className="space-y-3">
           {/* Bugfix: 默认 ai-elements Header 会硬编码标题并把摘要拆到独立头部。
           工具栏上下文 hover 只需要一块紧凑信息面板，摘要和明细统一放在 body 里。 */}

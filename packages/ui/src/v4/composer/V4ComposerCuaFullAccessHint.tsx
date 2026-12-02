@@ -15,7 +15,6 @@
  */
 import { memo, useCallback } from "react";
 import { ShieldCheckIcon, XIcon } from "lucide-react";
-import { Button } from "@/components/ui/button.js";
 import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { useOptionalServices } from "@/hooks/useServices.js";
 import { useSettings } from "@/hooks/useSettingService.js";

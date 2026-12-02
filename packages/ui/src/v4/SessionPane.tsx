@@ -6151,7 +6151,7 @@ export function SessionPane({
             <div
               role="alert"
               data-testid="v4-subagent-readonly-error"
-              className="mx-4 mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] px-3 py-2 text-ui-base text-[var(--color-danger)]"
+              className="mx-4 mt-3 rounded-lg border border-border bg-surface-hover px-3 py-2 text-ui-base text-destructive"
             >
               {controlLastError.message}
             </div>

@@ -75,7 +75,7 @@ export function TaskGroupedView({
   onCreate,
   workspacePath,
   workspaceIdentity,
-  onOpenAutomations,
+  onOpenAutomations: _onOpenAutomations,
   toolbarTarget,
   stickyTarget,
   scrollRef,

@@ -1527,11 +1527,6 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     },
     [handleStartDraftInWorkspace, showChatMainView],
   );
-  const handleCreateProjectDraft = useCallback(
-    (path: string, identity?: string) =>
-      handleStartDraftInWorkspaceInChat(path, identity, undefined, "project"),
-    [handleStartDraftInWorkspaceInChat],
-  );
   const activeWorkspacePurpose =
     workspaceTabs.find(
       (tab) =>
@@ -2544,7 +2539,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             // 仅在 <768px 的非远控壳层改为左侧浮层抽屉，宽窗维持既有可拖拽分栏；折叠态禁用指针与可见性防误命中。
             !isSidebarPanelVisible && !isWebRemoteControlShell && "invisible pointer-events-none",
             useFolioTopBar &&
-              "max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:!max-w-[85vw] max-md:bg-sidebar max-md:shadow-xl",
+              "max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:!max-w-[85vw] max-md:bg-sidebar max-md:shadow-[var(--nibi-shadow-popover)]",
             // 修复原因：拖动侧栏宽度时如果继续过渡 width，会让指针移动和实际宽度之间产生滞后。
             // 拖拽 active 通过 DOM 标记切 transition，避免 pointerdown/up 为了切 class 重渲染整棵 workspace。
             isWebRemoteControlShell &&

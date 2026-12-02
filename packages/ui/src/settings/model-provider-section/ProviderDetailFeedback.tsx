@@ -113,11 +113,11 @@ export function ProviderDetailFeedbackBoundary({ children }: { children: ReactNo
                 "pointer-events-auto flex min-h-10 w-full items-center gap-2.5 rounded-xl border px-3 py-2 backdrop-blur-sm",
                 item.state === "success" &&
                   (item.successEmphasis
-                    ? "border-success/30 bg-success/10 text-success shadow-md"
-                    : "border-border bg-popover/95 text-foreground shadow-md"),
+                    ? "border-success/30 bg-success/10 text-success shadow-[var(--nibi-shadow-popover)]"
+                    : "border-border bg-popover/95 text-foreground shadow-[var(--nibi-shadow-popover)]"),
                 item.state === "failure" &&
-                  "border-destructive/30 bg-destructive/10 text-destructive shadow-lg",
-                item.state === "pending" && "border-border bg-popover/95 text-foreground shadow-md",
+                  "border-destructive/30 bg-destructive/10 text-destructive shadow-[var(--nibi-shadow-popover)]",
+                item.state === "pending" && "border-border bg-popover/95 text-foreground shadow-[var(--nibi-shadow-popover)]",
               )}
             >
               {item.state === "pending" ? (

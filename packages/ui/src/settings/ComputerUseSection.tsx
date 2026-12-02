@@ -805,13 +805,15 @@ export function ComputerUseSection({
           {/* macOS 版本低于 CUA Helper 承诺地板时，授权在低版本系统上无法完成
               （Helper 被 LaunchServices -10825 拒启），整卡替换为升级提示。 */}
           {macOsBelowCuaFloor ? (
-            <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
+            <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-ui-base text-warning">
               <p className="font-medium">
                 {intl.formatMessage(
                   { id: "cuaPermission.osFloorTitle" },
                   {
                     minimum: osSupport?.minimumMacOs ?? "12.0",
-                    current: osSupport?.currentMacOs ?? "12 以下",
+                    current:
+                      osSupport?.currentMacOs ??
+                      intl.formatMessage({ id: "cuaPermission.osFloorBelow" }),
                   },
                 )}
               </p>

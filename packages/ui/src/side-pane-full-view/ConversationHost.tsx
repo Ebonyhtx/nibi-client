@@ -440,7 +440,7 @@ export function SidePaneFullViewConversationHost({
             <button
               type="button"
               aria-label={intl.formatMessage({ id: "sidePane.fullView.openAnswer" })}
-              className="block w-full rounded-2xl border border-border bg-background px-4 py-3 text-left shadow-lg transition-colors hover:bg-hover"
+              className="block w-full rounded-2xl border border-border bg-background px-4 py-3 text-left shadow-[var(--nibi-shadow-popover)] transition-colors hover:bg-hover"
               onClick={handleOpenAnswer}
             >
               <span className="line-clamp-2 text-ui-base text-foreground">{answerPreview}</span>
@@ -451,7 +451,7 @@ export function SidePaneFullViewConversationHost({
               size="icon-sm"
               data-testid={TID_SIDE_PANE_FULL_VIEW_ANSWER_BUBBLE_CLOSE}
               aria-label={intl.formatMessage({ id: "common.close" })}
-              className="absolute -top-2 -left-2 rounded-full border bg-background shadow-sm"
+              className="absolute -top-2 -left-2 rounded-full border bg-background shadow-[var(--nibi-shadow-card)]"
               // 关闭不夺走输入框焦点，避免抽屉因焦点进出闪一下。
               onMouseDown={(event) => event.preventDefault()}
               onClick={handleDismissAnswer}
@@ -466,7 +466,7 @@ export function SidePaneFullViewConversationHost({
             data-testid={TID_SIDE_PANE_FULL_VIEW_DRAWER}
             data-open={headerVisible ? "true" : "false"}
             className={cn(
-              "absolute inset-x-0 top-0 h-[var(--side-pane-full-view-drawer-height)] overflow-hidden rounded-2xl border border-border bg-background shadow-lg transition-[height,opacity] duration-150 ease-out",
+              "absolute inset-x-0 top-0 h-[var(--side-pane-full-view-drawer-height)] overflow-hidden rounded-2xl border border-border bg-background shadow-[var(--nibi-shadow-popover)] transition-[height,opacity] duration-150 ease-out",
               headerVisible ? "opacity-100" : "pointer-events-none opacity-0",
             )}
           >
@@ -474,6 +474,7 @@ export function SidePaneFullViewConversationHost({
               <div
                 data-testid={TID_SIDE_PANE_FULL_VIEW_HEADER}
                 data-expanded={isExpanded ? "true" : "false"}
+                role="toolbar"
                 className="flex h-10 items-center gap-1 px-2"
                 // 修复原因：菜单内容虽 portal 到 body，React 合成事件仍沿组件树冒泡；操作栏容器
                 // 不挂点击行为，只阻止 mousedown 抢走输入框焦点，避免操作栏在点击前因失焦消失。
@@ -562,7 +563,7 @@ export function SidePaneFullViewConversationHost({
             data-testid={TID_SIDE_PANE_FULL_VIEW_BUBBLE}
             aria-label={intl.formatMessage({ id: "sidePane.fullView.restore" })}
             title={statusLabel}
-            className="absolute inset-0 z-10 flex cursor-grab touch-none items-center justify-center rounded-full border border-border bg-background shadow-lg hover:bg-hover"
+            className="absolute inset-0 z-10 flex cursor-grab touch-none items-center justify-center rounded-full border border-border bg-background shadow-[var(--nibi-shadow-popover)] hover:bg-hover"
             onPointerDown={beginDrag}
             onPointerMove={moveDrag}
             onPointerUp={(event) => endDrag(event, handleRestore)}
@@ -586,7 +587,7 @@ export function SidePaneFullViewConversationHost({
             // 输入层：收起态外壳就是输入框（带阴影），展开态内缩 1px 露出抽屉边框。
             isFloating &&
               "absolute z-10 h-[var(--side-pane-full-view-clip-height)] overflow-hidden",
-            isFloating && !isExpanded && "inset-x-0 bottom-0 rounded-2xl shadow-lg",
+            isFloating && !isExpanded && "inset-x-0 bottom-0 rounded-2xl shadow-[var(--nibi-shadow-popover)]",
             isExpanded && "inset-x-px bottom-px rounded-b-2xl",
             // 最小化时输入层不可见，但保持浮窗宽度排版，不随 48px 的按钮重排。
             isMinimized && "invisible w-[var(--side-pane-full-view-frame-width)]",

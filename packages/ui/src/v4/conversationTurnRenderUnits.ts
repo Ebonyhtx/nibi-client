@@ -16,7 +16,6 @@ import type {
   UserInputRow,
 } from "@nibi/shared/nibi-protocol-v4";
 import type { AssistantWorkRow, ConversationTurnFlowItem } from "@/v4/conversationTurnFlowItems.js";
-import type { PluginUiRowPinResolver } from "@/plugin-ui/index.js";
 import {
   isWorkflowLaunchUserInputRow,
   resolveWorkflowLaunchMeta,

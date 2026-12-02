@@ -34,7 +34,16 @@ export interface PreparedMarketingHero {
 }
 const empty = (): PreparedMarketingHero => ({ hero: null, release: async () => {} });
 
-function heroData(args: Record<string, unknown> | undefined, locale: string) {
+export interface MarketingHeroCopyLabels {
+  validUntil: string;
+  replay: string;
+}
+
+function heroData(
+  args: Record<string, unknown> | undefined,
+  locale: string,
+  copyLabels?: Partial<MarketingHeroCopyLabels>,
+) {
   const raw = args?.zcode_plan;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return args ?? {};
   const plan = raw as Record<string, unknown>;
@@ -63,16 +72,17 @@ function heroData(args: Record<string, unknown> | undefined, locale: string) {
     benefits,
     endsAtLabel:
       typeof plan.ends_at === "number" ? new Date(plan.ends_at * 1000).toLocaleString(locale) : "",
-    endsAtPrefix: locale === "zh-CN" ? "有效期至" : "Valid until",
-    replayLabel: locale === "zh-CN" ? "重播" : "Replay",
+    endsAtPrefix: copyLabels?.validUntil ?? (locale === "zh-CN" ? "有效期至" : "Valid until"),
+    replayLabel: copyLabels?.replay ?? (locale === "zh-CN" ? "重播" : "Replay"),
   };
 }
 
 export async function prepareMarketingHero(
   visual: MarketingVisual | null | undefined,
   service: ICloudContentService | undefined,
-  locale: "zh-CN" | "en-US",
+  locale: string,
   desktop: boolean,
+  copyLabels?: Partial<MarketingHeroCopyLabels>,
 ): Promise<PreparedMarketingHero> {
   if (!visual || !service) return empty();
   const fallback =
@@ -152,7 +162,7 @@ export async function prepareMarketingHero(
         bundle,
         resolvedUrl: lease.url,
         viewport: { aspectRatio: "4:3" },
-        data: heroData(visual.args, locale),
+        data: heroData(visual.args, locale, copyLabels),
         events: { replay: "replay" },
         ...(fallbackSrc ? { fallback: { type: "image" as const, src: fallbackSrc, alt: "" } } : {}),
       },

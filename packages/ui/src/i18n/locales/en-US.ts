@@ -686,6 +686,7 @@ const enUS: Record<string, string> = {
   "common.gotIt": "Got it",
   "chat.plan.removeMarker": "Remove Plan from the next submission",
   "common.confirm": "Confirm",
+  "common.submit": "Submit",
   "common.more": "More",
   "common.refresh": "Refresh",
   "common.open": "Open",
@@ -8199,8 +8200,11 @@ const enUS: Record<string, string> = {
   "cuaPermission.perm.screenRecording.purpose": "Capture the screen",
   "cuaPermission.osFloorTitle":
     "Computer Use requires macOS {minimum} or later (currently around macOS {current})",
+  "cuaPermission.osFloorBelow": "below 12",
   "cuaPermission.osFloorDescription":
     "Please upgrade macOS before using it. Permission setup cannot be completed on older versions.",
+  "marketing.hero.validUntil": "Valid until",
+  "marketing.hero.replay": "Replay",
   "cuaPermission.ready": "Permissions ready",
   "cuaPermission.ready.sessionValidationHint":
     "NIBI will verify the Computer Use tools against the exact session when your first session starts.",

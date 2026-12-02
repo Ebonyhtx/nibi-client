@@ -87,6 +87,17 @@ export function NibiAuthWebviewDialog({
     [complete],
   );
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onCancel]);
+
   useEffect(
     () => () => {
       cleanupRef.current?.();
@@ -106,11 +117,11 @@ export function NibiAuthWebviewDialog({
         role="dialog"
         aria-modal="true"
         aria-label={intl.formatMessage({ id: "login.title" })}
-        className="flex h-[min(760px,90vh)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-popover-border bg-popover shadow-[var(--nibi-shadow-popover)]"
+        className="flex h-[min(760px,90vh)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-popover-border/90 bg-popover/96 shadow-[var(--nibi-shadow-popover)] supports-[backdrop-filter]:backdrop-blur-md"
       >
         <header className="flex items-start gap-3 border-b border-border bg-header/80 px-5 py-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-ui-lg font-semibold text-foreground">
+            <h2 className="font-display text-ui-lg font-semibold leading-[1.35] tracking-[-0.01em] text-foreground">
               {intl.formatMessage({ id: "login.title" })}
             </h2>
             <p className="text-ui-sm text-foreground-subtle">

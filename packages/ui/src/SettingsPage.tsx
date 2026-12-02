@@ -214,6 +214,8 @@ export const SETTINGS_NAV_CLASSNAME =
 export const SETTINGS_NAV_LIST_CLASSNAME =
   "space-y-4 compact-web:flex compact-web:items-center compact-web:gap-2 compact-web:space-y-0";
 
+const EMPTY_SETTINGS_SERVERS: readonly never[] = [];
+
 export function SettingsPage({
   isDesktop,
   isWindowsDesktop,
@@ -223,9 +225,9 @@ export function SettingsPage({
   captionWorkspacePath,
   onBack,
   onCreateTask,
-  onOpenWorkspace,
+  onOpenWorkspace: _onOpenWorkspace,
   onOpenRemoteWorkspace,
-  allowOpenWorkspace = true,
+  allowOpenWorkspace: _allowOpenWorkspace = true,
   onLogin,
   onLogout,
   user,
@@ -1956,7 +1958,7 @@ export function SettingsPage({
                       />
                     </div>
                   </div>
-                  <SettingsMachinesProvider servers={sourceManagementSnapshot?.servers ?? []}>
+                  <SettingsMachinesProvider servers={sourceManagementSnapshot?.servers ?? EMPTY_SETTINGS_SERVERS}>
                     <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
                       <div
                         className={cn(

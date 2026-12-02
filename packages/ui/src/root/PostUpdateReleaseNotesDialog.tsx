@@ -56,7 +56,7 @@ export function PostUpdateReleaseNotesDialog({
               draggable={false}
             />
             <div className="min-w-0 flex-1">
-              <DialogTitle className="text-lg leading-snug tracking-tight text-foreground">
+              <DialogTitle className="font-display text-ui-lg font-medium leading-snug tracking-tight text-foreground">
                 {dialogHeading}
               </DialogTitle>
             </div>
@@ -70,7 +70,7 @@ export function PostUpdateReleaseNotesDialog({
                     "prose prose-sm max-w-none text-foreground dark:prose-invert",
                     // Typography 默认标题偏大；用 prose-h* 逐级压小，避免 changelog 里 # / ## 抢视觉
                     "prose-headings:font-semibold prose-headings:tracking-tight",
-                    "prose-h1:text-lg prose-h2:text-ui-lg prose-h3:text-ui-base prose-h4:text-ui-base prose-h5:text-ui-base prose-h6:text-ui-base",
+                    "prose-h1:text-ui-lg prose-h2:text-ui-base prose-h3:text-ui-base prose-h4:text-ui-base prose-h5:text-ui-base prose-h6:text-ui-base",
                   )}
                   theme={theme}
                   codePreviewSettings={codePreviewSettings}

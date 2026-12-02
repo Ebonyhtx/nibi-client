@@ -48,6 +48,7 @@ export function PreviewPaneMediaContent({
           onError={onMediaError}
           onLoadedMetadata={onMediaLoadedMetadata}
         >
+          <track kind="captions" />
           {labels.unsupported}
         </video>
       ) : (
@@ -59,6 +60,7 @@ export function PreviewPaneMediaContent({
           onError={onMediaError}
           onLoadedMetadata={onMediaLoadedMetadata}
         >
+          <track kind="captions" />
           {labels.unsupported}
         </audio>
       )}

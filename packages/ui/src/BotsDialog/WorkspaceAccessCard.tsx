@@ -97,6 +97,7 @@ export function WorkspaceAccessCard({
                   <button
                     key={workspace.id}
                     type="button"
+                    aria-pressed={checked}
                     className="flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
                     onClick={() => void onToggleWorkspaceAccess(workspace.id, !checked)}
                     disabled={loading}

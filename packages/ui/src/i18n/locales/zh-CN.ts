@@ -634,6 +634,7 @@ const zhCN: Record<string, string> = {
   "common.gotIt": "知道了",
   "chat.plan.removeMarker": "取消下一次提交的计划模式",
   "common.confirm": "确认",
+  "common.submit": "提交",
   "common.more": "更多",
   "common.refresh": "刷新",
   "common.open": "打开",
@@ -7801,7 +7802,10 @@ const zhCN: Record<string, string> = {
   "cuaPermission.perm.screenRecording.purpose": "截屏",
   "cuaPermission.osFloorTitle":
     "电脑控制功能需要 macOS {minimum} 或更高版本（当前约为 macOS {current}）",
+  "cuaPermission.osFloorBelow": "12 以下",
   "cuaPermission.osFloorDescription": "请先升级系统后再使用。授权设置在低版本系统上无法完成。",
+  "marketing.hero.validUntil": "有效期至",
+  "marketing.hero.replay": "重播",
   "cuaPermission.ready": "权限已就绪",
   "cuaPermission.ready.sessionValidationHint":
     "首个会话启动时，NIBI 会针对该会话精确验证电脑控制工具。",

@@ -58,10 +58,6 @@ import {
   usePluginAudit,
 } from "@/settings/PluginAuditList.js";
 import { useNibiMembership } from "@/settings/useNibiMembership.js";
-import {
-  nibiMembershipAllowsPaidPlugins,
-  resolveNibiMembershipPhase,
-} from "@/settings/nibiMembershipState.js";
 import { claimMarketplaceAutoRefresh } from "@/settings/officialMarketplaceAutoRefresh.js";
 import { consumePluginStoreOpenTarget } from "@/lib/pluginStoreNavigation.js";
 import { SettingsBreadcrumbReporter } from "@/settings/SettingsHeaderBreadcrumb.js";

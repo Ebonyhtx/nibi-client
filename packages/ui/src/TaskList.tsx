@@ -512,7 +512,7 @@ export const TaskList = memo(function TaskList({
       </div>
 
       {showFooter ? (
-        <div className="border-t border-outline/40 p-3">
+        <div className="border-t border-border/60 p-3">
           <Button
             type="button"
             variant="outline"

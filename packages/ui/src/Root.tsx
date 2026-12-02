@@ -73,7 +73,7 @@ import { StoreProvider, useNibiStore } from "@/store/StoreProvider.js";
 import { setMcpStorePlatform } from "@/store/mcpStore.js";
 import { useNibiSessionStore } from "@/store/nibiSessionStore.js";
 import { TabStoreProvider, useTabStore, useTabStoreApi } from "@/store/TabStoreProvider.js";
-import { isSettingsTab, isWorkspaceTab, type WorkspaceTabState } from "@/store/tabStore.js";
+import { isSettingsTab, isWorkspaceTab } from "@/store/tabStore.js";
 import { logger } from "@/logger.js";
 import { RootShell } from "@/root/RootShell.js";
 import { RootWorkspaceContent } from "@/root/RootWorkspaceContent.js";
@@ -130,7 +130,6 @@ import {
   disposeConversationTelemetrySupervisors,
   reconcileConversationTelemetryWorkspaceScopes,
 } from "@/v4/telemetry/ConversationTelemetryAttachment.js";
-import { installConversationTelemetryParityE2EBridge } from "@/v4/telemetry/conversationTelemetryParityE2E.js";
 import { useSourceServerUpdateNotifications } from "@/root/sourceServerUpdateNotifications.js";
 import type {
   DeviceAdditionResult,
@@ -269,14 +268,28 @@ function RootInner({
     };
   }, [isDesktop, platform]);
 
-  useEffect(
-    () =>
-      installConversationTelemetryParityE2EBridge({
+  useEffect(() => {
+    if (
+      typeof import.meta === "undefined" ||
+      !import.meta.env ||
+      import.meta.env.VITE_NIBI_E2E_STORE_BRIDGE !== "1"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let dispose: (() => void) | undefined;
+    void import("@/v4/telemetry/conversationTelemetryParityE2E.js").then((module) => {
+      if (cancelled) return;
+      dispose = module.installConversationTelemetryParityE2EBridge({
         platform,
         isDesktop: isDesktop === true,
-      }),
-    [isDesktop, platform],
-  );
+      });
+    });
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, [isDesktop, platform]);
 
   useEffect(
     () => () => {
@@ -559,11 +572,9 @@ function RootInner({
   const webRemoteControlFeatureEnabled = useWebRemoteControlFeatureEnabled();
   // Bugfix: WebRemoteControlDialog 只是可开关的展示入口，不能由它的本地 state 决定全局远控状态。
   // Root 直接轮询 main 进程状态，让远控会话 running/active 成为唯一真值来源。
-  const webRemoteControlStatus = useWebRemoteControlStatus({
+  useWebRemoteControlStatus({
     enabled: Boolean(webRemoteControlFeatureEnabled && isDesktop),
   });
-  const webRemoteControlSessionActive =
-    webRemoteControlStatus.status === "running" || webRemoteControlStatus.status === "active";
   const refreshProviderState = useRootProviderStateRefresh(services);
   useRootProviderSettingsSnapshot(services);
 

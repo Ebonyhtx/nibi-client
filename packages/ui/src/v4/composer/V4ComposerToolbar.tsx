@@ -16,7 +16,6 @@
  * 三件套不能全部门控在 config!==null 上——草稿态会整体不渲染。
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { cn } from "@/components/lib/utils.js";
 import { NIBI_AGENT_PROVIDER, type NibiConfigOption, type NibiProvider } from "@nibi/shared";
 import { TID_V4_MODEL_CONFIG, TID_V4_COMPOSER_INPUT } from "@nibi/shared/test-ids";
 import type {

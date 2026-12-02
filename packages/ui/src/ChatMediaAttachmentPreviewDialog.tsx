@@ -136,7 +136,9 @@ export function ChatMediaAttachmentPreviewDialog({
                     src={attachment.url}
                     onLoadedMetadata={() => setVideoState("ready")}
                     onError={() => setVideoState("unsupported")}
-                  />
+                  >
+                    <track kind="captions" />
+                  </video>
                 </>
               )
             ) : (

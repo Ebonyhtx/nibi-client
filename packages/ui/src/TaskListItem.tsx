@@ -652,7 +652,7 @@ export const MemoTaskItem = memo(function TaskListItem({
                 onSnoozeCountdown={snoozeInteractionAutoResolution}
               />
             ) : taskAttentionDisplay ? (
-              <Badge className="h-5 shrink-0 border-transparent bg-success/14 px-2 text-ui-base font-medium text-success dark:bg-success/18">
+              <Badge className="h-5 shrink-0 border-transparent bg-success-surface px-2 text-ui-base font-medium text-success-surface-foreground">
                 {taskAttentionDisplay}
               </Badge>
             ) : null}
@@ -761,7 +761,7 @@ export const MemoTaskItem = memo(function TaskListItem({
                   onSnoozeCountdown={snoozeInteractionAutoResolution}
                 />
               ) : taskAttentionDisplay ? (
-                <Badge className="h-5 shrink-0 border-transparent bg-success/14 px-2 text-ui-sm font-medium text-success dark:bg-success/18">
+                <Badge className="h-5 shrink-0 border-transparent bg-success-surface px-2 text-ui-sm font-medium text-success-surface-foreground">
                   {taskAttentionDisplay}
                 </Badge>
               ) : null}

@@ -9,8 +9,8 @@ import { cn } from "@/components/lib/utils.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import { logger } from "@/logger.js";
-import nibiLoopLightUrl from "@/assets/nibi/nibi-loop-light.png";
-import nibiLoopDarkUrl from "@/assets/nibi/nibi-loop-dark.png";
+import nibiLoopLightUrl from "@/assets/nibi/nibi-loop-light.webp";
+import nibiLoopDarkUrl from "@/assets/nibi/nibi-loop-dark.webp";
 
 // 3072x2304 的精灵图偶尔会在路由切换的第一帧只绘出一半；仅在空态挂载且只针对当前主题
 // 按需提前 decode，避免冷启动或已有会话下预解码两张 ~28MB 位图浪费内存。

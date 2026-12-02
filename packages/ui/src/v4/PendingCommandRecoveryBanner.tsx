@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { Button } from "@/components/ui/button.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import type { PendingCommandEntry } from "@/v4/pendingCommandRegistry.js";
 
@@ -27,21 +28,19 @@ export const PendingCommandRecoveryBanner = memo(function PendingCommandRecovery
         {intl.formatMessage({ id: "chat.pendingCommand.discarded" })}
       </p>
       {hasReplayPayload && onResend ? (
-        <button
-          type="button"
-          className="shrink-0 rounded-lg bg-primary px-2.5 py-1 text-primary-foreground shadow-[var(--nibi-shadow-primary-btn)] transition-[background-color,filter,transform] duration-150 hover:bg-primary/92 hover:brightness-[1.03] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
-          onClick={onResend}
-        >
+        <Button type="button" size="sm" className="shrink-0" onClick={onResend}>
           {intl.formatMessage({ id: "chat.pendingCommand.resend" })}
-        </button>
+        </Button>
       ) : null}
-      <button
+      <Button
         type="button"
-        className="shrink-0 rounded-md px-2 py-1 text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
+        variant="ghost"
+        size="sm"
+        className="shrink-0 text-foreground-subtle hover:text-foreground"
         onClick={onDismiss}
       >
         {intl.formatMessage({ id: "chat.pendingCommand.dismiss" })}
-      </button>
+      </Button>
     </div>
   );
 });

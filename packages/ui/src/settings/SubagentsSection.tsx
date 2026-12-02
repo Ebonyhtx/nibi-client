@@ -17,9 +17,7 @@ import {
   type AgentSummary,
   type BuiltInSubagentName,
   type ModelSelection,
-  DEFAULT_SUBAGENT_SELECTION_FALLBACK_MODE,
   type SubAgentConfig,
-  type SubagentSelectionFallbackMode,
 } from "@nibi/shared";
 import {
   TID_SUBAGENT_BUILT_IN_MODEL_TRIGGER,
@@ -1333,13 +1331,6 @@ export function SubagentsSection({
   const [saving, setSaving] = useState(false);
   const [operatingAgentId, setOperatingAgentId] = useState<string | null>(null);
   const [loadedAgentTargetKey, setLoadedAgentTargetKey] = useState("");
-  // 选型落空策略：agent 文件里 pin 的模型在本机用不了时怎么办（全局一份，存在 agents-state.json）。
-  // 初值取**出厂默认**（与后端同一个常量）：读失败时界面显示的就是后端实际行为，
-  // 不会出现"界面说照旧报错、后端在自动换模型"这种两边说法不一致。
-  const [selectionFallback, setSelectionFallback] = useState<SubagentSelectionFallbackMode>(
-    DEFAULT_SUBAGENT_SELECTION_FALLBACK_MODE,
-  );
-  const [savingFallback, setSavingFallback] = useState(false);
   const selectedWorkspace =
     scope.resolution.status === "ready" && scope.resolution.kind === "workspace"
       ? scope.resolution.target

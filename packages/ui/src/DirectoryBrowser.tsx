@@ -3,6 +3,12 @@ import type { IServiceAccessor } from "@nibi/services";
 import type { FileEntry } from "@nibi/shared";
 import { FolderIcon, FolderSymlinkIcon, LoaderIcon } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
 import { Input } from "@/components/ui/input.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
@@ -85,6 +91,7 @@ export function DirectoryBrowser({
   const requestedPathRef = useRef("");
   const appliedNavigationRevisionRef = useRef(navigationRevision);
   const listRef = useRef<HTMLDivElement>(null);
+  const pathInputRef = useRef<HTMLInputElement>(null);
   const showHiddenDirectoriesRef = useRef(false);
   const requestGuardRef = useRef(createDirectoryBrowserRequestGuard());
   const { intl } = useNibiIntl();
@@ -226,6 +233,7 @@ export function DirectoryBrowser({
         {/* 路径输入 */}
         <form onSubmit={handleInputSubmit} className="flex flex-col gap-2 sm:flex-row">
           <Input
+            ref={pathInputRef}
             type="text"
             aria-label={intl.formatMessage({
               id: "directoryBrowser.pathPlaceholder",
@@ -237,7 +245,6 @@ export function DirectoryBrowser({
               id: "directoryBrowser.pathPlaceholder",
             })}
             className="h-9 min-w-0 flex-1 font-mono placeholder:font-sans text-ui-base max-md:text-mobile-input-safe"
-            autoFocus
           />
           <div className="flex gap-2 sm:shrink-0">
             <Button
@@ -390,15 +397,30 @@ export function DirectoryBrowser({
     );
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/30 backdrop-blur-sm"
-      onClick={(e) => e.target === e.currentTarget && onCancel()}
-      onKeyDown={handleKeyDown}
+    <Dialog
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onCancel();
+      }}
     >
-      <div className="flex h-[min(36rem,calc(100vh-4rem))] w-[min(44rem,calc(100vw-2rem))] flex-col rounded-xl border border-border bg-popover p-4 shadow-xl">
+      <DialogContent
+        showCloseButton={false}
+        onKeyDown={handleKeyDown}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          pathInputRef.current?.focus();
+        }}
+        className="flex h-[min(36rem,calc(100vh-4rem))] w-[min(44rem,calc(100vw-2rem))] max-w-none flex-col gap-0 bg-popover/96 p-4"
+      >
+        <DialogTitle className="sr-only">
+          {intl.formatMessage({ id: "directoryBrowser.title" })}
+        </DialogTitle>
+        <DialogDescription className="sr-only">
+          {intl.formatMessage({ id: "directoryBrowser.pathPlaceholder" })}
+        </DialogDescription>
         {browserContent}
         {selectionActions}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

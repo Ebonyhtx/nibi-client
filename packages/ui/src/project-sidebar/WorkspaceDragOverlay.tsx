@@ -26,7 +26,7 @@ export function WorkspaceDragOverlay({
   return (
     <div
       data-testid="workspace-drag-overlay"
-      className="pointer-events-none flex cursor-grabbing items-center rounded-lg border border-border bg-background text-ui-base text-foreground shadow-lg h-8 px-2.5 gap-2 [&_svg]:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0"
+      className="pointer-events-none flex cursor-grabbing items-center rounded-lg border border-border bg-background text-ui-base text-foreground shadow-[var(--nibi-shadow-popover)] h-8 px-2.5 gap-2 [&_svg]:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0"
       style={width ? { width } : undefined}
     >
       {/* Bugfix：项目列表图标位于 Button 内，运行态会被按钮 SVG 规则收敛为 14px；

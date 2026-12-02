@@ -1192,6 +1192,22 @@ html[data-document-hidden] *::after {
   --color-terminal-cursor-accent: #0b0f15;
   --color-terminal-selection: rgba(94, 194, 182, 0.28);
   --color-terminal-selection-inactive: rgba(216, 230, 245, 0.16);
+  --color-terminal-black: #222b38;
+  --color-terminal-red: #d98276;
+  --color-terminal-green: #74b98a;
+  --color-terminal-yellow: #d9a85c;
+  --color-terminal-blue: #7ab8df;
+  --color-terminal-magenta: #b8a4e3;
+  --color-terminal-cyan: #5ec2b6;
+  --color-terminal-white: #dce5f0;
+  --color-terminal-bright-black: #6c7f96;
+  --color-terminal-bright-red: #eaa197;
+  --color-terminal-bright-green: #93d0a6;
+  --color-terminal-bright-yellow: #ebd089;
+  --color-terminal-bright-blue: #a2d0ee;
+  --color-terminal-bright-magenta: #d2c4f0;
+  --color-terminal-bright-cyan: #8edbd1;
+  --color-terminal-bright-white: #f2f6fb;
   --color-toast: #171d27;
   --color-tooltip: #1c2432;
   --color-tooltip-foreground: #e4ebf3;
@@ -1199,10 +1215,76 @@ html[data-document-hidden] *::after {
   --color-tooltip-tag-foreground: #9cb2c9;
   --color-tag: #1e2736;
   --color-markdown-inline-code: var(--color-tag);
+  --color-icon-purple: #b8a4e3;
+  --color-trajectory-user: #7ab8df;
+  --color-trajectory-assistant: #74b98a;
+  --color-trajectory-reasoning: #b8a4e3;
+  --color-trajectory-tool-call: #d9a85c;
+  --color-trajectory-tool-result: #5ec2b6;
+  --color-popover-foreground: var(--color-foreground);
+  --color-tab-border: var(--color-border);
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-interaction-ask-fill: rgba(94, 194, 182, 0.24);
+  --color-interaction-confirmation-surface: rgba(116, 185, 138, 0.16);
+  --color-interaction-confirmation-foreground: #8ed1a2;
+  --color-success-surface: rgba(116, 185, 138, 0.16);
+  --color-success-surface-foreground: #8ed1a2;
+  --lucide-subtlest-opacity: 0.48;
+  --color-success: #74b98a;
+  --color-success-foreground: #0b1410;
+  --color-idle-task: #b8a4e3;
+  --color-idle-task-surface: rgba(184, 164, 227, 0.15);
+  --color-destructive: #d98276;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-surface: color-mix(in oklab, #d98276 16%, transparent);
+  --color-destructive-surface-foreground: #eba89f;
+  --color-warning: #d9a85c;
+  --color-feedback-privacy-hint: #e2b874;
+  --color-warning-foreground: #0a0d12;
+  --color-warning-surface: color-mix(in oklab, #d9a85c 16%, transparent);
+  --color-warning-surface-foreground: #ebc483;
+  --color-diff-added: #74b98a;
+  --color-diff-added-foreground: #0b1410;
+  --color-diff-removed: #d98276;
+  --color-diff-removed-foreground: #0a0d12;
+  --color-git-none: var(--color-foreground);
+  --color-git-modified: #d9a85c;
+  --color-git-added: #74b98a;
+  --color-git-deleted: #d98276;
   --color-git-renamed: #7ab8df;
+  --color-git-untracked: #74b98a;
+  --color-git-ignored: var(--color-foreground-subtlest);
+  --color-git-descendant: #d9a85c;
   --color-remote-ssh-surface: rgba(94, 194, 182, 0.14);
   --color-remote-ssh-foreground: #8edbd1;
   --color-remote-ssh-border: rgba(94, 194, 182, 0.34);
+  --color-remote-wsl-surface: rgba(116, 185, 138, 0.14);
+  --color-remote-wsl-foreground: #8ed1a2;
+  --color-remote-wsl-border: rgba(116, 185, 138, 0.34);
+  --color-remote-docker-surface: rgba(122, 184, 223, 0.14);
+  --color-remote-docker-foreground: #9fd0ee;
+  --color-remote-docker-border: rgba(122, 184, 223, 0.34);
+  --color-file-node: rgba(122, 184, 223, 0.16);
+  --color-file-node-hover: rgba(122, 184, 223, 0.22);
+  --color-file-node-foreground: #9fd0ee;
+  --color-skill-node: rgba(184, 164, 227, 0.16);
+  --color-skill-node-hover: rgba(184, 164, 227, 0.22);
+  --color-skill-node-foreground: #cbbcf0;
+  --color-command-node: rgba(140, 164, 190, 0.15);
+  --color-command-node-hover: rgba(140, 164, 190, 0.22);
+  --color-command-node-foreground: #afc3d9;
+  --color-subagent-node: rgba(140, 198, 152, 0.16);
+  --color-subagent-node-hover: rgba(140, 198, 152, 0.22);
+  --color-subagent-node-foreground: #a5daaf;
+  --color-session-node: rgba(94, 194, 182, 0.16);
+  --color-session-node-hover: rgba(94, 194, 182, 0.22);
+  --color-session-node-foreground: #8edbd1;
+  --color-plugin-node: rgba(217, 168, 92, 0.16);
+  --color-plugin-node-hover: rgba(217, 168, 92, 0.22);
+  --color-plugin-node-foreground: #ebc483;
+  --color-plugin-paid-plan-badge: #173a3e;
+  --color-plugin-paid-plan-badge-foreground: #a4e8df;
   --nibi-user-inset: color-mix(in oklab, #d8e6f5 7.5%, #11161e);
   --nibi-shadow-panel:
     0 2px 6px rgba(0, 0, 0, 0.34), 0 16px 38px -16px rgba(0, 0, 0, 0.62),
@@ -1339,6 +1421,22 @@ html[data-document-hidden] *::after {
   --color-terminal-cursor-accent: #161b22;
   --color-terminal-selection: rgba(94, 194, 182, 0.28);
   --color-terminal-selection-inactive: rgba(226, 231, 238, 0.16);
+  --color-terminal-black: #262e3a;
+  --color-terminal-red: #df858d;
+  --color-terminal-green: #73ba8f;
+  --color-terminal-yellow: #dcb068;
+  --color-terminal-blue: #7ab0db;
+  --color-terminal-magenta: #b8a4e3;
+  --color-terminal-cyan: #5ec2b6;
+  --color-terminal-white: #e2e7ee;
+  --color-terminal-bright-black: #6e7d91;
+  --color-terminal-bright-red: #efa4ab;
+  --color-terminal-bright-green: #93d0ab;
+  --color-terminal-bright-yellow: #eed08e;
+  --color-terminal-bright-blue: #9fc8eb;
+  --color-terminal-bright-magenta: #d2c4f0;
+  --color-terminal-bright-cyan: #8edbd1;
+  --color-terminal-bright-white: #f2f5f9;
   --color-toast: #ffffff;
   --color-tooltip: #f0f3f6;
   --color-tooltip-foreground: #171c24;
@@ -1346,10 +1444,76 @@ html[data-document-hidden] *::after {
   --color-tooltip-tag-foreground: #3a4859;
   --color-tag: #eaeef3;
   --color-markdown-inline-code: var(--color-tag);
+  --color-icon-purple: #8877b8;
+  --color-trajectory-user: #4a799c;
+  --color-trajectory-assistant: #4d8c68;
+  --color-trajectory-reasoning: #7a6aa6;
+  --color-trajectory-tool-call: #b07a3a;
+  --color-trajectory-tool-result: #266161;
+  --color-popover-foreground: var(--color-foreground);
+  --color-tab-border: var(--color-border);
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-interaction-ask-fill: rgba(38, 97, 97, 0.2);
+  --color-interaction-confirmation-surface: rgba(77, 140, 104, 0.14);
+  --color-interaction-confirmation-foreground: #376d4f;
+  --color-success-surface: rgba(77, 140, 104, 0.14);
+  --color-success-surface-foreground: #376d4f;
+  --lucide-subtlest-opacity: 0.42;
+  --color-success: #4d8c68;
+  --color-success-foreground: #ffffff;
+  --color-idle-task: #7a6aa6;
+  --color-idle-task-surface: rgba(122, 106, 166, 0.12);
+  --color-destructive: #b25a68;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-surface: color-mix(in oklab, #b25a68 12%, transparent);
+  --color-destructive-surface-foreground: #913f4d;
+  --color-warning: #b07a3a;
+  --color-feedback-privacy-hint: #96642a;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: color-mix(in oklab, #b07a3a 12%, transparent);
+  --color-warning-surface-foreground: #845620;
+  --color-diff-added: #4d8c68;
+  --color-diff-added-foreground: #ffffff;
+  --color-diff-removed: #b25a68;
+  --color-diff-removed-foreground: #ffffff;
+  --color-git-none: var(--color-foreground);
+  --color-git-modified: #b07a3a;
+  --color-git-added: #4d8c68;
+  --color-git-deleted: #b25a68;
   --color-git-renamed: #4a799c;
+  --color-git-untracked: #4d8c68;
+  --color-git-ignored: var(--color-foreground-subtlest);
+  --color-git-descendant: #b07a3a;
   --color-remote-ssh-surface: rgba(38, 97, 97, 0.1);
   --color-remote-ssh-foreground: #266161;
   --color-remote-ssh-border: rgba(38, 97, 97, 0.28);
+  --color-remote-wsl-surface: rgba(77, 140, 104, 0.12);
+  --color-remote-wsl-foreground: #376d4f;
+  --color-remote-wsl-border: rgba(77, 140, 104, 0.3);
+  --color-remote-docker-surface: rgba(74, 121, 156, 0.12);
+  --color-remote-docker-foreground: #365c79;
+  --color-remote-docker-border: rgba(74, 121, 156, 0.3);
+  --color-file-node: rgba(74, 121, 156, 0.11);
+  --color-file-node-hover: rgba(74, 121, 156, 0.18);
+  --color-file-node-foreground: #3b688a;
+  --color-skill-node: rgba(122, 106, 166, 0.11);
+  --color-skill-node-hover: rgba(122, 106, 166, 0.18);
+  --color-skill-node-foreground: #685894;
+  --color-command-node: rgba(82, 109, 122, 0.11);
+  --color-command-node-hover: rgba(82, 109, 122, 0.18);
+  --color-command-node-foreground: #465f6d;
+  --color-subagent-node: rgba(77, 140, 104, 0.11);
+  --color-subagent-node-hover: rgba(77, 140, 104, 0.18);
+  --color-subagent-node-foreground: #376d4f;
+  --color-session-node: rgba(38, 97, 97, 0.11);
+  --color-session-node-hover: rgba(38, 97, 97, 0.18);
+  --color-session-node-foreground: #266161;
+  --color-plugin-node: rgba(176, 122, 58, 0.11);
+  --color-plugin-node-hover: rgba(176, 122, 58, 0.18);
+  --color-plugin-node-foreground: #8f6027;
+  --color-plugin-paid-plan-badge: #dceeed;
+  --color-plugin-paid-plan-badge-foreground: #194545;
   --nibi-user-inset: color-mix(in oklab, #171c24 5.5%, #f0f3f6);
   --nibi-shadow-panel:
     0 1px 2px color-mix(in oklab, #171c24 4%, transparent),
@@ -1588,6 +1752,7 @@ html[data-document-hidden] *::after {
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .animated-gradient-text,
     .cua-group-gradient-text {
       animation: none;
     }
@@ -1632,7 +1797,7 @@ html[data-document-hidden] *::after {
   width: 256px;
   height: 256px;
   overflow: hidden;
-  background-image: url("./assets/nibi/nibi-loop-light.png");
+  background-image: url("./assets/nibi/nibi-loop-light.webp");
   background-position: 0 0;
   background-size: 3072px 2304px;
   background-repeat: no-repeat;
@@ -1645,7 +1810,7 @@ html[data-document-hidden] *::after {
 }
 
 .dark .nibi-new-conversation-loop {
-  background-image: url("./assets/nibi/nibi-loop-dark.png");
+  background-image: url("./assets/nibi/nibi-loop-dark.webp");
   /* 暗色底上略微提亮外环并压实对比，让鸟环轮廓从暖炭/曜石纸面上清透浮现。 */
   filter: brightness(1.18) contrast(1.06) drop-shadow(0 0 18px color-mix(in oklab, var(--color-brand) 16%, transparent));
 }
@@ -2006,6 +2171,13 @@ html[data-document-hidden] *::after {
   will-change: transform;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .nibi-empty-state-bird {
+    animation: none;
+    will-change: auto;
+  }
+}
+
 @keyframes nibi-perch-breathe {
   0%,
   100% {
@@ -2050,6 +2222,7 @@ html[data-document-hidden] *::after {
     left: 0;
     transform: none;
     width: 100%;
+    will-change: auto;
   }
 }
 
@@ -2123,21 +2296,21 @@ html[data-document-hidden] *::after {
   }
 }
 
-[data-nibi-stream-animate="true"] {
-  animation: nibi-stream-text-in 900ms cubic-bezier(0.16, 1, 0.3, 1)
-    var(--nibi-stream-animation-delay, 0ms) both;
-  will-change: opacity;
-}
+@media (prefers-reduced-motion: no-preference) {
+  [data-nibi-stream-animate="true"] {
+    animation: nibi-stream-text-in 900ms cubic-bezier(0.16, 1, 0.3, 1)
+      var(--nibi-stream-animation-delay, 0ms) both;
+  }
 
-[data-nibi-stream-marker-animate="true"]::marker {
-  animation: nibi-stream-marker-in 900ms cubic-bezier(0.16, 1, 0.3, 1)
-    var(--nibi-stream-animation-delay, 0ms) both;
-}
+  [data-nibi-stream-marker-animate="true"]::marker {
+    animation: nibi-stream-marker-in 900ms cubic-bezier(0.16, 1, 0.3, 1)
+      var(--nibi-stream-animation-delay, 0ms) both;
+  }
 
-[data-nibi-tool-stream-animate="true"],
-[data-nibi-chat-loading-animate="true"] {
-  animation: nibi-stream-text-in 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: opacity;
+  [data-nibi-tool-stream-animate="true"],
+  [data-nibi-chat-loading-animate="true"] {
+    animation: nibi-stream-text-in 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
 }
 
 /* Bugfix: Radix Collapsible 在测量 closed 高度时会写入 inline animation-name:none。
@@ -3403,6 +3576,7 @@ html[data-document-hidden] *::after {
   .nibi-hero-perched,
   .nibi-hero-feather {
     animation: none !important;
+    will-change: auto;
   }
 }
 
@@ -3533,9 +3707,12 @@ html[data-nibi-motion="off"] .nibi-new-conversation-loop {
   background-position: 0 0;
 }
 
+html[data-nibi-motion="off"] .animated-gradient-text,
+html[data-nibi-motion="off"] .cua-group-gradient-text,
 html[data-nibi-motion="off"] .composer-thinking-sheen,
 html[data-nibi-motion="off"] .composer-thinking-wisp,
 html[data-nibi-motion="off"] .composer-thinking-leaf,
+html[data-nibi-motion="off"] .nibi-empty-state-bird,
 html[data-nibi-motion="off"] .nibi-hero-perched,
 html[data-nibi-motion="off"] .nibi-hero-feather {
   animation: none !important;
@@ -3820,6 +3997,20 @@ html[data-nibi-motion="off"] .nibi-working-glow,
 html[data-nibi-motion="off"] .nibi-working-vane,
 html[data-nibi-motion="off"] .nibi-working-label {
   animation: none !important;
+  will-change: auto;
+}
+
+html[data-nibi-motion="off"] .nibi-hero-perched,
+html[data-nibi-motion="off"] .nibi-hero-feather,
+html[data-nibi-motion="off"] .browser-use-operation-breathe,
+html[data-nibi-motion="off"] .tool-call-progress-indeterminate,
+html[data-nibi-motion="off"] .markdown-image-loading-shimmer,
+html[data-nibi-motion="off"] [data-nibi-stream-animate="true"],
+html[data-nibi-motion="off"] [data-nibi-stream-marker-animate="true"]::marker,
+html[data-nibi-motion="off"] [data-nibi-tool-stream-animate="true"],
+html[data-nibi-motion="off"] [data-nibi-chat-loading-animate="true"] {
+  animation: none !important;
+  will-change: auto;
 }
 
 html[data-nibi-motion="off"] .nibi-working-label {

@@ -75,10 +75,20 @@ export function MarketingTouchProvider({
           delivery.resource_position === "banner"
             ? delivery.banner.success_popup?.hero
             : delivery.popup.hero;
-        const success = prepareMarketingHero(visual, assets, contentLocale, desktop);
+        const heroCopyLabels = {
+          validUntil: intl.formatMessage({ id: "marketing.hero.validUntil" }),
+          replay: intl.formatMessage({ id: "marketing.hero.replay" }),
+        };
+        const success = prepareMarketingHero(visual, assets, locale, desktop, heroCopyLabels);
         const background =
           delivery.resource_position === "banner"
-            ? prepareMarketingHero(delivery.banner.background, assets, contentLocale, desktop)
+            ? prepareMarketingHero(
+                delivery.banner.background,
+                assets,
+                locale,
+                desktop,
+                heroCopyLabels,
+              )
             : undefined;
         let released = false;
         const release = async () => {

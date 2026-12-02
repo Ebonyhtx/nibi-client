@@ -56,7 +56,7 @@ export function BotSummaryCard({
   onPatchBot: (patch: Partial<BotConfig>) => void;
 }) {
   const { intl } = useNibiIntl();
-  const nameMeasureButtonRef = useRef<HTMLButtonElement | null>(null);
+  const nameMeasureRef = useRef<HTMLSpanElement | null>(null);
   const [nameEditorWidth, setNameEditorWidth] = useState<number | null>(null);
   const isBound = Boolean(bot.providerUserId);
   // 修复原因：连接失败会直接阻断 /bind，不能再用“未绑定”覆盖真正的阻塞状态。
@@ -80,7 +80,7 @@ export function BotSummaryCard({
       setNameEditorWidth(null);
       return undefined;
     }
-    const measureButton = nameMeasureButtonRef.current;
+    const measureButton = nameMeasureRef.current;
     if (!measureButton) {
       return undefined;
     }
@@ -107,17 +107,15 @@ export function BotSummaryCard({
           <span className="sr-only">
             {intl.formatMessage({ id: "bots.name" })}
           </span>
-          <button
-            ref={nameMeasureButtonRef}
-            type="button"
-            tabIndex={-1}
+          <span
+            ref={nameMeasureRef}
             aria-hidden="true"
             className="pointer-events-none absolute left-0 top-0 invisible max-w-md overflow-hidden rounded-sm px-1 text-left text-ui-lg font-medium"
             // 隐藏测量节点默认会折叠首尾空格，导致输入名称带空格时宽度偏小；保留空白才能和 input 的实际内容宽度一致。
             style={{ whiteSpace: "pre" }}
           >
             {nameEditorText}
-          </button>
+          </span>
           <input
             autoFocus
             className="w-full min-w-0 truncate rounded-sm border-0 bg-transparent px-1 py-0 text-left text-ui-lg font-medium leading-normal text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-input-border-focused"
@@ -177,6 +175,10 @@ export function BotSummaryCard({
       <div className="shrink-0">
         <Switch
           checked={bot.enabled}
+          aria-label={intl.formatMessage(
+            { id: "bots.enabledToggle" },
+            { name: selectedBotDisplayName },
+          )}
           onCheckedChange={(enabled) => onPatchBot({ enabled })}
         />
       </div>

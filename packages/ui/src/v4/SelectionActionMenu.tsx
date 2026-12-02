@@ -88,6 +88,7 @@ export function SelectionActionMenu({
         top: 12,
       }}
       className="fixed z-50 flex overflow-hidden rounded-xl border border-popover-border bg-popover/96 text-ui-sm text-foreground shadow-[var(--nibi-shadow-popover)] backdrop-blur-md"
+      role="toolbar"
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
     >

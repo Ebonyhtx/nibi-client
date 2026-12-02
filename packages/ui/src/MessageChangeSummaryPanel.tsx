@@ -195,25 +195,22 @@ export function MessageChangeSummaryPanel({
           return (
             <div key={file.path} className="w-full overflow-hidden">
               <div
-                aria-disabled={!canOpenDiff}
                 className={cn(
-                  "flex w-full items-center gap-1 px-2 py-2 text-left transition-colors",
-                  canOpenDiff ? "cursor-pointer hover:bg-hover/60" : "cursor-default",
+                  "flex w-full items-center gap-1 px-2 py-2 transition-colors",
+                  canOpenDiff ? "hover:bg-hover/60" : "",
                 )}
-                onClick={openDiffViewer}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" && event.key !== " ") {
-                    return;
-                  }
-                  event.preventDefault();
-                  openDiffViewer();
-                }}
-                role="button"
-                tabIndex={canOpenDiff ? 0 : -1}
                 title={file.path}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <div className="min-w-0 flex items-center">
+                <button
+                  type="button"
+                  disabled={!canOpenDiff}
+                  onClick={openDiffViewer}
+                  className={cn(
+                    "flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    canOpenDiff ? "cursor-pointer" : "cursor-default",
+                  )}
+                >
+                  <span className="flex min-w-0 items-center">
                     <FileDisplayInline
                       path={file.path}
                       options={{
@@ -224,14 +221,14 @@ export function MessageChangeSummaryPanel({
                         filePathClassName: "truncate text-ui-base text-foreground-subtlest",
                       }}
                     />
-                  </div>
+                  </span>
                   <span className="flex shrink-0 items-center gap-2 tabular-nums text-ui-base">
                     {file.added > 0 ? <span className="text-diff-added">+{file.added}</span> : null}
                     {file.removed > 0 ? (
                       <span className="text-diff-removed">-{file.removed}</span>
                     ) : null}
                   </span>
-                </div>
+                </button>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button
                     type="button"

@@ -54,18 +54,17 @@ export function BotTopicPreparationList({
             {item.status !== "failed" ? (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span
-                    tabIndex={0}
-                    role="img"
+                  <button
+                    type="button"
                     aria-label={intl.formatMessage({ id: `chat.topicPreparation.${item.status}` })}
                     data-topic-preparation-loading="true"
-                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm focus-visible:outline focus-visible:outline-ring"
+                    className="inline-flex size-4 shrink-0 cursor-default items-center justify-center rounded-sm focus-visible:outline focus-visible:outline-ring"
                   >
                     <LoaderCircleIcon
                       aria-hidden="true"
                       className="size-3 animate-spin motion-reduce:animate-none"
                     />
-                  </span>
+                  </button>
                 </TooltipTrigger>
                 <TooltipContent>
                   {intl.formatMessage({ id: `chat.topicPreparation.${item.status}` })}

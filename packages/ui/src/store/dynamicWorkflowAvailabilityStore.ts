@@ -53,7 +53,7 @@ function buildDefaultSnapshot(): DynamicWorkflowAvailabilitySnapshot {
 }
 
 export const useDynamicWorkflowAvailabilityStore = create<DynamicWorkflowAvailabilityState>(
-  (set, get) => ({
+  (set, _get) => ({
     ...INITIAL_SNAPSHOT,
 
     ensureLoaded(): Promise<void> {

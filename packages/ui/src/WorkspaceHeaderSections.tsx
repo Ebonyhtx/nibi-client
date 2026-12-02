@@ -429,7 +429,7 @@ export function WorkspaceHeaderTitleSection({
           onOpenChange={setWorkspaceContextOpen}
           side="bottom"
           align="start"
-          className="w-72 items-start border-popover-border bg-popover p-3 text-popover-foreground shadow-md [&>span:first-child]:min-w-0 [&>span:first-child]:flex-1 [&>span:first-child]:text-ui-base [&>span:first-child]:text-popover-foreground"
+          className="w-72 items-start border-popover-border bg-popover p-3 text-popover-foreground shadow-[var(--nibi-shadow-popover)] [&>span:first-child]:min-w-0 [&>span:first-child]:flex-1 [&>span:first-child]:text-ui-base [&>span:first-child]:text-popover-foreground"
           title={
             <span
               data-workspace-header-context-info=""

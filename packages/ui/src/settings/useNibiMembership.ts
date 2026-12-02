@@ -18,7 +18,7 @@ let membershipVersion = 0;
 
 function notifyNibiMembershipChanged(): void {
   membershipVersion += 1;
-  for (const listener of [...membershipListeners]) listener();
+  for (const listener of Array.from(membershipListeners)) listener();
 }
 
 /** 购买/续费成功、退出登录后由调用方触发，让所有会员状态消费点立即重读。 */

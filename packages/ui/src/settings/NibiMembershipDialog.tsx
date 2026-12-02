@@ -226,7 +226,13 @@ function MembershipDialogContent({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeDialog();
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector("[data-slot='dialog-content']")
+      ) {
+        closeDialog();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -244,6 +250,7 @@ function MembershipDialogContent({ onClose }: { onClose: () => void }) {
 
   return (
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#12100e]/45 p-4 dark:bg-black/65 supports-[backdrop-filter]:backdrop-blur-[4px]"
       data-testid="nibi-membership-dialog"
       onMouseDown={(event) => {
@@ -254,7 +261,7 @@ function MembershipDialogContent({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label={intl.formatMessage({ id: "settings.plugins.membership.title" })}
-        className="flex h-[min(760px,88vh)] w-full max-w-[1000px] flex-col overflow-hidden rounded-2xl border border-popover-border/90 bg-popover shadow-[var(--nibi-shadow-popover)] overscroll-contain"
+        className="flex h-[min(760px,88vh)] w-full max-w-[1000px] flex-col overflow-hidden rounded-2xl border border-popover-border/90 bg-popover/96 shadow-[var(--nibi-shadow-popover)] supports-[backdrop-filter]:backdrop-blur-md overscroll-contain"
       >
         <header className="flex items-start gap-3 border-b border-border/55 bg-header/80 px-5 py-4">
           <img
@@ -432,7 +439,7 @@ function MembershipDialogContent({ onClose }: { onClose: () => void }) {
                     {intl.formatMessage({ id: "nibi.membership.dialog.loadError" })}
                   </p>
                   <p className="text-ui-sm text-foreground-subtle">{loadError}</p>
-                  <Button type="button" size="sm" variant="ghost" onClick={reload}>
+                  <Button type="button" size="sm" variant="outline" onClick={reload}>
                     <RefreshCwIcon className="size-3.5" aria-hidden="true" />
                     {intl.formatMessage({ id: "nibi.membership.dialog.retry" })}
                   </Button>

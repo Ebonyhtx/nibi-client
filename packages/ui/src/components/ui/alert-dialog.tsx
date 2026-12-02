@@ -27,7 +27,7 @@ function AlertDialogOverlay({
       data-slot="alert-dialog-overlay"
       className={cn(
         // Linux 旧标题栏避让会留下未遮罩的顶部亮条；确认弹窗也应覆盖完整窗口。
-        "fixed inset-0 isolate z-50 bg-[#12100e]/45 dark:bg-black/65 duration-150 ease-out supports-backdrop-filter:backdrop-blur-[4px] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-[#12100e]/45 dark:bg-black/65 duration-150 ease-out motion-reduce:duration-100 supports-backdrop-filter:backdrop-blur-[4px] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className,
       )}
       {...props}
@@ -45,7 +45,7 @@ function AlertDialogContent({
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-2xl border border-popover-border/90 bg-popover/98 supports-[backdrop-filter]:backdrop-blur-md p-5 text-ui-base/relaxed text-foreground shadow-[var(--nibi-shadow-popover)] overscroll-contain duration-150 ease-out outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 sm:max-w-md [app-region:no-drag]",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-2xl border border-popover-border/90 bg-popover/98 supports-[backdrop-filter]:backdrop-blur-md p-5 text-ui-base/relaxed text-foreground shadow-[var(--nibi-shadow-popover)] overscroll-contain duration-150 ease-out motion-reduce:duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 motion-reduce:zoom-in-100 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:zoom-out-100 sm:max-w-md [app-region:no-drag]",
           className,
         )}
         {...props}
