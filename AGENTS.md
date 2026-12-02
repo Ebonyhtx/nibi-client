@@ -11,18 +11,19 @@
 
 以下命令从仓库根目录执行：
 
-| 用途             | 命令                                                 |
-| ---------------- | ---------------------------------------------------- |
-| 类型检查         | `pnpm typecheck`                                     |
-| Lint             | `pnpm lint` / `pnpm lint:fix`                        |
-| 格式检查         | `pnpm fmt:check`                                     |
-| 桌面开发         | `pnpm dev:desktop`                                   |
-| Web 开发         | `pnpm dev:web`                                       |
-| 提交前检查       | `pnpm verify:pre-push`（Lint、架构检查与受影响单测） |
-| 架构检查         | `pnpm architecture:check --changed`                  |
-| 模块阅读包       | `pnpm architecture:context <module-id>`              |
-| 未使用依赖与导出 | `pnpm knip`                                          |
-| 导出引用查询     | `pnpm dep:refs --list-exports <file>`                |
+| 用途             | 命令                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 类型检查         | `pnpm typecheck`                                                                                                               |
+| Lint             | `pnpm lint` / `pnpm lint:fix`                                                                                                  |
+| 格式检查         | `pnpm fmt:check`                                                                                                               |
+| 桌面开发         | `pnpm dev:desktop`                                                                                                             |
+| Web 开发         | `pnpm dev:web`                                                                                                                 |
+| 提交前检查       | `pnpm verify:pre-push`（Lint、架构检查与受影响单测）                                                                           |
+| 架构检查         | `pnpm architecture:check --changed`                                                                                            |
+| 模块阅读包       | `pnpm architecture:context <module-id>`                                                                                        |
+| 未使用依赖与导出 | `pnpm knip`                                                                                                                    |
+| 导出引用查询     | `pnpm dep:refs --list-exports <file>`                                                                                          |
+| 公开仓与门禁检查 | `pnpm check:public-repo`、`pnpm check:a11y`、`pnpm check:i18n-keys`、`pnpm check:dual-kernel-parity`、`pnpm test:architecture` |
 
 affected 使用 Vitest 官方选择，只运行选中的根 UT；选中整个套件时脚本按「影响面裁剪失效」拒绝放行（exit 1）：先跑 `pnpm test:unit`，确认通过后再带 `NIBI_AFFECTED_UT_ACK=full` 重跑；不会静默跳过。affected 不替代 CLI 测试或桌面 E2E。全量使用 `pnpm test` / `pnpm test:unit`，仅在用户明确要求时调用。范围与输出合同见 [pre-push 说明](docs/testing/pre-push-hook.md)。
 
@@ -33,6 +34,7 @@ affected 使用 Vitest 官方选择，只运行选中的根 UT；选中整个套
 - `packages/ui`：共享 React 组件、hooks 与 Zustand store。
 - `packages/services`：业务服务；`packages/rpc`：RPC 框架。
 - `packages/shared`：共享协议与类型；`packages/client`：Agent 客户端 SDK。
+- `packages/computer-use`：Computer Use 运行时（`@nibi/cua`）；`packages/nibi-server-cli`：远端与服务端 CLI（`@nibi/server-cli`）。
 - `apps/nibi-cli`：Agent CLI 与运行时。
 - `CONTEXT.md`：插件商店领域词汇；修改相关 UI 前阅读。
 - `DESIGN.md`：UI 设计规范；修改 UI 前阅读。

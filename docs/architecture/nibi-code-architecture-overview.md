@@ -6,7 +6,7 @@
 
 ## 一句话模型
 
-Z Code 可以运行多个 workspace window；每个窗口有且只有一个 Window Host，每个 workspaceKey 最多一个聊天 CLI。Renderer 只通过 service/protocol 边界访问能力；CLI 持有 conversation 的权威状态。远程 workspace 的连接和 scoped services 也由该窗口的同一个 Host 管理。
+NIBI 可以运行多个 workspace window；每个窗口有且只有一个 Window Host，每个 workspaceKey 最多一个聊天 CLI。Renderer 只通过 service/protocol 边界访问能力；CLI 持有 conversation 的权威状态。远程 workspace 的连接和 scoped services 也由该窗口的同一个 Host 管理。
 
 ```text
 Electron App
@@ -65,15 +65,19 @@ workspaceKey = workspaceIdentity?.trim() || workspacePath
 
 ## Monorepo 分层
 
-| 模块                | 职责                                                     |
-| ------------------- | -------------------------------------------------------- |
-| `packages/shared`   | 跨进程类型、V4 schema、workspace identity 与平台契约     |
-| `packages/rpc`      | Channel RPC、MessagePort/WebSocket transport、日志中间件 |
-| `packages/services` | Host 业务服务接口和 Node 实现                            |
-| `packages/client`   | service proxy 与客户端 transport 装配                    |
-| `packages/ui`       | 平台无关 React UI、hooks、V4 projection store            |
-| `packages/desktop`  | Electron main/preload/renderer/host 壳                   |
-| `apps/nibi-cli`    | Agent core、command、projection 与 app-server            |
+| 模块                       | 职责                                                               |
+| -------------------------- | ------------------------------------------------------------------ |
+| `packages/shared`          | 跨进程类型、V4 schema、workspace identity 与平台契约               |
+| `packages/rpc`             | Channel RPC、MessagePort/WebSocket transport、日志中间件           |
+| `packages/services`        | Host 业务服务接口和 Node 实现                                      |
+| `packages/client`          | service proxy 与客户端 transport 装配                              |
+| `packages/ui`              | 平台无关 React UI、hooks、V4 projection store                      |
+| `packages/desktop`         | Electron main/preload/renderer/host 壳                             |
+| `packages/web`             | 浏览器 Web 与手机远控前端                                          |
+| `packages/server`          | Web / 远控 HTTP 与 WebSocket 服务端                                |
+| `packages/computer-use`    | Computer Use 运行时（`@nibi/cua`：broker 协议、Helper 与动作台账） |
+| `packages/nibi-server-cli` | 远程桌面服务端 CLI 入口与远端资源打标（`@nibi/server-cli`）        |
+| `apps/nibi-cli`            | Agent core、command、projection 与 app-server                      |
 
 ```text
 UI -> hooks/types -> service/protocol contracts
@@ -108,7 +112,7 @@ desktop 和 mobile 共享这条事实链。差别只在 delivery profile：桌�
 ## 当前事实入口
 
 - [通信协议分层](./communication-protocol-layers.md)
-- [ZCode Protocol](../nibi-protocol.md)
+- [NIBI Protocol](../nibi-protocol.md)
 - [Message Flow](./message-flow.md)
 - [Web Remote Control Architecture](../web-remote-control/web-remote-control-architecture.md)
 - [Task Realtime Sync](../web-remote-control/task-realtime-sync.md)

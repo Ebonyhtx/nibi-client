@@ -97,3 +97,8 @@ asar 内容审计必须由 Node 直接调用项目锁定版本的 `@electron/asa
 
 `pnpm-workspace.yaml#supportedArchitectures` 只控制工作区安装阶段允许准备哪些平台依赖，不能作为安装包
 资源边界。最终安装包资源集合必须由 `NIBI_TARGET_OS` / `NIBI_TARGET_ARCH` 决定。
+
+## Renderer 与 Preload 分包约定
+
+- **Renderer 分包与按需懒加载**：`packages/desktop/vite.config.ts` 将大型三方渲染依赖拆分为独立 `vendor-*` chunk（`vendor-math`、`vendor-xterm`、`vendor-pdf`、`vendor-office`、`vendor-charts`、`vendor-xyflow`、`vendor-mermaid`、`vendor-diffs`、`vendor-pinyin`、`vendor-qrcode`、`vendor-lexical`），并将内置语言包拆分为 `i18n-zh-CN`、`i18n-en-US`；`packages/ui/src/Root.tsx` 对 `SSHDialog`、`SettingsPage`、`WelcomeScreen`、`OnboardingDialog` 做 `React.lazy(...)` 懒加载，`packages/ui/src/previewPaneContent.tsx` 对 `PdfPreviewContent`、`PptxPreviewContent`、`PreviewPaneOfficeContent` 做 `React.lazy(...)` 懒加载。
+- **Preload 窄入口导入**：`packages/desktop/src/preload/*`（如 `preload/index.ts`）通过 `@nibi/shared/channels`、`@nibi/shared/database-startup`、`@nibi/shared/process-names`、`@nibi/shared/e2e-test-bridge` 等子路径按需导入常量和轻量 schema，避免在 preload bundle 中拉入完整 `@nibi/shared` barrel。
