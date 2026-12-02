@@ -295,7 +295,16 @@ export function RemoteConnectionConnectingStep({
   const platform = usePlatform();
   const openFeedbackSubmit = useFeedbackStore((state) => state.openSubmit);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
+  const credentialInputRef = useRef<HTMLInputElement | null>(null);
   const shouldFollowLatestLogRef = useRef(true);
+  const hasCredentialsPrompt = Boolean(credentials);
+  const credentialIsPassphrase = Boolean(credentials?.passphrase);
+
+  useEffect(() => {
+    if (hasCredentialsPrompt) {
+      credentialInputRef.current?.focus();
+    }
+  }, [credentialIsPassphrase, hasCredentialsPrompt]);
   const latestLogId = logs.at(-1)?.id;
   const latestLogTimestamp = logs.at(-1)?.timestamp;
   const now = useSecondClock(loading);
@@ -534,8 +543,8 @@ export function RemoteConnectionConnectingStep({
               })}
             </label>
             <RemotePasswordInput
+              ref={credentialInputRef}
               id={credentialInputId}
-              autoFocus
               required
               className="mt-1"
               data-testid={

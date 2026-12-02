@@ -1,10 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Clock3, Trash2 } from "lucide-react";
-import type {
-  BotConfig,
-  BotReplyGranularity,
-  BotServiceStatus,
-} from "@nibi/shared";
+import type { BotConfig, BotReplyGranularity, BotServiceStatus } from "@nibi/shared";
 import { Button } from "@/components/ui/button.js";
 import {
   Select,
@@ -15,10 +11,7 @@ import {
 } from "@/components/ui/select.js";
 import { Switch } from "@/components/ui/switch.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
-import {
-  SettingsGroupCard,
-  SettingsRow,
-} from "@/settings/SettingsPageParts.js";
+import { SettingsGroupCard, SettingsRow } from "@/settings/SettingsPageParts.js";
 import {
   getBotReplyGranularitiesForProvider,
   getBotReplyGranularityEntryForProvider,
@@ -57,6 +50,7 @@ export function BotSummaryCard({
 }) {
   const { intl } = useNibiIntl();
   const nameMeasureRef = useRef<HTMLSpanElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [nameEditorWidth, setNameEditorWidth] = useState<number | null>(null);
   const isBound = Boolean(bot.providerUserId);
   // 修复原因：连接失败会直接阻断 /bind，不能再用“未绑定”覆盖真正的阻塞状态。
@@ -85,9 +79,7 @@ export function BotSummaryCard({
       return undefined;
     }
     const updateWidth = () => {
-      setNameEditorWidth(
-        Math.ceil(measureButton.getBoundingClientRect().width),
-      );
+      setNameEditorWidth(Math.ceil(measureButton.getBoundingClientRect().width));
     };
     updateWidth();
     const resizeObserver = new ResizeObserver(updateWidth);
@@ -95,18 +87,21 @@ export function BotSummaryCard({
     return () => resizeObserver.disconnect();
   }, [nameEditorText, renaming]);
 
+  useLayoutEffect(() => {
+    if (!renaming) {
+      return;
+    }
+    nameInputRef.current?.focus();
+  }, [renaming]);
+
   const botNameControl = (
     <div className="min-w-0">
       {renaming ? (
         <label
           className="relative inline-block min-w-6 max-w-md align-middle"
-          style={
-            nameEditorWidth ? { width: `${nameEditorWidth}px` } : undefined
-          }
+          style={nameEditorWidth ? { width: `${nameEditorWidth}px` } : undefined}
         >
-          <span className="sr-only">
-            {intl.formatMessage({ id: "bots.name" })}
-          </span>
+          <span className="sr-only">{intl.formatMessage({ id: "bots.name" })}</span>
           <span
             ref={nameMeasureRef}
             aria-hidden="true"
@@ -117,7 +112,7 @@ export function BotSummaryCard({
             {nameEditorText}
           </span>
           <input
-            autoFocus
+            ref={nameInputRef}
             className="w-full min-w-0 truncate rounded-sm border-0 bg-transparent px-1 py-0 text-left text-ui-lg font-medium leading-normal text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-input-border-focused"
             value={selectedBotName}
             onBlur={onCommitNameDraft}
@@ -149,12 +144,7 @@ export function BotSummaryCard({
   const botIdentityDescription = (
     <span className="inline-flex items-center gap-2 text-foreground-subtle">
       {isBound || runtime?.status === "error" ? (
-        <span
-          className={cn(
-            "size-1.5 rounded-full",
-            runtimeDot(runtime, bot.enabled),
-          )}
-        />
+        <span className={cn("size-1.5 rounded-full", runtimeDot(runtime, bot.enabled))} />
       ) : (
         <Clock3 className="size-3 text-foreground-subtle" />
       )}
@@ -164,10 +154,7 @@ export function BotSummaryCard({
 
   return (
     <div className="flex items-center gap-3 pb-2 px-2">
-      <ProviderIcon
-        provider={bot.provider}
-        className="size-12 shrink-0 text-foreground-subtle"
-      />
+      <ProviderIcon provider={bot.provider} className="size-12 shrink-0 text-foreground-subtle" />
       <div className="min-w-0 flex-1 space-y-1">
         {botNameControl}
         {botIdentityDescription}
@@ -195,10 +182,7 @@ export function BotReplyGranularityCard({
 }) {
   const { intl } = useNibiIntl();
   const replyGranularities = getBotReplyGranularitiesForProvider(bot.provider);
-  const selectedGranularity = getBotReplyGranularityEntryForProvider(
-    bot.provider,
-    bot.replyMode,
-  );
+  const selectedGranularity = getBotReplyGranularityEntryForProvider(bot.provider, bot.replyMode);
 
   return (
     <SettingsRow
@@ -209,9 +193,7 @@ export function BotReplyGranularityCard({
       control={
         <Select
           value={selectedGranularity.id}
-          onValueChange={(replyMode) =>
-            onPatchBot({ replyMode: replyMode as BotReplyGranularity })
-          }
+          onValueChange={(replyMode) => onPatchBot({ replyMode: replyMode as BotReplyGranularity })}
         >
           <SelectTrigger size="lg" className="w-48 justify-between">
             <SelectValue />

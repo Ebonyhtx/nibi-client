@@ -202,6 +202,7 @@ function WorkflowSaveForm({
 
   return (
     <div
+      role="group"
       className="flex flex-col gap-2.5"
       // `⌘↩` / `Ctrl↩` 从任何一个字段触发那条主路径：弹层的主张就是那一枚钮。
       onKeyDown={(event) => {

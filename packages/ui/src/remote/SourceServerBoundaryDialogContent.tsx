@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { LaptopIcon, ServerIcon } from "lucide-react";
 import { TID_CONFIRM_DIALOG_CONFIRM } from "@nibi/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
@@ -16,6 +17,11 @@ export function SourceServerBoundaryDialogContent({
   onConfirm: () => void;
 }) {
   const { intl } = useNibiIntl();
+  const confirmButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    confirmButtonRef.current?.focus();
+  }, []);
 
   return (
     <div className="grid sm:grid-cols-5">
@@ -70,8 +76,8 @@ export function SourceServerBoundaryDialogContent({
         ) : null}
         <div className="mt-6 flex justify-end">
           <Button
+            ref={confirmButtonRef}
             type="button"
-            autoFocus
             size="lg"
             data-testid={TID_CONFIRM_DIALOG_CONFIRM}
             onClick={onConfirm}

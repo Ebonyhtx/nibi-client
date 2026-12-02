@@ -1,5 +1,5 @@
 import { TID_FEEDBACK_LOGS_OPT_IN } from "@nibi/shared/test-ids";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import { Switch } from "@/components/ui/switch.js";
@@ -22,6 +22,12 @@ export function DescriptionSection({
   onChange: (value: string) => void;
   formatMessage: (id: string) => string;
 }) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    textareaRef.current?.focus();
+  }, []);
+
   return (
     <Section
       title={
@@ -34,7 +40,7 @@ export function DescriptionSection({
     >
       <Field>
         <Textarea
-          autoFocus
+          ref={textareaRef}
           required
           aria-required="true"
           aria-label={formatMessage("feedback.submit.simple.descriptionTitle")}

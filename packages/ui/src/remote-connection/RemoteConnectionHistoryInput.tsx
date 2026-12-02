@@ -1,4 +1,12 @@
-import { useCallback, useId, useMemo, useRef, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { cn } from "@/components/lib/utils.js";
 import { Input } from "@/components/ui/input.js";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover.js";
@@ -24,6 +32,7 @@ export function RemoteConnectionHistoryInput({
   suggestions,
   emptyText,
   onChange,
+  initialFocus,
   ...inputProps
 }: {
   containerClassName?: string;
@@ -34,6 +43,7 @@ export function RemoteConnectionHistoryInput({
   suggestions: string[];
   emptyText: string;
   onChange: (value: string) => void;
+  initialFocus?: boolean;
 } & Omit<
   ComponentProps<typeof Input>,
   "children" | "onChange" | "placeholder" | "size" | "value"
@@ -47,6 +57,12 @@ export function RemoteConnectionHistoryInput({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const keepInputFocusOnOpenRef = useRef(false);
   const suppressOpenUntilRef = useRef(0);
+
+  useEffect(() => {
+    if (initialFocus) {
+      inputRef.current?.focus();
+    }
+  }, [initialFocus]);
 
   const filteredSuggestions = useMemo(() => {
     if (!filterWithCurrentValue) {
@@ -207,6 +223,11 @@ export function RemoteConnectionHistoryInput({
                   )}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => selectSuggestion(item)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    selectSuggestion(item);
+                  }}
                 >
                   <span className="block truncate">{item}</span>
                 </div>

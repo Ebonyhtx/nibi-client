@@ -39,6 +39,7 @@ export function AddMarketplaceSourceDialog({
   const adding = activeOperations.some(
     (operation) => operation.id === `marketplace:add:${trimmedSource}`,
   );
+  const sourceInputRef = useRef<HTMLInputElement>(null);
   // 本地输入法 composition 态：部分平台 isComposing 会提前翻 false，靠 ref 兜底，避免候选确认误触发添加。
   const compositionActiveRef = useRef(false);
   // 防重复提交：Enter 与点击共用，避免 store 回写前的窗口里重复发起同一来源的添加。
@@ -88,6 +89,10 @@ export function AddMarketplaceSourceDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="plugin-store-add-source-dialog"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          sourceInputRef.current?.focus();
+        }}
         className={cn(
           "w-[min(420px,calc(100vw-2rem))] max-w-none transition-colors",
           canPickPath && dragActive ? "border-border-hover bg-surface-hover" : "",
@@ -130,10 +135,10 @@ export function AddMarketplaceSourceDialog({
           </div>
         ) : null}
         <Input
+          ref={sourceInputRef}
           type="text"
           data-testid="plugin-store-add-source-input"
           size="lg"
-          autoFocus
           aria-label={intl.formatMessage({ id: "settings.plugins.marketplaces.source" })}
           value={source}
           onChange={(event) => setSource(event.target.value)}

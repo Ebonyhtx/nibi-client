@@ -50,6 +50,7 @@ export function ConfirmDialogHost() {
   const compact = displayedRequest?.compact === true;
   const destructive = displayedRequest?.confirmVariant === "destructive";
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
   const requiredAcknowledgement = displayedRequest?.requiredAcknowledgement === true;
   // 异步准备（例如永久删除预检）完成前，以及调用方明确禁用的动作，都不能确认。
   const confirmBlocked =
@@ -129,9 +130,11 @@ export function ConfirmDialogHost() {
         data-confirm-intent={displayedRequest?.intent}
         data-testid={displayedRequest?.testId}
         onOpenAutoFocus={(event) => {
+          event.preventDefault();
           if (destructive) {
-            event.preventDefault();
             cancelRef.current?.focus();
+          } else {
+            confirmRef.current?.focus();
           }
         }}
         showCloseButton={false}
@@ -218,8 +221,8 @@ export function ConfirmDialogHost() {
               </Button>
             )}
             <Button
+              ref={confirmRef}
               type="button"
-              autoFocus={!destructive}
               // 普通确认沿用主按钮；仅显式声明 destructive 的不可恢复动作使用危险色。
               variant={displayedRequest?.confirmVariant ?? "default"}
               size={"lg"}

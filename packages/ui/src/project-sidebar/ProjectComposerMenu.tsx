@@ -366,6 +366,7 @@ export function ProjectComposerMenu({
         className="flex w-72 max-w-[calc(100vw-2rem)] flex-col p-0 [app-region:no-drag]"
       >
         <div
+          role="search"
           data-slot="command-input-wrapper"
           className="shrink-0 p-1 border-b border-border"
           onKeyDown={(event) => event.stopPropagation()}

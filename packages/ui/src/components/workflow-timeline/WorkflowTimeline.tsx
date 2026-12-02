@@ -322,6 +322,7 @@ export const WorkflowTimeline = memo(function WorkflowTimeline({
 
   return (
     <div
+      role="group"
       className={cn("wf-motion wf-timeline min-w-0", className)}
       data-testid="workflow-timeline"
       onKeyDown={onKeyDown}

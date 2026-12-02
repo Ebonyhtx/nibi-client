@@ -166,6 +166,7 @@ export function ProjectEditor({
   const [folderTrust, setFolderTrust] = useState<ProjectFolderTrustRequest | null>(null);
   const saveFlight = useRef<{ cancelTrust?: () => void } | null>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const suspendedRef = useRef(suspended);
   suspendedRef.current = suspended;
   const confirm = useConfirmDialog();
@@ -394,6 +395,12 @@ export function ProjectEditor({
       if (current(request)) setBusy(false);
     }
   };
+  useEffect(() => {
+    if (!browsing && !existing && !suspended) {
+      nameInputRef.current?.focus();
+    }
+  }, [browsing, existing, suspended]);
+
   const browserEpoch = epoch.current;
   const needsConnection = remote && Boolean(devices) && selectedDevice?.status !== "online";
   return (
@@ -410,6 +417,12 @@ export function ProjectEditor({
     >
       <DialogContent
         className="max-w-lg gap-5"
+        onOpenAutoFocus={(event) => {
+          if (!browsing && !existing) {
+            event.preventDefault();
+            nameInputRef.current?.focus();
+          }
+        }}
         onKeyDown={fixedFolder ? (event) => event.stopPropagation() : undefined}
       >
         {existing && selectedDevice && remoteService ? (
@@ -462,10 +475,10 @@ export function ProjectEditor({
                     {msg("name")}
                   </label>
                   <Input
+                    ref={nameInputRef}
                     id="project-name"
                     aria-label={msg("name")}
                     placeholder={msg("new")}
-                    autoFocus
                     disabled={busy || Boolean(created)}
                     data-testid="virtual-project-name"
                     value={name}

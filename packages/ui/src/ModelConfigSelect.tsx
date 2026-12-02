@@ -37,7 +37,15 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip.js";
-import { AlertCircle, CheckIcon, ChevronDownIcon, CircleXIcon, LoaderIcon, PackageIcon, SearchIcon } from "lucide-react";
+import {
+  AlertCircle,
+  CheckIcon,
+  ChevronDownIcon,
+  CircleXIcon,
+  LoaderIcon,
+  PackageIcon,
+  SearchIcon,
+} from "lucide-react";
 import {
   TID_CHAT_MODEL_SELECT_GROUP,
   TID_CHAT_MODEL_SELECT_ITEM,
@@ -51,10 +59,7 @@ import {
 import { ComposerTriggerTransition } from "@/chat-input-toolbar/ComposerTriggerTransition.js";
 import { RollingToolbarLabel } from "@/chat-input-toolbar/RollingToolbarLabel.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
-import {
-  filterModelSelectGroups,
-  filterModelSelectItems,
-} from "@/lib/modelSelectionGroups.js";
+import { filterModelSelectGroups, filterModelSelectItems } from "@/lib/modelSelectionGroups.js";
 import {
   ComposerModelMenu,
   ComposerThoughtIndicator,
@@ -373,7 +378,10 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={lockReasonMessage ?? undefined}
                     className="inline-flex size-4 items-center justify-center rounded-full text-foreground-subtlest hover:text-foreground-subtle"
                     onClick={(event) => {
                       event.preventDefault();
@@ -385,7 +393,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
                     }}
                   >
                     <AlertCircle className="size-4" />
-                  </span>
+                  </button>
                 </TooltipTrigger>
                 <TooltipContent side="right" align="center" sideOffset={6}>
                   {lockReasonMessage}

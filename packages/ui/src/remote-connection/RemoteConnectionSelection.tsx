@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   ConnectionProfile,
   DockerContainerInfo,
@@ -117,6 +117,11 @@ export function RemoteConnectionSelection({
   const filteredAliases = aliases.filter((alias) =>
     matches(alias.alias, alias.host, alias.username),
   );
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    searchInputRef.current?.focus();
+  }, []);
+
   const filteredDistros = availableKinds.includes("wsl")
     ? distros.filter((distro) => matches(distro.name))
     : [];
@@ -128,7 +133,7 @@ export function RemoteConnectionSelection({
       <div className="relative">
         <SearchIcon className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-remote-foreground-muted" />
         <Input
-          autoFocus
+          ref={searchInputRef}
           type="search"
           aria-label={intl.formatMessage({ id: "remote.selection.search" })}
           placeholder={intl.formatMessage({ id: "remote.selection.search" })}
@@ -138,6 +143,8 @@ export function RemoteConnectionSelection({
         />
       </div>
       <div
+        role="group"
+        aria-label={intl.formatMessage({ id: "remote.selection.saved" })}
         className="min-h-0 space-y-4 overflow-y-auto"
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

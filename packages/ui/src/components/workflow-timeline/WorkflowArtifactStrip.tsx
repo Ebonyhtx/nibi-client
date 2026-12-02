@@ -54,6 +54,7 @@ export function WorkflowArtifactStrip({
   const overflow = artifacts.length - visible.length;
   return (
     <span
+      role="group"
       className={cn(
         "wf-motion flex min-w-0 shrink flex-wrap items-center",
         size === "md" ? "gap-1.5" : "gap-1",

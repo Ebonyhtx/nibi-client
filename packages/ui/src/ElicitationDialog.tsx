@@ -810,15 +810,10 @@ function ElicitationDialogContent({
     const isActive = activeOptionIndex >= 0 && activeOptionIndex === index;
     // 原因：计划审批曾隐藏输入序号；所有单选输入行都接续选项编号。
     return (
-      <div
+      <label
         key="custom-input"
         role={question.multiSelect ? "checkbox" : undefined}
         aria-checked={question.multiSelect ? isSelected : undefined}
-        onClick={(event) => {
-          if (event.target !== customInputRef.current) {
-            customInputRef.current?.focus();
-          }
-        }}
         className={cn(
           "flex w-full cursor-text items-center gap-3 rounded-xl px-3 py-2 transition-colors",
           isSelected ? "bg-selected" : isActive ? "bg-hover" : "hover:bg-hover",
@@ -866,7 +861,7 @@ function ElicitationDialogContent({
           onKeyDown={handleCustomInputKeyDown}
           className="h-auto !min-h-5 max-h-[5lh] min-w-0 max-w-full overflow-y-auto rounded-none border-transparent bg-transparent !px-0 !py-0 text-ui-base font-medium leading-normal shadow-none hover:border-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
         />
-      </div>
+      </label>
     );
   };
 

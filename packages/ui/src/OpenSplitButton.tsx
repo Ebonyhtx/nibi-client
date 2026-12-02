@@ -422,6 +422,11 @@ export function OpenSplitButton({
         role="group"
         className="flex h-7 shrink-0 items-center overflow-hidden rounded-lg border border-border bg-input transition-colors hover:border-border-hover"
         onClick={stopEventPropagation}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            stopEventPropagation(event);
+          }
+        }}
         onPointerDown={stopEventPropagation}
       >
         <Button

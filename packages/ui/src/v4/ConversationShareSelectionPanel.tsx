@@ -241,6 +241,7 @@ function ConversationShareSelectionPanelImpl({
                     return (
                       <div
                         key={item.key}
+                        role="group"
                         data-conversation-share-selection-item="true"
                         data-conversation-share-selection-state={
                           selected ? "selected" : "unselected"

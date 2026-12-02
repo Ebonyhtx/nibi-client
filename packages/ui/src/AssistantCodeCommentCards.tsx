@@ -133,9 +133,8 @@ export function AssistantCodeCommentCards({
 
               return (
                 <div key={card.id} className="bg-background/50">
-                  <div
-                    role="button"
-                    tabIndex={0}
+                  <button
+                    type="button"
                     data-code-comment-path={card.displayPath}
                     // Git 文件行把半透明基础面放在父层，hover 放在内层；若把
                     // 两个背景放到同一元素，hover 会替换基础背景而不是在其上叠加，
@@ -155,7 +154,7 @@ export function AssistantCodeCommentCards({
                       openReview();
                     }}
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+                    <span className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
                       {card.priority !== undefined ? (
                         <span
                           className={cn(
@@ -172,8 +171,8 @@ export function AssistantCodeCommentCards({
                       <span className="min-w-0 shrink truncate text-ui-base text-foreground-subtle">
                         {locationLabel}
                       </span>
-                    </div>
-                  </div>
+                    </span>
+                  </button>
                 </div>
               );
             })

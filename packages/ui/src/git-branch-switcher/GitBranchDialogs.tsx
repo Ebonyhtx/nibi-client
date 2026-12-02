@@ -1,4 +1,4 @@
-import { type FormEvent } from "react";
+import { useRef, type FormEvent } from "react";
 import { Button } from "@/components/ui/button.js";
 import {
   Dialog,
@@ -39,10 +39,17 @@ export function GitBranchCreateDialog({
   onSubmit,
 }: GitBranchCreateDialogProps) {
   const { intl } = useNibiIntl();
+  const branchInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg gap-0 rounded-2xl p-0 overflow-hidden">
+      <DialogContent
+        className="max-w-lg gap-0 rounded-2xl p-0 overflow-hidden"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          branchInputRef.current?.focus();
+        }}
+      >
         <DialogHeader className="gap-2 px-6 py-5 pb-0">
           <DialogTitle className="text-lg font-medium text-foreground">
             {intl.formatMessage({
@@ -73,9 +80,9 @@ export function GitBranchCreateDialog({
               })}
             </label>
             <Input
+              ref={branchInputRef}
               id="git-branch-switcher-create-input"
               size="lg"
-              autoFocus
               value={branchName}
               disabled={mutationPending}
               placeholder={intl.formatMessage({
@@ -110,7 +117,9 @@ export function GitBranchCreateDialog({
               disabled={mutationPending || branchName.trim().length === 0}
               className="h-10 min-w-0 px-5"
             >
-              {mutationPending ? <LoaderIcon className="size-4 animate-spin motion-reduce:animate-none" /> : null}
+              {mutationPending ? (
+                <LoaderIcon className="size-4 animate-spin motion-reduce:animate-none" />
+              ) : null}
               {intl.formatMessage({
                 id: "git.branchSwitcher.createDialog.confirm",
               })}
@@ -384,7 +393,9 @@ export function GitBranchSwitchAssistDialog({
                 disabled={mutationPending || (!hasIdentity && state.identity !== null)}
                 className="h-10 min-w-0 px-5"
               >
-                {mutationPending ? <LoaderIcon className="size-4 animate-spin motion-reduce:animate-none" /> : null}
+                {mutationPending ? (
+                  <LoaderIcon className="size-4 animate-spin motion-reduce:animate-none" />
+                ) : null}
                 {intl.formatMessage({
                   id: "git.branchSwitcher.commitDialog.confirm",
                 })}

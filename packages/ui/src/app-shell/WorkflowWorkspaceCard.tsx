@@ -302,28 +302,13 @@ export const WorkflowWorkspaceCard = memo(function WorkflowWorkspaceCard({
       ? {}
       : { animationDelay: `${enterDelayMs}ms`, animationFillMode: "backwards" };
 
-  return (
-    <div
-      aria-expanded={expandable ? open : undefined}
-      className={cn(
-        "wf-ws-entry wf-arrive group/ws grid grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-x-3 rounded-[9px] px-2 pb-2.5 pt-[9px] outline-none",
-        expandable &&
-          "cursor-pointer hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring/40",
-        landed && "wf-ws-landed",
-      )}
-      data-card-key={card.key}
-      data-open={open ? "true" : undefined}
-      data-ordinal={node.ordinal}
-      data-phase-id={card.phase?.id}
-      data-site-id={node.siteId}
-      data-status={status}
-      data-testid="workflow-workspace-card"
-      onClick={expandable ? onClick : undefined}
-      onKeyDown={expandable ? onKeyDown : undefined}
-      role={expandable ? "button" : undefined}
-      style={style}
-      tabIndex={expandable ? 0 : undefined}
-    >
+  const cardClassName = cn(
+    "wf-ws-entry wf-arrive group/ws grid grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-x-3 rounded-[9px] px-2 pb-2.5 pt-[9px] outline-none",
+    expandable && "cursor-pointer hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring/40",
+    landed && "wf-ws-landed",
+  );
+  const content = (
+    <>
       <span
         aria-hidden
         className={cn(
@@ -381,6 +366,44 @@ export const WorkflowWorkspaceCard = memo(function WorkflowWorkspaceCard({
           formatOffset(node.createdAt - origin)
         )}
       </span>
+    </>
+  );
+
+  if (!expandable) {
+    return (
+      <div
+        className={cardClassName}
+        data-card-key={card.key}
+        data-ordinal={node.ordinal}
+        data-phase-id={card.phase?.id}
+        data-site-id={node.siteId}
+        data-status={status}
+        data-testid="workflow-workspace-card"
+        style={style}
+      >
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      aria-expanded={open}
+      className={cardClassName}
+      data-card-key={card.key}
+      data-open={open ? "true" : undefined}
+      data-ordinal={node.ordinal}
+      data-phase-id={card.phase?.id}
+      data-site-id={node.siteId}
+      data-status={status}
+      data-testid="workflow-workspace-card"
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+      role="button"
+      style={style}
+      tabIndex={0}
+    >
+      {content}
     </div>
   );
 });

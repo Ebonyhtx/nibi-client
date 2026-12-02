@@ -1212,12 +1212,7 @@ export function PermissionDialog({
             </div>
 
             {feedbackOption ? (
-              <div
-                onClick={(event) => {
-                  if (event.target !== feedbackInputRef.current) {
-                    feedbackInputRef.current?.focus();
-                  }
-                }}
+              <label
                 className={cn(
                   "flex w-full cursor-text items-center gap-3 rounded-xl px-3 py-2 transition-colors",
                   isFeedbackSelected
@@ -1276,7 +1271,7 @@ export function PermissionDialog({
                     resolveMobileInputTextSizeClassName({ avoidIosInputFocusZoom }),
                   )}
                 />
-              </div>
+              </label>
             ) : null}
           </div>
 

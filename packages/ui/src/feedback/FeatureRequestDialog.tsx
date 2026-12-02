@@ -200,7 +200,7 @@ export const FeatureRequestDialog = memo(function FeatureRequestDialogComponent(
           <ScrollFadeViewport className="px-6 pb-4 pt-3">
             <div className="mx-auto flex max-w-[720px] flex-col gap-3">
               <FeatureRequestTextarea
-                autoFocus
+                initialFocus
                 required
                 title={formatMessage("feedback.featureRequest.descriptionLabel")}
                 value={description}
@@ -290,7 +290,7 @@ export const FeatureRequestDialog = memo(function FeatureRequestDialogComponent(
 });
 
 function FeatureRequestTextarea({
-  autoFocus,
+  initialFocus,
   required,
   title,
   value,
@@ -298,7 +298,7 @@ function FeatureRequestTextarea({
   placeholder,
   onChange,
 }: {
-  autoFocus?: boolean;
+  initialFocus?: boolean;
   required?: boolean;
   title: string;
   value: string;
@@ -306,6 +306,14 @@ function FeatureRequestTextarea({
   placeholder: string;
   onChange: (value: string) => void;
 }) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (initialFocus) {
+      textareaRef.current?.focus();
+    }
+  }, [initialFocus]);
+
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -318,7 +326,7 @@ function FeatureRequestTextarea({
         </span>
       </div>
       <Textarea
-        autoFocus={autoFocus}
+        ref={textareaRef}
         required={required}
         aria-required={required}
         aria-label={title}

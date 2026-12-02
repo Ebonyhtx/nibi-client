@@ -622,7 +622,7 @@ export function RemoteConnectionFields({
                 <RemoteConnectionHistoryInput
                   className="h-9 font-mono placeholder:font-sans text-ui-base"
                   label={intl.formatMessage({ id: "ssh.host" })}
-                  autoFocus={autoFocusHost || focusField === "host"}
+                  initialFocus={autoFocusHost || focusField === "host"}
                   {...invalidProps("host", focusField === "host")}
                   value={host}
                   onChange={(value) => {
@@ -732,7 +732,7 @@ export function RemoteConnectionFields({
                 <RemotePasswordInput
                   size="lg"
                   className="h-9 pr-10 text-ui-base"
-                  autoFocus={focusCredentials || focusField === "auth"}
+                  initialFocus={focusCredentials || focusField === "auth"}
                   {...invalidProps("password", focusField === "auth")}
                   aria-label={intl.formatMessage({ id: "ssh.password" })}
                   value={password}
@@ -766,7 +766,7 @@ export function RemoteConnectionFields({
                       spellCheck={false}
                       id={`${fieldId}-ssh.privateKey`}
                       aria-label={intl.formatMessage({ id: "ssh.privateKey" })}
-                      autoFocus={focusField === "auth"}
+                      initialFocus={focusField === "auth"}
                       {...invalidProps("privateKey", focusField === "auth")}
                       data-testid={TID_SSH_PRIVATE_KEY_INPUT}
                     />
@@ -800,7 +800,7 @@ export function RemoteConnectionFields({
                   <RemotePasswordInput
                     size="lg"
                     className="h-9 text-ui-base"
-                    autoFocus={focusCredentials}
+                    initialFocus={focusCredentials}
                     value={privateKeyPassphrase}
                     onChange={(e) => setPrivateKeyPassphrase(e.target.value)}
                     placeholder={
@@ -916,7 +916,7 @@ export function RemoteConnectionFields({
               <RemotePasswordInput
                 size="lg"
                 className="h-9 text-ui-base"
-                autoFocus={focusCredentials}
+                initialFocus={focusCredentials}
                 value={serverToken}
                 onChange={(event) => setServerToken(event.target.value)}
                 placeholder={intl.formatMessage({

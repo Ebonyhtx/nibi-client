@@ -173,6 +173,7 @@ export const SavedWorkflowCard = memo(function SavedWorkflowCard({
 
       {/* 卡面动作与整卡点击分层：按钮 stopPropagation，键盘上也不会把 Enter 冒泡成「打开详情」。 */}
       <div
+        role="group"
         className="absolute right-3 top-3 flex items-center gap-1"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
