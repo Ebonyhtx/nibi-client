@@ -43,7 +43,6 @@ import type {
   ModelSelectionView,
   ProviderSource,
 } from "@nibi/provider";
-import { completeNewModelSelection } from "@nibi/provider";
 import {
   subagentRuntimeConfigSchema,
   nibiSubagentsReadRuntimeConfigParamsSchema,
@@ -2269,6 +2268,7 @@ export function createNibiAgentService(
         }
       }),
       client.onRequest((request) => {
+        try {
         // App-exclusive 会话控制（ListProjects / OpenSession / 归档 / 置顶）：白名单方法转发给
         // Host 的 app-control 服务；错误也走 `{ok:false,error}` 信封，内核只认一种形状。
         if (APP_CONTROL_METHOD_NAMES.has(request.method)) {
@@ -2870,10 +2870,25 @@ export function createNibiAgentService(
           return;
         }
 
-        void client.respondError(request.id, {
-          code: -32601,
-          message: `Unsupported NIBI Protocol request: ${request.method}`,
-        });
+        void client
+          .respondError(request.id, {
+            code: -32601,
+            message: `Unsupported NIBI Protocol request: ${request.method}`,
+          })
+          .catch(() => {});
+        } catch (error) {
+          logger.warn(request.trace?.traceId, "NIBI Protocol 反向 RPC 请求处理异常", {
+            method: request.method,
+            workspaceKey: resolveWorkspaceKey(workspace),
+            errorMessage: error instanceof Error ? error.message : String(error),
+          });
+          void client
+            .respondError(request.id, {
+              code: -32603,
+              message: error instanceof Error ? error.message : String(error),
+            })
+            .catch(() => {});
+        }
       }),
       client.onClose(() => {
         invalidateWorkspaceClient(resolveWorkspaceKey(workspace), client);
@@ -3355,30 +3370,34 @@ export function createNibiAgentService(
   function enqueueDynamicWorkflowPolicySync(entry: ActiveWorkspaceClient): Promise<void> {
     const workspaceKey = resolveWorkspaceKey(entry.workspace);
     const previous = dynamicWorkflowPolicySyncByWorkspaceKey.get(workspaceKey) ?? Promise.resolve();
-    const current = previous.then(async () => {
-      const mode = await resolveDynamicWorkflowGate();
-      if (mode === entry.dynamicWorkflowPolicyMode) return;
-      const enabled = isDynamicWorkflowModeEnabled(mode);
-      try {
-        await entry.client.request(
-          nibiProtocolMethods.workspaceUpdateDynamicWorkflowPolicy,
-          // mode 与布尔同行（launch.md「On demand: activation」）；只认布尔的旧 CLI 的 strict
-          // schema 会拒绝 mode，走下面的 warn 分支保持缺省关闭——与其它非 -32601 错误同判。
-          { workspace: buildWorkspaceRef(entry.workspace), enabled, ...(enabled ? { mode } : {}) },
-          nibiWorkspaceUpdateDynamicWorkflowPolicyResultSchema,
-        );
-        entry.dynamicWorkflowPolicyMode = mode;
-      } catch (error) {
-        // -32601 是旧 CLI 的正常降级（其 z.object 也会丢掉 session flag，整体退回 disabled）；
-        // 其它错误只记 warn，不阻断客户端就绪。
-        if (!isProtocolMethodNotFoundError(error)) {
-          logger.warn(undefined, "动态工作流策略同步失败，CLI 维持原策略", {
-            workspaceKey,
-            errorMessage: error instanceof Error ? error.message : String(error),
-          });
+    const current = previous
+      .catch(() => {
+        // 前一步异常已在下面消化；兜底保护避免队列链条中断。
+      })
+      .then(async () => {
+        try {
+          const mode = await resolveDynamicWorkflowGate();
+          if (mode === entry.dynamicWorkflowPolicyMode) return;
+          const enabled = isDynamicWorkflowModeEnabled(mode);
+          await entry.client.request(
+            nibiProtocolMethods.workspaceUpdateDynamicWorkflowPolicy,
+            // mode 与布尔同行（launch.md「On demand: activation」）；只认布尔的旧 CLI 的 strict
+            // schema 会拒绝 mode，走下面的 warn 分支保持缺省关闭——与其它非 -32601 错误同判。
+            { workspace: buildWorkspaceRef(entry.workspace), enabled, ...(enabled ? { mode } : {}) },
+            nibiWorkspaceUpdateDynamicWorkflowPolicyResultSchema,
+          );
+          entry.dynamicWorkflowPolicyMode = mode;
+        } catch (error) {
+          // -32601 是旧 CLI 的正常降级（其 z.object 也会丢掉 session flag，整体退回 disabled）；
+          // 其它错误只记 warn，不阻断客户端就绪。
+          if (!isProtocolMethodNotFoundError(error)) {
+            logger.warn(undefined, "动态工作流策略同步失败，CLI 维持原策略", {
+              workspaceKey,
+              errorMessage: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
-      }
-    });
+      });
     dynamicWorkflowPolicySyncByWorkspaceKey.set(workspaceKey, current);
     return current;
   }
@@ -5814,30 +5833,8 @@ export function createNibiAgentService(
       const cliBootstrapStartedAt = performance.now();
       // 历史 topic 是任务列表点击后的只读事实源。provider/model 未配置时若复用
       // 模型执行门禁，列表虽然能出现但点击后仍无法打开；订阅只启动 CLI，不提升写能力。
-      const client = await getReadOnlyClient(params);
-      const cliBootstrapMs =
-        cliProcessState === "spawned"
-          ? Math.max(0, Math.round(performance.now() - cliBootstrapStartedAt))
-          : undefined;
-      // conversation 冷订阅会在 CLI 内部直接恢复历史 Session 并立即发布首帧。
-      // 若 Account Config 尚未到达，首帧会先按缺少 Account Overlay 的 Registry 解析；这里只建立
-      // Account Config 顺序屏障，不提升模型执行权限。Nibi Built-in / Personal 仍由 Worker 维护。
-      const providerRegistryStartedAt = performance.now();
-      await ensureAccountProviderConfigSynced({
-        client,
-        reason: "conversation_subscribe",
-        workspace: params,
-        refreshRegistry: true,
-      });
-      const providerRegistrySyncMs = Math.max(
-        0,
-        Math.round(performance.now() - providerRegistryStartedAt),
-      );
-      const connection = resolveV4Connection(params);
-      const historyFirst = connection.historyFirst === true && (await supportsHistoryFirst(client));
-      const topic = conversationTopic(params.sessionId);
       const taskMetaStartedAt = performance.now();
-      const resumeThoughtLevel = await automationTaskIndexRepo
+      const resumeThoughtLevelPromise = automationTaskIndexRepo
         .getTaskMeta({
           workspacePath: params.workspacePath,
           workspaceIdentity: params.workspaceIdentity,
@@ -5857,8 +5854,22 @@ export function createNibiAgentService(
           });
           return undefined;
         });
-      let directorySessionId = params.sessionId;
-      if (options?.resolveSessionDirectories) {
+      const client = await getReadOnlyClient(params);
+      const cliBootstrapMs =
+        cliProcessState === "spawned"
+          ? Math.max(0, Math.round(performance.now() - cliBootstrapStartedAt))
+          : undefined;
+      // conversation 冷订阅会在 CLI 内部直接恢复历史 Session 并立即发布首帧。
+      // 若 Account Config 尚未到达，首帧会先按缺少 Account Overlay 的 Registry 解析；这里只建立
+      // Account Config 顺序屏障，不提升模型执行权限。Nibi Built-in / Personal 仍由 Worker 维护。
+      const connection = resolveV4Connection(params);
+      const topic = conversationTopic(params.sessionId);
+      const resolveDirectories = async () => {
+        const resolveSessionDirectories = options?.resolveSessionDirectories;
+        if (!resolveSessionDirectories) {
+          return undefined;
+        }
+        let directorySessionId = params.sessionId;
         // 子会话按设计不进主任务索引；直接查 child 的项目会被远端必选项目校验拒绝。
         // 旧 child 索引也不能证明主任务身份；只信 Agent 持久化父链，再执行原项目校验。
         const visited = new Set<string>();
@@ -5885,11 +5896,29 @@ export function createNibiAgentService(
           if (!session.parentSessionId) throw new Error("project.session-lineage-invalid");
           directorySessionId = session.parentSessionId;
         }
-      }
-      const additionalDirectories = await options?.resolveSessionDirectories?.({
-        ...params,
-        sessionId: directorySessionId,
-      });
+        return resolveSessionDirectories({
+          ...params,
+          sessionId: directorySessionId,
+        });
+      };
+      const providerRegistryStartedAt = performance.now();
+      let providerRegistrySyncMs = 0;
+      const [resumeThoughtLevel, , historyFirst, additionalDirectories] = await Promise.all([
+        resumeThoughtLevelPromise,
+        ensureAccountProviderConfigSynced({
+          client,
+          reason: "conversation_subscribe",
+          workspace: params,
+          refreshRegistry: true,
+        }).then(() => {
+          providerRegistrySyncMs = Math.max(
+            0,
+            Math.round(performance.now() - providerRegistryStartedAt),
+          );
+        }),
+        connection.historyFirst === true ? supportsHistoryFirst(client) : Promise.resolve(false),
+        resolveDirectories(),
+      ]);
       const taskMetaReadMs = Math.max(0, Math.round(performance.now() - taskMetaStartedAt));
       const cliRequestStartedAt = performance.now();
       const result = await client.request(

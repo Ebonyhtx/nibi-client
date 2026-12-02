@@ -2,7 +2,6 @@ import type {
   NibiPersistedFileChange,
   NibiTaskChangeSummary,
   NibiTaskChangedFileSummary,
-  NibiTaskMeta,
 } from "@nibi/shared";
 import { computeLineChangeStat } from "@nibi/shared";
 

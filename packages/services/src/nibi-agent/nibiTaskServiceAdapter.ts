@@ -865,30 +865,6 @@ export function createNibiTaskServiceAdapter(
     };
   }
 
-  function findToolLocation(
-    messages: readonly NibiPersistedMessage[],
-    toolId: string,
-  ): { messageIndex: number; toolIndex: number } | null {
-    for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
-      const message = messages[messageIndex];
-      if (!message?.tools) continue;
-      const toolIndex = message.tools.findIndex((tool) => persistedToolId(tool) === toolId);
-      if (toolIndex >= 0) {
-        return { messageIndex, toolIndex };
-      }
-    }
-    return null;
-  }
-
-  function latestAssistantMessageIndex(messages: readonly NibiPersistedMessage[]): number {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index]?.role === "assistant") {
-        return index;
-      }
-    }
-    return -1;
-  }
-
   function upsertPersistedToolPart(
     parts: readonly NibiPersistedMessagePart[] | undefined,
     toolIndex: number,
@@ -941,40 +917,69 @@ export function createNibiTaskServiceAdapter(
       return messages;
     }
 
-    let nextMessages = messages;
-    let changed = false;
+    const toolLocations = new Map<string, { messageIndex: number; toolIndex: number }>();
+    let lastAssistantIndex = -1;
+    for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
+      const message = messages[messageIndex];
+      if (!message) continue;
+      if (message.role === "assistant") {
+        lastAssistantIndex = messageIndex;
+      }
+      const tools = message.tools;
+      if (!tools) continue;
+      for (let toolIndex = 0; toolIndex < tools.length; toolIndex += 1) {
+        const toolId = persistedToolId(tools[toolIndex]!);
+        if (toolId && !toolLocations.has(toolId)) {
+          toolLocations.set(toolId, { messageIndex, toolIndex });
+        }
+      }
+    }
+
+    let nextMessages: NibiPersistedMessage[] | null = null;
+    const ensureNextMessages = (): NibiPersistedMessage[] => {
+      nextMessages ??= [...messages];
+      return nextMessages;
+    };
     let mergedToolCount = 0;
     const liveTools = [...projection.values()].sort((a, b) => a.order - b.order);
     for (const liveTool of liveTools) {
-      const existingLocation = findToolLocation(nextMessages, liveTool.toolId);
+      const existingLocation = toolLocations.get(liveTool.toolId);
       if (existingLocation) {
-        nextMessages = nextMessages.map((message, index) =>
-          index === existingLocation.messageIndex
-            ? updateSnapshotMessageTool(message, existingLocation.toolIndex, liveTool.tool)
-            : message,
+        const updatedMessages = ensureNextMessages();
+        updatedMessages[existingLocation.messageIndex] = updateSnapshotMessageTool(
+          updatedMessages[existingLocation.messageIndex]!,
+          existingLocation.toolIndex,
+          liveTool.tool,
         );
-        changed = true;
         mergedToolCount += 1;
         continue;
       }
 
       const parentLocation = liveTool.parentToolUseId
-        ? findToolLocation(nextMessages, liveTool.parentToolUseId)
-        : null;
-      const targetMessageIndex =
-        parentLocation?.messageIndex ?? latestAssistantMessageIndex(nextMessages);
+        ? toolLocations.get(liveTool.parentToolUseId)
+        : undefined;
+      const targetMessageIndex = parentLocation?.messageIndex ?? lastAssistantIndex;
       if (targetMessageIndex < 0) {
         continue;
       }
 
-      nextMessages = nextMessages.map((message, index) =>
-        index === targetMessageIndex ? appendSnapshotMessageTool(message, liveTool.tool) : message,
+      const updatedMessages = ensureNextMessages();
+      const updatedMessage = appendSnapshotMessageTool(
+        updatedMessages[targetMessageIndex]!,
+        liveTool.tool,
       );
-      changed = true;
+      updatedMessages[targetMessageIndex] = updatedMessage;
+      const appendedToolId = persistedToolId(liveTool.tool) ?? liveTool.toolId;
+      if (!toolLocations.has(appendedToolId)) {
+        toolLocations.set(appendedToolId, {
+          messageIndex: targetMessageIndex,
+          toolIndex: (updatedMessage.tools?.length ?? 1) - 1,
+        });
+      }
       mergedToolCount += 1;
     }
 
-    if (changed) {
+    if (nextMessages) {
       logger.debug(undefined, "Nibi snapshot 合并 live tool projection", {
         event: "nibi_task.snapshot.live_tool_projection.merged",
         liveToolCount: liveTools.length,
@@ -984,7 +989,7 @@ export function createNibiTaskServiceAdapter(
         workspacePath: meta.workspacePath,
       });
     }
-    return changed ? nextMessages : messages;
+    return nextMessages ?? messages;
   }
 
   function rememberTaskTarget(params: TaskTarget): void {
@@ -1840,8 +1845,37 @@ export function createNibiTaskServiceAdapter(
 
     async releaseWorkspacePreparation(params): Promise<void> {
       // 关闭 workspace UI 只会释放 RPC 使用方，不会自动终止已预热的 Agent。
-      // WSL Host 共享后 Host 会继续存活，因此必须按 workspaceKey 显式回收对应 runtime。
-      await options.nibiAgentService.disposeWorkspace(normalizeWorkspaceParams(params));
+      // WSL Host 共享后 Host 会继续存活，因此必须按 workspaceKey 显式回收对应 runtime 与本地缓存。
+      const target = normalizeWorkspaceParams(params);
+      const wKey = workspaceKey(target);
+      const keyPrefix = `${wKey}\u0000`;
+      for (const [key, sink] of v4TaskStreamSinks) {
+        if (key.startsWith(keyPrefix) && sink.listenerCount === 0) {
+          v4TaskStreamSinks.delete(key);
+          sink.dispose();
+        }
+      }
+      for (const map of [
+        backgroundTaskControlsByTaskKey,
+        toolProjectionMemoryByTaskKey,
+        liveToolProjectionsByTaskKey,
+        apiRetryByTaskKey,
+        streamedTurnText,
+        activePromptInputIds,
+        runtimeCommands,
+      ] as Array<Map<string, unknown>>) {
+        for (const key of map.keys()) {
+          if (key.startsWith(keyPrefix)) map.delete(key);
+        }
+      }
+      for (const key of legacySnapshotTaskKeys) {
+        if (key.startsWith(keyPrefix)) legacySnapshotTaskKeys.delete(key);
+      }
+      for (const [taskId, tracked] of taskTargets) {
+        if (workspaceKey(tracked) === wKey) taskTargets.delete(taskId);
+      }
+      taskIndexSyncer.disposeWorkspace(target);
+      await options.nibiAgentService.disposeWorkspace(target);
     },
 
     async checkCodexConnectivity(): Promise<NibiCodexConnectivityCheckResult> {

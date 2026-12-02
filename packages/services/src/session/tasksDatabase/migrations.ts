@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { databaseMigrationIdSchema, type DatabaseMigrationFacts } from "@nibi/shared";
 import type { DatabaseSync } from "node:sqlite";
-import { sqliteMigrations, type SqliteMigration } from "@nibi/shared/sqlite-migrations";
+import { sqliteMigrations } from "@nibi/shared/sqlite-migrations";
 import {
   AUTOMATION_SCHEMA,
   OFF_PEAK_SCHEMA,

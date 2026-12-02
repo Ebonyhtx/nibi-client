@@ -139,24 +139,32 @@ function isUnmaterializedTaskRow(
  * 占位行（created_at<=0 且没有 cli_created_at）始终不可列举；它们仍参与 CLI 对账
  * 与启动自愈。
  */
-function isListableTaskRow(
+function parseListableMetaJson(
   row: Pick<TaskIndexRow, "created_at" | "cli_created_at" | "meta_json">,
-): boolean {
-  if (isUnmaterializedTaskRow(row)) return false;
-  if (row.cli_created_at == null || row.cli_created_at <= 0) return false;
-  if (typeof row.meta_json !== "string" || row.meta_json.trim() === "") return true;
+): { listable: boolean; parsedJson?: unknown } {
+  if (isUnmaterializedTaskRow(row)) return { listable: false };
+  if (row.cli_created_at == null || row.cli_created_at <= 0) return { listable: false };
+  if (typeof row.meta_json !== "string" || row.meta_json.trim() === "") {
+    return { listable: true };
+  }
   try {
     const parsed: unknown = JSON.parse(row.meta_json);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? Object.keys(parsed).length > 0
-      : false;
+    const listable =
+      typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+        ? Object.keys(parsed).length > 0
+        : false;
+    return { listable, parsedJson: parsed };
   } catch {
-    return false;
+    return { listable: false };
   }
 }
 
-function rowToMeta(row: TaskIndexRow): NibiTaskMeta {
-  const meta = readPresentation(row);
+function rowToMeta(
+  row: TaskIndexRow,
+  hasPreparsedJson = false,
+  preparsedJson?: unknown,
+): NibiTaskMeta {
+  const meta = readPresentation(row, hasPreparsedJson, preparsedJson);
   return {
     ...meta,
     title: row.title_overridden === 1 ? row.title : (row.cli_title ?? ""),
@@ -168,13 +176,18 @@ function rowToMeta(row: TaskIndexRow): NibiTaskMeta {
   };
 }
 
-function readPresentation(row: TaskIndexRow): NibiTaskMeta {
+function readPresentation(
+  row: TaskIndexRow,
+  hasPreparsedJson = false,
+  preparsedJson?: unknown,
+): NibiTaskMeta {
   const workspaceIdentity = resolveTaskIndexRowWorkspaceIdentity(row);
   // 预留占位行的 meta_json 是列默认值 '{}'，不是损坏数据；对账会周期性读取它们，
   // 不能每轮都按非法 meta 打 warn（历史日志曾因此成片刷屏）。
   const unmaterialized = isUnmaterializedTaskRow(row);
   try {
-    const parsed = nibiTaskMetaSchema.safeParse(JSON.parse(row.meta_json));
+    const rawMeta = hasPreparsedJson ? preparsedJson : JSON.parse(row.meta_json);
+    const parsed = nibiTaskMetaSchema.safeParse(rawMeta);
     if (parsed.success) {
       return {
         ...(parsed.data as NibiTaskMeta),
@@ -300,8 +313,13 @@ function buildSearchSnippets(searchableText: string, search: string | null): str
   return snippets;
 }
 
-function rowToTaskListItem(row: TaskIndexRow, search: string | null): NibiTaskListItem {
-  const meta = rowToMeta(row);
+function rowToTaskListItem(
+  row: TaskIndexRow,
+  search: string | null,
+  hasPreparsedJson = false,
+  preparsedJson?: unknown,
+): NibiTaskListItem {
+  const meta = rowToMeta(row, hasPreparsedJson, preparsedJson);
   const snippets = buildSearchSnippets(row.searchable_text, search);
   if (snippets.length === 0) {
     return meta;
@@ -361,6 +379,28 @@ export class TaskIndexRepo {
   private dbPath: string | null = null;
   private initializePromise: Promise<void> | null = null;
   private readonly writeChains = new Map<string, Promise<void>>();
+  private readonly preparedStatements = new WeakMap<
+    DatabaseSyncInstance,
+    Map<string, ReturnType<DatabaseSyncInstance["prepare"]>>
+  >();
+  private readonly taskGroupRepos = new WeakMap<DatabaseSyncInstance, TaskGroupRepository>();
+
+  private prepareStatement(
+    db: DatabaseSyncInstance,
+    sql: string,
+  ): ReturnType<DatabaseSyncInstance["prepare"]> {
+    let cache = this.preparedStatements.get(db);
+    if (!cache) {
+      cache = new Map();
+      this.preparedStatements.set(db, cache);
+    }
+    let stmt = cache.get(sql);
+    if (!stmt) {
+      stmt = db.prepare(sql);
+      cache.set(sql, stmt);
+    }
+    return stmt;
+  }
 
   constructor(
     private readonly migrationSettings?: ProjectMigrationContext["settings"],
@@ -383,7 +423,13 @@ export class TaskIndexRepo {
     if (this.storageHostId && this.storageHostId !== "local") return;
     // 本机只登记本机事实；远程成员由控制端服务验证远端投影后写入。
     if (meta.workspaceIdentity?.trim()) return;
-    new TaskGroupRepository(this.getDatabase()).admit([
+    const db = this.getDatabase();
+    let groupRepo = this.taskGroupRepos.get(db);
+    if (!groupRepo) {
+      groupRepo = new TaskGroupRepository(db);
+      this.taskGroupRepos.set(db, groupRepo);
+    }
+    groupRepo.admit([
       { ...meta, hostId: "local", archived, deleted },
     ]);
   }
@@ -870,9 +916,9 @@ export class TaskIndexRepo {
     workspaceIdentity?: string;
     taskId: string;
   }): TaskIndexRow | null {
-    const row = this.getDatabase()
-      .prepare(
-        `SELECT
+    const row = this.prepareStatement(
+      this.getDatabase(),
+      `SELECT
           workspace_key,
           workspace_path,
           workspace_identity,
@@ -897,8 +943,7 @@ export class TaskIndexRepo {
           meta_json, cli_title, cli_title_source, cli_created_at, cli_updated_at, cli_last_outcome, cli_deleted, handoff_pending
         FROM tasks
         WHERE workspace_key = ? AND task_id = ?`,
-      )
-      .get(workspaceKey(params), params.taskId) as TaskIndexRow | undefined;
+    ).get(workspaceKey(params), params.taskId) as TaskIndexRow | undefined;
     return row ?? null;
   }
 
@@ -1023,9 +1068,10 @@ export class TaskIndexRepo {
       if (!persisted) {
         throw new Error(`task index 写入后缺少 task: ${record.meta.taskId}`);
       }
-      this.admitTaskGroup(rowToMeta(persisted), persisted.archived === 1, persisted.deleted === 1);
+      const persistedMeta = rowToMeta(persisted);
+      this.admitTaskGroup(persistedMeta, persisted.archived === 1, persisted.deleted === 1);
       if (ownTransaction) database.exec("COMMIT");
-      return rowToMeta(persisted);
+      return persistedMeta;
     } catch (error) {
       if (ownTransaction && database.isTransaction) database.exec("ROLLBACK");
       throw error;
@@ -1205,13 +1251,14 @@ export class TaskIndexRepo {
           params.meta.taskId,
         );
         const persisted = this.getTaskRow(params.meta)!;
+        const persistedMeta = rowToMeta(persisted);
         this.admitTaskGroup(
-          rowToMeta(persisted),
+          persistedMeta,
           persisted.archived === 1,
           persisted.deleted === 1,
         );
         db.exec("COMMIT");
-        return rowToMeta(persisted);
+        return persistedMeta;
       } catch (error) {
         if (db.isTransaction) db.exec("ROLLBACK");
         throw error;
@@ -1414,12 +1461,14 @@ export class TaskIndexRepo {
             .run(workspaceKey(params), params.taskId, params.operationId, now, now);
         }
         // 组织态先按 deleted 收口，避免硬删除后分组仍保留成员引用。
-        if (row) this.admitTaskGroup(rowToMeta(row), row.archived === 1, true);
-        database
-          .prepare("DELETE FROM tasks WHERE workspace_key=? AND task_id=?")
-          .run(workspaceKey(params), params.taskId);
+        const purgedMeta = row ? rowToMeta(row) : null;
+        if (row && purgedMeta) this.admitTaskGroup(purgedMeta, row.archived === 1, true);
+        this.prepareStatement(database, "DELETE FROM tasks WHERE workspace_key=? AND task_id=?").run(
+          workspaceKey(params),
+          params.taskId,
+        );
         database.exec("COMMIT");
-        return row ? rowToMeta(row) : null;
+        return purgedMeta;
       } catch (error) {
         if (database.isTransaction) database.exec("ROLLBACK");
         throw error;
@@ -1598,7 +1647,16 @@ export class TaskIndexRepo {
         pinned: typeof params.pinned === "boolean" ? (params.pinned ? 1 : 0) : null,
         archived: typeof params.archived === "boolean" ? (params.archived ? 1 : 0) : null,
       }) as unknown as TaskIndexRow[];
-    return rows.filter(isListableTaskRow).map(rowToMeta);
+    const result: NibiTaskMeta[] = [];
+    for (const row of rows) {
+      const inspected = parseListableMetaJson(row);
+      if (inspected.listable) {
+        result.push(
+          rowToMeta(row, inspected.parsedJson !== undefined, inspected.parsedJson),
+        );
+      }
+    }
+    return result;
   }
 
   /**
@@ -1680,10 +1738,9 @@ export class TaskIndexRepo {
       params.sortBy === "created"
         ? "cli_created_at DESC, cli_updated_at DESC, task_id DESC"
         : "cli_updated_at DESC, cli_created_at DESC, task_id DESC";
-    const rows = (
-      this.getDatabase()
-        .prepare(
-          `SELECT
+    const rawRows = this.getDatabase()
+      .prepare(
+        `SELECT
           workspace_key,
           workspace_path,
           workspace_identity,
@@ -1708,13 +1765,19 @@ export class TaskIndexRepo {
         FROM tasks
         WHERE ${whereClause}
         ORDER BY ${orderBy}`,
-        )
-        .all(...args) as unknown as TaskIndexRow[]
-    ).filter(isListableTaskRow);
+      )
+      .all(...args) as unknown as TaskIndexRow[];
+    const listableRows: Array<{ row: TaskIndexRow; parsedJson?: unknown }> = [];
+    for (const row of rawRows) {
+      const inspected = parseListableMetaJson(row);
+      if (inspected.listable) {
+        listableRows.push({ row, parsedJson: inspected.parsedJson });
+      }
+    }
     // 非法 meta / 占位行必须在分页前剔除：否则 total 与 items 会包含幽灵会话，
     // 而 SQL LIMIT 又会让“跳过”表现为该页凭空变短。
-    const total = rows.length;
-    const pageRows = limit === null ? rows : rows.slice(0, limit);
+    const total = listableRows.length;
+    const pageRows = limit === null ? listableRows : listableRows.slice(0, limit);
     const workspacePurposeByKey = new Map(
       params.workspaceScopes.flatMap((scope) =>
         scope.workspacePurpose ? [[workspaceKey(scope), scope.workspacePurpose] as const] : [],
@@ -1722,8 +1785,13 @@ export class TaskIndexRepo {
     );
 
     return {
-      items: pageRows.map((row) => {
-        const item = rowToTaskListItem(row, search ?? null);
+      items: pageRows.map(({ row, parsedJson }) => {
+        const item = rowToTaskListItem(
+          row,
+          search ?? null,
+          parsedJson !== undefined,
+          parsedJson,
+        );
         const workspacePurpose = workspacePurposeByKey.get(row.workspace_key);
         return workspacePurpose ? { ...item, workspacePurpose } : item;
       }),
@@ -1741,9 +1809,13 @@ export class TaskIndexRepo {
     const row = this.getTaskRow(params);
     // 显式按 ID 查询也不能把占位行/损坏 meta 当成会话返回；调用方据此决定
     // 是否广播、建目录或显示 0 B 会话。
-    if (!row || row.deleted === 1 || !isListableTaskRow(row)) {
+    if (!row || row.deleted === 1) {
       return null;
     }
-    return rowToMeta(row);
+    const inspected = parseListableMetaJson(row);
+    if (!inspected.listable) {
+      return null;
+    }
+    return rowToMeta(row, inspected.parsedJson !== undefined, inspected.parsedJson);
   }
 }

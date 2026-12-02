@@ -643,7 +643,6 @@ import {
   NIBI_JWT_INVALID_BROADCAST_CHANNEL,
   formatLogPrefix,
   isCredentialDecryptError,
-  isStartPlanModelProviderId,
   BIGMODEL_PROVIDER_ID,
   type ProviderFamilyDomain,
   type ServiceAuthorityMode,
@@ -2784,11 +2783,11 @@ export function createLocalServices(options: {
   });
   // App-exclusive 会话控制：发现走 project/remote-project 目录，组织走 tasks-index，
   // 打开只投事件给 UI（没有订阅者就 unavailable，不回退到别的窗口）。
-  const appControlNavigation = createAppControlNavigationService({
-    ...(options?.appControl?.navigationTimeoutMs !== undefined
+  const appControlNavigation = createAppControlNavigationService(
+    options?.appControl?.navigationTimeoutMs !== undefined
       ? { timeoutMs: options.appControl.navigationTimeoutMs }
-      : {}),
-  });
+      : {},
+  );
   appControlRpc = createAppControlReverseRpc({
     service: createAppControlService({
       projectService,

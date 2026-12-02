@@ -24,19 +24,35 @@ function wrapBrowserWebSocket(ws: WebSocket): ISocket {
   const onData = new Emitter<VSBuffer>();
   const onClose = new Emitter<void>();
   const onEnd = new Emitter<void>();
+  let ended = false;
+  let disposed = false;
+
+  const handleMessage = (e: MessageEvent) => {
+    onData.fire(VSBuffer.wrap(new Uint8Array(e.data as ArrayBuffer)));
+  };
+  const detachListeners = () => {
+    ws.removeEventListener("message", handleMessage);
+    ws.removeEventListener("close", handleClose);
+    ws.removeEventListener("error", handleError);
+  };
+  const emitEndedOnce = () => {
+    if (ended || disposed) return;
+    ended = true;
+    detachListeners();
+    onClose.fire();
+    onEnd.fire();
+  };
+  const handleClose = () => {
+    emitEndedOnce();
+  };
+  const handleError = () => {
+    emitEndedOnce();
+  };
 
   ws.binaryType = "arraybuffer";
-  ws.addEventListener("message", (e) => {
-    onData.fire(VSBuffer.wrap(new Uint8Array(e.data as ArrayBuffer)));
-  });
-  ws.addEventListener("close", () => {
-    onClose.fire();
-    onEnd.fire();
-  });
-  ws.addEventListener("error", () => {
-    onClose.fire();
-    onEnd.fire();
-  });
+  ws.addEventListener("message", handleMessage);
+  ws.addEventListener("close", handleClose);
+  ws.addEventListener("error", handleError);
 
   return {
     onData: onData.event,
@@ -54,7 +70,15 @@ function wrapBrowserWebSocket(ws: WebSocket): ISocket {
       return Promise.resolve();
     },
     dispose() {
-      ws.close();
+      if (disposed) return;
+      disposed = true;
+      detachListeners();
+      onData.dispose();
+      onClose.dispose();
+      onEnd.dispose();
+      if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) {
+        ws.close();
+      }
     },
   };
 }
@@ -67,12 +91,20 @@ export function connectViaWebSocket(
     const ws = new WebSocket(wsUrl);
     let settled = false;
 
-    ws.addEventListener("error", () => {
+    const cleanupConnectListeners = () => {
+      ws.removeEventListener("error", handleError);
+      ws.removeEventListener("open", handleOpen);
+    };
+    const handleError = () => {
+      cleanupConnectListeners();
       if (!settled) {
+        settled = true;
         reject(new Error(`WebSocket connection failed: ${wsUrl}`));
       }
-    });
-    ws.addEventListener("close", (event) => {
+    };
+    const handleClose = (event: CloseEvent) => {
+      cleanupConnectListeners();
+      ws.removeEventListener("close", handleClose);
       options?.onClose?.({
         code: event.code,
         reason: event.reason,
@@ -80,6 +112,7 @@ export function connectViaWebSocket(
       });
 
       if (!settled) {
+        settled = true;
         reject(
           new Error(
             event.reason
@@ -88,14 +121,18 @@ export function connectViaWebSocket(
           ),
         );
       }
-    });
-
-    ws.addEventListener("open", () => {
+    };
+    const handleOpen = () => {
+      cleanupConnectListeners();
       settled = true;
       options?.onOpenSocket?.(ws);
       const socket = wrapBrowserWebSocket(ws);
       resolve(connectViaProtocol(new SocketProtocol(socket)));
-    });
+    };
+
+    ws.addEventListener("error", handleError);
+    ws.addEventListener("close", handleClose);
+    ws.addEventListener("open", handleOpen);
   });
 }
 

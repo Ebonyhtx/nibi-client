@@ -5,11 +5,10 @@ import type {
 } from "#src/process/processTreeTypes.js";
 
 const WINDOWS_PROCESS_LOOKUP_TIMEOUT_MS = 2_500;
+const WINDOWS_CIM_UNAVAILABLE_COOLDOWN_MS = 60_000;
 const DOTNET_UNIX_EPOCH_TICKS = 621_355_968_000_000_000n;
 const TICKS_PER_MICROSECOND = 10n;
 const WINDOWS_START_TIME_PREFIX = "windows-utc-us:";
-
-type WindowsCimCapability = "cim" | "identity-unavailable";
 
 interface WindowsProcessListFlight {
   promise: Promise<readonly ProcessIdentity[]>;
@@ -17,7 +16,19 @@ interface WindowsProcessListFlight {
 }
 
 let windowsProcessListInFlight: WindowsProcessListFlight | undefined;
-let windowsCimCapability: WindowsCimCapability | undefined;
+let windowsCimUnavailableUntilMs = 0;
+
+function isWindowsCimTemporarilyUnavailable(): boolean {
+  return Date.now() < windowsCimUnavailableUntilMs;
+}
+
+function markWindowsCimUnavailable(): void {
+  windowsCimUnavailableUntilMs = Date.now() + WINDOWS_CIM_UNAVAILABLE_COOLDOWN_MS;
+}
+
+function clearWindowsCimUnavailable(): void {
+  windowsCimUnavailableUntilMs = 0;
+}
 
 function isHardCimUnavailable(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -122,7 +133,7 @@ export async function verifyWindowsProcessIdentityAsync(
   options: ProcessTreeTerminatorOptions = {},
 ): Promise<boolean> {
   if (process.platform !== "win32" || timeoutMs <= 0) return false;
-  if (windowsCimCapability === "identity-unavailable") return false;
+  if (isWindowsCimTemporarilyUnavailable()) return false;
   // Windows 11 24H2 及部分 Win10 镜像不再提供 WMIC；Windows 10+ 统一使用
   // PowerShell/CIM，查询失败仍按 CreationDate 无法确认处理，禁止绕过身份校验强杀。
   return await new Promise<boolean>((resolve) => {
@@ -142,7 +153,7 @@ export async function verifyWindowsProcessIdentityAsync(
       },
       (error, stdout, stderr) => {
         if (error || !stdout) {
-          if (isHardCimUnavailable(error)) windowsCimCapability = "identity-unavailable";
+          if (isHardCimUnavailable(error)) markWindowsCimUnavailable();
           warn(
             options,
             `Windows root 身份 PowerShell 复核失败 pid=${identity.pid}:`,
@@ -154,7 +165,7 @@ export async function verifyWindowsProcessIdentityAsync(
         const current = parseWindowsProcessList(stdout).find(
           (processIdentity) => processIdentity.pid === identity.pid,
         );
-        windowsCimCapability = "cim";
+        clearWindowsCimUnavailable();
         resolve(current?.startTime === identity.startTime);
       },
     );
@@ -164,7 +175,7 @@ export async function verifyWindowsProcessIdentityAsync(
 export async function readWindowsProcessListAsync(
   options: ProcessTreeTerminatorOptions,
 ): Promise<readonly ProcessIdentity[]> {
-  if (windowsCimCapability === "identity-unavailable") return [];
+  if (isWindowsCimTemporarilyUnavailable()) return [];
   const ownedProcessStartedAtMs = options.ownedProcessStartedAtMs;
   if (
     windowsProcessListInFlight &&
@@ -204,7 +215,7 @@ export async function readWindowsProcessListAsync(
       },
       (error, stdout, stderr) => {
         if (error || !stdout) {
-          if (isHardCimUnavailable(error)) windowsCimCapability = "identity-unavailable";
+          if (isHardCimUnavailable(error)) markWindowsCimUnavailable();
           warn(options, "查询 Windows runtime 进程表失败（异步）:", error ?? stderr);
           resolve([]);
           return;
@@ -212,7 +223,7 @@ export async function readWindowsProcessListAsync(
         const identities = parseWindowsProcessList(stdout);
         if (identities.length === 0)
           warn(options, "PowerShell 未返回可解析的 Windows runtime 进程表");
-        if (identities.length > 0) windowsCimCapability = "cim";
+        if (identities.length > 0) clearWindowsCimUnavailable();
         resolve(identities);
       },
     );

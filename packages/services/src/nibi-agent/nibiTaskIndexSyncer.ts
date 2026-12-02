@@ -174,6 +174,8 @@ export interface NibiTaskIndexSyncer {
   onSessionReadyEvent: Event<NibiTaskIndexReadyEvent>;
   /** 仅观察已经存在的订阅，不为自动归档创建 runtime 或第二份 phase 状态。 */
   activeTaskRefs(): Array<{ workspacePath: string; workspaceIdentity?: string; taskId: string }>;
+  /** 释放单个 workspace 的 v4 后台订阅、timer 和 pending 队列（保留共享 emitter 给可能的恢复监听器）。 */
+  disposeWorkspace(workspace: NibiAgentWorkspaceTarget): void;
   /** 释放所有 v4 订阅和 workspace emitter；不关闭注入的 taskIndexRepo。 */
   disposeAll(): void;
 }
@@ -596,7 +598,7 @@ export function createNibiTaskIndexSyncer(
   function applyTerminalTransition(
     target: NibiAgentSessionTarget,
     summary: SessionSummary,
-    options?: { captureRepoSnapshot?: boolean },
+    _options?: { captureRepoSnapshot?: boolean },
   ): void {
     emitTerminalAndReady(target, summary);
     const failed = summary.phase === "error";
@@ -626,11 +628,11 @@ export function createNibiTaskIndexSyncer(
         // 终态读取完整 snapshot：v4 命令路径（createSession/sendText 走 v4/command）
         // 不经过 nibiSessionService 的 op 驱动 snapshot 同步，行缺失/正文搜索/lastError
         // 全靠这里收敛；readSession(existing-only) 只读现有 runtime，不重新恢复 session。
-        void resyncTaskIndexRowFromAgent(target, failed ? "phase.error" : "phase.completed", {
-          // 修复原因：patch 已广播时不能让随后的 snapshot 回源再次制造完成提醒；
-          // 行缺失时则把同一 signal 交给回源结果，保证提醒既不丢也不重复。
-          ...(meta || !unreadSignal ? {} : { unreadSignal }),
-        });
+        void resyncTaskIndexRowFromAgent(
+          target,
+          failed ? "phase.error" : "phase.completed",
+          meta || !unreadSignal ? {} : { unreadSignal },
+        );
       })
       .catch((error) => {
         logger.warn(
@@ -1815,6 +1817,34 @@ export function createNibiTaskIndexSyncer(
     onSessionTerminalEvent: terminalEventEmitter.event,
 
     onSessionReadyEvent: readyEventEmitter.event,
+
+    disposeWorkspace(workspace: NibiAgentWorkspaceTarget): void {
+      if (disposed) return;
+      const key = resolveWorkspaceKey(workspace);
+      availableRuntimeGenerationByWorkspaceKey.delete(key);
+      const state = workspaceIngests.get(key);
+      if (!state) return;
+      workspaceIngests.delete(key);
+      state.indexSubscriptionGeneration += 1;
+      state.configSubscriptionGeneration += 1;
+      state.indexRecoveryGeneration += 1;
+      state.configRecoveryGeneration += 1;
+      if (state.indexRetryTimer) clearTimeout(state.indexRetryTimer);
+      if (state.configRetryTimer) clearTimeout(state.configRetryTimer);
+      state.indexRetryTimer = null;
+      state.configRetryTimer = null;
+      discardIndexRecovery(state);
+      discardConfigRecovery(state);
+      clearPendingState(state);
+      clearActiveSubscriptions(state);
+      for (const disposable of state.disposables) {
+        try {
+          disposable.dispose();
+        } catch {
+          // 忽略 dispose 异常，确保所有订阅都尝试释放
+        }
+      }
+    },
 
     disposeAll(): void {
       disposed = true;

@@ -13,7 +13,6 @@ import {
   NIBI_PREINSTALLED_ENTRY_SHIM_ENV,
   NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV,
   type PreinstalledToolsRelease,
-  resolvePreinstalledToolsBinDir,
   resolvePreinstalledToolsPaths,
 } from "@nibi/shared/preinstalled-tools";
 import { win32 } from "node:path";

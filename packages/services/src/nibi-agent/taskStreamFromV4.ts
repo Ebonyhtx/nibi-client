@@ -73,6 +73,8 @@ export class V4TaskStreamSink {
   private early: ConversationTopicWireCandidate[] = [];
   private subscriptionId: string | undefined;
   private frameListener: { dispose(): void } | undefined;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private subscribeAttempts = 0;
   private started = false;
   private disposed = false;
 
@@ -138,8 +140,26 @@ export class V4TaskStreamSink {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+    this.early.length = 0;
     this.frameListener?.dispose();
     this.frameListener = undefined;
+    this.listeners.clear();
+    this.assistantLen.clear();
+    this.reasoningLen.clear();
+    this.toolStatus.clear();
+    this.toolCallEmitted.clear();
+    this.startedInputs.clear();
+    this.terminalTurns.clear();
+    this.pendingInteractionIds.clear();
+    this.announcedInteractions.clear();
+    this.permissionInteractions.clear();
+    this.toolPlanFingerprint.clear();
+    this.queuedInputIds.clear();
+    this.unresolvedQueueRemovals.clear();
     const subscriptionId = this.subscriptionId;
     this.subscriptionId = undefined;
     if (subscriptionId) {
@@ -150,6 +170,7 @@ export class V4TaskStreamSink {
   }
 
   private async subscribe(): Promise<void> {
+    const RETRY_DELAYS_MS = [500, 1_500, 3_000] as const;
     try {
       const result = await this.options.agent.subscribeConversationV4({
         ...this.options.target,
@@ -164,10 +185,20 @@ export class V4TaskStreamSink {
           .catch(() => undefined);
         return;
       }
+      this.subscribeAttempts = 0;
       this.subscriptionId = result.ack.subscriptionId;
       for (const wire of this.early.splice(0)) this.accept(wire);
     } catch (error) {
       this.options.warn?.("v4 task stream subscribe failed", error);
+      const retryDelay = RETRY_DELAYS_MS[this.subscribeAttempts];
+      if (!this.disposed && retryDelay !== undefined) {
+        this.subscribeAttempts += 1;
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = undefined;
+          if (!this.disposed) void this.subscribe();
+        }, retryDelay);
+        this.retryTimer.unref?.();
+      }
     }
   }
 

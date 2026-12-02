@@ -1,8 +1,4 @@
-import {
-  ProviderConfigService,
-  type ProviderConfigLayerSnapshot,
-  type ProviderConfigLayerUpdate,
-} from "@nibi/provider";
+import { ProviderConfigService } from "@nibi/provider";
 import { NodeNibiBuiltinProviderConfigSource } from "./nibi-builtin-provider-config-source.js";
 import {
   EndpointScopedNibiBuiltinSource,

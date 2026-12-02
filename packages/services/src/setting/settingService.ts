@@ -66,8 +66,7 @@ function getSettingsDir() {
  * 隔离变量必须对所有落盘入口生效，否则它只是个安慰剂。
  */
 function resolveSettingsFilePath(): string {
-  const override = process.env.NIBI_SETTINGS_DIR?.trim();
-  return join(override || join(resolveUserHomeDir(), ".nibi", "v2"), "setting.json");
+  return join(getSettingsDir(), "setting.json");
 }
 
 function defaultSettings(): AppSettings {

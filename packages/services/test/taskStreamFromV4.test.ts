@@ -298,7 +298,6 @@ describe("v4 task stream projection", () => {
     expect(request).toMatchObject({
       requestId: "ix-1",
       kind: "Write",
-      kind: "Write",
       description: "Write to a.txt",
       freeText: true,
     });
