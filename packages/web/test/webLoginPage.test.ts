@@ -29,4 +29,18 @@ describe("手机远控登录页", () => {
     expect(NIBI_PROVIDER_ID).toBe("nibi");
     expect(providers).toEqual([]);
   });
+
+  it.each(["zh-CN", "en-US"] as const)(
+    "%s 主题与语言切换按钮提供完整无障碍说明和最小 44px 触控尺寸",
+    (lang) => {
+      document.documentElement.lang = lang;
+      const html = renderToStaticMarkup(createElement(WebLoginPage, { onLogin: () => {} }));
+      expect(html).toContain(
+        lang === "zh-CN"
+          ? "切换主题（当前：宣纸浅，下一套：海沫青）"
+          : "Switch theme (current: Warm Paper, next: Mist Slate)",
+      );
+      expect(html).toContain("min-h-11 min-w-11");
+    },
+  );
 });

@@ -67,3 +67,14 @@ describe("resolvePreinstalledToolsRelease", () => {
     ).toBe("production");
   });
 });
+
+describe("@nibi/shared browser safety", () => {
+  it("根入口仅暴露浏览器安全导出，不夹带 preinstalled-tools/node", async () => {
+    const sharedRoot = await import("../src/index.js");
+    expect(sharedRoot.NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV).toBe(
+      "NIBI_PREINSTALLED_TOOLS_AVAILABLE",
+    );
+    expect("resolvePreinstalledToolsPaths" in sharedRoot).toBe(false);
+    expect("computePreinstalledToolsCatalogChecksum" in sharedRoot).toBe(false);
+  });
+});

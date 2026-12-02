@@ -743,7 +743,7 @@ export function ConversationShareLandingStatus({
             {canRetry ? (
               <button
                 type="button"
-                className="rounded-xl border border-border bg-card px-4 py-2 text-ui-base font-medium text-foreground shadow-2xs transition-[border-color,background-color,transform] duration-150 hover:border-border-hover hover:bg-hover active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
+                className="min-h-11 rounded-xl border border-border bg-card px-4 py-2 text-ui-base font-medium text-foreground shadow-2xs transition-[border-color,background-color,transform] duration-150 hover:border-border-hover hover:bg-hover active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused sm:min-h-9"
                 onClick={onRetry}
               >
                 {copy.retry}

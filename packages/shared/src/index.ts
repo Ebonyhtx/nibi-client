@@ -128,7 +128,68 @@ export * from "./media-preview.js";
 export * from "./plugin-display-name.js";
 export * from "./nibi-agent-runtime.js";
 export * from "./runtimeEnv.js";
-export * from "./preinstalled-tools/index.js";
+// 修复原因：packages/shared 根出口会被 Vite dev / Web / Electron renderer 消费，
+// 只直接导出 preinstalled-tools 的纯契约与 Zod 清单，Node 工具链保留在 @nibi/shared/preinstalled-tools，
+// 避免经由 ./preinstalled-tools/index.js 间接触达 node:crypto 导致渲染进程启动崩溃；
+// 同时避免在未受管 shared 模块内新增额外文件触发 architecture:check 违规。
+export {
+  NIBI_PREINSTALLED_TOOLS_AVAILABLE_ENV,
+  NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL_ENV,
+  NIBI_PREINSTALLED_ENTRY_SHIM_ENV,
+  preinstalledToolsReleaseSchema,
+} from "./preinstalled-tools/contract.js";
+export type { PreinstalledToolsRelease } from "./preinstalled-tools/contract.js";
+export {
+  preinstalledToolEntryEnvActionSchema,
+  preinstalledToolEntryEnvSchema,
+  preinstalledToolCatalogEntrySchema,
+  preinstalledToolArchiveSchema,
+  preinstalledToolsCatalogToolSchema,
+  preinstalledToolsCatalogFileSchema,
+  preinstalledToolViewStateSchema,
+  preinstalledToolsViewStateSchema,
+  preinstalledToolRemovalResultSchema,
+  preinstalledToolDownloadResultSchema,
+  preinstalledToolRewriteSchema,
+  preinstalledToolRuntimeCheckSchema,
+  preinstalledToolResourceSchema,
+  preinstalledToolsBuiltinCatalogToolSchema,
+  preinstalledToolsBuiltinCatalogSchema,
+  preinstalledToolInstallableViewStateSchema,
+  preinstalledToolRuntimeCheckResultSchema,
+  preinstalledToolInstallResultSchema,
+  preinstalledToolInstallFailureSchema,
+  preinstalledToolInstallOutcomeSchema,
+  preinstalledToolInstallProgressSchema,
+  preinstalledToolsCatalogSchemaVersion,
+  preinstalledToolEntryFiles,
+  preinstalledToolEntryRemovalFiles,
+  PREINSTALLED_TOOLS_CATALOG_CHECKSUM_SUFFIX,
+  PREINSTALLED_TOOLS_CATALOG_SIGNATURE_SUFFIX,
+} from "./preinstalled-tools/catalog.js";
+export type {
+  PreinstalledToolEntryEnvAction,
+  PreinstalledToolEntryEnv,
+  PreinstalledToolCatalogEntry,
+  PreinstalledToolArchive,
+  PreinstalledToolsCatalogTool,
+  PreinstalledToolsCatalogFile,
+  PreinstalledToolViewState,
+  PreinstalledToolsViewState,
+  PreinstalledToolRemovalResult,
+  PreinstalledToolDownloadResult,
+  PreinstalledToolRewrite,
+  PreinstalledToolRuntimeCheck,
+  PreinstalledToolResource,
+  PreinstalledToolsBuiltinCatalogTool,
+  PreinstalledToolsBuiltinCatalog,
+  PreinstalledToolInstallableViewState,
+  PreinstalledToolRuntimeCheckResult,
+  PreinstalledToolInstallResult,
+  PreinstalledToolInstallFailure,
+  PreinstalledToolInstallOutcome,
+  PreinstalledToolInstallProgress,
+} from "./preinstalled-tools/catalog.js";
 export * from "./dynamic-workflow-feature.js";
 export * from "./markdown-artifact-images.js";
 export * from "./serviceAuthority.js";

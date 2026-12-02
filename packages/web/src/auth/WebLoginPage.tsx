@@ -37,7 +37,9 @@ interface WebLoginPageProps {
 // 但远控入口只给 NIBI 账号，避免用户拿另一个平台的账号登录后被中继判为"设备不属于你"。
 const LOGIN_PROVIDERS = [NIBI_PROVIDER_ID] as const;
 
-const WEB_AUTH_THEME_CYCLE: readonly CanonicalThemeMode[] = [
+type ConcreteWebAuthThemeMode = keyof WebAuthPageCopy["themeNames"];
+
+const WEB_AUTH_THEME_CYCLE: readonly ConcreteWebAuthThemeMode[] = [
   "nibi-light",
   "nibi-mist",
   "nibi-dark",
@@ -59,12 +61,18 @@ export function WebAuthPageShell({
     (typeof window === "undefined" || typeof window.matchMedia !== "function")
       ? "light"
       : resolveTheme(theme);
-  const currentCanonicalTheme =
+  const rawCanonicalTheme: CanonicalThemeMode =
     theme === "system"
       ? resolvedTheme === "dark"
         ? "nibi-dark"
         : "nibi-light"
       : resolveCanonicalThemeMode(theme);
+  const currentCanonicalTheme: ConcreteWebAuthThemeMode =
+    rawCanonicalTheme === "system"
+      ? resolvedTheme === "dark"
+        ? "nibi-dark"
+        : "nibi-light"
+      : rawCanonicalTheme;
 
   const handleToggleLocale = () => {
     const nextLocale: WebAuthLocale = locale === "zh-CN" ? "en-US" : "zh-CN";
@@ -75,22 +83,28 @@ export function WebAuthPageShell({
     setLocale(nextLocale);
   };
 
+  const nextThemeInCycle: ConcreteWebAuthThemeMode =
+    WEB_AUTH_THEME_CYCLE[
+      (Math.max(0, WEB_AUTH_THEME_CYCLE.indexOf(currentCanonicalTheme)) + 1) %
+        WEB_AUTH_THEME_CYCLE.length
+    ] ?? "nibi-light";
+
   const handleToggleTheme = () => {
-    const currentIndex = WEB_AUTH_THEME_CYCLE.indexOf(currentCanonicalTheme);
-    const nextTheme =
-      WEB_AUTH_THEME_CYCLE[(currentIndex + 1) % WEB_AUTH_THEME_CYCLE.length] ?? "nibi-light";
-    updatePrefs({ theme: nextTheme });
-    setTheme(nextTheme);
-    applyThemeWithTransition(nextTheme);
+    updatePrefs({ theme: nextThemeInCycle });
+    setTheme(nextThemeInCycle);
+    applyThemeWithTransition(nextThemeInCycle);
   };
 
   const localeLabel = locale === "zh-CN" ? copy.switchToEnglish : copy.switchToChinese;
-  const themeLabel = resolvedTheme === "dark" ? copy.switchToLightTheme : copy.switchToDarkTheme;
+  // 原因：四主题循环若只标“切换到深/浅色主题”，从浅暖切浅冷时会误导用户；明确标出当前与下一套主题名称。
+  const themeLabel = copy.switchThemePattern
+    .replace("{current}", copy.themeNames[currentCanonicalTheme])
+    .replace("{next}", copy.themeNames[nextThemeInCycle]);
   const ThemeIcon = resolvedTheme === "dark" ? SunIcon : MoonIcon;
 
   return (
     <main className="flex min-h-dvh flex-col bg-sidebar pt-[calc(env(safe-area-inset-top)+12px)] pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(env(safe-area-inset-bottom)+24px)] pl-[max(1rem,env(safe-area-inset-left))] text-foreground">
-      <div className="mx-auto flex h-10 w-full max-w-md items-center justify-between gap-2">
+      <div className="mx-auto flex min-h-11 w-full max-w-md items-center justify-between gap-2">
         <span className="inline-flex min-w-0 items-center gap-2.5">
           <NibiAppLogo className="size-6 shrink-0 rounded-md shadow-xs" />
           <span className="font-display text-ui-lg font-semibold tracking-[-0.01em] text-foreground">
@@ -100,14 +114,14 @@ export function WebAuthPageShell({
             {copy.remoteBadge}
           </span>
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-1.5">
           <button
             type="button"
             data-testid="web-auth-locale-toggle"
             aria-label={localeLabel}
             title={localeLabel}
             onClick={handleToggleLocale}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border/80 bg-card/85 px-2.5 text-ui-xs font-medium text-foreground shadow-2xs transition-[background-color,border-color,transform] duration-150 hover:border-border-hover hover:bg-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-border/80 bg-card/85 px-3 text-ui-xs font-medium text-foreground shadow-2xs transition-[background-color,border-color,transform] duration-150 hover:border-border-hover hover:bg-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused motion-reduce:transition-none motion-reduce:active:scale-100 sm:min-h-8 sm:min-w-0 sm:px-2.5"
           >
             <LanguagesIcon aria-hidden="true" className="size-3.5 text-foreground-subtle" />
             <span>{locale === "zh-CN" ? "EN" : "中"}</span>
@@ -118,7 +132,7 @@ export function WebAuthPageShell({
             aria-label={themeLabel}
             title={themeLabel}
             onClick={handleToggleTheme}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/80 bg-card/85 px-2.5 text-foreground shadow-2xs transition-[background-color,border-color,transform] duration-150 hover:border-border-hover hover:bg-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-card/85 px-3 text-foreground shadow-2xs transition-[background-color,border-color,transform] duration-150 hover:border-border-hover hover:bg-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused motion-reduce:transition-none motion-reduce:active:scale-100 sm:min-h-8 sm:min-w-0 sm:px-2.5"
           >
             <span {...getThemeSwatchDotProps(currentCanonicalTheme)} />
             <ThemeIcon aria-hidden="true" className="size-3.5" />
@@ -186,7 +200,9 @@ export function WebLoginPage({ onLogin }: WebLoginPageProps) {
                     className="size-4 animate-spin motion-reduce:animate-none"
                   />
                 ) : (
-                  renderOAuthProviderIcon(provider, "size-4")
+                  <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-primary-foreground/15 p-0.5">
+                    {renderOAuthProviderIcon(provider, "size-4 rounded-sm")}
+                  </span>
                 )}
                 <span>{copy.loginAction[provider]}</span>
                 {copy.loginRegion[provider] ? (

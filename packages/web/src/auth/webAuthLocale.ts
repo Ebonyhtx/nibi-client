@@ -21,6 +21,8 @@ export interface WebAuthPageCopy {
   switchToChinese: string;
   switchToDarkTheme: string;
   switchToLightTheme: string;
+  switchThemePattern: string;
+  themeNames: Record<"nibi-light" | "nibi-mist" | "nibi-dark" | "nibi-obsidian", string>;
 }
 
 const WEB_AUTH_COPY = {
@@ -46,6 +48,13 @@ const WEB_AUTH_COPY = {
     switchToChinese: "切换到中文",
     switchToDarkTheme: "切换到深色主题",
     switchToLightTheme: "切换到浅色主题",
+    switchThemePattern: "切换主题（当前：{current}，下一套：{next}）",
+    themeNames: {
+      "nibi-light": "宣纸浅",
+      "nibi-mist": "海沫青",
+      "nibi-dark": "松烟暗",
+      "nibi-obsidian": "玄石黑",
+    },
   },
   "en-US": {
     brand: "NIBI",
@@ -69,6 +78,13 @@ const WEB_AUTH_COPY = {
     switchToChinese: "切换到中文",
     switchToDarkTheme: "Switch to dark theme",
     switchToLightTheme: "Switch to light theme",
+    switchThemePattern: "Switch theme (current: {current}, next: {next})",
+    themeNames: {
+      "nibi-light": "Warm Paper",
+      "nibi-mist": "Mist Slate",
+      "nibi-dark": "Soot Dark",
+      "nibi-obsidian": "Obsidian",
+    },
   },
 } satisfies Record<WebAuthLocale, WebAuthPageCopy>;
 

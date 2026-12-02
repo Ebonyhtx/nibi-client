@@ -86,6 +86,53 @@
           0 8px 10px -6px rgb(0 0 0 / 0.2);
       }
 
+      .startup-failure-card {
+        display: flex;
+        max-width: 360px;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        padding: 20px 24px;
+        border-radius: 16px;
+        border: 1px solid rgba(128, 128, 128, 0.24);
+        background: rgba(255, 253, 249, 0.92);
+        color: #1c2b42;
+        text-align: center;
+        font-family: system-ui, -apple-system, sans-serif;
+        -webkit-app-region: no-drag;
+      }
+
+      html.dark .startup-failure-card,
+      html.theme-nibi-obsidian .startup-failure-card {
+        background: rgba(28, 27, 24, 0.94);
+        color: #e6e0d6;
+      }
+
+      .startup-failure-title {
+        font-size: 15px;
+        font-weight: 600;
+        margin: 0;
+      }
+
+      .startup-failure-detail {
+        font-size: 12px;
+        line-height: 1.5;
+        opacity: 0.78;
+        margin: 0;
+        word-break: break-word;
+      }
+
+      .startup-reload-btn {
+        cursor: pointer;
+        border: 0;
+        border-radius: 8px;
+        padding: 8px 16px;
+        font-size: 13px;
+        font-weight: 500;
+        background: #a85014;
+        color: #fffaf2;
+      }
+
       @keyframes startup-logo-pop {
         0% {
           opacity: 0;
@@ -212,6 +259,56 @@
         tryFinishStartupAnimation();
       };
 
+      const startupRoot = document.getElementById("root");
+      let startupErrorMessage = "";
+
+      const renderStartupFailureFallback = (reasonText) => {
+        if (finished || reactReady || !startupLoading) return;
+        // 修复原因：React 未能成功挂载时绝不能 3 秒后静默淡出，否则用户只看到空白画布；
+        // 在 #loading 原位展示可操作重载卡片，保持拖拽区与窗体可见。
+        if (startupRoot && startupRoot.childElementCount > 0) {
+          markReactReady();
+          return;
+        }
+        startupLoading.setAttribute("aria-busy", "false");
+        startupLoading.setAttribute("aria-label", "Startup failed");
+        const card = document.createElement("div");
+        card.className = "startup-failure-card";
+        const title = document.createElement("p");
+        title.className = "startup-failure-title";
+        title.textContent = "界面初始化失败 · Failed to start UI";
+        const detail = document.createElement("p");
+        detail.className = "startup-failure-detail";
+        detail.textContent =
+          reasonText ||
+          "渲染模块加载异常，请点击下方按钮重试。 / Renderer failed to initialize. Please reload.";
+        const reloadBtn = document.createElement("button");
+        reloadBtn.type = "button";
+        reloadBtn.className = "startup-reload-btn";
+        reloadBtn.textContent = "重新加载 / Reload";
+        reloadBtn.addEventListener("click", () => window.location.reload());
+        card.append(title, detail, reloadBtn);
+        startupLoading.replaceChildren(card);
+      };
+
+      const captureStartupError = (detail) => {
+        if (reactReady || finished) return;
+        const message = typeof detail === "string" ? detail : String(detail || "");
+        if (!startupErrorMessage && message) {
+          startupErrorMessage = message.slice(0, 220);
+        }
+      };
+
+      if (!isUpdateStatusWindow) {
+        window.addEventListener("error", (event) => {
+          captureStartupError(event.error?.message || event.message);
+        });
+        window.addEventListener("unhandledrejection", (event) => {
+          const reason = event.reason;
+          captureStartupError(reason?.message || reason);
+        });
+      }
+
       if (isUpdateStatusWindow) {
         // Bugfix: 更新状态窗口本身就是一个轻量弹窗，复用主入口 HTML 时不应再显示启动壳。
         // 否则透明独立窗口里的启动 logo 会短暂或持续盖在更新按钮上，看起来像弹窗 UI 异常。
@@ -230,7 +327,14 @@
       }
 
       if (!isUpdateStatusWindow) {
-        window.setTimeout(markReactReady, 3000);
+        window.setTimeout(() => {
+          if (reactReady || finished) return;
+          if (startupRoot && startupRoot.childElementCount > 0) {
+            markReactReady();
+          } else {
+            renderStartupFailureFallback(startupErrorMessage);
+          }
+        }, 5000);
       }
     </script>
     <script type="module" src="./src/main.tsx"></script>
