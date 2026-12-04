@@ -3610,6 +3610,13 @@ export const nibiPluginStoreListingSchema = z
     icon: z.string().optional(),
     category: z.string().optional(),
     publisherType: z.enum(["official", "community"]).optional(),
+    /**
+     * 展示分段用的发布者类别：nibi（NIBI 官方）/ platform（上游大平台）→ 公开，
+     * community（个人/社区）→ 社区。与 publisherType 的维护归属语义分开。
+     */
+    publisherClass: z.enum(["nibi", "platform", "community"]).optional(),
+    /** 产品/适配器的主要维护方；只用于详情展示，不参与信任判断。 */
+    maintainedBy: z.enum(["nibi", "upstream"]).optional(),
     author: z.string().optional(),
     authorUrl: z.string().optional(),
     homepage: z.string().optional(),

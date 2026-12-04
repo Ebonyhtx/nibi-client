@@ -10,6 +10,13 @@ export interface DefaultPluginMarketplace {
 export const NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID = "nibi-official";
 
 /**
+ * NIBI 收录源：上游官方产品（抖音开放 CLI、Cloudflare、GitHub CLI 等）的目录，
+ * 不是 NIBI 签名的官方市场。条目仍是 community 信任级；这个 id 只用于商店分段，
+ * 让 `publisherClass = platform` 的条目能和 NIBI 官方条目一起出现在“公开”。
+ */
+export const NIBI_INTEGRATIONS_PLUGIN_MARKETPLACE_ID = "nibi-integrations";
+
+/**
  * Claude Code 官方市场（GitHub git 源）。它不是 Nibi 的强依赖：GitHub 不可达时刷新必然失败，
  * 该失败不应作为错误提示打扰用户，UI 侧按此 id 静默处理其刷新失败（任何原因）。
  */
