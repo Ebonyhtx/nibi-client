@@ -46,7 +46,10 @@ import {
   resolvePluginOriginLabelId,
   type StorePluginItem,
 } from "@/settings/pluginStoreListing.js";
-import { NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID } from "@nibi/shared";
+import {
+  NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID,
+  NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
+} from "@nibi/shared";
 import type { NibiPluginScope } from "@nibi/shared";
 import { PluginConsentDialog, PluginUninstallConfirmDialog } from "@/settings/PluginUninstallConfirmDialog.js";
 import { usePluginUninstall } from "@/settings/usePluginUninstall.js";
@@ -201,19 +204,22 @@ export function PluginStorePage({
     });
   }, [initialize, pluginManagementService, view, workspaceIdentity, workspacePath]);
 
-  // 目录自动刷新（Catalog Auto-Refresh）：只针对 Nibi 官方市场。每次进入商店页都刷新 CDN 目录，
-  // 否则新上架插件要等用户手动点刷新才可见；以 10 分钟窗口节流，并在发起时占位防抖（失败/在飞不重复），
-  // 判据见 officialMarketplaceAutoRefresh。状态放模块级而非组件 ref，因为每次进入都是重新挂载。
+  // 目录自动刷新（Catalog Auto-Refresh）：针对 NIBI 官方市场与插件目录。每次进入商店页都刷新
+  // 目录，否则新上架/新收录的插件要等用户手动点刷新才可见；以 10 分钟窗口节流，并在发起时
+  // 占位防抖（失败/在飞不重复），判据见 officialMarketplaceAutoRefresh。状态放模块级而非
+  // 组件 ref，因为每次进入都是重新挂载。
   // 管理视图不展示市场列表，刷新推迟到切回商店时，避免和 PluginsSection 的 discovery 抢带宽。
   useEffect(() => {
     if (view === "manage") return;
-    const official = marketplaces.find((item) => item.id === NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID);
-    if (
-      official &&
-      claimMarketplaceAutoRefresh(NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID, official.lastUpdated)
-    ) {
+    for (const marketplaceId of [
+      NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID,
+      NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
+    ]) {
+      const marketplace = marketplaces.find((item) => item.id === marketplaceId);
+      if (!marketplace) continue;
+      if (!claimMarketplaceAutoRefresh(marketplaceId, marketplace.lastUpdated)) continue;
       void updateMarketplace(
-        NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID,
+        marketplaceId,
         withPluginTelemetry(pluginManagementService, {
           trigger: "automatic",
           client_kind: isWebRemoteControl ? "mobile" : "desktop",

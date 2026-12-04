@@ -70,6 +70,16 @@ const ALL_DEFAULT_PLUGIN_MARKETPLACES: readonly DefaultPluginMarketplace[] = [
     pluginCount: 0,
   },
   {
+    // NIBI 插件目录：上游官方 CLI / 工具（抖音开放 CLI、Cloudflare、GitHub CLI 等）的
+    // 收录源。它不是 NIBI 签名的官方市场，安装件按 community 信任级处理；来源清单与
+    // 适配器由 NIBI 维护，产品本体由上游维护。
+    id: NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
+    source: "Ebonyhtx/nibi-plugin-catalog",
+    name: NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
+    description: "NIBI 插件目录：上游官方 CLI 与工具入口。",
+    pluginCount: 0,
+  },
+  {
     id: CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
     source: "anthropics/claude-plugins-official",
     name: CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
@@ -97,8 +107,12 @@ export function hiddenDefaultPluginMarketplaces(): readonly DefaultPluginMarketp
   );
 }
 
-// 商店「公开」分段只有一个 NIBI 官方市场 id，内置与远端分片不再拆分身份。
-export const PUBLIC_STORE_MARKETPLACE_IDS = [NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID] as const;
+// 商店「公开/社区」由 NIBI 官方市场 + NIBI 插件目录共同承载；前者是 NIBI 签名市场，
+// 后者是上游官方产品目录。两者都不是用户自加源，来源管理里作为受管来源处理。
+export const PUBLIC_STORE_MARKETPLACE_IDS = [
+  NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID,
+  NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
+] as const;
 
 export function isPublicStoreMarketplaceId(id: string): boolean {
   return (PUBLIC_STORE_MARKETPLACE_IDS as readonly string[]).includes(id);
