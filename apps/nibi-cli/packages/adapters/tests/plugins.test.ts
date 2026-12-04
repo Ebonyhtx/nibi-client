@@ -685,9 +685,12 @@ describe("NodePluginAdapter", () => {
 
       const known = ensureDefaultPluginMarketplaces(storageRoot);
 
-      // 默认市场现在有两个：claude-plugins-official（已有记录不被覆盖）+ 唯一 Nibi
-      // 官方市场 nibi-official（缺失时补种）。
-      expect(known).toHaveLength(2);
+      // 默认市场现在有三个：claude-plugins-official（已有记录不被覆盖）+ 唯一 Nibi
+      // 官方市场 nibi-official + 上游官方产品目录 nibi-plugin-catalog（后两者缺失时补种）。
+      expect(known).toHaveLength(3);
+      expect(known.map((record) => record.id)).toEqual(
+        expect.arrayContaining(["claude-plugins-official", "nibi-official", "nibi-plugin-catalog"]),
+      );
       const claude = known.find((record) => record.id === "claude-plugins-official");
       expect(claude).toMatchObject({
         description: "Custom Claude mirror",
@@ -705,6 +708,10 @@ describe("NodePluginAdapter", () => {
           },
           {
             id: "nibi-official",
+          },
+          {
+            id: "nibi-plugin-catalog",
+            source: { source: "github", repo: "Ebonyhtx/nibi-plugin-catalog" },
           },
         ],
       });
@@ -2664,6 +2671,7 @@ describe("NodePluginAdapter", () => {
     const storageRoot = join(dir, "storage");
     const goodSource = join(dir, "good-source");
     const badSource = join(dir, "bad-source");
+    const catalogSource = join(dir, "catalog-source");
     const oldBadSnapshot = join(storageRoot, "marketplaces", "bad-market");
 
     try {
@@ -2671,6 +2679,8 @@ describe("NodePluginAdapter", () => {
         name: "good-market",
         plugins: [{ name: "good-v2", source: "./good-v2" }],
       });
+      // 默认目录源在测试里落到本地目录，避免全量刷新时真的去 git clone GitHub。
+      await writeMarketplaceManifest(catalogSource, { name: "nibi-plugin-catalog", plugins: [] });
       await mkdir(oldBadSnapshot, { recursive: true });
       await writeFile(
         join(oldBadSnapshot, "marketplace.json"),
@@ -2692,6 +2702,13 @@ describe("NodePluginAdapter", () => {
           addedAt: "2026-01-01T00:00:00.000Z",
           lastUpdated: "2026-01-01T00:00:00.000Z",
           pluginCount: 1,
+        },
+        {
+          id: "nibi-plugin-catalog",
+          source: { source: "directory", path: catalogSource },
+          name: "nibi-plugin-catalog",
+          addedAt: "2026-01-01T00:00:00.000Z",
+          pluginCount: 0,
         },
       ]);
       vi.stubGlobal(
@@ -3076,6 +3093,7 @@ describe("NodePluginAdapter", () => {
     const storageRoot = join(dir, "storage");
     const claudeSnapshot = join(storageRoot, "marketplaces", "claude-plugins-official");
     const goodSource = join(dir, "good-source");
+    const catalogSource = join(dir, "catalog-source");
 
     try {
       await mkdir(claudeSnapshot, { recursive: true });
@@ -3090,6 +3108,8 @@ describe("NodePluginAdapter", () => {
         name: "good-market",
         plugins: [{ name: "good-v2", source: "./good-v2" }],
       });
+      // 默认目录源在测试里落到本地目录，避免全量刷新时真的去 git clone GitHub。
+      await writeMarketplaceManifest(catalogSource, { name: "nibi-plugin-catalog", plugins: [] });
       await writeKnownMarketplaces(storageRoot, [
         {
           // 默认的 github 形状会被「暂时隐藏的默认市场」摘掉（NIBI 2026-10-17 决定）；
@@ -3120,6 +3140,13 @@ describe("NodePluginAdapter", () => {
             },
           },
           name: "nibi-official",
+          addedAt: "2026-01-01T00:00:00.000Z",
+          pluginCount: 0,
+        },
+        {
+          id: "nibi-plugin-catalog",
+          source: { source: "directory", path: catalogSource },
+          name: "nibi-plugin-catalog",
           addedAt: "2026-01-01T00:00:00.000Z",
           pluginCount: 0,
         },

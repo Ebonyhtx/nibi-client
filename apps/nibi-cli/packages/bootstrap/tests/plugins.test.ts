@@ -685,7 +685,7 @@ describe("Nibi plugins", () => {
     }
   });
 
-  it("includes only the NIBI official marketplace for empty storage", async () => {
+  it("includes the NIBI official marketplace and plugin catalog for empty storage", async () => {
     const root = await mkdtemp(join(tmpdir(), "nibi-bootstrap-default-marketplace-"));
 
     try {
@@ -698,7 +698,8 @@ describe("Nibi plugins", () => {
       });
 
       // Claude 市场已进 HIDDEN_DEFAULT_PLUGIN_MARKETPLACE_IDS（不在默认清单里），
-      // 默认只有 NIBI 官方市场这一条，且源指向自有内容主机。
+      // 默认有 NIBI 官方市场与上游官方产品目录两条：前者是自有内容主机上的签名市场，
+      // 后者是 GitHub 上的目录源（安装件仍按 community 信任处理）。
       expect(overview.marketplaces).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -711,6 +712,16 @@ describe("Nibi plugins", () => {
               url: "https://api.nibistudio.cn/plugins/marketplace.json",
             },
           }),
+          expect.objectContaining({
+            id: "nibi-plugin-catalog",
+            isOfficial: false,
+            name: "nibi-plugin-catalog",
+            pluginCount: 0,
+            source: {
+              source: "github",
+              repo: "Ebonyhtx/nibi-plugin-catalog",
+            },
+          }),
         ]),
       );
       expect(overview.marketplaces.map((m) => m.id)).not.toContain("claude-plugins-official");
@@ -720,6 +731,9 @@ describe("Nibi plugins", () => {
         marketplaces: [
           expect.objectContaining({
             id: "nibi-official",
+          }),
+          expect.objectContaining({
+            id: "nibi-plugin-catalog",
           }),
         ],
       });
