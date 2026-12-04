@@ -79,9 +79,9 @@ describe("pluginStoreListing", () => {
   }
 
   it("routes publisherClass platform to public, community to community, and other sources to personal", () => {
-    expect(resolvePluginStoreSegment(makeStoreItem("nibi-integrations", "platform"))).toBe("public");
-    expect(resolvePluginStoreSegment(makeStoreItem("nibi-integrations", "nibi"))).toBe("public");
-    expect(resolvePluginStoreSegment(makeStoreItem("nibi-integrations", "community"))).toBe(
+    expect(resolvePluginStoreSegment(makeStoreItem("nibi-plugin-catalog", "platform"))).toBe("public");
+    expect(resolvePluginStoreSegment(makeStoreItem("nibi-plugin-catalog", "nibi"))).toBe("public");
+    expect(resolvePluginStoreSegment(makeStoreItem("nibi-plugin-catalog", "community"))).toBe(
       "community",
     );
     expect(resolvePluginStoreSegment(makeStoreItem("custom-market"))).toBe("personal");
