@@ -13,6 +13,7 @@ import {
   resolveItemDisplayName,
   resolvePluginDisplayName,
   resolvePluginEnableScope,
+  resolvePluginStoreSegment,
   resolveUniquePluginListingByName,
   resolveLocalizedList,
   resolveLocalizedText,
@@ -20,6 +21,7 @@ import {
   sortMarketplaceSources,
   sortInstalledStripItems,
   sortPersonalMarketplaceGroups,
+  type StorePluginItem,
 } from "../src/settings/pluginStoreListing.js";
 
 function makeSummary(
@@ -61,6 +63,31 @@ function makeMarketplace(
 }
 
 describe("pluginStoreListing", () => {
+  function makeStoreItem(
+    marketplace: string,
+    publisherClass?: "nibi" | "platform" | "community",
+  ): StorePluginItem {
+    return {
+      id: `demo@${marketplace}`,
+      name: "demo",
+      marketplace,
+      installed: false,
+      restorable: false,
+      orphaned: false,
+      listing: publisherClass ? { publisherClass } : undefined,
+    };
+  }
+
+  it("routes publisherClass platform to public, community to community, and other sources to personal", () => {
+    expect(resolvePluginStoreSegment(makeStoreItem("nibi-integrations", "platform"))).toBe("public");
+    expect(resolvePluginStoreSegment(makeStoreItem("nibi-integrations", "nibi"))).toBe("public");
+    expect(resolvePluginStoreSegment(makeStoreItem("nibi-integrations", "community"))).toBe(
+      "community",
+    );
+    expect(resolvePluginStoreSegment(makeStoreItem("custom-market"))).toBe("personal");
+    expect(resolvePluginStoreSegment(makeStoreItem("nibi-official", "platform"))).toBe("public");
+  });
+
   it("only falls back to a listing when the plugin name is unique", () => {
     const official = makeSummary({
       id: "computer-use@nibi-official",

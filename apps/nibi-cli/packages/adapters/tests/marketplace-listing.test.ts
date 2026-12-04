@@ -162,6 +162,22 @@ describe("marketplace store listing", () => {
     expect(parseEntryStoreListing({ publisherType: true })).toBeUndefined();
   });
 
+  it("preserves publisherClass and maintainedBy for store segmentation", () => {
+    expect(
+      parseEntryStoreListing({
+        publisherType: "community",
+        publisherClass: "platform",
+        maintainedBy: "upstream",
+      }),
+    ).toEqual({
+      publisherType: "community",
+      publisherClass: "platform",
+      maintainedBy: "upstream",
+    });
+    expect(parseEntryStoreListing({ publisherClass: "personal" })).toBeUndefined();
+    expect(parseEntryStoreListing({ maintainedBy: "third-party" })).toBeUndefined();
+  });
+
   it("returns manifest display metadata from describeMarketplacePlugin for installed plugins", async () => {
     const storageRoot = await makeStorageRoot("nibi-describe-metadata-");
     const pluginRoot = join(storageRoot, "cache", "hello-market", "hello", "1.2.3");

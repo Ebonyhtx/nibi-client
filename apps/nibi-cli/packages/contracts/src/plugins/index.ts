@@ -175,6 +175,13 @@ export interface PluginStoreListing {
   category?: string;
   /** 官方市场内的维护归属；不参与执行权限和安装来源判定。 */
   publisherType?: "official" | "community";
+  /**
+   * 展示分段用的发布者类别：nibi（NIBI 官方）/ platform（上游大平台）→ 公开，
+   * community（个人/社区）→ 社区。与 publisherType 的维护归属语义分开。
+   */
+  publisherClass?: "nibi" | "platform" | "community";
+  /** 产品/适配器的主要维护方；只用于详情展示，不参与信任判断。 */
+  maintainedBy?: "nibi" | "upstream";
   author?: string;
   authorUrl?: string;
   homepage?: string;

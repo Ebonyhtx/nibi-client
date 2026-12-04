@@ -2846,6 +2846,16 @@ export function parseEntryStoreListing(
   if (entry.publisherType === "official" || entry.publisherType === "community") {
     listing.publisherType = entry.publisherType;
   }
+  if (
+    entry.publisherClass === "nibi" ||
+    entry.publisherClass === "platform" ||
+    entry.publisherClass === "community"
+  ) {
+    listing.publisherClass = entry.publisherClass;
+  }
+  if (entry.maintainedBy === "nibi" || entry.maintainedBy === "upstream") {
+    listing.maintainedBy = entry.maintainedBy;
+  }
   const displayName = readString("displayName");
   if (displayName) listing.displayName = displayName;
   const displayNameI18n = readStringMap("displayName_i18n");
