@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,20 +51,32 @@ async function listChildPids(parentPid: number): Promise<number[]> {
   });
 }
 
+/**
+ * 只问端口是否还接受连接。这里曾经用 `fetch` 轮询：Supervisor 刚被 SIGKILL 时连接可能已经建好、
+ * 对端进程却没了，Node 内置 HTTP 客户端在写首个请求前会给这条已失效的连接设置服务类型，
+ * macOS 上该系统调用返回 EINVAL 并从 connect 回调里抛成进程级未捕获异常（用例全过、分片仍红）。
+ */
 async function waitForHttpClosed(port: number): Promise<boolean> {
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/api/server-info`, {
-        signal: AbortSignal.timeout(250),
-      });
-      await response.arrayBuffer();
-    } catch {
-      return true;
-    }
+    if (!(await canConnect(port))) return true;
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
   }
   return false;
+}
+
+function canConnect(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    const settle = (open: boolean) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(250, () => settle(false));
+    socket.once("connect", () => settle(true));
+    socket.once("error", () => settle(false));
+  });
 }
 
 describe.skipIf(process.platform === "win32")("runtime update integration", () => {
