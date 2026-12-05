@@ -6,7 +6,7 @@ import {
   TID_V4_SESSION_PANE,
   testId,
 } from "@nibi/shared/test-ids";
-import { clearAppData } from "./helpers/desktop-app.js";
+import { clearAppData, readModelProviders, readSettings } from "./helpers/desktop-app.js";
 import {
   E2E_REPLY_TOKEN,
   buildReadonlyToolPrompt,
@@ -156,11 +156,27 @@ async function startConversationTaskDraft() {
         sections: Array.from(document.querySelectorAll('[data-testid$="-section"]')).map(
           (element) => element.getAttribute("data-testid"),
         ),
+        storageKeys: Object.keys(localStorage).sort(),
         text: document.body.innerText.slice(0, 500),
       };
     }, TID_VIRTUAL_PROJECT_NEW_TASK);
+    // 欢迎卡片由「providerFamilyDomain 为空或没有带模型的 provider」触发：把落盘的设置与
+    // provider 快照一并带出，区分“启动时数据还没到”与“数据本身已经不对”。
+    const settings = await readSettings();
+    const providers = await readModelProviders();
+    const disk = {
+      providerFamilyDomain: settings.providerFamilyDomain ?? null,
+      providerFamilyDomainMigrated: settings.providerFamilyDomainMigrated ?? null,
+      providers: providers.map((provider) => ({
+        enabled: provider.enabled,
+        hasApiKey: provider.apiKey.trim().length > 0,
+        id: provider.id,
+        modelCount: provider.models.length,
+      })),
+      settingKeys: Object.keys(settings).sort(),
+    };
     throw new Error(
-      `项目任务区水合后没有出现可用的“新建任务”按钮\n${JSON.stringify(state)}`,
+      `项目任务区水合后没有出现可用的“新建任务”按钮\n${JSON.stringify({ disk, state })}`,
       { cause: error },
     );
   }
