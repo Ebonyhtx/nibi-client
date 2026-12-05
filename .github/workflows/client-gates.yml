@@ -60,6 +60,9 @@ jobs:
       TURBO_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 增量格式化门禁要读基线提交里的文件内容（git show <base>:<path>），浅克隆里没有。
+          fetch-depth: 0
       - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
         with:
           version: 10.33.2
@@ -76,6 +79,15 @@ jobs:
         run: node scripts/check-identity-residue.mjs
       - name: Lint
         run: pnpm run lint
+      # 只拦“这次改动新引入的未格式化”；基线里本就未格式化的历史文件不阻断。
+      # 格式化与平台无关，只在这一个静态 job 里跑。
+      - name: Changed-file format gate
+        env:
+          # PR 比基分支；push 比上一次分支头。新分支 / 强推的 before 是全 0，脚本回落到默认分支 merge-base。
+          NIBI_PRE_PUSH_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: pnpm run check:format:changed
+      - name: Changed-file format gate self-test
+        run: pnpm run test:format-gate
       - name: Accessibility gate
         run: node scripts/check-ui-a11y.mjs
       - name: Architecture gate

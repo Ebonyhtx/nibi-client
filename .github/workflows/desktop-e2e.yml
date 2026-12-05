@@ -28,6 +28,8 @@ on:
       - ".dockerignore"
       - "scripts/test-desktop-e2e-container.sh"
       - ".github/workflows/desktop-e2e.yml"
+      # 纯 Markdown 改动不触发容器 E2E（GitHub 路径过滤语义：至少一个改动文件命中正向且不命中排除模式才运行）。
+      - "!**/*.md"
   workflow_dispatch:
     inputs:
       spec:

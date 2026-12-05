@@ -7,18 +7,18 @@ Node 24.22.2、Vitest 4.1.4。数值会随机器负载波动，看量级即可�
 
 ## 命令矩阵
 
-| 场景                            | 命令                                                                                                 | 实际覆盖                                                                                      |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| 日常每轮改动                    | `pnpm test:unit:changed`                                                                             | HEAD 的未提交改动（staged + unstaged + untracked）经 Vitest 官方依赖图选中的测试              |
-| 只迭代某一个包                  | `pnpm test:unit:changed --package services`                                                          | 在上一行选中结果里再收窄到指定包；**只用于本地迭代，不是门禁**                                |
-| 先看会跑哪些文件                | `pnpm test:unit:changed --dry-run`                                                                   | 不执行测试，列出精确文件清单                                                                  |
-| 针对显式文件                    | `pnpm test:unit:changed --files <path...> --dry-run`                                                 | 官方 related 选择；lint-staged 也走这条路径                                                   |
-| 提交前（pre-push 自动跑）       | `pnpm verify:pre-push`                                                                               | 静态检查 + `test:unit:affected --scope push`（推送范围全部受影响测试）                        |
-| 发版前 / 大改后                 | `pnpm test:unit`                                                                                     | 全量单测（排除 desktop E2E；文件/用例数会随代码变化，以实际输出为准）                         |
-| 类型检查                        | `pnpm typecheck`                                                                                     | `tsc -b` 16 个工程 + 5 个独立 `tsc -p --noEmit` 工程                                          |
-| 低内存 / 排查类型检查问题       | `pnpm typecheck:serial` 或 `TYPECHECK_CONCURRENCY=1 pnpm typecheck`                                  | 与 `pnpm typecheck` 完全相同的工程，只是串行执行                                              |
-| 代码风格 / Lint / 开源审计      | `pnpm fmt:check` / `pnpm lint` / `pnpm check:public-repo`                                            | `oxfmt`、`oxlint` 规则检查与公开仓敏感内容扫描                                                |
-| UI / 多语言 / 架构 / 双内核门禁 | `pnpm check:a11y`、`pnpm check:i18n-keys`、`pnpm test:architecture`、`pnpm check:dual-kernel-parity` | UI 无障碍基线、i18n key 完整性（zh-CN/en-US/ja-JP/ko-KR/ru-RU）、架构治理测试与双内核契约校验 |
+| 场景                            | 命令                                                                                                 | 实际覆盖                                                                                                                               |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 日常每轮改动                    | `pnpm test:unit:changed`                                                                             | HEAD 的未提交改动（staged + unstaged + untracked）经 Vitest 官方依赖图选中的测试                                                       |
+| 只迭代某一个包                  | `pnpm test:unit:changed --package services`                                                          | 在上一行选中结果里再收窄到指定包；**只用于本地迭代，不是门禁**                                                                         |
+| 先看会跑哪些文件                | `pnpm test:unit:changed --dry-run`                                                                   | 不执行测试，列出精确文件清单                                                                                                           |
+| 针对显式文件                    | `pnpm test:unit:changed --files <path...> --dry-run`                                                 | 官方 related 选择；lint-staged 也走这条路径                                                                                            |
+| 提交前（pre-push 自动跑）       | `pnpm verify:pre-push`                                                                               | 静态检查 + `test:unit:affected --scope push`（推送范围全部受影响测试）                                                                 |
+| 发版前 / 大改后                 | `pnpm test:unit`                                                                                     | 全量单测（排除 desktop E2E；文件/用例数会随代码变化，以实际输出为准）                                                                  |
+| 类型检查                        | `pnpm typecheck`                                                                                     | `tsc -b` 16 个工程 + 5 个独立 `tsc -p --noEmit` 工程                                                                                   |
+| 低内存 / 排查类型检查问题       | `pnpm typecheck:serial` 或 `TYPECHECK_CONCURRENCY=1 pnpm typecheck`                                  | 与 `pnpm typecheck` 完全相同的工程，只是串行执行                                                                                       |
+| 代码风格 / Lint / 开源审计      | `pnpm check:format:changed` / `pnpm fmt:check` / `pnpm lint` / `pnpm check:public-repo`              | 增量格式化门禁（只拦本次改动新引入的未格式化，历史文件不阻断）；全量 `oxfmt --check` 只用于排查；`oxlint` 规则检查与公开仓敏感内容扫描 |
+| UI / 多语言 / 架构 / 双内核门禁 | `pnpm check:a11y`、`pnpm check:i18n-keys`、`pnpm test:architecture`、`pnpm check:dual-kernel-parity` | UI 无障碍基线、i18n key 完整性（zh-CN/en-US/ja-JP/ko-KR/ru-RU）、架构治理测试与双内核契约校验                                          |
 
 `pnpm test:unit:changed` 与 `pnpm test:unit:affected` 共用同一份实现：
 前者等价于 `--scope worktree`，默认只比较 HEAD 与本地未提交改动；后者额外支持

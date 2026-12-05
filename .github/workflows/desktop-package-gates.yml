@@ -20,6 +20,9 @@ on:
       - "scripts/desktop-package/**"
       - "scripts/native-search-tools-config.mjs"
       - ".github/workflows/desktop-package-gates.yml"
+      # 纯 Markdown 改动不触发打包门禁（GitHub 路径过滤语义：至少一个改动文件命中正向且不命中排除模式才运行）。
+      # push 与 pull_request 两个列表必须保持一致。
+      - "!**/*.md"
   pull_request:
     paths:
       - "kernel/**"
@@ -29,6 +32,7 @@ on:
       - "scripts/desktop-package/**"
       - "scripts/native-search-tools-config.mjs"
       - ".github/workflows/desktop-package-gates.yml"
+      - "!**/*.md"
   workflow_dispatch:
 
 permissions:
