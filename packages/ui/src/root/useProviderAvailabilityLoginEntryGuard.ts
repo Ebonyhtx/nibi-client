@@ -14,6 +14,7 @@ export function useProviderAvailabilityLoginEntryGuard({
   enabled = true,
   user,
   isRestoringOAuthSession,
+  settingsLoaded,
   providerFamilyDomain,
   modelSelectionView,
   modelSelectionError,
@@ -24,6 +25,8 @@ export function useProviderAvailabilityLoginEntryGuard({
   enabled?: boolean;
   user: UserInfo | null;
   isRestoringOAuthSession: boolean;
+  /** 应用设置的首次读取是否已结束（成功或失败都算结束）。 */
+  settingsLoaded: boolean;
   providerFamilyDomain: string | null | undefined;
   modelSelectionView: ModelSelectionView | null;
   modelSelectionError?: Error;
@@ -104,10 +107,15 @@ export function useProviderAvailabilityLoginEntryGuard({
       return;
     }
 
+    // 设置与 Selection View 是两次独立往返，谁先返回由 Host 当时的负载决定。
+    // 设置未读到时 providerFamilyDomain 必然为空，`!providerFamilyDomain` 会成立，
+    // 把已经配好 API Key 的用户误拦到首启欢迎页；启动检查只跑一次，之后也不会自行关闭。
+    // 读取失败同样算结束：按既有判定走，不让启动门禁永久停在 loading。
     if (
       startupCheckCompletedRef.current ||
       isRestoringOAuthSession ||
-      !providerAvailabilityHydrated
+      !providerAvailabilityHydrated ||
+      !settingsLoaded
     ) {
       return;
     }
@@ -123,6 +131,7 @@ export function useProviderAvailabilityLoginEntryGuard({
     isRestoringOAuthSession,
     modelSelectionError,
     providerAvailabilityHydrated,
+    settingsLoaded,
     syncLoginEntryWithProviderAvailability,
   ]);
 

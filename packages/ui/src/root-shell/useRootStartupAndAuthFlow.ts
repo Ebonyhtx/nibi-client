@@ -67,6 +67,8 @@ export interface UseRootStartupAndAuthFlowParams {
   user: UserInfo | null;
   isRestoringOAuthSession: boolean;
   appSettings: AppSettings | null | undefined;
+  /** 应用设置的首次读取是否已结束（成功或失败都算结束）。 */
+  appSettingsLoaded: boolean;
   refreshAppSettings: () => Promise<unknown>;
   refreshProviderState: () => Promise<void>;
   rootModelSelectionState: ModelSelectionState;
@@ -82,6 +84,7 @@ export function useRootStartupAndAuthFlow({
   user,
   isRestoringOAuthSession,
   appSettings,
+  appSettingsLoaded,
   refreshAppSettings,
   refreshProviderState,
   rootModelSelectionState,
@@ -115,6 +118,7 @@ export function useRootStartupAndAuthFlow({
       enabled: providerAvailabilityLoginEntryGuardEnabled,
       user,
       isRestoringOAuthSession: isResolvingStartupAuthState || providerStartupSyncPending,
+      settingsLoaded: appSettingsLoaded,
       providerFamilyDomain: appSettings?.providerFamilyDomain,
       modelSelectionView: rootModelSelectionView,
       modelSelectionError:
