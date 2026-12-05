@@ -1,9 +1,4 @@
 import { installPluginSandboxHostBridge } from "./pluginSandbox/hostBridge.js";
-import {
-  databaseStartupControlSchema,
-  databaseStartupStateSchema,
-  databaseStartupPortPayloadSchema,
-} from "@nibi/shared/database-startup";
 /* eslint-disable max-lines -- preload bridge 集中暴露桌面平台 IPC，拆散会让 contextBridge 权限边界更难审计。 */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import {
@@ -112,7 +107,6 @@ import { unwrapRemoteWorkspaceBindResult } from "./remoteWorkspaceBindBridge.js"
 import { InternalChannels, PlatformChannels } from "@nibi/shared/channels";
 import { formatNibiRendererProcessName } from "@nibi/shared/process-names";
 import { shouldEnableE2ETestBridge } from "@nibi/shared/e2e-test-bridge";
-import { scopedServicePortPayloadSchema } from "@nibi/shared/scoped-service-port";
 import { createOAuthCallbackHandler } from "./oauthCallbackBridge.js";
 
 if (shouldEnableE2ETestBridge(process.env)) {
@@ -1002,25 +996,26 @@ installPluginSandboxHostBridge();
  * MessagePort 不能通过 contextBridge 传递（contextBridge 会把它包成 Proxy，
  * 丢失 addEventListener 等原生方法）。改用 window.postMessage 的 transfer
  * 机制将 MessagePort 原样传递到 renderer 的 window context 中。
+ *
+ * 这几条消息的 schema 校验都在两端的可信代码里：启动状态与 scoped 端口由 renderer
+ * 接收时校验，主服务端口由 DatabaseStartupAdmission 校验，启动控制由 Main 校验并核对
+ * 发送方。preload 只做结构透传——沙箱里带不进 zod（整套运行时约 440 KB，是这里唯一的大头），
+ * 留一份手抄白名单则会像上次 workspace scope 那样在 Main 加字段时漏同步。
  */
 ipcRenderer.on(InternalChannels.ServicePort, (event, payload: unknown) => {
   const [port] = event.ports;
-  const parsed = databaseStartupPortPayloadSchema.safeParse(payload);
-  if (port && parsed.success)
-    window.postMessage({ type: InternalChannels.ServicePort, ...parsed.data }, "*", [port]);
+  if (port && isRecord(payload))
+    window.postMessage({ type: InternalChannels.ServicePort, ...payload }, "*", [port]);
   else port?.close();
 });
 
 ipcRenderer.on(InternalChannels.ScopedServicePort, (event, payload: unknown) => {
   const [port] = event.ports;
-  const parsed = scopedServicePortPayloadSchema.safeParse(payload);
-  if (!port || !parsed.success) return;
-  // Bug 根因：这里曾用手工字段白名单重建 payload；Main 新增 workspace scope 后
-  // Preload 未同步白名单，Renderer 因而把 project logical session 原地绑定成 conversation。
+  if (!port || !isRecord(payload)) return;
   window.postMessage(
     {
       type: InternalChannels.ScopedServicePort,
-      ...parsed.data,
+      ...payload,
     },
     "*",
     [port],
@@ -1103,13 +1098,18 @@ scheduleArmsEventBridgePatch();
 
 // 启动控制面先于普通 RPC；reload 从 Main 的通知镜像补齐，不触发新迁移。
 ipcRenderer.on(InternalChannels.DatabaseStartupState, (_event, raw: unknown) => {
-  const parsed = databaseStartupStateSchema.safeParse(raw);
-  if (parsed.success)
-    window.postMessage({ type: InternalChannels.DatabaseStartupState, state: parsed.data }, "*");
+  if (isRecord(raw))
+    window.postMessage({ type: InternalChannels.DatabaseStartupState, state: raw }, "*");
 });
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.data?.type !== InternalChannels.DatabaseStartupControl)
     return;
-  const parsed = databaseStartupControlSchema.safeParse(event.data.control);
-  if (parsed.success) ipcRenderer.send(InternalChannels.DatabaseStartupControl, parsed.data);
+  // Main 的 relay 用同一个 schema 校验并核对 sender；这里只挡住明显不是控制消息的输入。
+  const control: unknown = event.data.control;
+  if (isRecord(control) && typeof control.action === "string")
+    ipcRenderer.send(InternalChannels.DatabaseStartupControl, control);
 });
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

@@ -178,6 +178,78 @@ describe("preload IPC disposer", () => {
     });
   });
 
+  it("启动消息只做结构透传：非对象不转发，对象原样交给 renderer 校验", async () => {
+    await loadPreload();
+    const servicePortHandler = Array.from(listeners.get(InternalChannels.ServicePort) ?? []).at(-1);
+    const stateHandler = Array.from(listeners.get(InternalChannels.DatabaseStartupState) ?? []).at(
+      -1,
+    );
+    expect(servicePortHandler).toBeDefined();
+    expect(stateHandler).toBeDefined();
+
+    const port = { close: vi.fn() } as unknown as MessagePort;
+    // 多出来的键也照常转发：schema 校验在 renderer 的 DatabaseStartupAdmission 里。
+    servicePortHandler?.({ ports: [port] }, { databaseStartupId: "startup-1", extra: 1 });
+    expect(window.postMessage).toHaveBeenCalledWith(
+      {
+        type: InternalChannels.ServicePort,
+        databaseStartupId: "startup-1",
+        extra: 1,
+      },
+      "*",
+      [port],
+    );
+    vi.mocked(window.postMessage).mockClear();
+
+    servicePortHandler?.({ ports: [port] }, undefined);
+    servicePortHandler?.({ ports: [port] }, "not-an-object");
+    expect(window.postMessage).not.toHaveBeenCalled();
+    expect(port.close).toHaveBeenCalledTimes(2);
+
+    stateHandler?.({}, { phase: "ready" });
+    expect(window.postMessage).toHaveBeenCalledWith(
+      { type: InternalChannels.DatabaseStartupState, state: { phase: "ready" } },
+      "*",
+    );
+    vi.mocked(window.postMessage).mockClear();
+    stateHandler?.({}, null);
+    expect(window.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("启动控制只把形似控制消息的输入交给 Main 校验", async () => {
+    await loadPreload();
+    const messageHandlers = vi
+      .mocked(window.addEventListener)
+      .mock.calls.filter(([eventName]) => eventName === "message")
+      .map(([, handler]) => handler as EventListener);
+    const dispatch = (control: unknown) => {
+      for (const handler of messageHandlers) {
+        handler({
+          source: window,
+          data: { type: InternalChannels.DatabaseStartupControl, control },
+        } as unknown as Event);
+      }
+    };
+
+    // 带未知键也原样发出：接受还是拒绝由 Main 的 strict schema 决定。
+    dispatch({ action: "retry", attemptId: "attempt-1", extra: true });
+    expect(mockIpcSend).toHaveBeenCalledWith(InternalChannels.DatabaseStartupControl, {
+      action: "retry",
+      attemptId: "attempt-1",
+      extra: true,
+    });
+
+    mockIpcSend.mockClear();
+    dispatch(undefined);
+    dispatch("exit");
+    dispatch({ action: 1 });
+    dispatch([{ action: "exit" }]);
+    expect(mockIpcSend).not.toHaveBeenCalledWith(
+      InternalChannels.DatabaseStartupControl,
+      expect.anything(),
+    );
+  });
+
   it("onNewTab 返回 disposer，调用后移除 ipcRenderer 监听", async () => {
     const api = await loadPreload();
     const callback = vi.fn();

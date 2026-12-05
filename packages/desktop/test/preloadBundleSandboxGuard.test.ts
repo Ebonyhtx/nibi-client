@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   assertPreloadBundleSandboxSafe,
+  findOversizedPreloadBundles,
   findUnsafePreloadRequires,
+  resolvePreloadBudgetBytes,
 } from "../scripts/assert-preload-bundle-sandbox-safe.mjs";
 
 const tempDirs: string[] = [];
@@ -79,5 +81,53 @@ describe("sandbox preload bundle guard", () => {
     const outDir = createPreloadDir({ "notes.txt": "not a bundle" });
 
     expect(() => assertPreloadBundleSandboxSafe(outDir)).toThrow(/没有 \.cjs/u);
+  });
+});
+
+describe("sandbox preload bundle size budget", () => {
+  it("ties the budget to whether the artifact is minified", () => {
+    expect(resolvePreloadBudgetBytes({ NODE_ENV: "production" })).toBe(64 * 1024);
+    // 覆盖率构建是 production 但不压缩（要 sourcemap），按压缩预算算会误报。
+    expect(resolvePreloadBudgetBytes({ NODE_ENV: "production", NIBI_E2E_COVERAGE: "1" })).toBe(
+      256 * 1024,
+    );
+    for (const env of [{}, { NODE_ENV: "development" }, { NODE_ENV: "test" }, { NODE_ENV: "" }]) {
+      expect(resolvePreloadBudgetBytes(env)).toBe(256 * 1024);
+    }
+  });
+
+  it("measures bytes rather than characters", () => {
+    // 3 个三字节字符是 9 字节：按字符数算会让中文多的产物蒙混过关。
+    const sources = { "index.cjs": "中中中" };
+
+    expect(findOversizedPreloadBundles(sources, 8)).toEqual([
+      { file: "index.cjs", bytes: 9, budgetBytes: 8 },
+    ]);
+    expect(findOversizedPreloadBundles(sources, 9)).toEqual([]);
+  });
+
+  it("flags each artifact that is over the budget and names the limit", () => {
+    const outDir = createPreloadDir({
+      "index.cjs": 'require("electron");',
+      "bloated.cjs": 'require("electron");/*'.padEnd(2 * 1024, "x"),
+    });
+
+    expect(() => assertPreloadBundleSandboxSafe(outDir, { budgetBytes: 1024 })).toThrow(
+      /bloated\.cjs: 2\.0 KB（上限 1 KB）/u,
+    );
+    expect(() => assertPreloadBundleSandboxSafe(outDir, { budgetBytes: 4 * 1024 })).not.toThrow();
+  });
+
+  it("a zod-sized bundle busts the production budget even when nothing is external", () => {
+    // zod 运行时内联后是 440 KB 量级：没有任何外部 require，沙箱守卫的第一道拦不住它。
+    const outDir = createPreloadDir({
+      "index.cjs": 'require("electron");'.padEnd(440 * 1024, " "),
+    });
+
+    expect(() =>
+      assertPreloadBundleSandboxSafe(outDir, {
+        budgetBytes: resolvePreloadBudgetBytes({ NODE_ENV: "production" }),
+      }),
+    ).toThrow(/超过体积预算（64 KB）/u);
   });
 });

@@ -260,6 +260,8 @@ const desktopNodeRuntimeExternals = [
 // zod 是 packages/desktop 的直接依赖，tsup 因此默认把它当外部依赖。沙箱 preload 只能
 // require electron 与 events / timers / url，外部 zod 会让 preload 整段加载失败，window.nibi
 // 随之缺席、渲染入口一启动就抛错。四个 Node 产物统一内联，保持它成为直接依赖之前的形态。
+// 主 preload 自 2026-12-06 起已不再引用 zod（schema 校验在 renderer / Main 两端，见
+// assert-preload-bundle-sandbox-safe.mjs 的体积预算）；这里保留内联只是让万一回流时由体积守卫报错。
 const desktopBundledDependencies = ["zod"];
 
 function createDevReadyMarkerHook(target: "main" | "host" | "preload" | "scheduler"): string {
