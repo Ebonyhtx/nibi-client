@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineConfig } from "tsup";
@@ -124,8 +124,7 @@ export function resolveBuildPackagedAgentTelemetryEnv(
 ): Record<string, string> {
   const endpoint = runtimeEnv.NIBI_PACKAGED_AGENT_OTEL_ENDPOINT?.trim();
   const headers = runtimeEnv.NIBI_PACKAGED_AGENT_OTEL_HEADERS?.trim();
-  const serviceName =
-    runtimeEnv.NIBI_PACKAGED_AGENT_OTEL_SERVICE_NAME?.trim() || "nibi-cli-agent";
+  const serviceName = runtimeEnv.NIBI_PACKAGED_AGENT_OTEL_SERVICE_NAME?.trim() || "nibi-cli-agent";
 
   if (!endpoint && !headers) {
     if (
@@ -258,7 +257,12 @@ const desktopNodeRuntimeExternals = [
   "yauzl",
 ];
 
-function createDevReadyMarkerHook(target: "main" | "host" | "preload"): string {
+// zod 是 packages/desktop 的直接依赖，tsup 因此默认把它当外部依赖。沙箱 preload 只能
+// require electron 与 events / timers / url，外部 zod 会让 preload 整段加载失败，window.nibi
+// 随之缺席、渲染入口一启动就抛错。四个 Node 产物统一内联，保持它成为直接依赖之前的形态。
+const desktopBundledDependencies = ["zod"];
+
+function createDevReadyMarkerHook(target: "main" | "host" | "preload" | "scheduler"): string {
   // CLI 级 --onSuccess 在多 config watch 模式下会被每个子构建分别触发。
   // 之前 preload 先成功时就提前写入 ready 标记，Electron 仍会在 main/host 未完成时启动。
   // 这里改成每个 config 自己在成功后写独立 marker，让 dev 启动脚本能精确等待全部构建完成。
@@ -299,6 +303,7 @@ export default defineConfig([
       // electron-builder 又会排除 node_modules/@nibi，导致安装包启动即 ERR_MODULE_NOT_FOUND。
       // producer 的 JS broker 必须跟随 services 一起内联，原生 addon 仍只存在于独立 Helper。
       "@nibi/cua",
+      ...desktopBundledDependencies,
     ],
     define: createMainDefines(),
     // 修复原因：main/host 同时 watch 且共享 out 根目录时，默认 chunk 命名会互相覆盖，
@@ -330,13 +335,14 @@ export default defineConfig([
     removeNodeProtocol: false,
     target: "node22",
     external: ["electron"],
-    noExternal: ["@nibi/shared"],
+    noExternal: ["@nibi/shared", ...desktopBundledDependencies],
     outExtension: () => ({ js: ".cjs" }),
     define: createSharedDefines(),
     esbuildOptions(options) {
       applyDesktopTsupEsbuildSecurityOptions(options);
     },
-    onSuccess: createDevReadyMarkerHook("preload"),
+    // 先守卫再写 ready 标记：外部依赖一旦回流到沙箱 preload，开发态与生产构建都在这里直接失败。
+    onSuccess: `node scripts/assert-preload-bundle-sandbox-safe.mjs && ${createDevReadyMarkerHook("preload")}`,
     ...desktopTsupBundleSecurityOptions,
   },
   {
@@ -397,6 +403,7 @@ export default defineConfig([
       "@nibi/bootstrap",
       "@nibi/adapters",
       "@nibi/contracts",
+      ...desktopBundledDependencies,
     ],
     define: createSharedDefines(),
     // 与 main 保持一致的 chunk 隔离策略，避免 host/main 产物相互覆盖。
@@ -428,6 +435,7 @@ export default defineConfig([
       "@nibi/provider",
       "@nibi/provider-node",
       "@nibi/cua",
+      ...desktopBundledDependencies,
     ],
     define: createSharedDefines(),
     esbuildOptions(options) {
