@@ -106,6 +106,10 @@ jobs:
             exit 1
           }
           echo "packaged kernel present"
+      # 随包的 agent bundle（bundled-agents/<平台>/nibi/nibi.cjs）只有这条打包轨会产出，
+      # client-gates 只构建 JS 产物、扫不到它。判据的标记按平台目录通配，三个平台各扫各的那份。
+      - name: Brand artifact gate (packaged bundles)
+        run: node scripts/check-identity-residue.mjs
       - name: Assert the kernel ships with its license material
         shell: bash
         run: |

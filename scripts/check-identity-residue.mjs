@@ -52,8 +52,15 @@ const ARTIFACT_ROOTS = [
   },
   {
     // 随桌面构建一起产出，没有自己的标记文件：用 agent bundle 作标记。
+    // 目录名带平台（win32-x64 / linux-x64 …），打包矩阵每个平台只出自己那一份，
+    // 所以标记按 `*` 匹配一级目录：任一平台的 nibi.cjs 存在就算已构建，取其中最早的那份。
     path: "packages/desktop/bundled-agents",
-    stamps: ["win32-x64/nibi/nibi.cjs"],
+    stamps: ["*/nibi/nibi.cjs"],
+  },
+  {
+    // 手机远控 SPA。发布构建由 releaseJsonPlugin 写出 release.json；没有它的产物按未构建跳过。
+    path: "packages/web/dist",
+    stamps: ["release.json"],
   },
 ];
 
@@ -132,8 +139,11 @@ const FORBIDDEN_IDENTITY_TOKENS = [
 ];
 
 
-/** 扩展名白名单：产物里可能是 .cjs/.js/.mjs/.json，也可能有 sourcemap。 */
-const TEXT_SUFFIX = /\.(cjs|mjs|js|json|map|txt|md|yml|yaml)$/i;
+/**
+ * 扩展名白名单：产物里可能是 .cjs/.js/.mjs/.json，也可能有 sourcemap 与 HTML 入口
+ * （桌面 renderer 和手机远控的 index.html 会带内联脚本）。
+ */
+const TEXT_SUFFIX = /\.(cjs|mjs|js|json|map|txt|md|yml|yaml|html)$/i;
 
 /**
  * 新鲜度判据：产物必须比「最近一次源码改动」新，否则扫到的是改名前的陈旧构建，
@@ -176,16 +186,37 @@ async function newestSourceMtime() {
 /**
  * 该产物根的构建时刻：所有标记文件都存在时取其中**最早**的一个（main/host 各自标记，
  * 只重建一半时取到的是旧的那个），缺一个就返回 null（判过期）。
+ * 标记的第一段可以是 `*`：匹配一级平台目录，其余段按相对路径拼接；每个平台目录各有一份，
+ * 命中任一份就不算缺，取所有命中里最早的。
  */
+async function expandStamp(absoluteRoot, stamp) {
+  const segments = stamp.split("/");
+  if (segments[0] !== "*") return [join(absoluteRoot, ...segments)];
+  let entries;
+  try {
+    entries = await readdir(absoluteRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(absoluteRoot, entry.name, ...segments.slice(1)));
+}
+
 async function artifactBuildMtime(absoluteRoot, stamps) {
   let oldest = Number.POSITIVE_INFINITY;
   for (const stamp of stamps) {
-    try {
-      const info = await stat(join(absoluteRoot, stamp));
-      if (info.mtimeMs < oldest) oldest = info.mtimeMs;
-    } catch {
-      return null;
+    let stampOldest = Number.POSITIVE_INFINITY;
+    for (const candidate of await expandStamp(absoluteRoot, stamp)) {
+      try {
+        const info = await stat(candidate);
+        if (info.mtimeMs < stampOldest) stampOldest = info.mtimeMs;
+      } catch {
+        // 通配标记下单个候选不存在不算缺；一个都不存在时下面按缺标记处理。
+      }
     }
+    if (!Number.isFinite(stampOldest)) return null;
+    if (stampOldest < oldest) oldest = stampOldest;
   }
   return Number.isFinite(oldest) ? oldest : null;
 }

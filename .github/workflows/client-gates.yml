@@ -72,9 +72,17 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: bash scripts/pnpm-install-ci.sh
-      - name: Build contracts, CLI and e2e-report packages
-        run: pnpm exec turbo run build --filter="./apps/nibi-cli/packages/*" --concurrency=4 && pnpm --filter @nibi/e2e-report build:node
+      - name: Build contracts, CLI, desktop dependencies and e2e-report packages
+        run: pnpm exec turbo run build --filter="./apps/nibi-cli/packages/*" --filter="@nibi/desktop^..." --concurrency=4 && pnpm --filter @nibi/e2e-report build:node
+      # 桌面的主进程 / host / preload / renderer 只构建平台无关的 JS 产物，不准备运行时资产
+      # （内核、预装工具、Helper 各有自己的门禁）。桌面宿主的 tsup 包依赖 workspace 兄弟包的
+      # dist，所以上一步先把 @nibi/desktop 的依赖（`^...`）编出来。
+      - name: Build desktop bundles
+        run: pnpm --filter @nibi/desktop run build:no-runtime-assets
+      - name: Web remote build gate
+        run: pnpm run build:web-remote
       # 产物判据必须在构建之后跑；policy job 里没有产物，所以单独放这里。
+      # 不先出桌面与远控产物时，它只扫到 CLI bundle：界面与服务层源码里的旧名要等桌面包发布才会被发现。
       - name: Brand artifact gate
         run: node scripts/check-identity-residue.mjs
       - name: Lint
@@ -100,8 +108,6 @@ jobs:
         run: pnpm run test:release-tooling
       - name: Release notes gate
         run: pnpm run check:release-notes
-      - name: Web remote build gate
-        run: pnpm run build:web-remote
       - name: Typecheck
         run: pnpm run typecheck
 
