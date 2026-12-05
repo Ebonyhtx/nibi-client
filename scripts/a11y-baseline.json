@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "jsx-a11y warning 存量账本。新增 warning 会被 check-ui-a11y 判失败；有意接受时跑 node scripts/check-ui-a11y.mjs --update-baseline。error 规则不允许进基线。",
+  "note": "jsx-a11y warning 存量账本：记的是有意保留的写法，分类依据见 check-ui-a11y.mjs 头部。新增 warning 会被 check-ui-a11y 判失败；修掉存量后跑 node scripts/check-ui-a11y.mjs --update-baseline 收紧。error 规则不允许进基线。",
   "counts": {
     "packages/ui/src/app-shell/SidePaneTabTrigger.tsx|eslint-plugin-jsx-a11y(click-events-have-key-events)": 1,
     "packages/ui/src/app-shell/SidePaneTabTrigger.tsx|eslint-plugin-jsx-a11y(no-static-element-interactions)": 1,
@@ -29,8 +29,6 @@
     "packages/ui/src/settings/SubagentsSection.tsx|eslint-plugin-jsx-a11y(prefer-tag-over-role)": 1,
     "packages/ui/src/TaskListItem.tsx|eslint-plugin-jsx-a11y(no-noninteractive-tabindex)": 1,
     "packages/ui/src/ToolCallBlocks/ToolSummaryRow.tsx|eslint-plugin-jsx-a11y(prefer-tag-over-role)": 2,
-    "packages/ui/src/TreemappingPane.tsx|eslint-plugin-jsx-a11y(click-events-have-key-events)": 1,
-    "packages/ui/src/TreemappingPane.tsx|eslint-plugin-jsx-a11y(no-static-element-interactions)": 1,
     "packages/ui/src/v4/composer/ContextAttachmentPill.tsx|eslint-plugin-jsx-a11y(prefer-tag-over-role)": 1,
     "packages/ui/src/v4/ConversationShareSelectionPanel.tsx|eslint-plugin-jsx-a11y(click-events-have-key-events)": 1
   }

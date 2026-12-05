@@ -12,6 +12,22 @@
  *   2. **warning 规则**：交互/焦点类建议（no-autofocus、no-static-element-interactions 等），
  *      存量记在 scripts/a11y-baseline.json 里；**新增一条就失败**，避免"门禁绿但越来越烂"。
  *
+ * 基线里记的是有意写法，不是待修项（2026-12-06 逐条读过代码；再有人提「清零」先看这里）：
+ *   - prefer-tag-over-role：行或卡片内嵌了按钮，按钮不能嵌套按钮，只能由 div / li 承载 button 语义
+ *     （ToolSummaryRow、SourceServerManagementPanel 的行内注释写明了这一点）；整行可点的切换项用
+ *     button 承载 checkbox 语义，其中导入对话框的全选项需要 mixed 三态，原生复选框没有。
+ *   - no-static-element-interactions / click-events-have-key-events：role、tabIndex 与键盘处理由
+ *     Radix TabsTrigger 或 dnd-kit 的 useSortable 在运行时注入，静态分析看不到展开里的属性；
+ *     另有右键菜单的键盘入口容器、只做事件隔离的 click、键盘切换由行内复选框承担的行、
+ *     以及键盘导航的焦点容器。
+ *   - no-noninteractive-tabindex：需要接收菜单键的容器，以及任务行这类内嵌操作按钮的可点击行。
+ *   - no-autofocus：模型对话框里刻意的场景化初始焦点（新增落在模型 ID，编辑落在上下文窗口）。
+ * 2026-12-06 清掉的一条真缺陷：矩形树图的目录块原先只能用鼠标选中，现在可聚焦并用 Enter / Space 选中。
+ *
+ * 不要用批量换成 button、或行内 oxlint-disable 来让基线归零：前者会弄坏嵌套结构（试过一次，
+ * 11 个界面测试变红），后者在受管模块里会被架构门禁的 disable-count 拦下。真要收紧基线，
+ * 把对应写法改对之后跑 --update-baseline。
+ *
  * 用法：
  *   node scripts/check-ui-a11y.mjs
  *   node scripts/check-ui-a11y.mjs --update-baseline   # 有意接受新的 warning 时
@@ -79,8 +95,9 @@ function writeBaseline(counts) {
   const payload = {
     version: 1,
     note:
-      "jsx-a11y warning 存量账本。新增 warning 会被 check-ui-a11y 判失败；" +
-      "有意接受时跑 node scripts/check-ui-a11y.mjs --update-baseline。error 规则不允许进基线。",
+      "jsx-a11y warning 存量账本：记的是有意保留的写法，分类依据见 check-ui-a11y.mjs 头部。" +
+      "新增 warning 会被 check-ui-a11y 判失败；修掉存量后跑 node scripts/check-ui-a11y.mjs --update-baseline 收紧。" +
+      "error 规则不允许进基线。",
     counts: sorted,
   };
   writeFileSync(BASELINE, `${JSON.stringify(payload, null, 2)}\n`, "utf8");

@@ -555,6 +555,8 @@ function DirectoryBox({
         : `${clampSize(getAreaSideWeight(weight) * DIRECTORY_HEIGHT_SCALE, 96, 220)}px`,
   };
 
+  const selected = selectedPath === node.path;
+
   return (
     <section
       style={style}
@@ -563,8 +565,22 @@ function DirectoryBox({
         // 目录容器只表达层级和选中态，悬停反馈留给当前文件块，避免父级被子级 hover 牵连。
         "flex min-w-0 flex-col rounded-lg border-2 border-border p-2 transition-colors duration-150",
         depth > 0 && "flex-1",
-        selectedPath === node.path && "!border-primary",
+        selected && "!border-primary",
+        // 键盘落到目录块时用浅一档的边框提示；选中态仍是实心主色边框。
+        "focus-visible:border-primary/60 focus-visible:outline-none",
       )}
+      // 目录块内含文件块按钮，按钮不能嵌套按钮，整块只能由 section 承载 button 语义。
+      // oxlint-disable-next-line eslint-plugin-jsx-a11y(prefer-tag-over-role)
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      onKeyDown={(event) => {
+        // 只处理块自身：内部文件块的 Enter/Space 会合成 click 并冒泡上来，再处理一次会把选中项改回目录。
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onSelect(node.path);
+      }}
       onClick={(event) => {
         event.stopPropagation();
         onSelect(node.path);
