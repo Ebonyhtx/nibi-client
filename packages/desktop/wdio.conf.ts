@@ -442,6 +442,7 @@ const E2E_ELECTRON_FORCE_KILL_GRACE_MS =
   readPositiveIntegerEnv("NIBI_E2E_ELECTRON_FORCE_KILL_GRACE_MS") ?? 3000;
 const E2E_RENDERER_BRIDGE_PREFLIGHT_TIMEOUT_MS =
   readPositiveIntegerEnv("NIBI_E2E_RENDERER_BRIDGE_PREFLIGHT_TIMEOUT_MS") ?? 15000;
+const E2E_RENDERER_CONSOLE_ERRORS_IN_PREFLIGHT_FAILURE = 30;
 const E2E_RUNNER_FORCE_EXIT_TIMEOUT_MS =
   readPositiveIntegerEnv("NIBI_E2E_RUNNER_FORCE_EXIT_TIMEOUT_MS") ?? 5000;
 const E2E_RUNNER_FINALIZATION_GUARD_TIMEOUT_MS =
@@ -458,7 +459,15 @@ const E2E_HOME_REMOVE_RETRY_DELAYS_MS = [200, 500, 1000, 2000, 3000, 5000, 8000]
 const HOST_HOME_DIR = process.env.HOME?.trim();
 const HOST_USERPROFILE_DIR = process.env.USERPROFILE?.trim();
 
+interface E2ERendererBootSnapshot {
+  bodyText: string;
+  hasPreloadBridge: boolean;
+  loadedScripts: string[];
+  rootChildren: number;
+}
+
 interface E2ERendererBridgePreflightResult {
+  boot: E2ERendererBootSnapshot;
   bridgeMethods: Record<string, boolean>;
   candidateHandles: string[];
   currentHandle: string | null;
@@ -2801,7 +2810,32 @@ async function runE2ERendererBridgePreflight(specs: string[] = []) {
 
   // Bug 根因：hook 内 reloadSession 不会先等待旧 Electron 进程树退出，旧 target 与
   // 新 session 会再次争用 ContextId。启动失败必须交给 worker/afterSession 完整清理。
-  throw createE2ERendererBridgePreflightError(attempt.latest, specs, attempt.error, false);
+  throw createE2ERendererBridgePreflightError(
+    attempt.latest,
+    specs,
+    attempt.error,
+    false,
+    await collectE2ERendererConsoleErrors(),
+  );
+}
+
+/**
+ * 预检失败时带上 renderer 控制台的严重级日志（未捕获异常、CSP 拦截、资源加载失败都在这里）。
+ * 读不到不算错：它只用于定位，不能反过来掩盖预检本身给出的原因。
+ */
+async function collectE2ERendererConsoleErrors(): Promise<string[]> {
+  try {
+    const entries = (await browser.getLogs("browser")) as Array<{
+      level?: string;
+      message?: string;
+    }>;
+    return entries
+      .filter((entry) => entry.level === "SEVERE" && typeof entry.message === "string")
+      .slice(-E2E_RENDERER_CONSOLE_ERRORS_IN_PREFLIGHT_FAILURE)
+      .map((entry) => entry.message?.slice(0, 600) ?? "");
+  } catch {
+    return [];
+  }
 }
 
 async function waitForE2ERendererBridgePreflight(): Promise<{
@@ -2832,6 +2866,7 @@ function createE2ERendererBridgePreflightError(
   specs: string[],
   cause: unknown,
   recoveryAttempted: boolean,
+  rendererConsoleErrors: string[] = [],
 ): Error {
   return new Error(
     [
@@ -2847,6 +2882,9 @@ function createE2ERendererBridgePreflightError(
       `missingStateMethods=${JSON.stringify(lastResult?.missingStateMethods ?? [])}`,
       `recoveryAttempted=${recoveryAttempted}`,
       `specs=${JSON.stringify(specs)}`,
+      // 启动现场与控制台：区分“入口脚本没执行”“preload 桥没装上”“分块没加载”这三类桥缺失。
+      `boot=${JSON.stringify(lastResult?.boot ?? null)}`,
+      `rendererConsole=${JSON.stringify(rendererConsoleErrors)}`,
       `cause=${formatErrorMessage(cause)}`,
     ].join("; "),
   );
@@ -2857,6 +2895,7 @@ async function inspectE2ERendererBridgePreflight(): Promise<E2ERendererBridgePre
   const targets = await getE2EBrowserTargetInfo().catch(() => []);
   const candidates = collectE2EWebDriverPageHandleCandidates(handles, targets);
   const fallback: E2ERendererBridgePreflightResult = {
+    boot: { bodyText: "", hasPreloadBridge: false, loadedScripts: [], rootChildren: -1 },
     bridgeMethods: {},
     candidateHandles: candidates.map((candidate) => candidate.handle),
     currentHandle: await browser.getWindowHandle().catch(() => null),
@@ -2932,6 +2971,18 @@ async function inspectE2ERendererBridgePreflight(): Promise<E2ERendererBridgePre
           const url = window.location.href;
           const isRendererUrl = url.includes("/renderer/index.html");
           const hasSessionBridge = Boolean(bridge);
+          const root = document.getElementById("root");
+          const nibi = (window as typeof window & { nibi?: unknown }).nibi;
+          const boot = {
+            bodyText: (document.body?.innerText ?? "").replace(/\s+/gu, " ").slice(0, 200),
+            hasPreloadBridge: typeof nibi === "object" && nibi !== null,
+            loadedScripts: performance
+              .getEntriesByType("resource")
+              .map((entry) => entry.name.split("/").pop() ?? "")
+              .filter((name) => name.endsWith(".js"))
+              .slice(-40),
+            rootChildren: root ? root.childElementCount : -1,
+          };
           const ok =
             isRendererUrl &&
             hasSessionBridge &&
@@ -2948,6 +2999,7 @@ async function inspectE2ERendererBridgePreflight(): Promise<E2ERendererBridgePre
                   : "ok";
 
           return {
+            boot,
             bridgeMethods,
             documentReadyState: document.readyState,
             hasSessionBridge,
