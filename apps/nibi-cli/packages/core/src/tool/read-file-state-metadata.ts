@@ -147,7 +147,8 @@ function isPersistedReadFileStateTool(value: unknown): value is PersistedReadFil
     value === "Edit" ||
     value === "NotebookEdit" ||
     value === "CreateWorkflow" ||
-    value === "AmendWorkflow"
+    value === "AmendWorkflow" ||
+    value === "FillWorkflowHole"
   );
 }
 

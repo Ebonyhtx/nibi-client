@@ -376,6 +376,40 @@ describe("read file state hydrator", () => {
     });
   });
 
+  it.each(["CreateWorkflow", "AmendWorkflow", "FillWorkflowHole"] as const)(
+    "restores the %s draft as the model's own bytes",
+    async (toolName) => {
+      const sessionID = createSessionId(`hydrate-read-state-draft-${toolName}`);
+      const draft = join(workspaceRoot, ".nibi", "workflows", `${toolName}.dwf.ts`);
+      const readFileState: ReadFileStateMap = new Map();
+      const content = 'phase("p");\nreturn 1;\n';
+
+      const result = await hydrateReadFileStateFromSession({
+        messages: [
+          assistantToolMessage(sessionID, `assistant-draft-${toolName}`, 10, [
+            completedToolPart(sessionID, `assistant-draft-${toolName}`, "tool-draft", toolName, {
+              input: { run_id: "dwfrun-1", script: content },
+              metadata: readStateMetadata(draft, content, { tool: toolName }),
+              output: { ok: true },
+            }),
+          ]),
+        ],
+        readFileState,
+        workingDirectory: workspaceRoot,
+        workspaceRoot,
+      });
+
+      // 恢复器的分支与 metadata 的工具名白名单各有一份清单，漏登记任何一侧都会让 resume 后的
+      // 草稿退回“模型没写过”，下一次 Edit 被要求先 Read。
+      expect(result.restoredCount).toBe(1);
+      expect(readFileState.get(createReadFileStateKey(draft, 1, undefined))).toMatchObject({
+        content,
+        isPartialView: false,
+        path: draft,
+      });
+    },
+  );
+
   it("restores notebook Read and NotebookEdit states as whole-notebook views", async () => {
     const sessionID = createSessionId("hydrate-read-state-notebook");
     const notebookFile = join(workspaceRoot, "analysis.ipynb");
@@ -552,7 +586,14 @@ function readStateMetadata(
     isPartialView?: boolean;
     limit?: number;
     offset?: number;
-    tool?: "Read" | "Write" | "Edit" | "NotebookEdit";
+    tool?:
+      | "Read"
+      | "Write"
+      | "Edit"
+      | "NotebookEdit"
+      | "CreateWorkflow"
+      | "AmendWorkflow"
+      | "FillWorkflowHole";
   } = {},
 ): Record<string, unknown> {
   const sizeBytes = Buffer.byteLength(content, "utf8");
