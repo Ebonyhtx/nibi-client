@@ -15,7 +15,7 @@ import type {
   SourceServerProbeOptions,
   SourceServerProbeResult,
   TransportContext,
-} from "@nibi/server/source-server/transportAdapter.js";
+} from "@nibi/server/source-server/sourceServerTransportTypes.js";
 
 const SERVER_ROOT_SHELL = '"$HOME/.nibi/server"';
 const SERVER_BIN_SHELL = '"$HOME/.nibi/server/bin/nibi"';

@@ -1,7 +1,7 @@
 import type { IRemoteBackend } from "@nibi/server/remote/backend.js";
 import { buildRemoteArtifactDownloadCommand } from "@nibi/server/remote/remoteAssetInstaller.js";
 import { detectRemoteAssetTools } from "@nibi/server/remote/remoteAssetPreflight.js";
-import type { ServerReleaseAsset } from "@nibi/server/source-server/transportAdapter.js";
+import type { ServerReleaseAsset } from "@nibi/server/source-server/sourceServerTransportTypes.js";
 
 export async function buildSourceServerReleaseDownloadCommand(options: {
   backend: IRemoteBackend;

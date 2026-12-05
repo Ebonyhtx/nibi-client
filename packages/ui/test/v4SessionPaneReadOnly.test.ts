@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement, type ReactNode } from "react";
-import { readFileSync } from "node:fs";
+import { readSourceText } from "./readSourceText.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationSnapshot } from "@nibi/shared/nibi-protocol-v4";
@@ -9,7 +9,10 @@ import { SessionPane } from "@/v4/SessionPane.js";
 import type { ConversationShareSelectionDraft } from "@/store/conversationShareSelectionStore.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 
-const sessionPaneSource = readFileSync("packages/ui/src/v4/SessionPane.tsx", "utf8");
+// 分享选择确认 handler 已随编排 hook 拆到 session-pane/useConversationSharePublish.ts。
+const sharePublishSource = readSourceText(
+  "packages/ui/src/v4/session-pane/useConversationSharePublish.ts",
+);
 
 const projectionState = vi.hoisted(() => ({
   current: null as {
@@ -409,17 +412,17 @@ describe("SessionPane 分享模式接线", () => {
   });
 
   it("分享选择确认 handler 接线到当前 session 的 confirmShareSelection", () => {
-    const nextHandlerStart = sessionPaneSource.indexOf(
+    const nextHandlerStart = sharePublishSource.indexOf(
       "const handleConfirmShareSelection = useCallback",
     );
-    const nextHandlerEnd = sessionPaneSource.indexOf(
+    const nextHandlerEnd = sharePublishSource.indexOf(
       "const handleDismissShareError = useCallback",
       nextHandlerStart,
     );
     expect(nextHandlerStart).toBeGreaterThanOrEqual(0);
     expect(nextHandlerEnd).toBeGreaterThan(nextHandlerStart);
 
-    const nextHandler = sessionPaneSource.slice(nextHandlerStart, nextHandlerEnd);
+    const nextHandler = sharePublishSource.slice(nextHandlerStart, nextHandlerEnd);
     expect(nextHandler).toContain("confirmShareSelection(sessionId)");
   });
 

@@ -1,176 +1,76 @@
-import { ProjectDirectoryProvider } from "@/project-sidebar/ProjectDirectoryProvider.js";
-import { RemoteProjectPicker } from "@/project-sidebar/RemoteProjectPicker.js";
-import {
-  buildRemoteWorkspaceIdentity,
-  buildServerRemoteWorkspaceIdentity,
-  remoteHostIdFromWorkspaceIdentity,
-} from "@nibi/shared";
-import type { RemoteProjectHost } from "@nibi/services";
-import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
-import { RemoteConnectionProgressProvider } from "@/remote-connection-flow/ui/RemoteConnectionProgress.js";
-import { DataSyncDialogProvider } from "@/data-sync/index.js";
-/* eslint-disable max-lines -- Root 当前集中编排启动、workspace shell wiring 和 Web 远控同步，先保持入口收口避免跨层状态拆散。 */
-import { RemoteProjectPresentationProvider } from "@/hooks/RemoteProjectPresentationContext.js";
-import {
-  RequestSecurityHost,
-  RequestSecurityWorkspaceBridge,
-  setRequestSecurityReporter,
-} from "@/request-security-edition/index.js";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LucideProvider, RefreshCw } from "lucide-react";
-import {
-  APP_RUNTIME_PREFERENCES_CHANGED_BROADCAST_CHANNEL,
-  DesktopCommandIds,
-  appRuntimePreferencesChangedBroadcastPayloadSchema,
-} from "@nibi/shared";
-import { TooltipProvider } from "@/components/ui/tooltip.js";
-import { toast } from "@/components/ui/toast.js";
-import { Button } from "@/components/ui/button.js";
-import { PlatformProvider } from "@/hooks/usePlatform.js";
-import { ServiceProvider, useComposerClientNamespace } from "@/hooks/useServices.js";
-import {
-  readComposerWorkspaceScope,
-  readV4ComposerDraft,
-  V4_DRAFT_SCOPE_ROOT,
-} from "@/v4/composer/composerDraftStore.js";
+import { resolveConversationWorkspaceTarget } from "@/conversation-workspace-target/index.js";
+import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
 import {
   useDynamicWorkflowAvailabilityLoader,
   useDynamicWorkflowUserModeSync,
 } from "@/hooks/useDynamicWorkflowAvailability.js";
-import { DirectoryBrowser } from "@/DirectoryBrowser.js";
-import { attachRemoteProjectWorkspace, resolveEntryProject } from "@/project-sidebar/index.js";
-import { useTabPersistence, type WorkspacePersistenceGate } from "@/hooks/useTabPersistence.js";
-import { useOAuth } from "@/hooks/useOAuth.js";
+import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
+import { useComposerClientNamespace } from "@/hooks/useServices.js";
+import { useSettings } from "@/hooks/useSettingService.js";
 import { useTokenRefresh } from "@/hooks/useTokenRefresh.js";
+import { useWebRemoteControlStatus } from "@/hooks/useWebRemoteControlStatus.js";
 import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
-const SSHDialog = lazy(() =>
-  import("@/SSHDialog.js").then((module) => ({ default: module.SSHDialog })),
-);
+import { shouldShowRootStartupLoading } from "@/lib/rootStartupGate.js";
+import { logger } from "@/logger.js";
+import { OccupationOnboarding } from "@/onboarding/OccupationOnboarding.js";
+import { RemoteProjectPicker } from "@/project-sidebar/RemoteProjectPicker.js";
+import { RemoteProjectPresentationProvider } from "@/hooks/RemoteProjectPresentationContext.js";
+import { RemoteWorkspaceControllerProvider } from "@/remote/useRemoteWorkspaceController.js";
+import { RequestSecurityWorkspaceBridge } from "@/request-security-edition/index.js";
+import { RootShell } from "@/root/RootShell.js";
+import { RootStartupLoading } from "@/root/RootStartupLoading.js";
+import { resolveRootWorkspaceShellTarget } from "@/root/rootWorkspaceShellTarget.js";
+import { useSourceServerUpdateNotifications } from "@/root/sourceServerUpdateNotifications.js";
+import type { RootProps } from "@/root/types.js";
+import { useBotBroadcastEffects } from "@/root/useBotBroadcastEffects.js";
+import { useDesktopNativeThemeSync } from "@/root/useDesktopNativeThemeSync.js";
+import { useRemoteWorkspaceHistory } from "@/root/useRemoteWorkspaceHistory.js";
+import { useRemoteWorkspaceTabLifecycle } from "@/root/useRemoteWorkspaceTabLifecycle.js";
+import { useRootOAuthEffects } from "@/root/useRootOAuthEffects.js";
+import { useRootPlatformEffects } from "@/root/useRootPlatformEffects.js";
+import { useRootProviderSettingsSnapshot } from "@/root/useRootProviderSettingsSnapshot.js";
+import { useRootProviderStateRefresh } from "@/root/useRootProviderStateRefresh.js";
+import { useRootWorkspaceActions } from "@/root/useRootWorkspaceActions.js";
+import {
+  RootDirectoryBrowserDialog,
+  RootModelSelectionErrorBanner,
+  RootProviders,
+  RootRemoteConnectionDialogHost,
+  restoreComposerDraftIntentsForTabs,
+  useRootFallbackWorkspaceEffect,
+  useRootRemoteConnectionController,
+  useRootRuntimeSyncEffects,
+  useRootStartupAndAuthFlow,
+  useRootTelemetryAndBridgeEffects,
+  type RemoteWorkspaceConnectionDeps,
+} from "@/root-shell/index.js";
+import { useNibiSessionStore } from "@/store/nibiSessionStore.js";
+import { registerBaseWorkspaceServices } from "@/store/remoteWorkspaceSessionStore.js";
+import { useNibiStore } from "@/store/StoreProvider.js";
+import { useTabStore, useTabStoreApi } from "@/store/TabStoreProvider.js";
+import { isSettingsTab, isWorkspaceTab } from "@/store/tabStore.js";
+import { useTabPersistence } from "@/hooks/useTabPersistence.js";
+import { useWebRemoteControlAuthSync } from "@/web-remote-control/app/useWebRemoteControlAuthSync.js";
+import { useWebRemoteControlFeatureEnabled } from "@/WebRemoteControlFeatureProvider.js";
+
 const SettingsPage = lazy(() =>
   import("@/SettingsPage.js").then((module) => ({ default: module.SettingsPage })),
 );
-import { setPendingSettingsSectionIntent } from "@/lib/settingsNavigation.js";
-import type { LoginCompleteReason } from "@/WelcomeScreen.js";
-
 const WelcomeScreen = lazy(() =>
   import("@/WelcomeScreen.js").then((module) => ({ default: module.WelcomeScreen })),
 );
-import { setDefaultFileDisplayBasePath } from "@/lib/fileDisplay.js";
-import { readRendererLaunchTimings, shouldReportLaunchToInput } from "@/lib/launchToInputReport.js";
-import { reportUiLaunchToInput } from "@/lib/uiPerfArmsTelemetry.js";
-import {
-  isProviderStartupSyncPending,
-  shouldEnableProviderAvailabilityLoginEntryGuard,
-  shouldResolveProviderStartupState,
-  shouldBlockRootRender,
-  shouldShowRootStartupLoading,
-  shouldOpenFallbackWorkspaceAfterCreate,
-} from "@/lib/rootStartupGate.js";
-import { StoreProvider, useNibiStore } from "@/store/StoreProvider.js";
-import { setMcpStorePlatform } from "@/store/mcpStore.js";
-import { useNibiSessionStore } from "@/store/nibiSessionStore.js";
-import { TabStoreProvider, useTabStore, useTabStoreApi } from "@/store/TabStoreProvider.js";
-import { isSettingsTab, isWorkspaceTab } from "@/store/tabStore.js";
-import { logger } from "@/logger.js";
-import { RootShell } from "@/root/RootShell.js";
 const RootWorkspaceContent = lazy(() =>
   import("@/root/RootWorkspaceContent.js").then((module) => ({
     default: module.RootWorkspaceContent,
   })),
 );
-import { resolveConversationWorkspaceTarget } from "@/conversation-workspace-target/index.js";
-import { resolveRootWorkspaceShellTarget } from "@/root/rootWorkspaceShellTarget.js";
-import { OccupationOnboarding } from "@/onboarding/OccupationOnboarding.js";
 const OnboardingDialog = lazy(() =>
   import("@/onboarding/OnboardingDialog.js").then((module) => ({
     default: module.OnboardingDialog,
   })),
 );
-import { useRemoteWorkspaceHistory } from "@/root/useRemoteWorkspaceHistory.js";
-import { useRemoteWorkspaceTabLifecycle } from "@/root/useRemoteWorkspaceTabLifecycle.js";
-import { RemoteWorkspaceControllerProvider } from "@/remote/useRemoteWorkspaceController.js";
-import { useRootProviderStateRefresh } from "@/root/useRootProviderStateRefresh.js";
-import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
-import { useRootProviderSettingsSnapshot } from "@/root/useRootProviderSettingsSnapshot.js";
-import { useWebRemoteControlAuthSync } from "@/web-remote-control/app/useWebRemoteControlAuthSync.js";
-import { useRootOAuthEffects } from "@/root/useRootOAuthEffects.js";
-import { consumeNibiJwtInvalidRestartMarker } from "@/root/nibiJwtInvalidRestartMarker.js";
-import { useDesktopNativeThemeSync } from "@/root/useDesktopNativeThemeSync.js";
-import { useRootPlatformEffects } from "@/root/useRootPlatformEffects.js";
-import { useRootWorkspaceActions } from "@/root/useRootWorkspaceActions.js";
-import { useBotBroadcastEffects } from "@/root/useBotBroadcastEffects.js";
-import { registerBaseWorkspaceServices } from "@/store/remoteWorkspaceSessionStore.js";
-import type { RootProps } from "@/root/types.js";
-import { DiffsWorkerPoolProvider } from "@/root/DiffsWorkerPoolProvider.js";
-import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
-import {
-  WebRemoteControlFeatureProvider,
-  useWebRemoteControlFeatureEnabled,
-} from "@/WebRemoteControlFeatureProvider.js";
-import { useRemoteConnectionLogs } from "@/hooks/useRemoteConnectionLogs.js";
-import { useWebRemoteControlStatus } from "@/hooks/useWebRemoteControlStatus.js";
-import {
-  CODE_COMMENT_REMOVE_BROADCAST_CHANNEL,
-  CODE_COMMENT_PREVIEW_RESTORE_BROADCAST_CHANNEL,
-  isCodeCommentPayload,
-  isCodeCommentRemovePayload,
-  markCodeCommentRemoved,
-} from "@/lib/codeCommentContext.js";
-import { useCodeCommentPreviewStore } from "@/store/codeCommentPreviewStore.js";
-import { MarketingTouchProvider } from "@/components/marketing-touch/MarketingTouchProvider.js";
-import { setUiPerfArmsReporter } from "@/lib/uiPerfArmsTelemetry.js";
-import { setSessionOpenArmsReporter } from "@/lib/sessionOpenArmsTelemetry.js";
-import { setSendFunnelArmsReporter } from "@/lib/sendFunnelArmsTelemetry.js";
-import { RootStartupLoading } from "@/root/RootStartupLoading.js";
-import { resolveProviderAvailabilityState } from "@/lib/modelProviderAvailability.js";
-import { useProviderAvailabilityLoginEntryGuard } from "@/root/useProviderAvailabilityLoginEntryGuard.js";
-import { useSettings } from "@/hooks/useSettingService.js";
-import { CLOSE_ACTIVE_CONTEXT_REQUEST_EVENT } from "@/lib/closeActiveContext.js";
-import { AssistantCodeCommentFeatureProvider } from "@/AssistantCodeCommentFeatureProvider.js";
-import {
-  disposeConversationTelemetrySupervisors,
-  reconcileConversationTelemetryWorkspaceScopes,
-} from "@/v4/telemetry/ConversationTelemetryAttachment.js";
-import { useSourceServerUpdateNotifications } from "@/root/sourceServerUpdateNotifications.js";
-import type {
-  DeviceAdditionResult,
-  DeviceAdditionReturnTarget,
-  RemoteConnectionOpenPreference,
-} from "@/app-shell/types.js";
-
-const DEFAULT_LUCIDE_STROKE_WIDTH = 1.5;
-
-/**
- * 首启账号门：无模型提供方且未登录时显示应用内登录 Hero（2026-10-29 起开启）。
- * 用户点「稍后再说」后写持久化标记，之后启动不再打扰——避免"跳过"用户每次开机被拦。
- * Web 远控根不启用（provider guard 内部已排除），不会覆盖手机端首页。
- */
-const NIBI_ACCOUNT_GATE_ENABLED = true;
-const ACCOUNT_GATE_DISMISSED_STORAGE_KEY = "nibi:account-gate:dismissed";
-
-function isAccountGateDismissed(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(ACCOUNT_GATE_DISMISSED_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function persistAccountGateDismissed(): void {
-  try {
-    globalThis.localStorage?.setItem(ACCOUNT_GATE_DISMISSED_STORAGE_KEY, "1");
-  } catch {
-    // 存储不可用时退化为每次启动提示（不影响功能）。
-  }
-}
-
-type WelcomeScreenOpenReason =
-  | "startup-provider-required"
-  | "manual-login"
-  | "provider-request"
-  | "logout-provider-required"
-  | "session-expired";
 
 /**
  * Root —— 应用根组件
@@ -179,53 +79,9 @@ type WelcomeScreenOpenReason =
  */
 export function Root(props: RootProps) {
   return (
-    <LucideProvider strokeWidth={DEFAULT_LUCIDE_STROKE_WIDTH}>
-      {/*
-       * 之前通过 lucide.tsx 包装每个图标，把默认 strokeWidth 固定成 1.5。
-       * 现在移除包装文件后，如果不在根层统一注入，按钮、列表和工具栏里的 Lucide 图标会回退到 2，
-       * 导致同一套 size class 下视觉显得更粗、更挤。这里改用官方 LucideProvider 保持默认值，
-       * 同时保留个别图标显式传入 strokeWidth 时的覆盖能力。
-       */}
-      <TooltipProvider>
-        {/*
-         * 大会话消息动作里会出现大量 tooltip。Provider 如果跟随每个 tooltip 实例创建，
-         * React 点击切换任务时会同步构造数量级相同的 Radix 上下文树；根层共享一次即可保留零延迟配置。
-         */}
-        <ServiceProvider
-          services={props.services}
-          composerClientNamespace={props.composerClientNamespace}
-        >
-          <PlatformProvider platform={props.platform}>
-            <StoreProvider
-              broadcastService={props.services.broadcastService}
-              initialIsRestoringOAuthSession
-            >
-              <TabStoreProvider>
-                <ProjectDirectoryProvider isDesktop={props.isDesktop}>
-                  <DiffsWorkerPoolProvider>
-                    <WebRemoteControlFeatureProvider enabled={props.webRemoteControlFeatureEnabled}>
-                      <AssistantCodeCommentFeatureProvider
-                        enabled={props.assistantCodeCommentCardsEnabled}
-                      >
-                        <RequestSecurityHost />
-                        <MarketingTouchProvider desktop={props.isDesktop === true}>
-                          <RemoteConnectionProgressProvider>
-                            <DataSyncDialogProvider>
-                              <RootInner {...props} />
-                            </DataSyncDialogProvider>
-                          </RemoteConnectionProgressProvider>
-                        </MarketingTouchProvider>
-                        {/* NIBI：上游 RewardsProvider 会打开别家站点，已随「邀请好友」一起移除。 */}
-                      </AssistantCodeCommentFeatureProvider>
-                    </WebRemoteControlFeatureProvider>
-                  </DiffsWorkerPoolProvider>
-                </ProjectDirectoryProvider>
-              </TabStoreProvider>
-            </StoreProvider>
-          </PlatformProvider>
-        </ServiceProvider>
-      </TooltipProvider>
-    </LucideProvider>
+    <RootProviders props={props}>
+      <RootInner {...props} />
+    </RootProviders>
   );
 }
 
@@ -253,53 +109,6 @@ function RootInner({
   webRemoteControlTerminalTransportState,
   initialWorkspaceLoadingFallback,
 }: RootProps) {
-  useEffect(() => {
-    setRequestSecurityReporter(platform);
-    setMcpStorePlatform(platform);
-    // 对话 UI perf 只属于 desktop-continuous；Web/mobile 即使能看到权威状态也不装 reporter。
-    setUiPerfArmsReporter(isDesktop ? platform : null);
-    setSessionOpenArmsReporter(isDesktop ? platform : null);
-    // 发送漏斗同理：只在 Electron 桌面端上报，Web/mobile 的 reportArmsCustomEvent 是空实现。
-    setSendFunnelArmsReporter(isDesktop ? platform : null);
-    return () => {
-      setRequestSecurityReporter(null);
-      setMcpStorePlatform(null);
-      setUiPerfArmsReporter(null);
-      setSessionOpenArmsReporter(null);
-      setSendFunnelArmsReporter(null);
-    };
-  }, [isDesktop, platform]);
-
-  useEffect(() => {
-    if (
-      typeof import.meta === "undefined" ||
-      !import.meta.env ||
-      import.meta.env.VITE_NIBI_E2E_STORE_BRIDGE !== "1"
-    ) {
-      return;
-    }
-    let cancelled = false;
-    let dispose: (() => void) | undefined;
-    void import("@/v4/telemetry/conversationTelemetryParityE2E.js").then((module) => {
-      if (cancelled) return;
-      dispose = module.installConversationTelemetryParityE2EBridge({
-        platform,
-        isDesktop: isDesktop === true,
-      });
-    });
-    return () => {
-      cancelled = true;
-      dispose?.();
-    };
-  }, [isDesktop, platform]);
-
-  useEffect(
-    () => () => {
-      disposeConversationTelemetrySupervisors();
-    },
-    [],
-  );
-
   // 动态工作流默认快照的唯一发布点（NIBI 自有默认，不再依赖上游套餐灰度）。
   useDynamicWorkflowAvailabilityLoader();
 
@@ -326,142 +135,16 @@ function RootInner({
     userMode: appSettings?.dynamicWorkflowMode,
     nibiAgentService: services.nibiAgentService,
   });
-  const [welcomeScreenOpenReason, setWelcomeScreenOpenReason] =
-    useState<WelcomeScreenOpenReason | null>(() =>
-      consumeNibiJwtInvalidRestartMarker() ? "session-expired" : null,
-    );
-  // 上游 provider family / 套餐域迁移已随 Coding Plan 业务线移除；启动门禁直接视为完成。
-  const providerFamilyDomainMigrationComplete = true;
-  const loginEntryRequest = useNibiStore((state) => state.loginEntryRequest);
   const rootModelSelectionRead = useModelSelectionServiceView(services.modelSelectionService);
-  const rootModelSelectionView =
-    rootModelSelectionRead.state.status === "ready" ? rootModelSelectionRead.state.view : null;
-  const rootModelSelectionErrorNode =
-    rootModelSelectionRead.state.status === "error" ? (
-      <div className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-destructive/35 bg-popover/96 px-3.5 py-2.5 text-ui-base text-foreground shadow-[var(--nibi-shadow-popover)] supports-[backdrop-filter]:backdrop-blur-md">
-        <span className="min-w-0 flex-1">
-          {intl.formatMessage({ id: "root.modelSelection.loadFailed" })}
-        </span>
-        <Button type="button" variant="ghost" size="sm" onClick={rootModelSelectionRead.reload}>
-          <RefreshCw className="size-3.5" aria-hidden="true" />
-          {intl.formatMessage({ id: "common.retry" })}
-        </Button>
-      </div>
-    ) : null;
   const readRootModelSelectionView = useCallback(
     () => services.modelSelectionService.getView(),
     [services.modelSelectionService],
   );
-  const [remoteConnectionDialogOpen, setRemoteConnectionDialogOpen] = useState(false);
-  const [remoteConnectionOpenPreference, setRemoteConnectionOpenPreference] =
-    useState<RemoteConnectionOpenPreference | null>(null);
-  const [remoteConnectionOpenIntentId, setRemoteConnectionOpenIntentId] = useState(0);
-  const [directoryBrowserOpen, setDirectoryBrowserOpen] = useState(false);
-  const [remoteConnectionInProgress, setRemoteConnectionInProgress] = useState(false);
-  const [remoteConnectionRequestId, setRemoteConnectionRequestId] = useState<string | null>(null);
   const [isCreatingFallbackWorkspace, setIsCreatingFallbackWorkspace] = useState(false);
-  const { connectionLogs: remoteConnectionLogs, resetConnectionLogs: resetRemoteConnectionLogs } =
-    useRemoteConnectionLogs(remoteConnectionRequestId);
   const [isBootstrappingInitialWorkspace, setIsBootstrappingInitialWorkspace] = useState(
     Boolean(initialWorkspaceAbsPath),
   );
-  const acknowledgingReleaseNotesVersionRef = useRef<string | null>(null);
-  const previousRemoteConnectionInProgressRef = useRef(false);
-  const didRequestFallbackWorkspaceRef = useRef(false);
-  const rootInnerMountedRef = useRef(true);
   const [hasEnteredNativeThemeSyncSurface, setHasEnteredNativeThemeSyncSurface] = useState(false);
-
-  useEffect(() => {
-    return () => {
-      rootInnerMountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const disposable = services.broadcastService.onMessage((message) => {
-      if (message.channel === APP_RUNTIME_PREFERENCES_CHANGED_BROADCAST_CHANNEL) {
-        const parsed = appRuntimePreferencesChangedBroadcastPayloadSchema.safeParse(
-          message.payload,
-        );
-        if (!parsed.success) {
-          logger.warn("[settings] 丢弃无效的运行时偏好广播", {
-            issues: parsed.error.issues,
-          });
-          return;
-        }
-        void refreshAppSettings();
-        void services.nibiAgentService.syncAppRuntimePreferences(parsed.data).catch((error) => {
-          logger.warn("[settings] 同步跨窗口运行时偏好失败", error);
-        });
-        void services.botsService.syncAppRuntimePreferences(parsed.data).catch((error) => {
-          logger.warn("[settings] 同步跨窗口 Bot 运行时偏好失败", error);
-        });
-        return;
-      }
-
-      if (message.channel === CODE_COMMENT_PREVIEW_RESTORE_BROADCAST_CHANNEL) {
-        if (!isCodeCommentPayload(message.payload) || !message.payload.id) {
-          return;
-        }
-        useCodeCommentPreviewStore.getState().restoreCommentFromAttachment({
-          ...message.payload,
-          id: message.payload.id,
-        });
-        return;
-      }
-
-      if (message.channel !== CODE_COMMENT_REMOVE_BROADCAST_CHANNEL) {
-        return;
-      }
-
-      if (!isCodeCommentRemovePayload(message.payload)) {
-        return;
-      }
-
-      // 关闭文件 tab 后 PreviewPane 会卸载，不能再依赖 PreviewPane 自己监听跨窗口清理事件。
-      // 这里在 Root 生命周期内同步清理 renderer 级 preview store，避免发送后重新打开文件又恢复旧 comment。
-      markCodeCommentRemoved(message.payload);
-      useCodeCommentPreviewStore.getState().removeCommentBySource(message.payload);
-    });
-
-    return () => {
-      disposable.dispose();
-    };
-  }, [
-    refreshAppSettings,
-    services.botsService,
-    services.broadcastService,
-    services.nibiAgentService,
-  ]);
-
-  useEffect(() => {
-    if (!appSettings) {
-      return;
-    }
-    void services.nibiAgentService
-      .syncAppRuntimePreferences({
-        askUserQuestionAutoResolutionEnabled:
-          appSettings.askUserQuestionAutoResolutionEnabled !== false,
-        modelIoFullRetentionEnabled: appSettings.modelIoFullRetentionEnabled === true,
-      })
-      .catch((error) => {
-        logger.warn("[settings] 初始化运行时偏好失败", error);
-      });
-    void services.botsService
-      .syncAppRuntimePreferences({
-        askUserQuestionAutoResolutionEnabled:
-          appSettings.askUserQuestionAutoResolutionEnabled !== false,
-        modelIoFullRetentionEnabled: appSettings.modelIoFullRetentionEnabled === true,
-      })
-      .catch((error) => {
-        logger.warn("[settings] 初始化 Bot 运行时偏好失败", error);
-      });
-  }, [
-    appSettings?.askUserQuestionAutoResolutionEnabled,
-    appSettings?.modelIoFullRetentionEnabled,
-    services.botsService,
-    services.nibiAgentService,
-  ]);
 
   const tabs = useTabStore((state) => state.tabs);
   const windowWorkspaceTabs = useMemo(() => tabs.filter(isWorkspaceTab), [tabs]);
@@ -487,90 +170,25 @@ function RootInner({
     workspaceShellRemoteSessionId,
     workspaceShellIdentity,
   );
-
   const localWorkspacePathForRemoteConnection = useTabStore((state) => {
-    const activeTab = state.activeTabId
+    const current = state.activeTabId
       ? state.tabs.find((tab) => tab.id === state.activeTabId)
       : null;
     if (
-      !activeTab ||
-      !isWorkspaceTab(activeTab) ||
-      activeTab.remoteSessionId ||
-      activeTab.remoteTarget ||
-      activeTab.workspaceIdentity ||
-      activeTab.workspacePurpose === "conversation"
+      !current ||
+      !isWorkspaceTab(current) ||
+      current.remoteSessionId ||
+      current.remoteTarget ||
+      current.workspaceIdentity ||
+      current.workspacePurpose === "conversation"
     ) {
       return undefined;
     }
-    return activeTab.workspacePath;
+    return current.workspacePath;
   });
   const addTab = useTabStore((state) => state.addTab);
   const activateTabByPath = useTabStore((state) => state.activateTabByPath);
   const tabStoreApi = useTabStoreApi();
-  const deviceAdditionReturn = useRef<{
-    target: DeviceAdditionReturnTarget;
-    completion?: "checking" | "delivered";
-    tabId: string | null;
-    workspaceKey?: string;
-  } | null>(null);
-  const finishDeviceAddition = useCallback(
-    async (
-      result: DeviceAdditionResult,
-      background = false,
-      canDeliver: () => boolean = () => true,
-    ) => {
-      const pending = deviceAdditionReturn.current;
-      // 同步消费；异步资格校验仍保留同一 owner 标识，新入口替换后旧结果无权导航。
-      if (!pending) return false;
-      if (pending.completion && result.kind === "connected") return true;
-      pending.completion = "checking";
-      const isCurrent = () =>
-        deviceAdditionReturn.current === pending && pending.target.isCurrent();
-      const deliver = (value: DeviceAdditionResult, inBackground: boolean) => {
-        if (!isCurrent()) return;
-        const tabs = tabStoreApi.getState();
-        const tab = tabs.tabs.find((item) => item.id === pending.tabId);
-        const workspaceKey =
-          tab?.kind === "workspace"
-            ? tab.workspaceIdentity?.trim() || tab.workspacePath
-            : undefined;
-        if ((pending.tabId && !tab) || pending.workspaceKey !== workspaceKey) return;
-        if (pending.tabId && !inBackground) tabs.activateTab(pending.tabId);
-        logger.debug("[Root] return from device addition", {
-          kind: value.kind,
-          tabId: pending.tabId,
-        });
-        pending.completion = "delivered";
-        return pending.target.finish(value);
-      };
-      try {
-        if (result.kind === "connected" && pending.target.canFinish) {
-          const valid = await pending.target.canFinish(result);
-          if (!isCurrent()) return true;
-          if (!valid) {
-            await deliver({ kind: "cancelled", background: true }, true);
-            return true;
-          }
-        }
-        if (result.kind === "connected" && !canDeliver()) {
-          pending.completion = undefined;
-          return true;
-        }
-        const finished = deliver(result, background);
-        // 显式取消必须撤销在途校验；迟到成功不能再使用同一返回引用恢复旧聊天。
-        if (result.kind === "cancelled" && deviceAdditionReturn.current === pending)
-          deviceAdditionReturn.current = null;
-        await finished;
-      } catch (error) {
-        if (!isCurrent()) return true;
-        // 读取失败不是取消。保留原 owner 和禁发约束，让连接 flow 显示原因并提供重试/取消。
-        pending.completion = undefined;
-        throw error;
-      }
-      return true;
-    },
-    [tabStoreApi],
-  );
   const webRemoteControlFeatureEnabled = useWebRemoteControlFeatureEnabled();
   // Bugfix: WebRemoteControlDialog 只是可开关的展示入口，不能由它的本地 state 决定全局远控状态。
   // Root 直接轮询 main 进程状态，让远控会话 running/active 成为唯一真值来源。
@@ -582,65 +200,20 @@ function RootInner({
 
   const shouldPreferDirectoryBrowser = Boolean(preferDirectoryBrowser);
   const supportsEmbeddedBrowser = explicitSupportsEmbeddedBrowser ?? Boolean(isDesktop);
-  const isResolvingStartupAuthState = isRestoringOAuthSession;
-  const rootProviderAvailability = resolveProviderAvailabilityState({
-    modelSelectionView: rootModelSelectionView,
-  });
-  const providerStartupSyncPending = isProviderStartupSyncPending({
-    providerFamilyDomainMigrationComplete,
-    modelSelectionViewHydrated:
-      rootProviderAvailability.hydrated || rootModelSelectionRead.state.status === "error",
-  });
   const isWebRemoteControlRoot = Boolean(webRemoteControlWorkspaceSwitcher);
-  const providerAvailabilityLoginEntryGuardEnabled =
-    shouldEnableProviderAvailabilityLoginEntryGuard({
-      isWebRemoteControlRoot,
-    });
-  const { startupCheckCompleted: providerAvailabilityStartupCheckCompleted } =
-    useProviderAvailabilityLoginEntryGuard({
-      enabled: providerAvailabilityLoginEntryGuardEnabled,
-      user,
-      isRestoringOAuthSession: isResolvingStartupAuthState || providerStartupSyncPending,
-      providerFamilyDomain: appSettings?.providerFamilyDomain,
-      modelSelectionView: rootModelSelectionView,
-      modelSelectionError:
-        rootModelSelectionRead.state.status === "error"
-          ? rootModelSelectionRead.state.error
-          : undefined,
-      refreshProviderState,
-      readModelSelectionView: readRootModelSelectionView,
-      setLoginEntryOpen: (open) => {
-        setWelcomeScreenOpenReason((currentReason) => {
-          if (open) {
-            // NIBI 没有账号体系：启动时的 provider 门禁不再弹登录卡片，缺 provider 走空状态提示
-            // 与「设置 → 模型服务」。这条是首启那张"使用 API key"卡片的真实来源。
-            return NIBI_ACCOUNT_GATE_ENABLED && !isAccountGateDismissed()
-              ? "startup-provider-required"
-              : null;
-          }
-          // JWT 过期提示确认后会先写入 session-expired，随后 provider
-          // 启动门禁以 open=false 收尾。这里若无条件清空，会覆盖重新登录页并回到工作区。
-          // 门禁只能关闭自己拥有的启动登录态，不能清理其它交互来源的 reason。
-          return currentReason === "startup-provider-required" ? null : currentReason;
-        });
-      },
-    });
-  const isResolvingProviderStartupState = shouldResolveProviderStartupState({
+
+  const startupAuthFlow = useRootStartupAndAuthFlow({
+    intl,
+    isDesktop,
     isWebRemoteControlRoot,
-    providerStartupSyncPending,
-    providerAvailabilityStartupCheckCompleted,
+    user,
+    isRestoringOAuthSession,
+    appSettings,
+    refreshAppSettings,
+    refreshProviderState,
+    rootModelSelectionState: rootModelSelectionRead.state,
+    readRootModelSelectionView,
   });
-  const isStartupProviderLoginEntryOpen = welcomeScreenOpenReason === "startup-provider-required";
-  // 首次安装时 provider 登录入口判定晚于 workspace 注入，ChatView 会先 mount 并触发草稿预热。
-  // 这里把 provider 启动检查纳入 workspace 恢复门禁，避免未连接账号前启动 Nibi session。
-  const canRestoreWorkspaceSession =
-    !isResolvingStartupAuthState &&
-    !isResolvingProviderStartupState &&
-    !isStartupProviderLoginEntryOpen;
-  const workspacePersistenceGate = useMemo<WorkspacePersistenceGate>(
-    () => ({ canPersist: false, restoreFailed: false }),
-    [],
-  );
 
   useEffect(() => {
     // 跨 workspace 任务列表需要一个稳定的“本地/root services”入口。
@@ -648,62 +221,17 @@ function RootInner({
     // 这里再以 Root props 兜底注册，避免当前激活远端 workspace 时本地列表误用远端 host。
     registerBaseWorkspaceServices(services);
   }, [services]);
-
   useBotBroadcastEffects(services, tabStoreApi);
 
-  const handleOpenRemoteConnection = useCallback(
-    (preference?: RemoteConnectionOpenPreference) => {
-      if (
-        preference?.returnTarget &&
-        (remoteConnectionInProgress ||
-          (deviceAdditionReturn.current && !deviceAdditionReturn.current.completion))
-      )
-        return false;
-      if (!remoteConnectionInProgress) {
-        // 新入口替换尚在资格校验的旧返回，先解除旧 owner 的门禁，再使其迟到结果失效。
-        deviceAdditionReturn.current?.target.onVisibilityChange?.(false);
-        const tabs = tabStoreApi.getState();
-        const tab = tabs.tabs.find((item) => item.id === tabs.activeTabId);
-        deviceAdditionReturn.current = preference?.returnTarget
-          ? {
-              target: preference.returnTarget,
-              tabId: tabs.activeTabId,
-              workspaceKey:
-                tab?.kind === "workspace"
-                  ? tab.workspaceIdentity?.trim() || tab.workspacePath
-                  : undefined,
-            }
-          : null;
-        // 返回目标曾被等同于新增设备，导致已有设备重连也切到设置。
-        if (preference?.returnTarget?.kind === "add-device") {
-          setPendingSettingsSectionIntent("remoteDevices");
-          tabStoreApi.getState().openSettingsTab();
-        }
-      }
-      // 明确入口与卡片恢复分离：空闲流程接受新意图，即使 Profile/目标值相同也重新读取。
-      if (!remoteConnectionInProgress) {
-        setRemoteConnectionOpenPreference(preference ?? null);
-        setRemoteConnectionOpenIntentId((current) => current + 1);
-      }
-      deviceAdditionReturn.current?.target.onVisibilityChange?.(true);
-      setRemoteConnectionDialogOpen(true);
-    },
-    [remoteConnectionInProgress, tabStoreApi],
-  );
+  const remoteHistoryDepsRef = useRef<RemoteWorkspaceConnectionDeps | null>(null);
+  const remoteController = useRootRemoteConnectionController({
+    services,
+    depsRef: remoteHistoryDepsRef,
+  });
   const handleOpenDirectoryBrowser = useCallback(() => {
-    setDirectoryBrowserOpen(true);
-  }, []);
-  // 定义顺序：openLoginEntry 在组件更下方声明，这里用 ref 在事件触发时取最新实现。
-  const openLoginEntryRef = useRef<() => void>(() => {});
-  const handleReauthenticationRequired = useCallback(() => {
-    if (NIBI_ACCOUNT_GATE_ENABLED) {
-      setWelcomeScreenOpenReason("session-expired");
-      return;
-    }
-    // 无欢迎页门禁时"重新登录"也不能是空操作：用户刚在过期弹窗点了确认，
-    // 直接发起 NIBI OAuth（与左下角登录入口同一条流程）。
-    openLoginEntryRef.current();
-  }, []);
+    remoteController.setDirectoryBrowserOpen(true);
+  }, [remoteController.setDirectoryBrowserOpen]);
+
   const {
     setWorkspaceActionError,
     startDraftInWorkspace,
@@ -734,13 +262,16 @@ function RootInner({
     setOAuthError,
     setUser,
     userId: user?.id,
-    onOpenRemoteConnection: allowRemoteWorkspace ? handleOpenRemoteConnection : undefined,
-    openRemoteProjectWorkspace: openPreparedRemoteProjectWorkspace,
+    onOpenRemoteConnection: allowRemoteWorkspace
+      ? remoteController.handleOpenRemoteConnection
+      : undefined,
+    openRemoteProjectWorkspace: remoteController.openPreparedRemoteProjectWorkspace,
     openMobileProjectDraft: webRemoteControlWorkspaceSwitcher?.openProjectDraft,
     workbenchGroupClientMode: isWebRemoteControlRoot
       ? "web-remote-replayable"
       : "desktop-continuous",
   });
+
   const handleRemoteWorkspaceActivated = useCallback(
     ({
       workspacePath,
@@ -758,8 +289,9 @@ function RootInner({
         .getState()
         .getWorkspaceState(workspacePath, workspaceIdentity).activeTaskId;
       if (!isDesktop || !restoreSelection || !selectedTask) {
-        if (projectId !== undefined)
+        if (projectId !== undefined) {
           logger.info("[Root] 按原项目初始化远程草稿", { workspaceIdentity, projectId });
+        }
         startDraftInWorkspace(workspacePath, workspaceIdentity, { projectId });
       }
     },
@@ -771,7 +303,6 @@ function RootInner({
     reconnectingRemoteWorkspaceKeys,
     remoteWorkspaceRecoveryByWorkspaceKey,
     remoteWorkspaceErrorByWorkspaceKey,
-
     buildPersistedTabPatch,
     restorePersistedSession: restoreWorkspaceTabs,
     handleCancelRemoteProject,
@@ -794,50 +325,36 @@ function RootInner({
     tabStoreApi,
     activateTabByPath,
     addTab,
-    persistenceGate: workspacePersistenceGate,
+    persistenceGate: startupAuthFlow.workspacePersistenceGate,
     onWorkspaceActivated: handleRemoteWorkspaceActivated,
-    onOpenRemoteConnection: handleOpenRemoteConnection,
+    onOpenRemoteConnection: remoteController.handleOpenRemoteConnection,
     manuallyOpeningWorkspaceTabId:
-      remoteConnectionDialogOpen || remoteConnectionInProgress
-        ? remoteConnectionOpenPreference?.preferredWorkspaceTabId
+      remoteController.remoteConnectionDialogOpen || remoteController.remoteConnectionInProgress
+        ? remoteController.remoteConnectionOpenPreference?.preferredWorkspaceTabId
         : undefined,
   });
 
-  async function openPreparedRemoteProjectWorkspace(target: {
-    expectedMembershipId?: string;
-    hostId: string;
-    workspacePath: string;
-    workspaceIdentity?: string;
-    projectId: string | null;
-    isCurrent?: () => boolean;
-  }): Promise<void> {
-    if (!target.workspaceIdentity) throw new Error("project.workspace-identity-required");
-    if (!services.remoteProjectService) throw new Error("remote-project.service-unavailable");
-    await attachRemoteProjectWorkspace({
-      ...target,
-      workspaceIdentity: target.workspaceIdentity,
-      remoteService: services.remoteProjectService,
-      ...(target.expectedMembershipId ? { projectService: services.projectService } : {}),
-      findSession: (identity) =>
-        Object.values(useRemoteWorkspaceSessionStore.getState().sessionsById).find(
-          (session) => session.workspaceIdentity === identity,
-        ),
-      connect: handleConnectRemote,
-      cancel: handleCancelRemoteProject,
-      bind: async (remoteSessionId, path, isCurrent) => {
-        const session = useRemoteWorkspaceSessionStore.getState().sessionsById[remoteSessionId];
-        await remoteWorkspaceController.dispatch({
-          type: "open-project",
-          sourceServerId: session?.sourceServerId ?? "",
-          path,
-          remoteSessionId,
-          draftProjectId: target.projectId,
-          preparedWorkspaceIdentity: target.workspaceIdentity,
-          isCurrent,
-        });
-      },
-    });
-  }
+  remoteHistoryDepsRef.current = {
+    handleConnectRemote:
+      handleConnectRemote as RemoteWorkspaceConnectionDeps["handleConnectRemote"],
+    handleCancelRemoteProject,
+    dispatchWorkspaceCommand: (action) =>
+      remoteWorkspaceController.dispatch(
+        action as Parameters<typeof remoteWorkspaceController.dispatch>[0],
+      ),
+  };
+
+  useRootRuntimeSyncEffects({
+    platform,
+    services,
+    appSettings,
+    refreshAppSettings,
+    activeWorkspacePath,
+    workspaceShellPath,
+    isSettingsTabActive,
+    setWorkspaceActionError,
+    handleReconnectRemoteWorkspace,
+  });
 
   const handleResolveConversationWorkspaceForShell = useCallback(
     async () =>
@@ -852,95 +369,18 @@ function RootInner({
     [activeWorkspacePath, activeWorkspaceIdentity, handleResolveConversationWorkspace, tabStoreApi],
   );
 
-  useEffect(() => {
-    if (!platform.onWebRemoteControlReconnectWorkspace) {
-      return;
-    }
-
-    return platform.onWebRemoteControlReconnectWorkspace(async (request) => {
-      try {
-        await handleReconnectRemoteWorkspace(request.workspaceKey, {
-          activateWorkspaceAfterReconnect: false,
-          showErrorToast: false,
-          throwOnFailure: true,
-        });
-        return {
-          requestId: request.requestId,
-          workspaceKey: request.workspaceKey,
-          success: true,
-        };
-      } catch (error) {
-        return {
-          requestId: request.requestId,
-          workspaceKey: request.workspaceKey,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        };
-      }
-    });
-  }, [handleReconnectRemoteWorkspace, platform]);
-
-  useEffect(() => {
-    // Bugfix: fileDisplay 默认不传 basePath 时需要落到“当前激活 workspace”。
-    // 之前纯工具层拿不到窗口内的 workspace 上下文，只能退回绝对路径，导致 mention / 文件展示在输入框里不够简洁。
-    // 这里由 Root 在 workspace 切换时同步一份当前上下文，既保留工具层复用性，也不把 Zustand 依赖硬塞进工具函数。
-    setDefaultFileDisplayBasePath(activeWorkspacePath);
-  }, [activeWorkspacePath]);
-
-  useEffect(() => {
-    if (!activeWorkspacePath) {
-      return;
-    }
-
-    setWorkspaceActionError(null);
-  }, [activeWorkspacePath, setWorkspaceActionError]);
-
   const composerClientNamespace = useComposerClientNamespace();
   const restorePersistedSession = useCallback(
     async (...args: Parameters<typeof restoreWorkspaceTabs>) => {
       const restored = await restoreWorkspaceTabs(...args);
-      const restoreDraftIntents = () => {
-        // 桌面刷新通过历史 tab 恢复，不经过 initialWorkspace 入口。先恢复项目意图，
-        // 再打开首屏门禁，避免 Composer 按未归类范围读取并预热同目录的项目草稿。
-        for (const tab of tabStoreApi.getState().tabs) {
-          if (!isWorkspaceTab(tab)) continue;
-          const workspace = useNibiSessionStore
-            .getState()
-            .getWorkspaceState(tab.workspacePath, tab.workspaceIdentity);
-          if (workspace.activeTaskId || workspace.draftProjectId !== undefined) continue;
-          const scope = readComposerWorkspaceScope(
-            tab.workspacePath,
-            tab.workspaceIdentity,
-            composerClientNamespace,
-          );
-          if (!scope) continue;
-          const draft = readV4ComposerDraft(
-            tab.workspacePath,
-            tab.workspaceIdentity,
-            V4_DRAFT_SCOPE_ROOT,
-            scope,
-          );
-          useNibiSessionStore
-            .getState()
-            .startDraft(tab.workspacePath, undefined, tab.workspaceIdentity, {
-              projectId: scope.projectId,
-              taskGroupId: draft?.taskGroupId,
-            });
-          logger.info("[Root] 已恢复新建草稿归属", {
-            workspacePath: tab.workspacePath,
-            workspaceIdentity: tab.workspaceIdentity,
-            projectId: scope.projectId,
-          });
-        }
-      };
-      restoreDraftIntents();
+      restoreComposerDraftIntentsForTabs(composerClientNamespace, tabStoreApi);
       return {
         ...restored,
         ...(restored.deferredRestore
           ? {
               deferredRestore: () => {
                 restored.deferredRestore!();
-                restoreDraftIntents();
+                restoreComposerDraftIntentsForTabs(composerClientNamespace, tabStoreApi);
               },
             }
           : {}),
@@ -953,72 +393,36 @@ function RootInner({
     settingService: supportsSettings ? services.settingService : undefined,
     // 首次安装未连接账号时，provider 登录入口判定会晚于 workspace 恢复。
     // 如果这里先恢复 workspace，ChatView mount 会触发草稿 session 预热并在登录页背后报错。
-    restoreSession: restoreSession && canRestoreWorkspaceSession,
-    persistSession: restoreSession && canRestoreWorkspaceSession,
-    persistenceGate: workspacePersistenceGate,
+    restoreSession: restoreSession && startupAuthFlow.canRestoreWorkspaceSession,
+    persistSession: restoreSession && startupAuthFlow.canRestoreWorkspaceSession,
+    persistenceGate: startupAuthFlow.workspacePersistenceGate,
     restorePersistedSession,
     buildPersistPatch: buildPersistedTabPatch,
   });
 
-  useEffect(() => {
-    if (!isDesktop || !hasCompletedFullRestore) return;
-    // Bug 原因：active-first 的单 workspace 只是 Renderer 首屏投影，若立刻对外同步，
-    // 会短暂撤销其他 workspace 的 telemetry scope。完整补齐后才能发布全量集合。
-    reconcileConversationTelemetryWorkspaceScopes(
-      windowWorkspaceTabs.map((tab) => ({
-        workspacePath: tab.workspacePath,
-        ...(tab.workspaceIdentity ? { workspaceIdentity: tab.workspaceIdentity } : {}),
-        ...(tab.remoteSessionId ? { remoteSessionId: tab.remoteSessionId } : {}),
-      })),
-    );
-  }, [hasCompletedFullRestore, isDesktop, windowWorkspaceTabs]);
-
-  // Bug 原因（2026-08-16 web 远控卡死）：官方版本请求安全校验应答方曾只随桌面正在展示的
-  // session pane 挂载，web 远控新建会话时桌面没有对应 pane、web 端无应答方，
-  // headers 请求永远滞留 pending，任务永久「工作中」。应答方必须常驻桌面窗口、
-  // 覆盖每个打开的 workspace tab，与展示状态解耦；Web 端保持零订阅，桌面仍是唯一权威。
-  const requestSecurityBridgeNode = isDesktop ? (
-    <RequestSecurityWorkspaceBridge workspaceTabs={windowWorkspaceTabs} />
-  ) : null;
-
   const { tryRefresh, clearCredentials } = useTokenRefresh();
   void tryRefresh;
   void clearCredentials;
+
   // 启动阻塞是桌面窗口保护期，手机 Web 远控在进入 Root 前已有配对/加载页。
   // Web 端继续使用该 gate 会在 workspace tab 注入前渲染空 RootShell，露出浏览器白底。
   const isStartupRenderBlocked = shouldShowRootStartupLoading({
     isDesktop,
-    welcomeScreenOpen: Boolean(welcomeScreenOpenReason),
-    isResolvingStartupAuthState,
-    isResolvingProviderStartupState,
+    welcomeScreenOpen: Boolean(startupAuthFlow.welcomeScreenOpenReason),
+    isResolvingStartupAuthState: startupAuthFlow.isResolvingStartupAuthState,
+    isResolvingProviderStartupState: startupAuthFlow.isResolvingProviderStartupState,
     isRestoring,
     isBootstrappingInitialWorkspace: isBootstrappingInitialWorkspace || isCreatingFallbackWorkspace,
   });
 
-  const launchReportedRef = useRef(false);
-  useEffect(() => {
-    if (
-      !shouldReportLaunchToInput({
-        isStartupRenderBlocked,
-        welcomeScreenOpen: Boolean(welcomeScreenOpenReason),
-        alreadyReported: launchReportedRef.current,
-      })
-    ) {
-      return;
-    }
-    launchReportedRef.current = true;
-    const timings = readRendererLaunchTimings();
-    if (!timings || !timings.marks) {
-      return; // 锚点缺失(非桌面/未注入 marks),整批跳过
-    }
-    reportUiLaunchToInput({
-      marks: timings.marks,
-      rendererStart: timings.rendererStart,
-      reactCommit: timings.reactCommit,
-      inputReady: Date.now(), // T6
-      sessionId: `launch-${timings.marks.createdAt}`,
-    });
-  }, [isStartupRenderBlocked, welcomeScreenOpenReason]);
+  useRootTelemetryAndBridgeEffects({
+    platform,
+    isDesktop,
+    hasCompletedFullRestore,
+    windowWorkspaceTabs,
+    isStartupRenderBlocked,
+    welcomeScreenOpen: Boolean(startupAuthFlow.welcomeScreenOpenReason),
+  });
 
   useRootPlatformEffects({
     clientMode: isWebRemoteControlRoot ? "web-remote-replayable" : "desktop-continuous",
@@ -1030,7 +434,8 @@ function RootInner({
     // Bugfix: 系统右键/Service 冷启动传入 initialWorkspacePath 时，必须先恢复历史 tabs，
     // 再把目标 workspace 合并并激活。否则先 addTab 会被 restoreTabs 整体替换掉；
     // 直接禁用 restoreSession 又会让其他 workspace 全部消失。
-    canBootstrapInitialWorkspace: canRestoreWorkspaceSession && hasCompletedInitialRestore,
+    canBootstrapInitialWorkspace:
+      startupAuthFlow.canRestoreWorkspaceSession && hasCompletedInitialRestore,
     addTab,
     setIsBootstrappingInitialWorkspace,
     platform,
@@ -1053,28 +458,9 @@ function RootInner({
     webRemoteControlFeatureEnabled,
     hasCompletedFullTabRestore: hasCompletedFullRestore,
     intl,
-    isRestoringOAuthSession: isResolvingStartupAuthState || providerStartupSyncPending,
+    isRestoringOAuthSession:
+      startupAuthFlow.isResolvingStartupAuthState || startupAuthFlow.providerStartupSyncPending,
   });
-
-  useEffect(() => {
-    if (!platform.onCloseActiveContextRequest) {
-      return;
-    }
-
-    return platform.onCloseActiveContextRequest(() => {
-      const event = new Event(CLOSE_ACTIVE_CONTEXT_REQUEST_EVENT, {
-        cancelable: true,
-      });
-      window.dispatchEvent(event);
-      if (event.defaultPrevented) {
-        return;
-      }
-
-      // 关闭请求先广播给 workspace 层判断 side pane active tab。
-      // 没有可见 workspace 或没有可关闭的 side pane tab 时，才回落到关窗口语义。
-      void platform.executeDesktopCommand(DesktopCommandIds.CloseWindow);
-    });
-  }, [platform]);
 
   useRootOAuthEffects({
     platform,
@@ -1086,63 +472,21 @@ function RootInner({
     oauthPollingActive,
     setOAuthPollingActive,
     markOAuthSuccess,
-    onReauthenticationRequired: handleReauthenticationRequired,
+    onReauthenticationRequired: startupAuthFlow.handleReauthenticationRequired,
   });
-
-  useEffect(
-    () =>
-      platform.onPostUpdateReleaseNotes((payload) => {
-        logger.info("[Root] 收到更新说明，改为静默确认", {
-          version: payload.version,
-          title: payload.title,
-        });
-        if (acknowledgingReleaseNotesVersionRef.current === payload.version) {
-          return;
-        }
-
-        // 自动更新每次命中待展示 release notes 都会走到这里，
-        // 之前 Root 会立刻把 payload 送进对话框状态，导致用户每次更新都被强制弹窗打断。
-        // 这次需求只移除弹窗本身，因此这里改成收到后直接静默 ack，
-        // 既不影响“更新已下载”按钮/菜单/安装链路，也避免 pending 状态残留到下次启动后再次触发。
-        acknowledgingReleaseNotesVersionRef.current = payload.version;
-        void platform
-          .acknowledgePostUpdateReleaseNotes(payload.version)
-          .then(() => {
-            logger.info("[Root] 更新说明已静默确认", {
-              version: payload.version,
-            });
-          })
-          .catch((error) => {
-            logger.error("[Root] 更新说明静默确认失败", {
-              version: payload.version,
-              error,
-            });
-          })
-          .finally(() => {
-            if (acknowledgingReleaseNotesVersionRef.current === payload.version) {
-              acknowledgingReleaseNotesVersionRef.current = null;
-            }
-          });
-      }),
-    [platform],
-  );
 
   const canEnterNativeThemeSyncSurface = Boolean(
     !isStartupRenderBlocked &&
-    !welcomeScreenOpenReason &&
+    !startupAuthFlow.welcomeScreenOpenReason &&
     (workspaceShellPath || isSettingsTabActive),
   );
-
   useEffect(() => {
-    if (!canEnterNativeThemeSyncSurface) {
-      return;
+    if (canEnterNativeThemeSyncSurface) {
+      // macOS nativeTheme 会影响窗口 vibrancy。这里等 RootStartupLoading
+      // 真正退出并进入主界面/设置页后一轮再允许同步，避免启动壳背景被应用主题提前改写。
+      setHasEnteredNativeThemeSyncSurface(true);
     }
-
-    // macOS nativeTheme 会影响窗口 vibrancy。这里等 RootStartupLoading
-    // 真正退出并进入主界面/设置页后一轮再允许同步，避免启动壳背景被应用主题提前改写。
-    setHasEnteredNativeThemeSyncSurface(true);
   }, [canEnterNativeThemeSyncSurface]);
-
   useDesktopNativeThemeSync({
     enabled: hasEnteredNativeThemeSyncSurface,
     isDesktop,
@@ -1162,7 +506,6 @@ function RootInner({
     },
     [remoteWorkspaceController],
   );
-
   useRemoteWorkspaceTabLifecycle({
     tabs,
     activeWorkspaceTab,
@@ -1171,358 +514,86 @@ function RootInner({
     onRemoteWorkspaceTabsClosed: handleRemoteWorkspaceUserClose,
   });
 
-  useEffect(() => {
-    if (
-      shouldBlockRootRender({
-        isResolvingStartupAuthState,
-        isResolvingProviderStartupState,
-        isRestoring,
-        isBootstrappingInitialWorkspace,
-      }) ||
-      isStartupProviderLoginEntryOpen ||
-      workspaceShellPath ||
-      isSettingsTabActive ||
-      !allowOpenWorkspace ||
-      didRequestFallbackWorkspaceRef.current
-    ) {
-      return;
-    }
-
-    didRequestFallbackWorkspaceRef.current = true;
-    setIsCreatingFallbackWorkspace(true);
-    // 以前 tab store 的默认空态会把 Root 带到打开工作区中间页。
-    // 删除整页流程后，启动恢复为空或入口没有传 initialWorkspacePath 时必须在 Root
-    // 兜底落到默认 workspace，避免用户先看到一张“打开工作区”中间页或空白页。
-    // 这里不能用当前 effect 的 cleanup 作为异步取消标记：setIsCreatingFallbackWorkspace
-    // 或 addTab 后的 workspaceShellPath 变化都会让 React 先跑 cleanup，若因此跳过 finally，
-    // 启动 loading gate 会永远保持 true。
-    services.fileService
-      .ensureConversationWorkspace()
-      .then((result) => {
-        // 启动兜底创建目录可能早于会话恢复发起、晚于恢复完成返回。
-        // 返回后必须按 tab store 最新 active workspace 再判一次，避免迟到的默认项目抢走上次恢复的 tab。
-        if (
-          !shouldOpenFallbackWorkspaceAfterCreate({
-            isMounted: rootInnerMountedRef.current,
-            activeWorkspacePath: tabStoreApi.getState().activeWorkspacePath,
-          })
-        ) {
-          return;
-        }
-        handleSelectConversationWorkspace(result.path);
-      })
-      .catch((error) => {
-        if (!rootInnerMountedRef.current) {
-          return;
-        }
-        logger.error("[Root] 启动兜底创建默认 workspace 失败", { error });
-        setWorkspaceActionError(error instanceof Error ? error.message : String(error));
-      })
-      .finally(() => {
-        if (rootInnerMountedRef.current) {
-          setIsCreatingFallbackWorkspace(false);
-        }
-      });
-  }, [
+  useRootFallbackWorkspaceEffect({
+    services,
+    isResolvingStartupAuthState: startupAuthFlow.isResolvingStartupAuthState,
+    isResolvingProviderStartupState: startupAuthFlow.isResolvingProviderStartupState,
+    isRestoring,
+    isBootstrappingInitialWorkspace,
+    isStartupProviderLoginEntryOpen: startupAuthFlow.isStartupProviderLoginEntryOpen,
+    workspaceShellPath,
+    isSettingsTabActive,
     allowOpenWorkspace,
     handleSelectConversationWorkspace,
-    isBootstrappingInitialWorkspace,
-    isResolvingProviderStartupState,
-    isResolvingStartupAuthState,
-    isRestoring,
-    isSettingsTabActive,
-    isStartupProviderLoginEntryOpen,
-    services.fileService,
     setWorkspaceActionError,
-    tabStoreApi,
+    setIsCreatingFallbackWorkspace,
+  });
+
+  const handleWelcomeScreenComplete = startupAuthFlow.createWelcomeScreenCompleteHandler(
     workspaceShellPath,
-  ]);
-
-  useEffect(() => {
-    if (!workspaceShellPath) {
-      return;
-    }
-
-    logger.info(
-      `[Root] settings view ${isSettingsTabActive ? "open" : "closed"} workspace=${workspaceShellPath}`,
-    );
-  }, [isSettingsTabActive, workspaceShellPath]);
-
-  // 左下角账号入口（页脚头像菜单里的「登录 NIBI」）：打开应用内登录 Hero（manual-login）。
-  // Hero 是可关闭的登录页：登录/取消/失败都有可见状态，「稍后」随时回到工作区。
-  // 实际的 startLogin 由 Hero 的 LoginPanel 发起；关闭时取消 pending，避免迟到回调换号。
-  const nibiLogin = useOAuth();
-  const handleOpenLoginEntry = useCallback(() => {
-    if (!isDesktop) {
-      // nibi:// 回调只在桌面端注册；网页端发起登录会停在浏览器里，不如直接说清。
-      toast(intl.formatMessage({ id: "nibi.login.desktopOnly" }));
-      return;
-    }
-    // 已打开的登录/过期页保持原 reason：各 reason 的关闭语义不同（session-expired 不允许「稍后」），
-    // 不能被后到的统一登录请求降级成可关闭的 manual-login。
-    setWelcomeScreenOpenReason((current) => current ?? "manual-login");
-  }, [intl, isDesktop]);
-  openLoginEntryRef.current = handleOpenLoginEntry;
-  useEffect(() => {
-    if (!loginEntryRequest) {
-      return;
-    }
-    // 远控弹层的「登录」、市场活动的登录 CTA 都只往 store 里写请求，真正的入口在 Root。
-    // 这里曾经只做了 `void loginEntryRequest`，没有任何组件消费，导致点击后完全没反应。
-    // 统一走左下角同一入口：Hero 打开后由 LoginPanel 按请求里的 providerId 自动发起登录。
-    handleOpenLoginEntry();
-  }, [handleOpenLoginEntry, loginEntryRequest]);
-  // Hero 的「使用 API key」：关闭登录页并跳到 设置 → 模型配置，不再在登录页里
-  // 引导用户去上游（Z.ai/BigModel）选套餐——分家后那些不是 NIBI 的服务。
-  const handleOpenApiKeySettings = useCallback(() => {
-    void nibiLogin.cancel("nibi");
-    setWelcomeScreenOpenReason(null);
-    setPendingSettingsSectionIntent("modelProvider");
-    tabStoreApi.getState().openSettingsTab();
-  }, [nibiLogin, tabStoreApi]);
-  const handleWelcomeScreenDismiss = useCallback(() => {
-    // 首启门禁的「稍后再说」要持久化：跳过用户不该每次启动都被再拦一次。
-    if (welcomeScreenOpenReason === "startup-provider-required") {
-      persistAccountGateDismissed();
-    }
-    void nibiLogin.cancel("nibi");
-    setWelcomeScreenOpenReason(null);
-  }, [nibiLogin, welcomeScreenOpenReason]);
-  const handleWelcomeScreenComplete = useCallback(
-    async (reason: LoginCompleteReason) => {
-      if (reason === "oauth") {
-        // 登录成功需要可见确认：Hero 会立刻关闭，光靠左下角头像变化太隐蔽。
-        toast(intl.formatMessage({ id: "login.success" }));
-      }
-      await refreshAppSettings();
-      if (
-        welcomeScreenOpenReason !== "startup-provider-required" ||
-        workspaceShellPath ||
-        !allowOpenWorkspace
-      ) {
-        setWelcomeScreenOpenReason(null);
-        return;
-      }
-
-      try {
-        await handleEnsureConversationWorkspace();
-      } catch (error) {
-        logger.error("[Root] 登录后创建默认 workspace 失败", {
-          error,
-          reason,
-        });
-      } finally {
-        setWelcomeScreenOpenReason(null);
-      }
-    },
-    [
-      allowOpenWorkspace,
-      handleEnsureConversationWorkspace,
-      intl,
-      refreshAppSettings,
-      welcomeScreenOpenReason,
-      workspaceShellPath,
-    ],
+    allowOpenWorkspace,
+    handleEnsureConversationWorkspace,
   );
-  const remoteProjectIntentEpoch = useRef(0);
-  const [remoteProjectSelection, setRemoteProjectSelection] = useState<{
-    host: RemoteProjectHost;
-    path: string;
-    sessionId: string;
-  } | null>(null);
-  const selectDirectoryForRemoteProject = useCallback(
-    async (sessionId: string, path: string, localWorkspacePath?: string) => {
-      const epoch = remoteProjectIntentEpoch.current;
-      const session = useRemoteWorkspaceSessionStore.getState().sessionsById[sessionId];
-      if (!session?.target || !services.remoteProjectService)
-        throw new Error("project.connection-unavailable");
-      const identity = session.sourceServerId
-        ? buildServerRemoteWorkspaceIdentity({
-            serverId: session.sourceServerId,
-            workspacePath: path,
-          })
-        : buildRemoteWorkspaceIdentity(path, session.target);
-      const hostId = remoteHostIdFromWorkspaceIdentity(identity);
-      const directory = await services.remoteProjectService.readDirectory();
-      if (epoch !== remoteProjectIntentEpoch.current) throw new Error("project.creation-cancelled");
-      const host = directory.hosts.find((item) => item.id === hostId);
-      if (!host) throw new Error("remote-project.host-removed");
-      if (
-        remoteConnectionOpenPreference?.preferredWorkspaceTabId ||
-        remoteConnectionOpenPreference?.preferredProjectEntryId
-      ) {
-        // 原项目的认证/安装/升级完成应回到原目录，不能误入新建项目编辑。
-        const retained = directory.entries.find(
-          (entry) =>
-            entry.hostId === host.id &&
-            (!remoteConnectionOpenPreference.preferredProjectEntryId ||
-              entry.id === remoteConnectionOpenPreference.preferredProjectEntryId) &&
-            (entry.roots.some((root) => root.rootPath === path) ||
-              entry.legacyWorkspace?.workspacePath === path),
-        );
-        if (!retained)
-          throw Object.assign(new Error("remote-project.entry-not-found"), {
-            code: "remote-connection-canceled",
-          });
-        let draftProjectId: string | undefined;
-        // 会话重连只恢复原选择；打开项目才解析草稿归属，避免阻止已删除项目的历史会话重连。
-        if (!remoteConnectionOpenPreference.preferredWorkspaceTabId) {
-          if (!services.projectService) throw new Error("project.service-unavailable");
-          // 入口 ID 只校验成员，不会初始化草稿归属；不能沿用本地同目录旧缓存。
-          const project = resolveEntryProject(
-            retained,
-            await services.projectService.readTree({ hostId: host.id }),
-          );
-          if (!project || project.deleted || !project.roots.some((root) => root.rootPath === path))
-            throw new Error("project.not-found");
-          draftProjectId = project.id;
-        }
-        await remoteWorkspaceController.dispatch({
-          type: "open-project",
-          sourceServerId: session.sourceServerId ?? "",
-          remoteSessionId: sessionId,
-          path,
-          localWorkspacePath,
-          preparedWorkspaceIdentity: identity,
-          draftProjectId,
-          isCurrent: async () => {
-            if (epoch !== remoteProjectIntentEpoch.current) return false;
-            // bind 会等待远端 IO；初检快照不能授权迟到结果复活已移除/换代的成员。
-            const current = await services.remoteProjectService!.readDirectory();
-            return (
-              epoch === remoteProjectIntentEpoch.current &&
-              current.hosts.some(
-                (item) => item.id === host.id && item.membershipId === host.membershipId,
-              ) &&
-              current.entries.some(
-                (entry) =>
-                  entry.id === retained.id &&
-                  entry.hostId === host.id &&
-                  (entry.roots.some((root) => root.rootPath === path) ||
-                    entry.legacyWorkspace?.workspacePath === path),
-              )
-            );
-          },
-        });
-        return;
-      }
-      // 选目录只进入项目编辑，保存与入口登记完成之前不打开会话。
-      setRemoteProjectSelection({ host, path, sessionId });
-    },
-    [
-      services.remoteProjectService,
-      services.projectService,
-      remoteConnectionOpenPreference,
-      remoteWorkspaceController,
-    ],
-  );
-  const handleRemoteConnectionDialogOpenChange = useCallback((open: boolean) => {
-    const target =
-      deviceAdditionReturn.current?.completion === "delivered"
-        ? undefined
-        : deviceAdditionReturn.current?.target;
-    if (target?.isCurrent()) target.onVisibilityChange?.(open);
-    if (!open) remoteProjectIntentEpoch.current++;
-    setRemoteConnectionDialogOpen(open);
-  }, []);
-  const handleRemoteProjectIntentCleared = useCallback(() => {
-    // 改选新连接只清除原项目恢复意图；从设置进入仍须独立完成设备管理。
-    setRemoteConnectionOpenPreference((current) =>
-      current?.completion === "device-management"
-        ? { completion: "device-management", returnTarget: current.returnTarget }
-        : null,
-    );
-  }, []);
 
-  const remoteConnectionDialog = allowRemoteWorkspace ? (
-    <>
-      {remoteProjectSelection && services.projectService && services.remoteProjectService ? (
-        <RemoteProjectPicker
-          key={remoteProjectSelection.host.membershipId}
-          host={remoteProjectSelection.host}
-          initialRoots={[remoteProjectSelection.path]}
-          service={services.projectService}
-          remoteService={services.remoteProjectService}
-          onClose={() => {
-            remoteProjectIntentEpoch.current++;
-            const sessionId = remoteProjectSelection.sessionId;
-            setRemoteProjectSelection(null);
-            void handleCancelRemoteProject(sessionId).catch((error) =>
-              logger.warn("[Root] 释放项目创建 attachment 失败", error),
-            );
-          }}
-          onSaved={async () => {}}
-        />
-      ) : null}
-      {remoteConnectionDialogOpen || remoteConnectionInProgress ? (
-        <Suspense fallback={null}>
-          <SSHDialog
-            completion={remoteConnectionOpenPreference?.completion}
-            onCancelled={(background) => {
-              void finishDeviceAddition(
-                { kind: "cancelled", ...(background ? { background: true } : {}) },
-                background,
-              ).catch((error) => logger.warn("[Root] device addition cancellation failed", error));
-            }}
-            onDeviceConnected={async (sourceServerId, canDeliver) => {
-              if (
-                await finishDeviceAddition({ kind: "connected", sourceServerId }, false, canDeliver)
-              )
-                return;
-              if (canDeliver?.() === false) return;
-              setPendingSettingsSectionIntent("remoteDevices", { sourceServerId });
-              tabStoreApi.getState().openSettingsTab();
-            }}
-            onConnect={handleConnectRemote}
-            onSelectProject={selectDirectoryForRemoteProject}
-            onCancelSession={handleCancelRemoteProject}
-            localWorkspacePath={localWorkspacePathForRemoteConnection}
-            isWindowsDesktop={isWindowsDesktop}
-            remoteWorkspaceSessions={remoteWorkspaceSessions}
-            open={remoteConnectionDialogOpen && !remoteProjectSelection}
-            onOpenChange={handleRemoteConnectionDialogOpenChange}
-            onProjectIntentCleared={handleRemoteProjectIntentCleared}
-            onFlowActiveChange={setRemoteConnectionInProgress}
-            onFlowRequestIdChange={setRemoteConnectionRequestId}
-            onFlowTargetChange={handleRemoteConnectionTargetChange}
-            openIntentId={remoteConnectionOpenIntentId}
-            initialFailure={remoteConnectionOpenPreference?.initialFailure}
-            preferredKind={remoteConnectionOpenPreference?.preferredKind}
-            preferredWslDistro={remoteConnectionOpenPreference?.preferredWslDistro}
-            preferredSourceServerId={remoteConnectionOpenPreference?.preferredSourceServerId}
-            preferredProfileId={remoteConnectionOpenPreference?.preferredProfileId}
-            preferredDirectoryPath={remoteConnectionOpenPreference?.preferredDirectoryPath}
-            preferredTarget={remoteConnectionOpenPreference?.preferredTarget}
-            hideTriggerWhenClosed
-          />
-        </Suspense>
-      ) : null}
-    </>
+  // Bug 原因（2026-08-16 web 远控卡死）：官方版本请求安全校验应答方曾只随桌面正在展示的
+  // session pane 挂载，web 远控新建会话时桌面没有对应 pane、web 端无应答方，
+  // headers 请求永远滞留 pending，任务永久「工作中」。应答方必须常驻桌面窗口、
+  // 覆盖每个打开的 workspace tab，与展示状态解耦；Web 端保持零订阅，桌面仍是唯一权威。
+  const requestSecurityBridgeNode = isDesktop ? (
+    <RequestSecurityWorkspaceBridge workspaceTabs={windowWorkspaceTabs} />
   ) : null;
-  const directoryBrowserDialog = directoryBrowserOpen ? (
-    <ScopedErrorBoundary
-      scope="directory-browser"
-      resetKeys={["directory-browser"]}
-      variant="silent"
-    >
-      <DirectoryBrowser
-        services={services}
-        onCancel={() => setDirectoryBrowserOpen(false)}
-        onSelect={(path) => {
-          setDirectoryBrowserOpen(false);
-          void handleSelectProject(path);
-        }}
+  const rootModelSelectionErrorNode = (
+    <RootModelSelectionErrorBanner
+      intl={intl}
+      state={rootModelSelectionRead.state}
+      onReload={rootModelSelectionRead.reload}
+    />
+  );
+  const remoteProjectPickerNode =
+    remoteController.remoteProjectSelection &&
+    services.projectService &&
+    services.remoteProjectService ? (
+      <RemoteProjectPicker
+        key={remoteController.remoteProjectSelection.host.membershipId}
+        host={remoteController.remoteProjectSelection.host}
+        initialRoots={[remoteController.remoteProjectSelection.path]}
+        service={services.projectService}
+        remoteService={services.remoteProjectService}
+        onClose={remoteController.handleCancelSelectedRemoteProject}
+        onSaved={async () => {}}
       />
-    </ScopedErrorBoundary>
-  ) : null;
-
-  useEffect(() => {
-    const wasInProgress = previousRemoteConnectionInProgressRef.current;
-    if (!wasInProgress && remoteConnectionInProgress) {
-      resetRemoteConnectionLogs();
-    }
-    previousRemoteConnectionInProgressRef.current = remoteConnectionInProgress;
-  }, [remoteConnectionInProgress, resetRemoteConnectionLogs]);
+    ) : null;
+  const remoteConnectionDialog = (
+    <RootRemoteConnectionDialogHost
+      allowRemoteWorkspace={allowRemoteWorkspace}
+      remoteProjectSelection={remoteController.remoteProjectSelection}
+      remoteProjectPickerNode={remoteProjectPickerNode}
+      remoteConnectionDialogOpen={remoteController.remoteConnectionDialogOpen}
+      remoteConnectionInProgress={remoteController.remoteConnectionInProgress}
+      remoteConnectionOpenPreference={remoteController.remoteConnectionOpenPreference}
+      remoteConnectionOpenIntentId={remoteController.remoteConnectionOpenIntentId}
+      localWorkspacePathForRemoteConnection={localWorkspacePathForRemoteConnection}
+      isWindowsDesktop={isWindowsDesktop}
+      remoteWorkspaceSessions={remoteWorkspaceSessions}
+      finishDeviceAddition={remoteController.finishDeviceAddition}
+      onConnect={handleConnectRemote}
+      onSelectProject={remoteController.selectDirectoryForRemoteProject}
+      onCancelSession={handleCancelRemoteProject}
+      onOpenChange={remoteController.handleRemoteConnectionDialogOpenChange}
+      onProjectIntentCleared={remoteController.handleRemoteProjectIntentCleared}
+      onFlowActiveChange={remoteController.setRemoteConnectionInProgress}
+      onFlowRequestIdChange={remoteController.setRemoteConnectionRequestId}
+      onFlowTargetChange={handleRemoteConnectionTargetChange}
+    />
+  );
+  const directoryBrowserDialog = (
+    <RootDirectoryBrowserDialog
+      open={remoteController.directoryBrowserOpen}
+      services={services}
+      onClose={() => remoteController.setDirectoryBrowserOpen(false)}
+      onSelectProject={handleSelectProject}
+    />
+  );
 
   const settingsLayerProps = {
     isDesktop,
@@ -1534,7 +605,7 @@ function RootInner({
     onCreateTask: handleCreateTask,
     onOpenWorkspace: handleOpenWorkspace,
     allowOpenWorkspace,
-    onLogin: !user ? handleOpenLoginEntry : undefined,
+    onLogin: !user ? startupAuthFlow.handleOpenLoginEntry : undefined,
     onLogout: user ? handleLogout : undefined,
     user,
   };
@@ -1555,7 +626,7 @@ function RootInner({
     );
   }
 
-  if (welcomeScreenOpenReason) {
+  if (startupAuthFlow.welcomeScreenOpenReason) {
     return (
       <RootShell>
         {rootModelSelectionErrorNode}
@@ -1565,11 +636,11 @@ function RootInner({
         <Suspense fallback={null}>
           <WelcomeScreen
             onComplete={handleWelcomeScreenComplete}
-            onOpenModelSettings={handleOpenApiKeySettings}
+            onOpenModelSettings={startupAuthFlow.handleOpenApiKeySettings}
             onDismiss={
-              welcomeScreenOpenReason === "manual-login" ||
-              welcomeScreenOpenReason === "startup-provider-required"
-                ? handleWelcomeScreenDismiss
+              startupAuthFlow.welcomeScreenOpenReason === "manual-login" ||
+              startupAuthFlow.welcomeScreenOpenReason === "startup-provider-required"
+                ? startupAuthFlow.handleWelcomeScreenDismiss
                 : undefined
             }
           />
@@ -1617,10 +688,12 @@ function RootInner({
   }
 
   if (!workspaceShellPath) {
-    return remoteConnectionDialogOpen || directoryBrowserOpen || rootModelSelectionErrorNode ? (
+    return remoteController.remoteConnectionDialogOpen ||
+      remoteController.directoryBrowserOpen ||
+      rootModelSelectionRead.state.status === "error" ? (
       <RootShell>
         {rootModelSelectionErrorNode}
-        {remoteConnectionDialogOpen ? remoteConnectionDialog : null}
+        {remoteController.remoteConnectionDialogOpen ? remoteConnectionDialog : null}
         {directoryBrowserDialog}
       </RootShell>
     ) : null;
@@ -1682,19 +755,19 @@ function RootInner({
                   handleOpenWorkspace={handleOpenWorkspace}
                   handleOpenFolderFromWorkspaceMenu={handleOpenFolderFromWorkspaceMenu}
                   handleOpenRemoteWorkspace={
-                    allowRemoteWorkspace ? handleOpenRemoteConnection : undefined
+                    allowRemoteWorkspace ? remoteController.handleOpenRemoteConnection : undefined
                   }
-                  remoteConnectionInProgress={remoteConnectionInProgress}
+                  remoteConnectionInProgress={remoteController.remoteConnectionInProgress}
                   remoteWorkspaceSessions={remoteWorkspaceSessions}
                   allowRemoteWorkspace={allowRemoteWorkspace}
                   handleBackFromSettings={handleBackFromSettings}
                   handleLogout={user ? handleLogout : undefined}
-                  onLogin={!user ? handleOpenLoginEntry : undefined}
+                  onLogin={!user ? startupAuthFlow.handleOpenLoginEntry : undefined}
                   user={user}
                   reconnectingRemoteWorkspaceKeys={reconnectingRemoteWorkspaceKeys}
                   remoteWorkspaceRecoveryByWorkspaceKey={remoteWorkspaceRecoveryByWorkspaceKey}
                   remoteWorkspaceErrorByWorkspaceKey={remoteWorkspaceErrorByWorkspaceKey}
-                  remoteConnectionLogs={remoteConnectionLogs}
+                  remoteConnectionLogs={remoteController.remoteConnectionLogs}
                   allowOpenWorkspace={allowOpenWorkspace}
                   webRemoteControlWorkspaceSwitcher={webRemoteControlWorkspaceSwitcher}
                   initialSidebarFileTreeOpen={initialSidebarFileTreeOpen}

@@ -4,7 +4,14 @@ version: 1
 modules:
   - id: rpc
     roots: [packages/rpc/src]
-    managed: false
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/rpc/src/index.ts
+      - packages/rpc/src/contract.ts
+    layers:
+      adapters: .
+    owner: platform
   - id: shared
     roots: [packages/shared/src]
     managed: false
@@ -19,12 +26,46 @@ modules:
       - packages/shared/src/source-server/index.ts
       - packages/shared/src/source-server/contract.ts
     owner: remote
+  - id: nibi-session-projection
+    roots: [packages/shared/src/nibi-session-projection]
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/shared/src/nibi-session-projection/index.ts
+      - packages/shared/src/nibi-session-projection/contract.ts
+    layers:
+      domain: .
+    owner: conversation
+  - id: ui-nibi-session-projection
+    roots: [packages/ui/src/lib/nibi-session-projection]
+    managed: true
+    requires: [nibi-session-projection, shared, ui]
+    publicEntrypoints:
+      - packages/ui/src/lib/nibi-session-projection/index.ts
+      - packages/ui/src/lib/nibi-session-projection/contract.ts
+    layers:
+      app: .
+    owner: conversation
   - id: provider
     roots: [packages/provider/src]
-    managed: false
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/provider/src/index.ts
+      - packages/provider/src/contract.ts
+    layers:
+      domain: .
+    owner: provider
   - id: provider-node
     roots: [packages/provider-node/src]
-    managed: false
+    managed: true
+    requires: [provider, shared]
+    publicEntrypoints:
+      - packages/provider-node/src/index.ts
+      - packages/provider-node/src/contract.ts
+    layers:
+      adapters: .
+    owner: provider
   - id: services
     roots: [packages/services/src]
     managed: false
@@ -50,13 +91,64 @@ modules:
     owner: desktop-settings
   - id: client
     roots: [packages/client/src]
-    managed: false
+    managed: true
+    requires: [rpc, services, shared, web-remote-relay]
+    publicEntrypoints:
+      - packages/client/src/index.ts
+      - packages/client/src/globals.d.ts
+      - packages/client/src/contract.ts
+    layers:
+      adapters: .
+    owner: rpc
   - id: server
     roots: [packages/server/src]
-    managed: false
+    managed: true
+    requires: [rpc, services, shared]
+    publicEntrypoints:
+      - packages/server/src/index.ts
+      - packages/server/src/stdio.ts
+      - packages/server/src/contract.ts
+      - packages/server/src/remote/index.ts
+      - packages/server/src/remote/backend.ts
+      - packages/server/src/remote/closeEvent.ts
+      - packages/server/src/remote/create-backend.ts
+      - packages/server/src/remote/detectEnv.ts
+      - packages/server/src/remote/docker-backend.ts
+      - packages/server/src/remote/docker-detect.ts
+      - packages/server/src/remote/posixShell.ts
+      - packages/server/src/remote/remoteAssetCdn.ts
+      - packages/server/src/remote/remoteAssetInstaller.ts
+      - packages/server/src/remote/remoteAssetNetwork.ts
+      - packages/server/src/remote/remoteAssetPreflight.ts
+      - packages/server/src/remote/remoteConnectionProgressContext.ts
+      - packages/server/src/remote/remotePlatformSupport.ts
+      - packages/server/src/remote/ssh-backend.ts
+      - packages/server/src/remote/sshAuth.ts
+      - packages/server/src/remote/sshUploadProgress.ts
+      - packages/server/src/remote/wsl-backend.ts
+      - packages/server/src/remote/wsl-detect.ts
+      - packages/server/src/remote/wslProxy.ts
+      - packages/server/src/source-server/index.ts
+      - packages/server/src/source-server/sourceServerProbe.ts
+      - packages/server/src/source-server/sourceServerReleaseDownload.ts
+      - packages/server/src/source-server/sourceServerTransportRuntime.ts
+      - packages/server/src/source-server/sourceServerTransportTypes.ts
+      - packages/server/src/source-server/transportAdapter.ts
+    layers:
+      adapters: .
+    owner: remote
   - id: nibi-server-cli
     roots: [packages/nibi-server-cli/src]
-    managed: false
+    managed: true
+    requires: [rpc, services, shared]
+    publicEntrypoints:
+      - packages/nibi-server-cli/src/index.ts
+      - packages/nibi-server-cli/src/main.ts
+      - packages/nibi-server-cli/src/contracts.ts
+      - packages/nibi-server-cli/src/contract.ts
+    layers:
+      adapters: .
+    owner: remote
   - id: ui
     roots: [packages/ui/src]
     managed: false
@@ -71,10 +163,26 @@ modules:
     managed: false
   - id: stream-animate
     roots: [packages/stream-animate/src]
-    managed: false
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/stream-animate/src/server/index.ts
+      - packages/stream-animate/src/App.tsx
+      - packages/stream-animate/src/contract.ts
+    layers:
+      app: .
+    owner: devtools
   - id: e2e-report
     roots: [packages/e2e-report/src]
-    managed: false
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/e2e-report/src/node/index.ts
+      - packages/e2e-report/src/viewer/App.tsx
+      - packages/e2e-report/src/contract.ts
+    layers:
+      app: .
+    owner: devtools
   - id: nibi-cli
     roots: [apps/nibi-cli]
     managed: false
@@ -513,6 +621,24 @@ modules:
       ui: ui
     layerOrder: [app, ui]
     owner: remote
+  # ui-root-shell：Root 根组件的应用级 hooks 与弹窗宿主模块。
+  - id: ui-root-shell
+    roots:
+      - packages/ui/src/root-shell
+    managed: true
+    requires:
+      - data-sync
+      - project-sidebar
+      - remote-connection-flow
+      - services
+      - shared
+      - ui
+    publicEntrypoints:
+      - packages/ui/src/root-shell/index.ts
+      - packages/ui/src/root-shell/contract.ts
+    layers:
+      app: .
+    owner: desktop
   # project-workflow：由 architecture:adopt 登记
   - id: project-workflow
     roots:
@@ -530,6 +656,38 @@ modules:
     layers:
       app: .
     owner: conversation
+  # host-wiring：Host 入口拆分后的子模块（logging/media/cron/telemetry/proxy/controller/ports/handlers）。
+  - id: host-wiring
+    roots:
+      - packages/desktop/src/host/wiring
+    managed: true
+    requires:
+      - desktop
+      - host-database-startup
+      - rpc
+      - server
+      - services
+      - shared
+    publicEntrypoints:
+      - packages/desktop/src/host/wiring/index.ts
+      - packages/desktop/src/host/wiring/contract.ts
+    layers:
+      adapters: .
+    owner: desktop
+  - id: desktop-browser-guest
+    roots:
+      - packages/desktop/src/main/browserView/guest
+    managed: true
+    requires:
+      - browser-local-preview
+      - desktop
+      - shared
+    publicEntrypoints:
+      - packages/desktop/src/main/browserView/guest/index.ts
+      - packages/desktop/src/main/browserView/guest/contract.ts
+    layers:
+      adapters: .
+    owner: desktop
   # host-database-startup：由 architecture:adopt 登记
   - id: host-database-startup
     roots:
@@ -1040,6 +1198,63 @@ modules:
     layers:
       adapters: .
     owner: desktop
+  # services-nibi-task-adapter：nibiTaskServiceAdapter 拆分后的内聚适配器子模块。
+  - id: services-nibi-task-adapter
+    roots:
+      - packages/services/src/nibi-agent/task-adapter
+    managed: true
+    requires:
+      - nibi-session-projection
+      - rpc
+      - services
+      - session
+      - shared
+    publicEntrypoints:
+      - packages/services/src/nibi-agent/task-adapter/index.ts
+      - packages/services/src/nibi-agent/task-adapter/contract.ts
+    layers:
+      adapters: .
+    owner: agent
+  # services-bots：botsService 拆分后的内聚多端 Bot 运行时子模块。
+  - id: services-bots
+    roots:
+      - packages/services/src/bots/service
+    managed: true
+    requires:
+      - bot-project-runtime
+      - project
+      - project-catalog
+      - provider
+      - remote-projects
+      - rpc
+      - services
+      - session
+      - shared
+    publicEntrypoints:
+      - packages/services/src/bots/service/index.ts
+      - packages/services/src/bots/service/contract.ts
+    layers:
+      adapters: .
+    owner: conversation
+  # services-nibi-agent：nibiAgentService 拆分后的内聚 NIBI Protocol 宿主子模块。
+  - id: services-nibi-agent
+    roots:
+      - packages/services/src/nibi-agent/service
+    managed: true
+    requires:
+      - app-control
+      - mcp-apps-protocol
+      - provider
+      - rpc
+      - services
+      - session
+      - shared
+    publicEntrypoints:
+      - packages/services/src/nibi-agent/service/index.ts
+      - packages/services/src/nibi-agent/service/contract.ts
+    layers:
+      adapters: .
+    owner: agent
   # services-mcp-trust：工作区 MCP 信任的跨 Environment 共用实现（Desktop 本机与远端 Host）。
   - id: services-mcp-trust
     roots:
@@ -1083,6 +1298,30 @@ modules:
     layers:
       ui: .
     owner: ui
+  # ui-session-pane：SessionPane 会话窗口拆分后的编排 hooks 与辅助子模块。
+  - id: ui-session-pane
+    roots:
+      - packages/ui/src/v4/session-pane
+    managed: true
+    requires:
+      - composer-edit-mode
+      - conversation-share-interaction
+      - gen-ui-protocol
+      - plugin-ui
+      - project-sidebar
+      - provider
+      - selection-comment
+      - services
+      - shared
+      - side-pane-full-view
+      - ui
+      - ui-workspace-mcp-trust
+    publicEntrypoints:
+      - packages/ui/src/v4/session-pane/index.ts
+      - packages/ui/src/v4/session-pane/contract.ts
+    layers:
+      app: .
+    owner: conversation
 
   # windows-runtime-host：Windows Agent CLI 的原生 Job 归属边界（helper 契约 + Host 启动/清理）。
   # 原生 helper 让 CLI 以 suspended 创建并直接归组；helper/Host 崩溃时 KILL_ON_JOB_CLOSE 结束整棵树。
@@ -1464,9 +1703,8 @@ exceptions:
       - packages/desktop/src/host/localPluginManagementService.ts
       - packages/services/src/nibi-agent/taskStreamFromV4.ts
       - packages/services/src/nibi-agent/nodeReplHostEnv.ts
-      - packages/nibi-server-cli/src/packaging/nodeDistIntegrity.ts
     reason: >-
-      Rust 内核改造期间的六个新文件：storage-paths / plugin-management 是从 bootstrap 既有实现抽出的 同层文件，localPluginManagementService 让插件管理留在 Host（不再转 agent），taskStreamFromV4 是 v4 事件到旧 task 事件的投影，nodeReplHostEnv 把 Host 注入的 node_repl 执行面投影成子进程环境， nodeDistIntegrity 是 Server CLI 下载 Node 二进制的 sha256 校验。 四处所属目录（nibi-cli bootstrap、desktop/host、services/nibi-agent、nibi-server-cli）都还是 上游的未受管大区，逐个接管要单独一轮模块边界重构；这里按路径逐个登记，不放开整目录。
+      Rust 内核改造期间的五个新文件：storage-paths / plugin-management 是从 bootstrap 既有实现抽出的 同层文件，localPluginManagementService 让插件管理留在 Host（不再转 agent），taskStreamFromV4 是 v4 事件到旧 task 事件的投影，nodeReplHostEnv 把 Host 注入的 node_repl 执行面投影成子进程环境。 三处所属目录（nibi-cli bootstrap、desktop/host、services/nibi-agent）都还是 上游的未受管大区，逐个接管要单独一轮模块边界重构；这里按路径逐个登记，不放开整目录。
 
   - id: commands-data-sync-storage-split
     rule: unmanaged-new-file
@@ -1570,13 +1808,6 @@ exceptions:
       - apps/nibi-cli/packages/tui/src/app-locale.ts
     reason: >-
       TUI 启动参数与界面语言共用的窄工具，随 NIBI 品牌化新增；apps/nibi-cli 仍是 managed:false 的遗留大区，按路径准入。
-
-  - id: server-builtin-provider-config
-    rule: unmanaged-new-file
-    paths:
-      - packages/server/src/bundledNibiBuiltinProviderConfig.ts
-    reason: >-
-      Source Server 随包内置 provider 配置的读取入口，随服务端 NIBI 化新增； packages/server 仍是 managed:false 的遗留大区，按路径准入。
 
   - id: services-nibi-runtime-settings
     rule: unmanaged-new-file

@@ -6,8 +6,8 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 
 /** Host 入口依赖 Electron utilityProcess；执行真实函数体，平台与连接端口在本边界注入。 */
-async function loadHostSource() {
-  const file = new URL("../src/host/index.ts", import.meta.url);
+async function loadHostSource(relativePath = "../src/host/index.ts") {
+  const file = new URL(relativePath, import.meta.url);
   return ts.createSourceFile(
     file.pathname,
     await readFile(file, "utf8"),
@@ -40,7 +40,7 @@ describe("Window Host 的 Source 重连与数据库启动整合", () => {
   it.each([true, false, undefined])(
     "Source 遥测初始声明为 %s 时按能力门控，重连换代刷新能力并释放旧订阅",
     async (initialTelemetryCapability) => {
-      const source = await loadHostSource();
+      const source = await loadHostSource("../src/host/wiring/remoteConnectionHandle.ts");
       const node = source.statements.find(
         (item): item is ts.FunctionDeclaration =>
           ts.isFunctionDeclaration(item) &&
@@ -80,12 +80,16 @@ describe("Window Host 的 Source 重连与数据库启动整合", () => {
         `${compile(node.getText(source))};createWindowRemoteConnectionHandle;`,
         {
           connectSourceServerTarget,
-          activeServices: { get: () => clientConfig },
-          IClientConfigService: {},
-          sourceServerDirectory: {
-            ensureProfile: async () => ({ profileId: "profile-1" }),
-            snapshot: async () => ({ servers: [] }),
+          // 拆分后 wiring 文件经 configureRemoteConnectionHandleRuntime 注入的 Host 可变状态，
+          // 这里只提供连接工厂真正读取的三个字段。
+          hostMutableState: {
+            activeServices: { get: () => clientConfig },
+            sourceServerDirectory: {
+              ensureProfile: async () => ({ profileId: "profile-1" }),
+              snapshot: async () => ({ servers: [] }),
+            },
           },
+          IClientConfigService: {},
           ensureSourceServerConnectionManager: async () => manager,
           sourceServerDisplayNameById: new Map(),
           parentPort: {},
@@ -160,7 +164,7 @@ describe("Window Host 的 Source 重连与数据库启动整合", () => {
   );
 
   it("数据库准备前不创建业务服务；Source 初始化保留但后台迁移不阻塞 base attachment 和 ready", async () => {
-    const source = await loadHostSource();
+    const source = await loadHostSource("../src/host/wiring/initLocal.ts");
     let initNode: ts.IfStatement | undefined;
     function findInit(node: ts.Node): void {
       if (

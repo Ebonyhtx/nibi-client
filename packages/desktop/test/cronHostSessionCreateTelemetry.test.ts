@@ -7,7 +7,7 @@ let createDispatch: (
 ) => (request: Record<string, unknown>) => Promise<unknown>;
 beforeAll(async () => {
   // 装载生产函数，隔离 host 启动副作用；不复制派发实现。
-  const path = new URL("../src/host/index.ts", import.meta.url);
+  const path = new URL("../src/host/wiring/cronRunDispatch.ts", import.meta.url);
   const source = ts.createSourceFile(
     path.pathname,
     await readFile(path, "utf8"),

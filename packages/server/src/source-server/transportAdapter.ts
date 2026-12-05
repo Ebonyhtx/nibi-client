@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- Source Server transport 在同一适配器内汇合安装、daemon、channel 与 target 生命周期，继续拆分会割裂取消边界。 */
+/* Source Server transport 在同一适配器内汇合安装、daemon、channel 与 target 生命周期，继续拆分会割裂取消边界。 */
 import { Duplex } from "node:stream";
 import {
   isPublicNibiErrorCode,
@@ -17,6 +17,13 @@ import {
   SourceServerProbeEnvironmentError,
 } from "@nibi/server/source-server/sourceServerProbe.js";
 import { buildSourceServerReleaseDownloadCommand } from "@nibi/server/source-server/sourceServerReleaseDownload.js";
+import type {
+  ServerReleaseAsset,
+  SourceServerIngressInfo,
+  SourceServerProbeOptions,
+  SourceServerProbeResult,
+  TransportContext,
+} from "@nibi/server/source-server/sourceServerTransportTypes.js";
 import {
   collectCommand,
   duplexFromStdio,
@@ -28,44 +35,13 @@ import {
 } from "@nibi/server/source-server/sourceServerTransportRuntime.js";
 
 export type { RemoteExecResult } from "@nibi/server/source-server/sourceServerTransportRuntime.js";
-
-export interface SourceServerProbeResult {
-  platform: string;
-  arch: string;
-  installed: boolean;
-  installPath?: string;
-  installedVersion?: string;
-  installedArchiveSha256?: string;
-  daemonStatus?: Record<string, unknown> & { state: string; port?: number };
-}
-
-export interface SourceServerProbeOptions {
-  includeReleaseIdentity?: boolean;
-}
-
-export interface SourceServerIngressInfo {
-  port: number;
-  ingressToken: string;
-}
-
-export interface ServerReleaseAsset {
-  localArchivePath?: string;
-  target: string;
-  version: string;
-  sha256: string;
-  sizeBytes: number;
-  urls: string[];
-}
-
-export interface TransportContext {
-  signal?: AbortSignal;
-  onLog?: (event: {
-    phase: string;
-    message: string;
-    progress?: number;
-    level?: "info" | "warn" | "error";
-  }) => void;
-}
+export type {
+  ServerReleaseAsset,
+  SourceServerIngressInfo,
+  SourceServerProbeOptions,
+  SourceServerProbeResult,
+  TransportContext,
+} from "@nibi/server/source-server/sourceServerTransportTypes.js";
 
 export interface SourceServerInstallOrUpdateOptions {
   force?: boolean;
