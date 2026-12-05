@@ -45,27 +45,27 @@
     {
       "capability": "tool.EnterWorktree",
       "side": "rust",
-      "reason": "Rust 的 worktree 进入工具；Node builtInTools 当前没有同名处理器。"
+      "reason": "Rust 的 worktree 进入工具，提示词限定只在用户或项目指令明确要求 worktree 时使用。2026-12-06 评估后不向 Node 补齐：桌面的受管 worktree 由 Host 自己执行 git worktree add（packages/services/src/git/managedWorktree.ts），不经过内核工具；远端 Node 会话需要隔离时模型用 Bash 里的 git 命令即可。"
     },
     {
       "capability": "tool.ExitWorktree",
       "side": "rust",
-      "reason": "Rust 的 worktree 退出工具；Node builtInTools 当前没有同名处理器。"
+      "reason": "配套 EnterWorktree 的退出工具。进入工具不向 Node 补齐，单独补退出工具没有意义；见 tool.EnterWorktree。"
     },
     {
       "capability": "tool.Monitor",
       "side": "rust",
-      "reason": "Rust 的 Monitor 工具；Node builtInTools 当前没有同名处理器。"
+      "reason": "Rust 的持续事件监控工具：后台脚本 stdout 每行一条通知进聊天、200ms 批处理、过量自动停，另有 WebSocket 源。2026-12-06 评估后不向 Node 补齐：一次性等待已有双实现的 Bash run_in_background，定时触发已有 CronCreate；Monitor 需要内核新增一条逐行事件的会话通知通道，而 Node 内核只服务远端 Source Server、DWF 与插件宿主。将来要补时复用 runtime 的 enqueueBackgroundTaskNotification。"
     },
     {
       "capability": "tool.ReportFindings",
       "side": "rust",
-      "reason": "Rust 的代码评审 findings 工具（kernel/prompts/tools/ReportFindings.json，runtime 默认注册）；Node builtInTools 当前没有同名处理器，也没有指示模型调用它的评审提示词。"
+      "reason": "Rust 的代码评审 findings 工具（kernel/prompts/tools/ReportFindings.json，runtime 默认注册）。2026-12-06 评估后不向 Node 补齐：它只被 Rust 的评审子代理提示词调用，Node 没有这份提示词，补了工具也没有调用方；Node 的评审子代理用文本返回结论。"
     },
     {
       "capability": "tool.ScheduleWakeup",
       "side": "rust",
-      "reason": "Rust 的 /loop 自定节奏工具，依赖 Rust CronBoard 的 loop 唤醒；Node 没有 /loop 运行时，builtInTools 当前也没有同名处理器。"
+      "reason": "Rust 的 /loop 自定节奏工具，依赖 Rust CronBoard 的 loop 唤醒。2026-12-06 评估后不向 Node 补齐：Node 没有 /loop 运行时，单补工具无法工作；定时触发已有双实现的 CronCreate。"
     },
     {
       "capability": "permission.nodeCategories",
