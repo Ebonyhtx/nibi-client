@@ -31,10 +31,7 @@ let cachedEarlyBootstrapSettings:
 export function readCachedBootstrapSettingsRaw(
   settingsFile: string = resolveBootstrapSettingsFile(),
 ): unknown {
-  if (
-    cachedEarlyBootstrapSettings &&
-    cachedEarlyBootstrapSettings.settingsFile === settingsFile
-  ) {
+  if (cachedEarlyBootstrapSettings && cachedEarlyBootstrapSettings.settingsFile === settingsFile) {
     return cachedEarlyBootstrapSettings.rawValue;
   }
 
@@ -57,9 +54,7 @@ function readBootstrapDataBaseDirFromDisk(
   return extractBootstrapDataBaseDir(readCachedBootstrapSettingsRaw(settingsFile));
 }
 
-export function applyEarlyDataBaseDirBootstrap(
-  rawSettings?: unknown,
-): string | null {
+export function applyEarlyDataBaseDirBootstrap(rawSettings?: unknown): string | null {
   const dataBaseDir =
     rawSettings === undefined
       ? readBootstrapDataBaseDirFromDisk()

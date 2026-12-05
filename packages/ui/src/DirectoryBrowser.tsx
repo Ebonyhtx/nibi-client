@@ -3,12 +3,7 @@ import type { IServiceAccessor } from "@nibi/services";
 import type { FileEntry } from "@nibi/shared";
 import { FolderIcon, FolderSymlinkIcon, LoaderIcon } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog.js";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog.js";
 import { Input } from "@/components/ui/input.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";

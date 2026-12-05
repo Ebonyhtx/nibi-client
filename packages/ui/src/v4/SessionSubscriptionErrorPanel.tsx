@@ -73,7 +73,12 @@ export function SessionSubscriptionErrorPanel({
           <Button type="button" variant="outline" size="sm" onClick={handleOpenFeedback}>
             {intl.formatMessage({ id: "chat.error.feedback" })}
           </Button>
-          <Button type="button" size="sm" data-testid={TID_V4_RETRY_SUBSCRIBE} onClick={onReconnect}>
+          <Button
+            type="button"
+            size="sm"
+            data-testid={TID_V4_RETRY_SUBSCRIBE}
+            onClick={onReconnect}
+          >
             {intl.formatMessage({ id: "workspaceSidebar.reconnect" })}
           </Button>
         </div>

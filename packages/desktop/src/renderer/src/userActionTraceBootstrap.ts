@@ -6,7 +6,10 @@ import {
   type IPlatformService,
   type RendererActionTraceConfigV1,
 } from "@nibi/shared";
-import { RendererUserActionTelemetry, setUserActionTelemetry } from "@nibi/ui/user-action-telemetry";
+import {
+  RendererUserActionTelemetry,
+  setUserActionTelemetry,
+} from "@nibi/ui/user-action-telemetry";
 
 export function initializeDesktopUserActionTrace(options: {
   platform: IPlatformService;

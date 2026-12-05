@@ -1958,7 +1958,9 @@ export function SettingsPage({
                       />
                     </div>
                   </div>
-                  <SettingsMachinesProvider servers={sourceManagementSnapshot?.servers ?? EMPTY_SETTINGS_SERVERS}>
+                  <SettingsMachinesProvider
+                    servers={sourceManagementSnapshot?.servers ?? EMPTY_SETTINGS_SERVERS}
+                  >
                     <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
                       <div
                         className={cn(

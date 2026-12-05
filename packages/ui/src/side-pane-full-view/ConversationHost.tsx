@@ -587,7 +587,9 @@ export function SidePaneFullViewConversationHost({
             // 输入层：收起态外壳就是输入框（带阴影），展开态内缩 1px 露出抽屉边框。
             isFloating &&
               "absolute z-10 h-[var(--side-pane-full-view-clip-height)] overflow-hidden",
-            isFloating && !isExpanded && "inset-x-0 bottom-0 rounded-2xl shadow-[var(--nibi-shadow-popover)]",
+            isFloating &&
+              !isExpanded &&
+              "inset-x-0 bottom-0 rounded-2xl shadow-[var(--nibi-shadow-popover)]",
             isExpanded && "inset-x-px bottom-px rounded-b-2xl",
             // 最小化时输入层不可见，但保持浮窗宽度排版，不随 48px 的按钮重排。
             isMinimized && "invisible w-[var(--side-pane-full-view-frame-width)]",

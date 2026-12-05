@@ -57,7 +57,11 @@ export class BotsRepo {
     const path = join(this.configDir, BOTS_CONFIG_FILE);
     return withFileLock(path, async () => {
       const signature = await readStatSignature(path);
-      if (signature && this.cachedConfig?.path === path && this.cachedConfig.signature === signature) {
+      if (
+        signature &&
+        this.cachedConfig?.path === path &&
+        this.cachedConfig.signature === signature
+      ) {
         return structuredClone(this.cachedConfig.value);
       }
       const current = await readOptionalJson(path);
@@ -85,7 +89,9 @@ export class BotsRepo {
     await withFileLock(path, async () => {
       await writeJson(path, parsed);
       const signature = await readStatSignature(path);
-      this.cachedConfig = signature ? { path, signature, value: structuredClone(parsed) } : undefined;
+      this.cachedConfig = signature
+        ? { path, signature, value: structuredClone(parsed) }
+        : undefined;
     });
     return parsed;
   }
@@ -134,7 +140,9 @@ export class BotsRepo {
       const parsed = botsStateFileSchema.parse(state);
       await writeJson(path, parsed);
       const signature = await readStatSignature(path);
-      this.cachedState = signature ? { path, signature, value: structuredClone(parsed) } : undefined;
+      this.cachedState = signature
+        ? { path, signature, value: structuredClone(parsed) }
+        : undefined;
       return parsed.bots[botId];
     });
   }
@@ -145,7 +153,9 @@ export class BotsRepo {
     await withFileLock(path, async () => {
       await writeJson(path, parsed);
       const signature = await readStatSignature(path);
-      this.cachedState = signature ? { path, signature, value: structuredClone(parsed) } : undefined;
+      this.cachedState = signature
+        ? { path, signature, value: structuredClone(parsed) }
+        : undefined;
     });
     return parsed;
   }

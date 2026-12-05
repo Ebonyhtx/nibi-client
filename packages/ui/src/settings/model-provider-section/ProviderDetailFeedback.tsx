@@ -117,7 +117,8 @@ export function ProviderDetailFeedbackBoundary({ children }: { children: ReactNo
                     : "border-border bg-popover/95 text-foreground shadow-[var(--nibi-shadow-popover)]"),
                 item.state === "failure" &&
                   "border-destructive/30 bg-destructive/10 text-destructive shadow-[var(--nibi-shadow-popover)]",
-                item.state === "pending" && "border-border bg-popover/95 text-foreground shadow-[var(--nibi-shadow-popover)]",
+                item.state === "pending" &&
+                  "border-border bg-popover/95 text-foreground shadow-[var(--nibi-shadow-popover)]",
               )}
             >
               {item.state === "pending" ? (

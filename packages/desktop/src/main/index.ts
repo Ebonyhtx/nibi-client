@@ -2178,746 +2178,749 @@ const gotTheLock = app.requestSingleInstanceLock(createDeepLinkSingleInstanceDat
 if (!gotTheLock) {
   app.quit();
 } else {
-registerDeepLinkProtocol(logger, { iconPath: linuxDesktopIntegrationIconPath });
-app.on("open-url", (event, url) => {
-  event.preventDefault();
-  const workspacePath = extractOpenWorkspacePathFromDeepLinkUrl(url);
-  if (workspacePath && forceUpdateMainWindowCreationBlocked) {
-    logger.warn("[force-update] 已忽略强制升级期间的 open-url workspace 请求");
-    focusForceUpdateGateWindow();
-    return;
-  }
-  if (workspacePath && getApplicationWindowsExcludingCuaIndicator().length === 0) {
-    // macOS 冷启动 Finder Service 会先触发 open-url，再创建首窗。
-    // 把目标目录按 deep link 来源记录，首窗 bootstrap 前仍要走确认 gate。
-    startupOpenWorkspaceRequest = { path: workspacePath, source: "deep-link" };
-    if (app.isReady()) {
-      void primaryWindowCoordinator.ensurePrimaryWindow("open-url-workspace");
-    }
-    return;
-  }
-  handleDeepLink(url, logger, {
-    confirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
-    resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
-  });
-});
-app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
-  if (
-    handleSecondInstanceWorkspaceRequest({
-      additionalData,
-      argv,
-      focusForceUpdateGateWindow,
-      forceUpdateBlocked: forceUpdateMainWindowCreationBlocked,
-      handleDeepLink: (url, options) => handleDeepLink(url, logger, options),
-      handleOpenWorkspacePath: (path, options) =>
-        handleOpenWorkspacePath(path, logger, {
-          allowWithoutReadyWindow: true,
-          ...options,
-          resolveApplicationWindow:
-            options?.resolveApplicationWindow ??
-            (() => getApplicationWindowsExcludingCuaIndicator()[0] ?? null),
-        }),
-      resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
-      logger,
-      workspaceConfirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
-    })
-  ) {
-    return;
-  }
-
-  const win = getApplicationWindowsExcludingCuaIndicator()[0];
-  if (win) {
-    if (win.isMinimized()) {
-      win.restore();
-    }
-    if (!win.isVisible()) {
-      win.show();
-    }
-    win.focus();
-  }
-});
-
-app.whenReady().then(async () => {
-  markMainLaunchAppReady();
-  installRequestSecurityDiagnostics(session.defaultSession.webRequest, logger);
-  installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
-    isPathAuthorized: localMediaPreviewPathRegistry.isAuthorized,
-  });
-  // 插件 UI 沙箱：注册表 + renderer 可调 IPC；scheme 的 privileged 注册已随 nibi-media 在 ready 前完成。
-  installPluginSandboxHost({
-    preloadPath: join(import.meta.dirname, "../preload/pluginSandbox.cjs"),
-    rendererDir: join(import.meta.dirname, "../renderer"),
-    aliasDir: join(import.meta.dirname, "../plugin-sandbox"),
-    // 开发模式 out/renderer 没有 shell 产物，从 renderer dev server 代理（同 cua-permission-panel 的做法）。
-    ...(!app.isPackaged && process.env["ELECTRON_RENDERER_URL"]
-      ? { devServerUrl: process.env["ELECTRON_RENDERER_URL"] }
-      : {}),
-    logger: console,
-    // e2e L05（配额）：只在 e2e run 里允许缩小注册表容量。
-    ...(process.env.NIBI_E2E_RUN_ID?.trim() &&
-    Number.isInteger(Number(process.env.NIBI_E2E_PLUGIN_SANDBOX_MAX_ENTRIES)) &&
-    Number(process.env.NIBI_E2E_PLUGIN_SANDBOX_MAX_ENTRIES) > 0
-      ? { registryMaxEntries: Number(process.env.NIBI_E2E_PLUGIN_SANDBOX_MAX_ENTRIES) }
-      : {}),
-  });
-  installBrowserRestoreBootstrapProtocol(
-    session.fromPartition(EMBEDDED_BROWSER_PARTITION).protocol,
-  );
-  // 本地 HTML 预览只在内置浏览器分区生效：封住原始 file 读面，再把 nibi-html 资源
-  // 交给签名目录校验；其它 webview/默认 session 不安装 handler（fail closed）。
-  installBrowserLocalPreview(session.fromPartition(EMBEDDED_BROWSER_PARTITION), {
-    fetchFile: (fileUrl, method) =>
-      net.fetch(fileUrl, { method, bypassCustomProtocolHandlers: true }),
-  });
-  // Bootstrap: 从设置文件读取自定义数据目录，在所有 host 进程启动前生效
-  let loadedBootstrapLocale = false;
-  let bootstrapSettings: AppSettings | undefined;
-  try {
-    bootstrapSettings = await mainSettingService.get();
-    if (bootstrapSettings.dataBaseDir) {
-      setDataBaseDir(bootstrapSettings.dataBaseDir);
-    }
-    if (bootstrapSettings.locale) {
-      loadedBootstrapLocale = true;
-      currentApplicationLocale = bootstrapSettings.locale;
-    }
-    // 回复语言初值在 spawn 任何 Host 之前读定；Host 之后只吃内存与变更消息，不读 setting.json。
-    currentReplyLanguage = bootstrapSettings.replyLanguage ?? null;
-    // Linux 默认值归位迁移（spec：docs/desktop/linux-close-to-tray.md）：shared 迁移无平台
-    // 概念、曾把存量 Linux 用户归为 true，但 Linux 此前无设置入口，存量 true 非用户显式
-    // 选择；首次启动强制归位为默认关并落标记，之后尊重用户选择。
-    const closeToTrayBootstrap = resolveCloseToTrayBootstrapValue({
-      platform: process.platform,
-      stored: bootstrapSettings.closeToTrayOnWindows,
-      linuxMigrationInitialized: bootstrapSettings.closeToTrayLinuxMigrationInitialized,
-    });
-    // CR-02：必须 await 持久化完成再继续启动，renderer 设置页才不会读到文件旧值。
-    // 写失败时不阻断启动，但内存值回退为文件当前值（resolveCloseToTrayRuntimeValue）：
-    // 持久层不可写时维持"文件是唯一可信来源"，避免 main 按 false、设置页显示 true 的
-    // 双数据源；迁移在下次启动重试，失败期间保持迁移未完成的旧行为。
-    let closeToTrayMigrationPersisted = true;
-    if (closeToTrayBootstrap.needsLinuxMigration) {
-      try {
-        await mainSettingService.update({
-          closeToTrayOnWindows: false,
-          closeToTrayLinuxMigrationInitialized: true,
-        });
-      } catch (error) {
-        closeToTrayMigrationPersisted = false;
-        logger.warn("[settings] failed to persist linux close-to-tray default migration", error);
-      }
-    }
-    closeToTrayOnWindows = resolveCloseToTrayRuntimeValue({
-      platform: process.platform,
-      stored: bootstrapSettings.closeToTrayOnWindows,
-      linuxMigrationInitialized: bootstrapSettings.closeToTrayLinuxMigrationInitialized,
-      migrationPersisted: closeToTrayMigrationPersisted,
-    });
-    keepAwakeWhileRunning = bootstrapSettings.keepAwakeWhileRunning ?? false;
-    currentDesktopZoomLevel = clampDesktopZoomLevel(bootstrapSettings.desktopZoomLevel ?? 0);
-    currentDesktopWindowSize = bootstrapSettings.desktopWindowSize;
-    // 全局 keep-awake：启动时若设置已开，立刻持有 powerSaveBlocker，不必等设置变更事件。
-    reconcileKeepAwakeBlocker();
-  } catch {
-    // 读取失败不影响启动，使用默认 homedir
-  }
-
-  // scheduler 也会打开 tasks-index；等 Host 完成统一准备，避免在启动页出现前抢先迁移。
-  configureDatabaseStartupQuit(() => {
-    markExplicitQuit("database-startup-exit");
-    app.quit();
-  });
-  onLocalDatabaseStartupReady(() => {
-    try {
-      cronScheduler = spawnCronScheduler({
-        hostProcessLocalEnv,
-        logger,
-        resolveDispatchHost: resolveCronDispatchHost,
-      });
-    } catch (error) {
-      logger.error("[cron-scheduler] failed to spawn scheduler process:", error);
-    }
-  });
-
-  if (process.platform === "win32") {
-    // 打包态必须与 NSIS 快捷方式使用同一 AUMID，否则 Shell 把它们当成不同应用。
-    // 使用构建期产品身份，不依赖用户机器环境；开发态继续保持独立身份。
-    app.setAppUserModelId(
-      resolveWindowsAppUserModelIdForFlavor(NIBI_PRODUCT_FLAVOR, { isPackaged: app.isPackaged }),
-    );
-  }
-
-  applyAppIcon(iconPath);
-  if (!loadedBootstrapLocale) {
-    currentApplicationLocale = resolveSystemApplicationLocale();
-  }
-  // Electron 的 net.request 只能在 app ready 后使用；灰度请求仍是旁路预热，不阻塞首个 Host。
-  // 预热曾在读取持久化语言之前启动，X-Client-Language 会带默认语言并进入 1 小时缓存；
-  // 必须在 currentApplicationLocale 确定之后再启动。
-  void desktopContextPromptRollout?.refresh();
-  installFinderOpenFolderWorkflow({
-    platform: process.platform,
-    locale: currentApplicationLocale,
-    homeDir: app.getPath("home"),
-    logger,
-  });
-  // Explorer 右键菜单只是注册表持久项，不影响主窗口功能；把 reg add 移出启动等待，
-  // 避免子进程在弱机/杀软扫描时拖慢首窗。错误仍会记录，下次启动或切语言时重试。
-  void installWindowsOpenFolderContextMenu({
-    platform: process.platform,
-    executablePath: process.execPath,
-    argv: process.argv,
-    isDefaultApp: Boolean(process.defaultApp),
-    locale: currentApplicationLocale,
-    logger,
-  }).catch((error) => {
-    logger.warn("[open-folder] Windows Explorer 右键菜单安装失败", { error });
-  });
-  const networkPolicyPromise = applyDesktopChromiumNetworkPolicies(
-    session,
-    bootstrapSettings ?? {},
-    logger,
-  )
-    .then((networkPolicyReport) => networkPolicyReport.autoUpdaterPolicyError)
-    .catch((error) => {
-      logger.warn("[desktop-network] Chromium network policy bootstrap failed:", error);
-      return error instanceof Error ? error : new Error(String(error));
-    });
-
-  // 内置浏览器权限闸门（CNVD 未授权访问修复）：必须在任何 guest attach 前完成注册。
-  // 弹窗桥把策略决策点接到主窗口 UI；store 落盘「访问此网站时允许/阻止」的站点同意记录。
-  const embeddedBrowserPermissionUiBridge = createEmbeddedBrowserPermissionUiBridge({ logger });
-  embeddedBrowserPermissionUiBridge.registerResolveListener();
-  setActiveEmbeddedBrowserPermissionUiBridge(embeddedBrowserPermissionUiBridge);
-  // 会员购买页分区：敏感权限默认拒绝（站点是我们自己的，无需用户级授权弹窗）。
-  applyMembershipWebviewSessionPolicy();
-  const permissionPolicyPromise = applyEmbeddedBrowserPermissionPolicy(
-    session.fromPartition(EMBEDDED_BROWSER_PARTITION),
-    {
-      logger,
-      prompt: embeddedBrowserPermissionUiBridge.promptPermission,
-      devicePicker: embeddedBrowserPermissionUiBridge.devicePicker,
-      onDisplayMediaRequest: embeddedBrowserPermissionUiBridge.onDisplayMediaRequest,
-      store: createEmbeddedBrowserSitePermissionStore(
-        join(app.getPath("userData"), "embedded-browser-site-permissions.json"),
-      ),
-    },
-  ).catch((error) => {
-    logger.warn("[embedded-browser-permission] policy bootstrap failed:", error);
-  });
-
-  const releaseNotesPromise = hydratePendingPostUpdateReleaseNotes(mainSettingService);
-  logWindowsBundledRuntimeIntegrityDiagnostic();
-  const skipForceUpdateForLocalDevRuntime = !app.isPackaged;
-  const forceUpdateEndpointOriginPromise =
-    NIBI_PRODUCT_FLAVOR === "production" && !skipForceUpdateForLocalDevRuntime
-      ? resolveCurrentNibiEndpointOrigin()
-      : Promise.resolve<string | undefined>(undefined);
-
-  // 启动自动更新检查（后台执行，不阻塞主界面）
-  // Preview 身份无论连接哪个后端都不自动更新：stable feed 上只分发正式 Nibi 安装包，
-  // 不向 Preview 渠道提供更新。构建期未启用自动更新时同样不更新
-  // （见 docs/desktop/build-time-optional-capabilities.md）。
-  void initAutoUpdater({
-    enabled: NIBI_PRODUCT_FLAVOR === "production" && NIBI_AUTO_UPDATE_ENABLED,
-    onBeforeQuitAndInstall: async () => {
-      notifyStabilityLifecycle("update_install");
-      await prepareAppQuit("auto-update quitAndInstall", "update-install");
-      if (process.platform === "win32") {
-        await prepareWindowsProcessesForUpdateInstall();
-      }
-    },
-    settingService: mainSettingService,
-    locale: currentApplicationLocale,
-    deviceMid,
-    resolveEndpointOrigin: resolveCurrentNibiEndpointOrigin,
-    // 菜单/旧 IPC 入口没有 renderer 更新弹窗的任务确认，main 在这里补一次；
-    // renderer 的“重启并安装”按钮已经确认过，不会重复弹窗。
-    getRunningTaskCount: getRunningAgentSessionCount,
-    confirmInstallWithRunningTasks: confirmUpdateInstallWithRunningTasks,
-    updateFeedSource: resolveUpdateFeedSourceFromStartupConfig({
-      argv: process.argv,
-      env: process.env,
-    }),
-  });
-
-  if (process.platform === "darwin" || process.platform === "win32") {
-    app.clearRecentDocuments();
-  }
-
-  rebuildMenu();
-  configureDockMenu(
-    () =>
-      getDesktopMenuLabelByLocale(
-        currentApplicationLocale,
-        desktopMenuMessageIds.dockShowCurrentWindow,
-      ),
-    () => showCurrentWindowFromDock(primaryWindowCoordinator),
-  );
-  const desktopTrayOptions = {
-    getLocale: () => currentApplicationLocale,
-    showCurrentWindow: () =>
-      primaryWindowCoordinator.ensurePrimaryWindow("tray-show-current-window"),
-    executeDesktopCommand: executeDesktopCommandForApp,
-    quitApp: () => {
-      markExplicitQuit("tray-quit");
-      app.quit();
-    },
-    logger,
-  };
-  // CR-01：托盘实例是否创建成功必须成为可隐藏能力的一部分。DBus watcher 只能证明桌面
-  // 可能有 host，new Tray() 仍可能因图标缺失/会话未就绪抛错；此时隐藏窗口会让用户失去
-  // 唯一入口（失联）。trayReady 由创建结果置位，关窗与设置页能力查询都读它。
-  if (process.platform === "win32") {
-    desktopTrayReady = createDesktopTray(desktopTrayOptions) !== null;
-  }
-
-  const ensureLinuxDesktopTray = async (): Promise<void> => {
-    if (process.platform !== "linux" || desktopTrayReady) {
+  registerDeepLinkProtocol(logger, { iconPath: linuxDesktopIntegrationIconPath });
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    const workspacePath = extractOpenWorkspacePathFromDeepLinkUrl(url);
+    if (workspacePath && forceUpdateMainWindowCreationBlocked) {
+      logger.warn("[force-update] 已忽略强制升级期间的 open-url workspace 请求");
+      focusForceUpdateGateWindow();
       return;
     }
-    // Linux 托盘创建跟随能力而非设置开关（spec：docs/desktop/linux-close-to-tray.md）：
-    // 无 StatusNotifierWatcher 的桌面（GNOME 默认）上 new Tray() 静默失败，注册无人渲染的
-    // DBus name 没有意义；能力探测通过后再创建。用户装扩展后经设置页查询也会走到这里补建。
-    const capability = await closeToTrayCapabilityMonitor.refresh();
-    if (capability.supported) {
-      desktopTrayReady = createDesktopTray({ ...desktopTrayOptions, platform: "linux" }) !== null;
-      // 托盘补建成功时回放当前未读数：创建前已有的未读不能等到下一次计数变化才出现在红点上。
-      if (desktopTrayReady) {
-        syncApplicationUnreadBadge(windowUnreadCountMap);
+    if (workspacePath && getApplicationWindowsExcludingCuaIndicator().length === 0) {
+      // macOS 冷启动 Finder Service 会先触发 open-url，再创建首窗。
+      // 把目标目录按 deep link 来源记录，首窗 bootstrap 前仍要走确认 gate。
+      startupOpenWorkspaceRequest = { path: workspacePath, source: "deep-link" };
+      if (app.isReady()) {
+        void primaryWindowCoordinator.ensurePrimaryWindow("open-url-workspace");
       }
+      return;
     }
-  };
-  if (process.platform === "linux") {
-    void ensureLinuxDesktopTray().catch((error: unknown) => {
-      logger.warn("[desktop-tray] linux tray capability probe failed", error);
-    });
-  }
-
-  registerPlatformIpcHandlers({
-    fetchHelpConfig: readHelpConfig,
-    logger,
-    // CDP-on-guest pivot：renderer `<webview>` dom-ready 上报 guest webContentsId → attach。
-    attachBrowserGuest: (key, webContentsId, options) => {
-      const result = browserGuestManager.attachGuest(key, webContentsId, options);
-      if (result.ok && options?.windowId !== undefined) {
-        embeddedBrowserDialogController.bindGuest(key, webContentsId, options.windowId);
-      }
-      return result;
-    },
-    updateBrowserGuestViewport: (tabId, viewport, windowId) =>
-      browserGuestManager.updateViewportFromRenderer(tabId, viewport, windowId),
-    reportBrowserScreenshotSurfaceReady: (windowId, senderWebContentsId, payload) => {
-      logger.debug("[browser-screenshot-surface] renderer ready", {
-        windowId,
-        senderWebContentsId,
-        requestId: payload.requestId,
-        tabId: payload.tabId,
-        webContentsId: payload.webContentsId,
-        viewport: payload.viewport,
-        surfaceScale: payload.surfaceScale,
-      });
-      browserScreenshotSurfaceCoordinator.handleReady({
-        windowId,
-        senderWebContentsId,
-        payload,
-      });
-    },
-    browserViewResidencyHandlers: {
-      detachBrowserGuest: (key, webContentsId, windowId) =>
-        browserGuestManager.detachGuestBeforeReplacement(key, webContentsId, windowId),
-      closeBrowserTab: (payload) => browserGuestManager.closeTabFromRenderer(payload),
-      reportBrowserTabResidency: (payload) => browserGuestManager.reportResidency(payload),
-      acknowledgeBrowserTabSuspend: (payload) => browserGuestManager.acknowledgeSuspend(payload),
-      ensureBrowserTabResident: (payload) =>
-        browserGuestManager.ensureResidentFromRenderer(payload),
-      restoreBrowserTabs: (payload) => browserGuestManager.restoreTabs(payload),
-    },
-    exportBrowserViewPage: (payload) => browserGuestManager.exportPage(payload),
-    captureBrowserGuestPage: (payload) => browserGuestManager.capturePage(payload),
-    applyApplicationLocale: async (locale) => {
-      currentApplicationLocale = locale;
-      // Host 的 Nibi endpoint 请求以此为实时语言；setting.json 写入可能滞后或失败，不能作为来源。
-      for (const child of windowHostProcessMap.values()) {
-        child.postMessage({ type: HostMessageTypes.ApplicationLocaleChanged, locale });
-      }
-      windowsCuaOperationIndicator.refreshContent();
-      rebuildMenu();
-      for (const win of getApplicationWindowsExcludingCuaIndicator()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send(PlatformChannels.ApplicationLocaleChanged, currentApplicationLocale);
-        }
-      }
-      installFinderOpenFolderWorkflow({
-        platform: process.platform,
-        locale: currentApplicationLocale,
-        homeDir: app.getPath("home"),
-        logger,
-      });
-      // Windows Explorer 右键菜单是注册表持久项，renderer 切换语言不会自动刷新。
-      // 这里跟 macOS Finder Service 一样在 locale 变化时重写菜单文案，避免继续显示旧语言。
-      await installWindowsOpenFolderContextMenu({
-        platform: process.platform,
-        executablePath: process.execPath,
-        argv: process.argv,
-        isDefaultApp: Boolean(process.defaultApp),
-        locale: currentApplicationLocale,
-        logger,
-      });
-      configureDockMenu(
-        () =>
-          getDesktopMenuLabelByLocale(
-            currentApplicationLocale,
-            desktopMenuMessageIds.dockShowCurrentWindow,
-          ),
-        () => showCurrentWindowFromDock(primaryWindowCoordinator),
-      );
-    },
-    focusWorkspaceInExistingWindow: (path, extra) =>
-      focusWorkspaceInExistingWindow(path, windowWorkspaceMap, extra),
-    applyReplyLanguage: async (raw) => {
-      const language = raw.trim() || null;
-      // 进程内调用不经 RPC，undefined 不会被吞掉：合并后该字段为空，setting.json 里删除。
-      await mainSettingService.update({ replyLanguage: language ?? undefined });
-      currentReplyLanguage = language;
-      // Host 的内核反向请求只应答这份内存；广播在写盘成功之后，避免 Host 先拿到未落盘的值。
-      for (const child of windowHostProcessMap.values()) {
-        child.postMessage({
-          type: HostMessageTypes.ReplyLanguageChanged,
-          replyLanguage: language,
-        });
-      }
-      // 设置页的 `value` 随本机设置快照刷新；全窗口广播与 setAutoDownloadAndInstallUpdates 同一先例。
-      for (const win of getApplicationWindowsExcludingCuaIndicator()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send(PlatformChannels.SettingsChanged);
-        }
-      }
-    },
-    windowWorkspaceMap,
-    windowUnreadCountMap,
-    resolveSystemLocale: resolveSystemApplicationLocale,
-    currentApplicationLocale: () => currentApplicationLocale,
-    executeDesktopCommand: executeDesktopCommandForApp,
-    acknowledgePostUpdateReleaseNotes: (version) =>
-      acknowledgePostUpdateReleaseNotes(version, mainSettingService),
-    syncActiveTaskSession: (windowId, sessionId) =>
-      cuaPipFocusRouter.updateActiveSession(windowId, sessionId),
-    syncTaskRealtimeWorkspaceKeys: (windowId, workspaceKeys) => {
-      const hostId = windowTaskRealtimeHostIdMap.get(windowId);
-      if (hostId) {
-        taskRealtimeBus.updateHostWorkspaceKeys(hostId, workspaceKeys);
-      }
-    },
-    getUpdateState: getAutoUpdaterState,
-    openUpdateStatusWindow,
-    getAutoUpdatePreferences,
-    setAutoDownloadAndInstallUpdates,
-    getDesktopSessionActivity: () => ({
-      runningAgentSessionCount: getRunningAgentSessionCount(),
-    }),
-    syncWebRemoteControlWorkspaces: (windowId, workspaces) => {
-      webRemoteControlManager.syncAvailableWorkspaces(windowId, workspaces);
-      void webRemoteControlManager.restorePreviouslyEnabled(windowId, workspaces);
-    },
-    syncAppSettings: syncImmediateAppSettings,
-    // 设置页置灰查询：monitor 带 stale 缓存，装完 AppIndicator 扩展重开设置页即可刷新。
-    // 设置页置灰查询：先确保托盘实例就绪（用户装扩展后首次查询会补建），再返回合并了
-    // trayReady 的最终能力，避免设置页显示可开启但关窗实际走确认退出的不一致（CR-01）。
-    refreshCloseToTrayCapability: async () => {
-      await ensureLinuxDesktopTray();
-      const capability = await closeToTrayCapabilityMonitor.refresh();
-      return {
-        supported: resolveCloseToTraySupported({
-          platform: process.platform,
-          desktopTrayReady,
-          capabilitySupported: capability.supported,
-        }),
-        gnomeLikeWithoutTray: capability.gnomeLikeWithoutTray,
-      };
-    },
-    setShortcutRecordingActive,
-    deviceMid,
-  });
-
-  disposeRendererActionTraceIpc = registerRendererActionTraceIpc({
-    rollout: rendererActionTraceRollout,
-    broker: rendererActionTraceBroker,
-    env: process.env,
-    logger,
-  });
-
-  // 确认框在 Main 内只建一个实例，统一文案语言来源；向下传给所有「交给系统打开」的入口。
-  const confirmExecutableFileOpen = createExecutableFileOpenConfirmer(
-    () => currentApplicationLocale,
-  );
-
-  registerRemoteIpcHandlers({
-    logger,
-    appTelemetryRuntime,
-    confirmExecutableFileOpen,
-    onOAuthCallbackHandledSideEffect: () => {
-      void armsUserIdentitySync.refresh();
-    },
-    handleOAuthCallbackUrl: (url) => {
-      handleDeepLink(url, logger, {
-        resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
-      });
-    },
-    appTelemetryCore,
-    reportRemoteUsageEvent: reportRemoteUsageEventForRenderer,
-    armsCustomContext: {
-      deviceMid,
-      platform: process.platform,
-      appVersion: NIBI_VERSION,
-      armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
-    },
-    finalArmsCustomEventE2EEnabled: shouldEnableE2ETestBridge(process.env),
-    webRemoteControlManager,
-    createRemoteWorkspaceSession: remoteSessionManager.createRemoteWorkspaceSession,
-    getRemoteConnectionStats: remoteSessionManager.getRemoteConnectionStats,
-    disposeRemoteWorkspaceSession: remoteSessionManager.disposeRemoteWorkspaceSession,
-    cancelPendingRemoteWorkspaceSessionsForWindow:
-      remoteSessionManager.cancelPendingRemoteWorkspaceSessionsForWindow,
-    bindRemoteWorkspaceSessionContext: remoteSessionManager.bindRemoteWorkspaceSessionContext,
-    confirmRendererAttachmentReady: remoteSessionManager.confirmRendererAttachmentReady,
-    attachSourceSettings: (sender, sourceServerId) => {
-      const child = windowHostProcessMap.get(sender.id);
-      if (!child) throw new Error("Desktop Window Host is unavailable");
-      const { port1, port2 } = new MessageChannelMain();
-      const attachmentId = `source-settings-${randomUUID()}`;
-      child.postMessage(
-        {
-          type: HostMessageTypes.AttachServicePort,
-          requestId: randomUUID(),
-          attachmentId,
-          clientMode: "desktop-continuous",
-          scope: { kind: "source-settings", sourceServerId },
-        },
-        [port2],
-      );
-      sender.postMessage(
-        InternalChannels.SourceSettingsServicePort,
-        { attachmentId, sourceServerId },
-        [port1],
-      );
-      return { attachmentId };
-    },
-    isDockerDaemonAvailable,
-    listAvailableWSLDistros,
-    listAvailableDockerContainers,
-    listSSHConfigAliases,
-  });
-
-  // 有界等待 ARMS init 与独立的启动策略准备并行完成，避免串行叠加延迟。
-  const [autoUpdaterNetworkPolicyError, , , , forceUpdateEndpointOrigin] = await Promise.all([
-    networkPolicyPromise,
-    permissionPolicyPromise,
-    releaseNotesPromise,
-    waitForArmsStartupInit(),
-    forceUpdateEndpointOriginPromise,
-  ]);
-  if (autoUpdaterNetworkPolicyError) {
-    // 更新器不允许改用 defaultSession。把失败交给 autoUpdater，让检查/下载以明确错误终止。
-    setAutoUpdaterNetworkPolicyFailure(autoUpdaterNetworkPolicyError);
-  }
-
-  // 只有 init 真正成功后才首次写入 user.name（落 device_mid）；2s 内没等到也异步补写。
-  void armsInitPromise.then(
-    () => armsUserIdentitySync.refresh(),
-    () => {
-      // init 失败已由 waitForArmsStartupInit 记录；身份同步失败不能阻断启动。
-    },
-  );
-
-  configureDesktopStabilityTelemetry({
-    deviceMid,
-    platform: process.platform,
-    appVersion: NIBI_VERSION,
-    armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
-  });
-  configureDesktopResourceTelemetry({
-    deviceMid,
-    platform: process.platform,
-    appVersion: NIBI_VERSION,
-    armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
-  });
-  configureDesktopMcpTelemetry({
-    deviceMid,
-    appVersion: NIBI_VERSION,
-    armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
-  });
-  configureDesktopNetworkTelemetry({
-    deviceMid,
-    platform: process.platform,
-    appVersion: NIBI_VERSION,
-    armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
-  });
-  registerDesktopStabilityMonitors(logger, crashCapturePaths);
-  registerDesktopResourceTelemetry(logger);
-  // 主窗口 renderer 的 60 秒 heap 样本入口；随 App 生命周期常驻，只注册一次。
-  registerRendererHeapSampleIpc();
-  const defaultDataBaseDir = process.env.HOME?.trim() || homedir();
-  registerDesktopNibiDataSizeTelemetry({
-    context: {
-      appVersion: NIBI_VERSION,
-      armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
-      dataRootKind:
-        resolve(getDataBaseDir()) === resolve(defaultDataBaseDir) ? "default" : "custom",
-      deviceMid,
-      platform: process.platform,
-    },
-    getSystemIdleTimeSeconds: () => powerMonitor.getSystemIdleTime(),
-    isAppBackground: () => resolveResourceUsageScene() === "background",
-    isNibiBusy: () => getRunningAgentSessionCount() > 0,
-    logger,
-    rootPath: getNibiDataRootDir(),
-    stateFile: join(app.getPath("userData"), "nibi-data-size-telemetry.json"),
-  });
-  registerDesktopNetworkTelemetry(logger);
-
-  // 本地未打包 dev 构建（app.isPackaged === false）必须跳过远端强制升级 gate。
-  // 原因：force-update gate 只看 NIBI_ENV === "production"，但 dev 构建（如 dev:desktop:cua
-  // 连真实后端测 computer use）虽指向 production 后端，版本号却滞后于线上 release（feature
-  // 分支不 bump 版本），会被 release minimalVersion 误判为"需强制升级"而启动秒退。force-update
-  // 是面向打包发布客户端的安全门，对未打包 dev 运行时无意义。打包版 app.isPackaged === true，
-  // gate 照常生效，对真实用户零影响。
-  const forceUpdateGuardResult =
-    forceUpdateEndpointOrigin !== undefined
-      ? await maybeBlockStartupForForceUpdate({
-          locale: currentApplicationLocale,
-          logger,
-          endpointOrigin: forceUpdateEndpointOrigin,
-          // 强更提示不替用户自动重启；有运行中任务时由提示窗口显示“完成任务后再安装”。
-          getRunningTaskCount: getRunningAgentSessionCount,
-          // 与两个灰度 rollout 共用同一个 /client/configs 请求：同一份响应里有
-          // 多个字段（minimal_version、desktop_context_prompt、renderer_action_trace），
-          // 各自再发一次请求既浪费又让"同一时刻的配置"出现多个版本。
-          // 强更 gate 自己在 forceUpdateGuard 内只等 2s；超时只结束 gate 的等待，
-          // 不取消共享请求（后台仍可给首 Host 灰度裁决写入缓存）。
-          // 见 docs/deployment/client-endpoint-and-distribution-standard.md §3.1。
-          fetchRemoteConfig: electronClientConfigsFetcher.fetchConfig,
-          // 弱网/离线时按最近一次成功裁决兜底，避免完全 fail-open。
-          lkgDirectory: app.getPath("userData"),
-          onBlocked: () => {
-            forceUpdateMainWindowCreationBlocked = true;
-          },
-        })
-      : { blocked: false };
-  if (NIBI_PRODUCT_FLAVOR !== "production") {
-    logger.info("[force-update] Preview 跳过远端强制升级检查");
-  } else if (skipForceUpdateForLocalDevRuntime) {
-    logger.info("[force-update] 本地 dev 构建（未打包）跳过远端强制升级检查");
-  }
-  if (forceUpdateGuardResult.blocked) {
-    return;
-  }
-
-  logger.info("[startup] 创建主窗口");
-  await primaryWindowCoordinator.ensurePrimaryWindow("app-ready");
-
-  const primaryWindow = getApplicationWindowsExcludingCuaIndicator()[0];
-  if (primaryWindow) {
-    scheduleReportPerfAppStartAfterMainViewReady(primaryWindow.webContents, logger);
-  }
-
-  // 启动后检测 CPU 架构是否匹配（如 Apple 芯片误装 x64 版本经 Rosetta 转译运行），
-  // 命中后异步弹框提示安装原生架构版本，不阻塞主界面。
-  void maybeWarnArchitectureMismatch({
-    locale: currentApplicationLocale,
-    logger,
-    parentWindow: getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
-    icon: nativeImage.createFromPath(iconPath),
-  }).catch((error) => {
-    logger.warn("[architecture] 架构检测弹框失败:", error);
-  });
-
-  const protocolUrl = extractDeepLinkUrlFromArgs(process.argv);
-  if (protocolUrl && startupDeepLinkConsumptionGate.shouldHandleReadyProtocolUrl(protocolUrl)) {
-    handleDeepLink(protocolUrl, logger, {
+    handleDeepLink(url, logger, {
       confirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
       resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
     });
-  }
-});
-
-app.on("browser-window-created", (_, win) => {
-  const windowWebContentsId = win.webContents.id;
-  win.on("closed", () => {
-    browserScreenshotSurfaceCoordinator.handleWindowDestroyed(win.id);
-    browserGuestManager.closeWindow(win.id);
-    windowWorkspaceMap.delete(win.id);
-    windowTaskRealtimeHostIdMap.delete(win.id);
-    if (windowUnreadCountMap.delete(win.id)) {
-      syncApplicationUnreadBadge(windowUnreadCountMap);
+  });
+  app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
+    if (
+      handleSecondInstanceWorkspaceRequest({
+        additionalData,
+        argv,
+        focusForceUpdateGateWindow,
+        forceUpdateBlocked: forceUpdateMainWindowCreationBlocked,
+        handleDeepLink: (url, options) => handleDeepLink(url, logger, options),
+        handleOpenWorkspacePath: (path, options) =>
+          handleOpenWorkspacePath(path, logger, {
+            allowWithoutReadyWindow: true,
+            ...options,
+            resolveApplicationWindow:
+              options?.resolveApplicationWindow ??
+              (() => getApplicationWindowsExcludingCuaIndicator()[0] ?? null),
+          }),
+        resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
+        logger,
+        workspaceConfirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
+      })
+    ) {
+      return;
     }
-    // Electron 进入 closed 回调时，win.webContents 可能已经被销毁。
-    // 之前这里现取 win.webContents.id，会在关窗收尾阶段抛出 "Object has been destroyed"。
-    // 改为在窗口创建时缓存 webContents id，确保清理 OAuth 路由时不再访问已销毁对象。
-    clearOAuthRoutesForWindow(windowWebContentsId);
-    // 录制中关窗/崩溃时 renderer 不会发复位 IPC，这里按发起 webContents 复位录制态，
-    // 防止菜单 accelerator 被永久摘除。
-    resetShortcutRecordingForWebContents(windowWebContentsId);
-  });
-  // 渲染进程崩溃但窗口存活时 closed 不会触发，崩溃路径同样按 owner 复位
-  // （owner 不匹配时天然幂等）。
-  win.webContents.on("render-process-gone", () => {
-    resetShortcutRecordingForWebContents(windowWebContentsId);
-  });
-});
-app.on("window-all-closed", () => {
-  if (process.platform === "darwin") {
-    // macOS: keep app running when all windows are closed
-    return;
-  }
 
-  app.quit();
-});
-app.on("before-quit", (event) => {
-  // Windows 最后窗口关闭会在 close 阶段提前确认并标记 forceQuit；
-  // macOS 的 Cmd+Q / 菜单退出不会走该窗口关闭确认，必须在 before-quit 保留应用级确认兜底。
-  if (!forceQuitRef.current && shouldConfirmAppQuit() && !confirmAppQuit()) {
-    event.preventDefault();
-    // 托盘退出等显式退出如果被确认框取消，不能继续保留 explicitQuit。
-    // 否则用户下一次点 Windows 关闭按钮会绕过“隐藏到托盘”设置，误触发完整退出路径。
-    explicitQuitRef.current = false;
-    return;
-  }
-
-  if (!hasPreparedAppQuit) {
-    localMediaPreviewPathRegistry.clear();
-    event.preventDefault();
-    void prepareAppQuit("app-before-quit").finally(() => {
-      const remainingWindows = getApplicationWindowsExcludingCuaIndicator();
-      logger.info(
-        `[app-quit] preparation finished, resuming quit with windows=${remainingWindows.length}`,
-      );
-      // ChromeDriver 关闭最后一个 renderer 后才触发 app.quit 时，
-      // 第一次 before-quit 会被异步 host 清理拦截；清理完成时窗口可能仍处于
-      // closing 状态，此时重入 app.quit 会被 Electron 忽略，ChromeDriver 会等待
-      // 约 70 秒。这里把最后一次退出绑定到真实 closed 事件，不依赖超时猜测。
-      if (remainingWindows.length === 0) {
-        exitPreparedApp("no-windows-after-preparation");
-        return;
+    const win = getApplicationWindowsExcludingCuaIndicator()[0];
+    if (win) {
+      if (win.isMinimized()) {
+        win.restore();
       }
+      if (!win.isVisible()) {
+        win.show();
+      }
+      win.focus();
+    }
+  });
 
-      let exitRequested = false;
-      const exitAfterLastWindowClosed = () => {
-        if (exitRequested || getApplicationWindowsExcludingCuaIndicator().length > 0) {
-          return;
+  app.whenReady().then(async () => {
+    markMainLaunchAppReady();
+    installRequestSecurityDiagnostics(session.defaultSession.webRequest, logger);
+    installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
+      isPathAuthorized: localMediaPreviewPathRegistry.isAuthorized,
+    });
+    // 插件 UI 沙箱：注册表 + renderer 可调 IPC；scheme 的 privileged 注册已随 nibi-media 在 ready 前完成。
+    installPluginSandboxHost({
+      preloadPath: join(import.meta.dirname, "../preload/pluginSandbox.cjs"),
+      rendererDir: join(import.meta.dirname, "../renderer"),
+      aliasDir: join(import.meta.dirname, "../plugin-sandbox"),
+      // 开发模式 out/renderer 没有 shell 产物，从 renderer dev server 代理（同 cua-permission-panel 的做法）。
+      ...(!app.isPackaged && process.env["ELECTRON_RENDERER_URL"]
+        ? { devServerUrl: process.env["ELECTRON_RENDERER_URL"] }
+        : {}),
+      logger: console,
+      // e2e L05（配额）：只在 e2e run 里允许缩小注册表容量。
+      ...(process.env.NIBI_E2E_RUN_ID?.trim() &&
+      Number.isInteger(Number(process.env.NIBI_E2E_PLUGIN_SANDBOX_MAX_ENTRIES)) &&
+      Number(process.env.NIBI_E2E_PLUGIN_SANDBOX_MAX_ENTRIES) > 0
+        ? { registryMaxEntries: Number(process.env.NIBI_E2E_PLUGIN_SANDBOX_MAX_ENTRIES) }
+        : {}),
+    });
+    installBrowserRestoreBootstrapProtocol(
+      session.fromPartition(EMBEDDED_BROWSER_PARTITION).protocol,
+    );
+    // 本地 HTML 预览只在内置浏览器分区生效：封住原始 file 读面，再把 nibi-html 资源
+    // 交给签名目录校验；其它 webview/默认 session 不安装 handler（fail closed）。
+    installBrowserLocalPreview(session.fromPartition(EMBEDDED_BROWSER_PARTITION), {
+      fetchFile: (fileUrl, method) =>
+        net.fetch(fileUrl, { method, bypassCustomProtocolHandlers: true }),
+    });
+    // Bootstrap: 从设置文件读取自定义数据目录，在所有 host 进程启动前生效
+    let loadedBootstrapLocale = false;
+    let bootstrapSettings: AppSettings | undefined;
+    try {
+      bootstrapSettings = await mainSettingService.get();
+      if (bootstrapSettings.dataBaseDir) {
+        setDataBaseDir(bootstrapSettings.dataBaseDir);
+      }
+      if (bootstrapSettings.locale) {
+        loadedBootstrapLocale = true;
+        currentApplicationLocale = bootstrapSettings.locale;
+      }
+      // 回复语言初值在 spawn 任何 Host 之前读定；Host 之后只吃内存与变更消息，不读 setting.json。
+      currentReplyLanguage = bootstrapSettings.replyLanguage ?? null;
+      // Linux 默认值归位迁移（spec：docs/desktop/linux-close-to-tray.md）：shared 迁移无平台
+      // 概念、曾把存量 Linux 用户归为 true，但 Linux 此前无设置入口，存量 true 非用户显式
+      // 选择；首次启动强制归位为默认关并落标记，之后尊重用户选择。
+      const closeToTrayBootstrap = resolveCloseToTrayBootstrapValue({
+        platform: process.platform,
+        stored: bootstrapSettings.closeToTrayOnWindows,
+        linuxMigrationInitialized: bootstrapSettings.closeToTrayLinuxMigrationInitialized,
+      });
+      // CR-02：必须 await 持久化完成再继续启动，renderer 设置页才不会读到文件旧值。
+      // 写失败时不阻断启动，但内存值回退为文件当前值（resolveCloseToTrayRuntimeValue）：
+      // 持久层不可写时维持"文件是唯一可信来源"，避免 main 按 false、设置页显示 true 的
+      // 双数据源；迁移在下次启动重试，失败期间保持迁移未完成的旧行为。
+      let closeToTrayMigrationPersisted = true;
+      if (closeToTrayBootstrap.needsLinuxMigration) {
+        try {
+          await mainSettingService.update({
+            closeToTrayOnWindows: false,
+            closeToTrayLinuxMigrationInitialized: true,
+          });
+        } catch (error) {
+          closeToTrayMigrationPersisted = false;
+          logger.warn("[settings] failed to persist linux close-to-tray default migration", error);
         }
-        exitRequested = true;
-        logger.info("[app-quit] all windows closed after preparation, exiting app");
-        exitPreparedApp("all-windows-closed-after-preparation");
-      };
-      for (const win of remainingWindows) {
-        win.once("closed", exitAfterLastWindowClosed);
       }
+      closeToTrayOnWindows = resolveCloseToTrayRuntimeValue({
+        platform: process.platform,
+        stored: bootstrapSettings.closeToTrayOnWindows,
+        linuxMigrationInitialized: bootstrapSettings.closeToTrayLinuxMigrationInitialized,
+        migrationPersisted: closeToTrayMigrationPersisted,
+      });
+      keepAwakeWhileRunning = bootstrapSettings.keepAwakeWhileRunning ?? false;
+      currentDesktopZoomLevel = clampDesktopZoomLevel(bootstrapSettings.desktopZoomLevel ?? 0);
+      currentDesktopWindowSize = bootstrapSettings.desktopWindowSize;
+      // 全局 keep-awake：启动时若设置已开，立刻持有 powerSaveBlocker，不必等设置变更事件。
+      reconcileKeepAwakeBlocker();
+    } catch {
+      // 读取失败不影响启动，使用默认 homedir
+    }
+
+    // scheduler 也会打开 tasks-index；等 Host 完成统一准备，避免在启动页出现前抢先迁移。
+    configureDatabaseStartupQuit(() => {
+      markExplicitQuit("database-startup-exit");
       app.quit();
     });
-  }
-});
-app.on("activate", () => {
-  void primaryWindowCoordinator.ensurePrimaryWindow("app-activate");
-});
+    onLocalDatabaseStartupReady(() => {
+      try {
+        cronScheduler = spawnCronScheduler({
+          hostProcessLocalEnv,
+          logger,
+          resolveDispatchHost: resolveCronDispatchHost,
+        });
+      } catch (error) {
+        logger.error("[cron-scheduler] failed to spawn scheduler process:", error);
+      }
+    });
+
+    if (process.platform === "win32") {
+      // 打包态必须与 NSIS 快捷方式使用同一 AUMID，否则 Shell 把它们当成不同应用。
+      // 使用构建期产品身份，不依赖用户机器环境；开发态继续保持独立身份。
+      app.setAppUserModelId(
+        resolveWindowsAppUserModelIdForFlavor(NIBI_PRODUCT_FLAVOR, { isPackaged: app.isPackaged }),
+      );
+    }
+
+    applyAppIcon(iconPath);
+    if (!loadedBootstrapLocale) {
+      currentApplicationLocale = resolveSystemApplicationLocale();
+    }
+    // Electron 的 net.request 只能在 app ready 后使用；灰度请求仍是旁路预热，不阻塞首个 Host。
+    // 预热曾在读取持久化语言之前启动，X-Client-Language 会带默认语言并进入 1 小时缓存；
+    // 必须在 currentApplicationLocale 确定之后再启动。
+    void desktopContextPromptRollout?.refresh();
+    installFinderOpenFolderWorkflow({
+      platform: process.platform,
+      locale: currentApplicationLocale,
+      homeDir: app.getPath("home"),
+      logger,
+    });
+    // Explorer 右键菜单只是注册表持久项，不影响主窗口功能；把 reg add 移出启动等待，
+    // 避免子进程在弱机/杀软扫描时拖慢首窗。错误仍会记录，下次启动或切语言时重试。
+    void installWindowsOpenFolderContextMenu({
+      platform: process.platform,
+      executablePath: process.execPath,
+      argv: process.argv,
+      isDefaultApp: Boolean(process.defaultApp),
+      locale: currentApplicationLocale,
+      logger,
+    }).catch((error) => {
+      logger.warn("[open-folder] Windows Explorer 右键菜单安装失败", { error });
+    });
+    const networkPolicyPromise = applyDesktopChromiumNetworkPolicies(
+      session,
+      bootstrapSettings ?? {},
+      logger,
+    )
+      .then((networkPolicyReport) => networkPolicyReport.autoUpdaterPolicyError)
+      .catch((error) => {
+        logger.warn("[desktop-network] Chromium network policy bootstrap failed:", error);
+        return error instanceof Error ? error : new Error(String(error));
+      });
+
+    // 内置浏览器权限闸门（CNVD 未授权访问修复）：必须在任何 guest attach 前完成注册。
+    // 弹窗桥把策略决策点接到主窗口 UI；store 落盘「访问此网站时允许/阻止」的站点同意记录。
+    const embeddedBrowserPermissionUiBridge = createEmbeddedBrowserPermissionUiBridge({ logger });
+    embeddedBrowserPermissionUiBridge.registerResolveListener();
+    setActiveEmbeddedBrowserPermissionUiBridge(embeddedBrowserPermissionUiBridge);
+    // 会员购买页分区：敏感权限默认拒绝（站点是我们自己的，无需用户级授权弹窗）。
+    applyMembershipWebviewSessionPolicy();
+    const permissionPolicyPromise = applyEmbeddedBrowserPermissionPolicy(
+      session.fromPartition(EMBEDDED_BROWSER_PARTITION),
+      {
+        logger,
+        prompt: embeddedBrowserPermissionUiBridge.promptPermission,
+        devicePicker: embeddedBrowserPermissionUiBridge.devicePicker,
+        onDisplayMediaRequest: embeddedBrowserPermissionUiBridge.onDisplayMediaRequest,
+        store: createEmbeddedBrowserSitePermissionStore(
+          join(app.getPath("userData"), "embedded-browser-site-permissions.json"),
+        ),
+      },
+    ).catch((error) => {
+      logger.warn("[embedded-browser-permission] policy bootstrap failed:", error);
+    });
+
+    const releaseNotesPromise = hydratePendingPostUpdateReleaseNotes(mainSettingService);
+    logWindowsBundledRuntimeIntegrityDiagnostic();
+    const skipForceUpdateForLocalDevRuntime = !app.isPackaged;
+    const forceUpdateEndpointOriginPromise =
+      NIBI_PRODUCT_FLAVOR === "production" && !skipForceUpdateForLocalDevRuntime
+        ? resolveCurrentNibiEndpointOrigin()
+        : Promise.resolve<string | undefined>(undefined);
+
+    // 启动自动更新检查（后台执行，不阻塞主界面）
+    // Preview 身份无论连接哪个后端都不自动更新：stable feed 上只分发正式 Nibi 安装包，
+    // 不向 Preview 渠道提供更新。构建期未启用自动更新时同样不更新
+    // （见 docs/desktop/build-time-optional-capabilities.md）。
+    void initAutoUpdater({
+      enabled: NIBI_PRODUCT_FLAVOR === "production" && NIBI_AUTO_UPDATE_ENABLED,
+      onBeforeQuitAndInstall: async () => {
+        notifyStabilityLifecycle("update_install");
+        await prepareAppQuit("auto-update quitAndInstall", "update-install");
+        if (process.platform === "win32") {
+          await prepareWindowsProcessesForUpdateInstall();
+        }
+      },
+      settingService: mainSettingService,
+      locale: currentApplicationLocale,
+      deviceMid,
+      resolveEndpointOrigin: resolveCurrentNibiEndpointOrigin,
+      // 菜单/旧 IPC 入口没有 renderer 更新弹窗的任务确认，main 在这里补一次；
+      // renderer 的“重启并安装”按钮已经确认过，不会重复弹窗。
+      getRunningTaskCount: getRunningAgentSessionCount,
+      confirmInstallWithRunningTasks: confirmUpdateInstallWithRunningTasks,
+      updateFeedSource: resolveUpdateFeedSourceFromStartupConfig({
+        argv: process.argv,
+        env: process.env,
+      }),
+    });
+
+    if (process.platform === "darwin" || process.platform === "win32") {
+      app.clearRecentDocuments();
+    }
+
+    rebuildMenu();
+    configureDockMenu(
+      () =>
+        getDesktopMenuLabelByLocale(
+          currentApplicationLocale,
+          desktopMenuMessageIds.dockShowCurrentWindow,
+        ),
+      () => showCurrentWindowFromDock(primaryWindowCoordinator),
+    );
+    const desktopTrayOptions = {
+      getLocale: () => currentApplicationLocale,
+      showCurrentWindow: () =>
+        primaryWindowCoordinator.ensurePrimaryWindow("tray-show-current-window"),
+      executeDesktopCommand: executeDesktopCommandForApp,
+      quitApp: () => {
+        markExplicitQuit("tray-quit");
+        app.quit();
+      },
+      logger,
+    };
+    // CR-01：托盘实例是否创建成功必须成为可隐藏能力的一部分。DBus watcher 只能证明桌面
+    // 可能有 host，new Tray() 仍可能因图标缺失/会话未就绪抛错；此时隐藏窗口会让用户失去
+    // 唯一入口（失联）。trayReady 由创建结果置位，关窗与设置页能力查询都读它。
+    if (process.platform === "win32") {
+      desktopTrayReady = createDesktopTray(desktopTrayOptions) !== null;
+    }
+
+    const ensureLinuxDesktopTray = async (): Promise<void> => {
+      if (process.platform !== "linux" || desktopTrayReady) {
+        return;
+      }
+      // Linux 托盘创建跟随能力而非设置开关（spec：docs/desktop/linux-close-to-tray.md）：
+      // 无 StatusNotifierWatcher 的桌面（GNOME 默认）上 new Tray() 静默失败，注册无人渲染的
+      // DBus name 没有意义；能力探测通过后再创建。用户装扩展后经设置页查询也会走到这里补建。
+      const capability = await closeToTrayCapabilityMonitor.refresh();
+      if (capability.supported) {
+        desktopTrayReady = createDesktopTray({ ...desktopTrayOptions, platform: "linux" }) !== null;
+        // 托盘补建成功时回放当前未读数：创建前已有的未读不能等到下一次计数变化才出现在红点上。
+        if (desktopTrayReady) {
+          syncApplicationUnreadBadge(windowUnreadCountMap);
+        }
+      }
+    };
+    if (process.platform === "linux") {
+      void ensureLinuxDesktopTray().catch((error: unknown) => {
+        logger.warn("[desktop-tray] linux tray capability probe failed", error);
+      });
+    }
+
+    registerPlatformIpcHandlers({
+      fetchHelpConfig: readHelpConfig,
+      logger,
+      // CDP-on-guest pivot：renderer `<webview>` dom-ready 上报 guest webContentsId → attach。
+      attachBrowserGuest: (key, webContentsId, options) => {
+        const result = browserGuestManager.attachGuest(key, webContentsId, options);
+        if (result.ok && options?.windowId !== undefined) {
+          embeddedBrowserDialogController.bindGuest(key, webContentsId, options.windowId);
+        }
+        return result;
+      },
+      updateBrowserGuestViewport: (tabId, viewport, windowId) =>
+        browserGuestManager.updateViewportFromRenderer(tabId, viewport, windowId),
+      reportBrowserScreenshotSurfaceReady: (windowId, senderWebContentsId, payload) => {
+        logger.debug("[browser-screenshot-surface] renderer ready", {
+          windowId,
+          senderWebContentsId,
+          requestId: payload.requestId,
+          tabId: payload.tabId,
+          webContentsId: payload.webContentsId,
+          viewport: payload.viewport,
+          surfaceScale: payload.surfaceScale,
+        });
+        browserScreenshotSurfaceCoordinator.handleReady({
+          windowId,
+          senderWebContentsId,
+          payload,
+        });
+      },
+      browserViewResidencyHandlers: {
+        detachBrowserGuest: (key, webContentsId, windowId) =>
+          browserGuestManager.detachGuestBeforeReplacement(key, webContentsId, windowId),
+        closeBrowserTab: (payload) => browserGuestManager.closeTabFromRenderer(payload),
+        reportBrowserTabResidency: (payload) => browserGuestManager.reportResidency(payload),
+        acknowledgeBrowserTabSuspend: (payload) => browserGuestManager.acknowledgeSuspend(payload),
+        ensureBrowserTabResident: (payload) =>
+          browserGuestManager.ensureResidentFromRenderer(payload),
+        restoreBrowserTabs: (payload) => browserGuestManager.restoreTabs(payload),
+      },
+      exportBrowserViewPage: (payload) => browserGuestManager.exportPage(payload),
+      captureBrowserGuestPage: (payload) => browserGuestManager.capturePage(payload),
+      applyApplicationLocale: async (locale) => {
+        currentApplicationLocale = locale;
+        // Host 的 Nibi endpoint 请求以此为实时语言；setting.json 写入可能滞后或失败，不能作为来源。
+        for (const child of windowHostProcessMap.values()) {
+          child.postMessage({ type: HostMessageTypes.ApplicationLocaleChanged, locale });
+        }
+        windowsCuaOperationIndicator.refreshContent();
+        rebuildMenu();
+        for (const win of getApplicationWindowsExcludingCuaIndicator()) {
+          if (!win.isDestroyed()) {
+            win.webContents.send(
+              PlatformChannels.ApplicationLocaleChanged,
+              currentApplicationLocale,
+            );
+          }
+        }
+        installFinderOpenFolderWorkflow({
+          platform: process.platform,
+          locale: currentApplicationLocale,
+          homeDir: app.getPath("home"),
+          logger,
+        });
+        // Windows Explorer 右键菜单是注册表持久项，renderer 切换语言不会自动刷新。
+        // 这里跟 macOS Finder Service 一样在 locale 变化时重写菜单文案，避免继续显示旧语言。
+        await installWindowsOpenFolderContextMenu({
+          platform: process.platform,
+          executablePath: process.execPath,
+          argv: process.argv,
+          isDefaultApp: Boolean(process.defaultApp),
+          locale: currentApplicationLocale,
+          logger,
+        });
+        configureDockMenu(
+          () =>
+            getDesktopMenuLabelByLocale(
+              currentApplicationLocale,
+              desktopMenuMessageIds.dockShowCurrentWindow,
+            ),
+          () => showCurrentWindowFromDock(primaryWindowCoordinator),
+        );
+      },
+      focusWorkspaceInExistingWindow: (path, extra) =>
+        focusWorkspaceInExistingWindow(path, windowWorkspaceMap, extra),
+      applyReplyLanguage: async (raw) => {
+        const language = raw.trim() || null;
+        // 进程内调用不经 RPC，undefined 不会被吞掉：合并后该字段为空，setting.json 里删除。
+        await mainSettingService.update({ replyLanguage: language ?? undefined });
+        currentReplyLanguage = language;
+        // Host 的内核反向请求只应答这份内存；广播在写盘成功之后，避免 Host 先拿到未落盘的值。
+        for (const child of windowHostProcessMap.values()) {
+          child.postMessage({
+            type: HostMessageTypes.ReplyLanguageChanged,
+            replyLanguage: language,
+          });
+        }
+        // 设置页的 `value` 随本机设置快照刷新；全窗口广播与 setAutoDownloadAndInstallUpdates 同一先例。
+        for (const win of getApplicationWindowsExcludingCuaIndicator()) {
+          if (!win.isDestroyed()) {
+            win.webContents.send(PlatformChannels.SettingsChanged);
+          }
+        }
+      },
+      windowWorkspaceMap,
+      windowUnreadCountMap,
+      resolveSystemLocale: resolveSystemApplicationLocale,
+      currentApplicationLocale: () => currentApplicationLocale,
+      executeDesktopCommand: executeDesktopCommandForApp,
+      acknowledgePostUpdateReleaseNotes: (version) =>
+        acknowledgePostUpdateReleaseNotes(version, mainSettingService),
+      syncActiveTaskSession: (windowId, sessionId) =>
+        cuaPipFocusRouter.updateActiveSession(windowId, sessionId),
+      syncTaskRealtimeWorkspaceKeys: (windowId, workspaceKeys) => {
+        const hostId = windowTaskRealtimeHostIdMap.get(windowId);
+        if (hostId) {
+          taskRealtimeBus.updateHostWorkspaceKeys(hostId, workspaceKeys);
+        }
+      },
+      getUpdateState: getAutoUpdaterState,
+      openUpdateStatusWindow,
+      getAutoUpdatePreferences,
+      setAutoDownloadAndInstallUpdates,
+      getDesktopSessionActivity: () => ({
+        runningAgentSessionCount: getRunningAgentSessionCount(),
+      }),
+      syncWebRemoteControlWorkspaces: (windowId, workspaces) => {
+        webRemoteControlManager.syncAvailableWorkspaces(windowId, workspaces);
+        void webRemoteControlManager.restorePreviouslyEnabled(windowId, workspaces);
+      },
+      syncAppSettings: syncImmediateAppSettings,
+      // 设置页置灰查询：monitor 带 stale 缓存，装完 AppIndicator 扩展重开设置页即可刷新。
+      // 设置页置灰查询：先确保托盘实例就绪（用户装扩展后首次查询会补建），再返回合并了
+      // trayReady 的最终能力，避免设置页显示可开启但关窗实际走确认退出的不一致（CR-01）。
+      refreshCloseToTrayCapability: async () => {
+        await ensureLinuxDesktopTray();
+        const capability = await closeToTrayCapabilityMonitor.refresh();
+        return {
+          supported: resolveCloseToTraySupported({
+            platform: process.platform,
+            desktopTrayReady,
+            capabilitySupported: capability.supported,
+          }),
+          gnomeLikeWithoutTray: capability.gnomeLikeWithoutTray,
+        };
+      },
+      setShortcutRecordingActive,
+      deviceMid,
+    });
+
+    disposeRendererActionTraceIpc = registerRendererActionTraceIpc({
+      rollout: rendererActionTraceRollout,
+      broker: rendererActionTraceBroker,
+      env: process.env,
+      logger,
+    });
+
+    // 确认框在 Main 内只建一个实例，统一文案语言来源；向下传给所有「交给系统打开」的入口。
+    const confirmExecutableFileOpen = createExecutableFileOpenConfirmer(
+      () => currentApplicationLocale,
+    );
+
+    registerRemoteIpcHandlers({
+      logger,
+      appTelemetryRuntime,
+      confirmExecutableFileOpen,
+      onOAuthCallbackHandledSideEffect: () => {
+        void armsUserIdentitySync.refresh();
+      },
+      handleOAuthCallbackUrl: (url) => {
+        handleDeepLink(url, logger, {
+          resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
+        });
+      },
+      appTelemetryCore,
+      reportRemoteUsageEvent: reportRemoteUsageEventForRenderer,
+      armsCustomContext: {
+        deviceMid,
+        platform: process.platform,
+        appVersion: NIBI_VERSION,
+        armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
+      },
+      finalArmsCustomEventE2EEnabled: shouldEnableE2ETestBridge(process.env),
+      webRemoteControlManager,
+      createRemoteWorkspaceSession: remoteSessionManager.createRemoteWorkspaceSession,
+      getRemoteConnectionStats: remoteSessionManager.getRemoteConnectionStats,
+      disposeRemoteWorkspaceSession: remoteSessionManager.disposeRemoteWorkspaceSession,
+      cancelPendingRemoteWorkspaceSessionsForWindow:
+        remoteSessionManager.cancelPendingRemoteWorkspaceSessionsForWindow,
+      bindRemoteWorkspaceSessionContext: remoteSessionManager.bindRemoteWorkspaceSessionContext,
+      confirmRendererAttachmentReady: remoteSessionManager.confirmRendererAttachmentReady,
+      attachSourceSettings: (sender, sourceServerId) => {
+        const child = windowHostProcessMap.get(sender.id);
+        if (!child) throw new Error("Desktop Window Host is unavailable");
+        const { port1, port2 } = new MessageChannelMain();
+        const attachmentId = `source-settings-${randomUUID()}`;
+        child.postMessage(
+          {
+            type: HostMessageTypes.AttachServicePort,
+            requestId: randomUUID(),
+            attachmentId,
+            clientMode: "desktop-continuous",
+            scope: { kind: "source-settings", sourceServerId },
+          },
+          [port2],
+        );
+        sender.postMessage(
+          InternalChannels.SourceSettingsServicePort,
+          { attachmentId, sourceServerId },
+          [port1],
+        );
+        return { attachmentId };
+      },
+      isDockerDaemonAvailable,
+      listAvailableWSLDistros,
+      listAvailableDockerContainers,
+      listSSHConfigAliases,
+    });
+
+    // 有界等待 ARMS init 与独立的启动策略准备并行完成，避免串行叠加延迟。
+    const [autoUpdaterNetworkPolicyError, , , , forceUpdateEndpointOrigin] = await Promise.all([
+      networkPolicyPromise,
+      permissionPolicyPromise,
+      releaseNotesPromise,
+      waitForArmsStartupInit(),
+      forceUpdateEndpointOriginPromise,
+    ]);
+    if (autoUpdaterNetworkPolicyError) {
+      // 更新器不允许改用 defaultSession。把失败交给 autoUpdater，让检查/下载以明确错误终止。
+      setAutoUpdaterNetworkPolicyFailure(autoUpdaterNetworkPolicyError);
+    }
+
+    // 只有 init 真正成功后才首次写入 user.name（落 device_mid）；2s 内没等到也异步补写。
+    void armsInitPromise.then(
+      () => armsUserIdentitySync.refresh(),
+      () => {
+        // init 失败已由 waitForArmsStartupInit 记录；身份同步失败不能阻断启动。
+      },
+    );
+
+    configureDesktopStabilityTelemetry({
+      deviceMid,
+      platform: process.platform,
+      appVersion: NIBI_VERSION,
+      armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
+    });
+    configureDesktopResourceTelemetry({
+      deviceMid,
+      platform: process.platform,
+      appVersion: NIBI_VERSION,
+      armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
+    });
+    configureDesktopMcpTelemetry({
+      deviceMid,
+      appVersion: NIBI_VERSION,
+      armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
+    });
+    configureDesktopNetworkTelemetry({
+      deviceMid,
+      platform: process.platform,
+      appVersion: NIBI_VERSION,
+      armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
+    });
+    registerDesktopStabilityMonitors(logger, crashCapturePaths);
+    registerDesktopResourceTelemetry(logger);
+    // 主窗口 renderer 的 60 秒 heap 样本入口；随 App 生命周期常驻，只注册一次。
+    registerRendererHeapSampleIpc();
+    const defaultDataBaseDir = process.env.HOME?.trim() || homedir();
+    registerDesktopNibiDataSizeTelemetry({
+      context: {
+        appVersion: NIBI_VERSION,
+        armsEnv: mapNibiEnvToArmsRumEnv(desktopRuntimeEnv),
+        dataRootKind:
+          resolve(getDataBaseDir()) === resolve(defaultDataBaseDir) ? "default" : "custom",
+        deviceMid,
+        platform: process.platform,
+      },
+      getSystemIdleTimeSeconds: () => powerMonitor.getSystemIdleTime(),
+      isAppBackground: () => resolveResourceUsageScene() === "background",
+      isNibiBusy: () => getRunningAgentSessionCount() > 0,
+      logger,
+      rootPath: getNibiDataRootDir(),
+      stateFile: join(app.getPath("userData"), "nibi-data-size-telemetry.json"),
+    });
+    registerDesktopNetworkTelemetry(logger);
+
+    // 本地未打包 dev 构建（app.isPackaged === false）必须跳过远端强制升级 gate。
+    // 原因：force-update gate 只看 NIBI_ENV === "production"，但 dev 构建（如 dev:desktop:cua
+    // 连真实后端测 computer use）虽指向 production 后端，版本号却滞后于线上 release（feature
+    // 分支不 bump 版本），会被 release minimalVersion 误判为"需强制升级"而启动秒退。force-update
+    // 是面向打包发布客户端的安全门，对未打包 dev 运行时无意义。打包版 app.isPackaged === true，
+    // gate 照常生效，对真实用户零影响。
+    const forceUpdateGuardResult =
+      forceUpdateEndpointOrigin !== undefined
+        ? await maybeBlockStartupForForceUpdate({
+            locale: currentApplicationLocale,
+            logger,
+            endpointOrigin: forceUpdateEndpointOrigin,
+            // 强更提示不替用户自动重启；有运行中任务时由提示窗口显示“完成任务后再安装”。
+            getRunningTaskCount: getRunningAgentSessionCount,
+            // 与两个灰度 rollout 共用同一个 /client/configs 请求：同一份响应里有
+            // 多个字段（minimal_version、desktop_context_prompt、renderer_action_trace），
+            // 各自再发一次请求既浪费又让"同一时刻的配置"出现多个版本。
+            // 强更 gate 自己在 forceUpdateGuard 内只等 2s；超时只结束 gate 的等待，
+            // 不取消共享请求（后台仍可给首 Host 灰度裁决写入缓存）。
+            // 见 docs/deployment/client-endpoint-and-distribution-standard.md §3.1。
+            fetchRemoteConfig: electronClientConfigsFetcher.fetchConfig,
+            // 弱网/离线时按最近一次成功裁决兜底，避免完全 fail-open。
+            lkgDirectory: app.getPath("userData"),
+            onBlocked: () => {
+              forceUpdateMainWindowCreationBlocked = true;
+            },
+          })
+        : { blocked: false };
+    if (NIBI_PRODUCT_FLAVOR !== "production") {
+      logger.info("[force-update] Preview 跳过远端强制升级检查");
+    } else if (skipForceUpdateForLocalDevRuntime) {
+      logger.info("[force-update] 本地 dev 构建（未打包）跳过远端强制升级检查");
+    }
+    if (forceUpdateGuardResult.blocked) {
+      return;
+    }
+
+    logger.info("[startup] 创建主窗口");
+    await primaryWindowCoordinator.ensurePrimaryWindow("app-ready");
+
+    const primaryWindow = getApplicationWindowsExcludingCuaIndicator()[0];
+    if (primaryWindow) {
+      scheduleReportPerfAppStartAfterMainViewReady(primaryWindow.webContents, logger);
+    }
+
+    // 启动后检测 CPU 架构是否匹配（如 Apple 芯片误装 x64 版本经 Rosetta 转译运行），
+    // 命中后异步弹框提示安装原生架构版本，不阻塞主界面。
+    void maybeWarnArchitectureMismatch({
+      locale: currentApplicationLocale,
+      logger,
+      parentWindow: getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
+      icon: nativeImage.createFromPath(iconPath),
+    }).catch((error) => {
+      logger.warn("[architecture] 架构检测弹框失败:", error);
+    });
+
+    const protocolUrl = extractDeepLinkUrlFromArgs(process.argv);
+    if (protocolUrl && startupDeepLinkConsumptionGate.shouldHandleReadyProtocolUrl(protocolUrl)) {
+      handleDeepLink(protocolUrl, logger, {
+        confirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
+        resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
+      });
+    }
+  });
+
+  app.on("browser-window-created", (_, win) => {
+    const windowWebContentsId = win.webContents.id;
+    win.on("closed", () => {
+      browserScreenshotSurfaceCoordinator.handleWindowDestroyed(win.id);
+      browserGuestManager.closeWindow(win.id);
+      windowWorkspaceMap.delete(win.id);
+      windowTaskRealtimeHostIdMap.delete(win.id);
+      if (windowUnreadCountMap.delete(win.id)) {
+        syncApplicationUnreadBadge(windowUnreadCountMap);
+      }
+      // Electron 进入 closed 回调时，win.webContents 可能已经被销毁。
+      // 之前这里现取 win.webContents.id，会在关窗收尾阶段抛出 "Object has been destroyed"。
+      // 改为在窗口创建时缓存 webContents id，确保清理 OAuth 路由时不再访问已销毁对象。
+      clearOAuthRoutesForWindow(windowWebContentsId);
+      // 录制中关窗/崩溃时 renderer 不会发复位 IPC，这里按发起 webContents 复位录制态，
+      // 防止菜单 accelerator 被永久摘除。
+      resetShortcutRecordingForWebContents(windowWebContentsId);
+    });
+    // 渲染进程崩溃但窗口存活时 closed 不会触发，崩溃路径同样按 owner 复位
+    // （owner 不匹配时天然幂等）。
+    win.webContents.on("render-process-gone", () => {
+      resetShortcutRecordingForWebContents(windowWebContentsId);
+    });
+  });
+  app.on("window-all-closed", () => {
+    if (process.platform === "darwin") {
+      // macOS: keep app running when all windows are closed
+      return;
+    }
+
+    app.quit();
+  });
+  app.on("before-quit", (event) => {
+    // Windows 最后窗口关闭会在 close 阶段提前确认并标记 forceQuit；
+    // macOS 的 Cmd+Q / 菜单退出不会走该窗口关闭确认，必须在 before-quit 保留应用级确认兜底。
+    if (!forceQuitRef.current && shouldConfirmAppQuit() && !confirmAppQuit()) {
+      event.preventDefault();
+      // 托盘退出等显式退出如果被确认框取消，不能继续保留 explicitQuit。
+      // 否则用户下一次点 Windows 关闭按钮会绕过“隐藏到托盘”设置，误触发完整退出路径。
+      explicitQuitRef.current = false;
+      return;
+    }
+
+    if (!hasPreparedAppQuit) {
+      localMediaPreviewPathRegistry.clear();
+      event.preventDefault();
+      void prepareAppQuit("app-before-quit").finally(() => {
+        const remainingWindows = getApplicationWindowsExcludingCuaIndicator();
+        logger.info(
+          `[app-quit] preparation finished, resuming quit with windows=${remainingWindows.length}`,
+        );
+        // ChromeDriver 关闭最后一个 renderer 后才触发 app.quit 时，
+        // 第一次 before-quit 会被异步 host 清理拦截；清理完成时窗口可能仍处于
+        // closing 状态，此时重入 app.quit 会被 Electron 忽略，ChromeDriver 会等待
+        // 约 70 秒。这里把最后一次退出绑定到真实 closed 事件，不依赖超时猜测。
+        if (remainingWindows.length === 0) {
+          exitPreparedApp("no-windows-after-preparation");
+          return;
+        }
+
+        let exitRequested = false;
+        const exitAfterLastWindowClosed = () => {
+          if (exitRequested || getApplicationWindowsExcludingCuaIndicator().length > 0) {
+            return;
+          }
+          exitRequested = true;
+          logger.info("[app-quit] all windows closed after preparation, exiting app");
+          exitPreparedApp("all-windows-closed-after-preparation");
+        };
+        for (const win of remainingWindows) {
+          win.once("closed", exitAfterLastWindowClosed);
+        }
+        app.quit();
+      });
+    }
+  });
+  app.on("activate", () => {
+    void primaryWindowCoordinator.ensurePrimaryWindow("app-activate");
+  });
 }

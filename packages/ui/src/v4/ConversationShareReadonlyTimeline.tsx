@@ -1201,10 +1201,7 @@ function ConversationShareReadonlyTimelineContent({
   unsupportedRowCount = 0,
 }: ConversationShareReadonlyTimelineProps) {
   const { intl } = useNibiIntl();
-  const rowsById = useMemo(
-    () => new Map(rows.map((row) => [row.rowId, row] as const)),
-    [rows],
-  );
+  const rowsById = useMemo(() => new Map(rows.map((row) => [row.rowId, row] as const)), [rows]);
   const allBlocks = useMemo(
     () =>
       decodeConversationShareContentBlocks(contentBlocks).filter((block) => {
@@ -1264,7 +1261,9 @@ function ConversationShareReadonlyTimelineContent({
   const fallbacks = useMemo(
     () =>
       new Map(
-        rows.flatMap((row) => (row.kind === "assistantText" ? [[row.rowId, row.text] as const] : [])),
+        rows.flatMap((row) =>
+          row.kind === "assistantText" ? [[row.rowId, row.text] as const] : [],
+        ),
       ),
     [rows],
   );
