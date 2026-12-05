@@ -187,6 +187,8 @@ export default defineConfig({
             // Gen UI 目录回归位于源码旁，默认入口也必须执行，避免只在手动定向运行时生效。
             "packages/shared/src/node/genUiPaths.test.ts",
             "packages/services/src/gen-ui/**/*.test.ts",
+            // 上游放在源码旁的采样访问器回归；不在 test/ 下也不叫 contract.test.ts，显式列入才会被执行。
+            "packages/client/src/remoteServiceAccess.sampling.test.ts",
             "scripts/assert-safe-cua-helper-zip.test.mjs",
             "scripts/ci/ci-telemetry-keyword-guard.test.mjs",
             // 预装工具制作管线的单测（schema 对齐 / 缓存命中 / 幂等）。
