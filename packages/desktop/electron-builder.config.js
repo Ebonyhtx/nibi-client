@@ -168,6 +168,11 @@ const REQUIRED_ASAR_RUNTIME_MODULES = [
   // 已在线上触发安装包启动即报 Cannot find module 'ms'（Require stack: debug/src/common.js），
   // 自动更新链路直接崩。ms 是叶子包，显式注入即可让 debug 在 app.asar 内稳定解析。
   "ms",
+  // 预装工具安装时主进程运行时 require("tar") 解包。tar 8 与构建工具链（node-gyp、
+  // electron-builder、cacache）仍只声明支持 tar 7，不是同一个大版本，pnpm 不再把它提升到
+  // workspace 根，而是装在本包的 node_modules 下。这里显式列入，让 afterPack 负责补齐、
+  // bundle.mjs 的校验负责确认，不依赖 electron-builder 对嵌套依赖的收集。
+  "tar",
 ];
 // pacman 依赖必须使用 Arch 官方仓库中的包名。electron-builder 的历史默认集合包含
 // 已移除的 libappindicator-gtk3/http-parser，且缺少 Electron 实际需要的运行库；显式

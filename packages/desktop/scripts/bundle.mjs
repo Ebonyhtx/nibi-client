@@ -117,6 +117,9 @@ const requiredRuntimeModules = [
   "asn1",
   "bcrypt-pbkdf",
   "tweetnacl",
+  // 预装工具安装时主进程运行时 require("tar") 解包；它与工具链的 tar 7 不同大版本，
+  // 装在本包的 node_modules 下。与 afterPack 注入名单同口径，确认它进了 app.asar。
+  "tar",
 ];
 const electronBuilderRetryCount = 3;
 const electronBuilderRetryDelayMs = 5_000;
