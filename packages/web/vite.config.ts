@@ -159,11 +159,11 @@ export default defineConfig(({ mode }) => {
                 priority: 30,
                 test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-intl|@formatjs|zustand)[\\/]/,
               },
-              {
-                name: "vendor-lucide",
-                priority: 30,
-                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
-              },
+              // 这里不给 lucide-react 单独分组。ClientSceneLucideIcon 按服务端下发的名称动态加载图标
+              // （lucide-react/dynamic 的全量映射，约 1600 个模块），而图标模块同时被包内的桶文件
+              // 静态 re-export，分块阶段分不出哪些图标真的被页面静态用到。整包并成一组时，组里只要有
+              // 一个静态引用，整个图标库就随首屏加载（实测 654.6 KB，占首屏脚本 gzip 的 18%）。
+              // 不分组则每个图标是自己的懒加载分块，与桌面端一致：用到哪个才取哪个。
               {
                 name: "vendor-ui",
                 priority: 25,
