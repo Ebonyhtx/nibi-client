@@ -442,7 +442,8 @@ function isStrictFullRead(entry: ReadFileStateEntry): boolean {
   return (entry.offset ?? 1) <= 1 && entry.limit === undefined;
 }
 
-function hasReadStateChanged(
+// NotebookEdit 复用同一套 stale 判定：read-before-edit 的 mtime/size 策略只在这里维护。
+export function hasReadStateChanged(
   lastRead: ReadFileStateEntry,
   currentRead: FileSystemReadTextResult,
 ): boolean {

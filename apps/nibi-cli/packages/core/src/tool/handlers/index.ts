@@ -26,6 +26,7 @@ import { toolSearchToolEntry } from "./tool-search.js";
 import { readToolEntry } from "./read.js";
 import { writeToolEntry } from "./write.js";
 import { editToolEntry } from "./edit.js";
+import { notebookEditToolEntry } from "./notebook-edit.js";
 import { bashToolEntry, createBashToolEntry } from "./bash.js";
 import type { BashTimeoutPolicy } from "../bash-timeout-policy.js";
 import { createJsToolEntry, jsToolEntry } from "./node-repl.js";
@@ -91,6 +92,8 @@ export const builtInTools: ToolEntry[] = [
   readToolEntry,
   writeToolEntry,
   editToolEntry,
+  // Jupyter 单元格编辑：与 Rust 同在内建清单，延迟加载（与 Edit 一样受 read-before-edit 约束）。
+  notebookEditToolEntry,
   // applyPatchToolEntry,
   bashToolEntry,
   globToolEntry,

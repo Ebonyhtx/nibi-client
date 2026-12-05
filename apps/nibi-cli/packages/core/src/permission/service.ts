@@ -329,7 +329,12 @@ export class PermissionService {
 
   private matchesRuleToolName(ruleToolName: string, contextToolName: string): boolean {
     if (ruleToolName === contextToolName) return true;
-    return contextToolName === "Write" && ruleToolName === "Edit";
+    // Write 与 NotebookEdit 都是对文件的修改，按 Edit 规则判定：用户写给 Edit 的 allow/deny
+    // 路径规则若对它们不生效，deny 就成了静默的 fail-open。
+    return (
+      (contextToolName === "Write" || contextToolName === "NotebookEdit") &&
+      ruleToolName === "Edit"
+    );
   }
 
   private matchesRuleScope(
@@ -355,7 +360,15 @@ export class PermissionService {
       return webFetchRuleSubjects(record.url);
     }
 
-    for (const key of ["command", "url", "file_path", "path", "pattern", "patch_text"]) {
+    for (const key of [
+      "command",
+      "url",
+      "file_path",
+      "notebook_path",
+      "path",
+      "pattern",
+      "patch_text",
+    ]) {
       const value = record[key];
       if (typeof value === "string") return [value];
     }
@@ -693,7 +706,7 @@ export class PermissionService {
   }
 
   private isWriteTool(name: string): boolean {
-    return new Set(["Write", "Edit", "ApplyPatch", "Bash"]).has(name);
+    return new Set(["Write", "Edit", "NotebookEdit", "ApplyPatch", "Bash"]).has(name);
   }
 
   private isDestructiveTool(name: string): boolean {

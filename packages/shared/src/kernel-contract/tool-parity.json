@@ -44,7 +44,7 @@
   },
   "counts": {
     "tools": 53,
-    "nodeTools": 47,
+    "nodeTools": 48,
     "rustTools": 49,
     "permissions": 48,
     "errorCodes": 29
@@ -417,8 +417,10 @@
     },
     {
       "name": "NotebookEdit",
-      "side": "rust",
+      "side": "both",
+      "permission": "edit",
       "readOnly": false,
+      "needsApproval": true,
       "rustAsks": false
     },
     {

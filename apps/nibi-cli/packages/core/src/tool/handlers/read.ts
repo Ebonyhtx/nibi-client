@@ -15,6 +15,7 @@ import {
   CoreErrorType,
   READ_DEFAULT_MAX_LINES,
   READ_MAX_FILE_SIZE_BYTES,
+  READ_MAX_OUTPUT_TOKENS,
   ReadInputJsonSchema,
   ReadInputSchema,
   ReadOutputJsonSchema,
@@ -32,6 +33,14 @@ import {
   type TraceContext,
 } from "@nibi/contracts";
 import { resolveWorkspacePath } from "../path-policy.js";
+import {
+  isNotebookPath,
+  NOTEBOOK_BAD_JSON_MESSAGE,
+  notebookCells,
+  parseNotebook,
+  renderNotebookCells,
+} from "../notebook.js";
+import { estimateTokens } from "../../context/utils.js";
 import { createReadFileStateKey, normalizeReadFileStateMtimeMs } from "../read-file-state.js";
 import { createReadFileStateMetadata } from "../read-file-state-metadata.js";
 import { inferImageMimeFromPath, readImageFile } from "./read-image.js";
@@ -39,6 +48,7 @@ import { inferVideoMimeFromPath } from "../../runtime/helpers/attachment-video.j
 import { readVideoFile } from "./read-video.js";
 import { formatReadTextOutput, readTextFileForModel } from "./read-text.js";
 import {
+  formatFileSize,
   formatReadPdfOutput,
   formatReadPdfPagesOutput,
   isPdfPath,
@@ -63,6 +73,7 @@ const READ_PROVIDER_DESCRIPTION = [
   "- Results are returned using cat -n format, with line numbers starting at 1",
   "- Reads images (PNG, JPG, …) and presents them visually.",
   "- Reads videos (MP4, MOV, WEBM, …) and presents them as video input (subject to NIBI's video input limit).",
+  "- Reads Jupyter notebooks (.ipynb) as cells with outputs.",
   "- Reading a directory, a missing file, or an empty file returns an error or system reminder rather than content.",
   "- Do NOT re-read a file you just edited to verify — Edit/Write would have errored if the change failed, and the harness tracks file state for you.",
 ].join("\n");
@@ -93,7 +104,7 @@ function formatReadOutput(output: ReadOutput): ModelMessageContent {
     case "parts":
       return formatReadPdfPagesOutput(output);
     case "notebook":
-      return stringifyReadOutputFallback(output);
+      return renderNotebookCells(output.cells);
   }
 }
 
@@ -178,6 +189,16 @@ export const readHandler: ToolHandler = async (input, context) => {
       return await readPdfFile({ filePath, pages }, context);
     }
 
+    if (isNotebookPath(filePath)) {
+      const output = await readNotebookFile(filePath, context);
+      recordReadFileStateMetadata(context, {
+        output,
+        readFileState: getReadFileState(context),
+        toolInput: input,
+      });
+      return output;
+    }
+
     const trace = createReadTrace(context);
     const stat = await fileSystemPort.stat(
       { path: filePath, trace },
@@ -249,6 +270,106 @@ export const readHandler: ToolHandler = async (input, context) => {
     throw error;
   }
 };
+
+/**
+ * notebook 总是整份读（offset 定为 1、去掉 limit），渲染成单元格块；与 Rust 内核
+ * `kernel/crates/tools/src/read.rs` 的 `read_notebook` 同一套规则。
+ */
+async function readNotebookFile(
+  filePath: string,
+  context: ToolExecutionContext,
+): Promise<ReadOutput> {
+  const fileSystemPort = context.fileSystemPort;
+  if (!fileSystemPort) {
+    throw createCoreError(
+      CoreErrorType.ConfigurationError,
+      "FileSystemPort is not configured for Read tool",
+      {
+        context: {
+          toolCallId: context.toolCallId,
+          toolName: "Read",
+        },
+        recoverable: false,
+      },
+    );
+  }
+  const trace = createReadTrace(context);
+  const stat = await fileSystemPort.stat({ path: filePath, trace }, { signal: context.abortSignal });
+  const readFileState = getReadFileState(context);
+  const cacheKey = createReadFileStateKey(filePath, 1, undefined);
+  const cached = readFileState.get(cacheKey);
+  if (cached && isCachedReadFresh(cached, stat)) {
+    return { type: "file_unchanged", filePath } satisfies ReadOutput;
+  }
+
+  const read = await fileSystemPort.readTextFile(
+    { path: filePath, trace },
+    { signal: context.abortSignal },
+  );
+  const parsed = parseNotebook(read.content);
+  if (!parsed.ok) {
+    throw createCoreError(
+      CoreErrorType.ToolExecutionFailed,
+      parsed.message === NOTEBOOK_BAD_JSON_MESSAGE
+        ? "Notebook file is not valid JSON (it may be truncated, corrupted, or still being written)"
+        : parsed.message,
+      {
+        context: { code: "read_notebook_invalid", filePath },
+        recoverable: true,
+      },
+    );
+  }
+  const cells = notebookCells(parsed.notebook);
+  const content = JSON.stringify(cells);
+  // notebook 没有 offset/limit 可退，超限统一引导用 Bash + jq 分段读。
+  if (content.length > READ_MAX_FILE_SIZE_BYTES) {
+    throw createCoreError(
+      CoreErrorType.ToolExecutionFailed,
+      `Notebook content (${formatFileSize(content.length)}) exceeds maximum allowed size (${formatFileSize(READ_MAX_FILE_SIZE_BYTES)}).${NOTEBOOK_TOO_LARGE_GUIDANCE}`,
+      {
+        context: { code: "read_notebook_too_large", filePath, maxBytes: READ_MAX_FILE_SIZE_BYTES },
+        recoverable: true,
+      },
+    );
+  }
+  const tokenCount = estimateTokens(content);
+  if (tokenCount > READ_MAX_OUTPUT_TOKENS) {
+    throw createCoreError(
+      CoreErrorType.ToolExecutionFailed,
+      `Notebook content (${tokenCount} estimated tokens) exceeds maximum allowed tokens (${READ_MAX_OUTPUT_TOKENS}).${NOTEBOOK_TOO_LARGE_GUIDANCE}`,
+      {
+        context: {
+          code: "read_notebook_too_many_tokens",
+          filePath,
+          maxTokens: READ_MAX_OUTPUT_TOKENS,
+        },
+        recoverable: true,
+      },
+    );
+  }
+
+  const revision = stat.revision ?? read.revision;
+  readFileState.set(cacheKey, {
+    path: filePath,
+    content,
+    offset: 1,
+    limit: undefined,
+    isPartialView: false,
+    readAt: new Date(),
+    sourceTool: "Read",
+    revisionId: revision?.id,
+    mtimeMs: normalizeReadFileStateMtimeMs(revision?.mtimeMs ?? stat.mtimeMs),
+    sizeBytes: stat.sizeBytes,
+  });
+  return { type: "notebook", notebookPath: filePath, cells } satisfies ReadOutput;
+}
+
+const NOTEBOOK_TOO_LARGE_GUIDANCE =
+  " Use Bash with jq to read specific portions:\n" +
+  "  cat <notebook_path> | jq '.cells[:20]' # First 20 cells\n" +
+  "  cat <notebook_path> | jq '.cells[100:120]' # Cells 100-120\n" +
+  "  cat <notebook_path> | jq '.cells | length' # Count total cells\n" +
+  "  cat <notebook_path> | jq '.cells[] | select(.cell_type==\"code\") | .source' # All code sources";
 
 function parseReadInput(input: unknown): ReadInput {
   const parsed = ReadInputSchema.safeParse(input);

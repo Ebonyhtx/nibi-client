@@ -376,6 +376,55 @@ describe("read file state hydrator", () => {
     });
   });
 
+  it("restores notebook Read and NotebookEdit states as whole-notebook views", async () => {
+    const sessionID = createSessionId("hydrate-read-state-notebook");
+    const notebookFile = join(workspaceRoot, "analysis.ipynb");
+    const editedNotebookFile = join(workspaceRoot, "edited.ipynb");
+    const readFileState: ReadFileStateMap = new Map();
+    const readCells = JSON.stringify([{ cellType: "code", cellId: "cell-0", source: "print(1)\n" }]);
+    const editedCells = JSON.stringify([{ cellType: "code", cellId: "cell-0", source: "print(2)\n" }]);
+
+    const result = await hydrateReadFileStateFromSession({
+      messages: [
+        assistantToolMessage(sessionID, "assistant-notebook", 10, [
+          // notebook 总是整份读：模型带的 offset/limit 不生效，恢复时也不按 range Read 跳过。
+          completedToolPart(sessionID, "assistant-notebook", "tool-read-notebook", "Read", {
+            input: { file_path: notebookFile, offset: 40, limit: 5 },
+            output: '<cell id="cell-0">print(1)\n</cell id="cell-0">',
+            metadata: readStateMetadata(notebookFile, readCells, { offset: 1 }),
+          }),
+          completedToolPart(sessionID, "assistant-notebook", "tool-notebook-edit", "NotebookEdit", {
+            input: { notebook_path: editedNotebookFile, cell_id: "cell-0", new_source: "print(2)\n" },
+            metadata: readStateMetadata(editedNotebookFile, editedCells, {
+              offset: 1,
+              tool: "NotebookEdit",
+            }),
+            output: "Updated cell cell-0 with print(2)\n",
+          }),
+        ]),
+      ],
+      readFileState,
+      workingDirectory: workspaceRoot,
+      workspaceRoot,
+    });
+
+    expect(result.restoredCount).toBe(2);
+    expect(result.skippedRangeReadCount).toBe(0);
+    expect(readFileState.get(createReadFileStateKey(notebookFile, 1, undefined))).toMatchObject({
+      content: readCells,
+      isPartialView: false,
+      offset: undefined,
+      path: notebookFile,
+      sourceTool: "Read",
+    });
+    expect(readFileState.get(createReadFileStateKey(editedNotebookFile, 1, undefined))).toMatchObject({
+      content: editedCells,
+      isPartialView: false,
+      path: editedNotebookFile,
+      sourceTool: "NotebookEdit",
+    });
+  });
+
   it("only restores tool state from messages after the active compaction boundary", async () => {
     const sessionID = createSessionId("hydrate-read-state-compact");
     const oldFile = join(workspaceRoot, "old.ts");
@@ -503,7 +552,7 @@ function readStateMetadata(
     isPartialView?: boolean;
     limit?: number;
     offset?: number;
-    tool?: "Read" | "Write" | "Edit";
+    tool?: "Read" | "Write" | "Edit" | "NotebookEdit";
   } = {},
 ): Record<string, unknown> {
   const sizeBytes = Buffer.byteLength(content, "utf8");

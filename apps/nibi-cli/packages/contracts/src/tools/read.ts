@@ -209,6 +209,11 @@ export interface ReadVideoOutput {
   originalSize: number;
 }
 
+/**
+ * Read notebook 输出：整份 notebook 渲染成单元格视图，与 Rust 内核
+ * `kernel/crates/tools/src/notebook.rs` 的 `cells()` 同一形状。NotebookEdit 靠这里的
+ * `cellId` 定位单元格。
+ */
 export interface ReadNotebookOutput {
   type: "notebook";
   notebookPath: string;
@@ -216,15 +221,29 @@ export interface ReadNotebookOutput {
 }
 
 export interface NotebookCell {
-  cellType: "code" | "markdown";
+  /** nbformat 的 `cell_type`（markdown / code / raw；未知类型原样透传）。 */
+  cellType: string;
+  /** Read 输出里 `<cell id="...">` 的那个 ID；nbformat < 4.5 没有 ID，用 `cell-N`。 */
+  cellId: string;
   source: string;
+  /** 仅 code 单元格且 `execution_count` 非 0 时出现。 */
+  executionCount?: number;
+  /** 仅 code 单元格出现：取自 `metadata.language_info.name`，缺省 python。 */
+  language?: string;
   outputs?: CellOutput[];
+}
+
+export interface NotebookCellImage {
+  /** 去掉空白后的 base64。 */
+  imageData: string;
+  mediaType: "image/png" | "image/jpeg";
 }
 
 export interface CellOutput {
   type: "stream" | "execute_result" | "error" | "display_data";
   text: string;
   metadata?: Record<string, unknown>;
+  image?: NotebookCellImage;
 }
 
 export interface ReadPdfOutput {
@@ -317,13 +336,23 @@ export const ReadCellOutputSchema = z
     type: z.enum(["stream", "execute_result", "error", "display_data"]),
     text: z.string(),
     metadata: z.record(z.unknown()).optional(),
+    image: z
+      .object({
+        imageData: z.string(),
+        mediaType: z.enum(["image/png", "image/jpeg"]),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
 export const ReadNotebookCellSchema = z
   .object({
-    cellType: z.enum(["code", "markdown"]),
+    cellType: z.string(),
+    cellId: z.string(),
     source: z.string(),
+    executionCount: z.number().optional(),
+    language: z.string().optional(),
     outputs: z.array(ReadCellOutputSchema).optional(),
   })
   .strict();

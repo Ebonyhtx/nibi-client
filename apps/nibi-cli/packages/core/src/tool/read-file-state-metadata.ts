@@ -9,6 +9,7 @@ export type PersistedReadFileStateTool =
   | "Read"
   | "Write"
   | "Edit"
+  | "NotebookEdit"
   | "CreateWorkflow"
   | "AmendWorkflow"
   | "FillWorkflowHole";
@@ -39,6 +40,15 @@ export function createReadFileStateMetadata(input: {
   const parsedOutput = ReadOutputSchema.safeParse(input.output);
   if (!parsedOutput.success) return undefined;
   const output = parsedOutput.data;
+  if (output.type === "notebook") {
+    // notebook 总是整份读，缓存键固定为 offset 1、不带 limit；模型给的 offset/limit 不参与。
+    const entry = input.readFileState?.get(createReadFileStateKey(output.notebookPath, 1, undefined));
+    return createReadFileStateMetadataFromEntry({
+      completedAt: input.completedAt,
+      entry,
+      toolName: "Read",
+    });
+  }
   if (output.type !== "text" && output.type !== "file_unchanged") return undefined;
 
   const toolInput = asRecord(input.toolInput);
@@ -135,6 +145,7 @@ function isPersistedReadFileStateTool(value: unknown): value is PersistedReadFil
     value === "Read" ||
     value === "Write" ||
     value === "Edit" ||
+    value === "NotebookEdit" ||
     value === "CreateWorkflow" ||
     value === "AmendWorkflow"
   );

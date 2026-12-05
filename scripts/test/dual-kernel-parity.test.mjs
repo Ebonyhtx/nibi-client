@@ -29,7 +29,7 @@ test("canonical registry passes", () => {
 test("counts match the arrays", () => {
   const counts = toolParityCounts(canonical(), capabilities());
   assert.equal(counts.tools, 53);
-  assert.equal(counts.nodeTools, 47);
+  assert.equal(counts.nodeTools, 48);
   assert.equal(counts.rustTools, 49);
   assert.equal(counts.permissions, 48);
   assert.equal(counts.errorCodes, 29);

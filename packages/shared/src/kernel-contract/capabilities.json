@@ -58,19 +58,14 @@
       "reason": "Rust 的 Monitor 工具；Node builtInTools 当前没有同名处理器。"
     },
     {
-      "capability": "tool.NotebookEdit",
-      "side": "rust",
-      "reason": "Rust 已实现 NotebookEdit；Node builtInTools 当前没有该处理器。"
-    },
-    {
       "capability": "tool.ReportFindings",
       "side": "rust",
-      "reason": "Rust 的代码评审 findings 工具；Node builtInTools 当前没有同名处理器。"
+      "reason": "Rust 的代码评审 findings 工具（kernel/prompts/tools/ReportFindings.json，runtime 默认注册）；Node builtInTools 当前没有同名处理器，也没有指示模型调用它的评审提示词。"
     },
     {
       "capability": "tool.ScheduleWakeup",
       "side": "rust",
-      "reason": "Rust 的 /loop 自定节奏工具；Node builtInTools 当前没有同名处理器。"
+      "reason": "Rust 的 /loop 自定节奏工具，依赖 Rust CronBoard 的 loop 唤醒；Node 没有 /loop 运行时，builtInTools 当前也没有同名处理器。"
     },
     {
       "capability": "permission.nodeCategories",

@@ -2040,6 +2040,52 @@
       "side": "rust"
     },
     "NotebookEdit": {
+      "node": {
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "cell_id": {
+              "type": "string"
+            },
+            "cell_type": {
+              "enum": [
+                "code",
+                "markdown"
+              ],
+              "type": "string"
+            },
+            "edit_mode": {
+              "enum": [
+                "delete",
+                "insert",
+                "replace"
+              ],
+              "type": "string"
+            },
+            "new_source": {
+              "type": "string"
+            },
+            "notebook_path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "new_source",
+            "notebook_path"
+          ],
+          "type": "object"
+        },
+        "maxModelChars": null,
+        "resultBudget": {
+          "maxInlineBytes": 1000000,
+          "maxModelBytes": 100000,
+          "preview": {
+            "direction": "head",
+            "maxBytes": 100000
+          },
+          "strategy": "truncate"
+        }
+      },
       "rust": {
         "inputSchema": {
           "additionalProperties": false,
@@ -2077,7 +2123,7 @@
         },
         "maxResultSizeChars": 100000
       },
-      "side": "rust"
+      "side": "both"
     },
     "OpenSession": {
       "node": {

@@ -17,9 +17,9 @@ Rust 内核与 Node 内核的共享契约目录。目标：同一件事实只定
 3. **先契约后实现**：新增工具/权限/错误码时先改这里，再改两个内核；不要先写一侧再“有空补另一侧”。
 4. **门禁必须能失败**：新增核对脚本时要用变异夹具或单测证明它会红，不能只打印 PASS。
 
-## X02 覆盖口径（2026-11-18）
+## X02 覆盖口径（2026-12-05）
 
-**覆盖计数**：41 个工具（`both` 31 / Node 单侧 4 / Rust 单侧 6；Node 覆盖 35、Rust 覆盖 37）、36 个 Node 权限分类名、29 个错误码（`both` 3 / Node 单侧 24 / Rust 单侧 2）、7 条跨层排除项、17 条单侧例外登记。
+**覆盖计数**：53 个工具（`both` 44 / Node 单侧 4 / Rust 单侧 5；Node 覆盖 48、Rust 覆盖 49）、48 个 Node 权限分类名、29 个错误码（`both` 3 / Node 单侧 24 / Rust 单侧 2）、7 条跨层排除项、16 条单侧例外登记。
 
 两侧枚举来源：
 
@@ -37,7 +37,8 @@ Rust 内核与 Node 内核的共享契约目录。目标：同一件事实只定
 
 - `EnterPlanMode`：Node `readOnly=false`，Rust `is_read_only=true`（Node 把计划模式切换算状态变更，Rust 只看工作区副作用）。
 - `FillWorkflowHole`：Node `alwaysAsk=true`，Rust `check_permissions` 返回 `Allow`，且不在 policy crate 的 `ALWAYS_ASK_TOOLS`。
-- `NotebookEdit` / `Monitor` / `ReportFindings` / `ScheduleWakeup` / worktree 两个工具：Rust 有，Node `builtInTools` 没有。
+- `Monitor` / `ReportFindings` / `ScheduleWakeup` / worktree 两个工具：Rust 有，Node `builtInTools` 没有。
+- `NotebookEdit` 是双实现：入参 schema 两侧逐字一致（contract fixture 无差异项），单元格视图与 `<cell id="…">` 渲染规则同源（Rust `kernel/crates/tools/src/notebook.rs`，Node `apps/nibi-cli/packages/core/src/tool/notebook.ts`）。
 
 ## 门禁用法
 

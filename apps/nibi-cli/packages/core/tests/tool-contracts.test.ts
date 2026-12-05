@@ -40,6 +40,7 @@ const DIRECT_BRANCH_EXPECTED_PROVIDER_TOOL_ORDER = [
   "ExitPlanMode",
   "Glob",
   "Grep",
+  "NotebookEdit",
   "Read",
   "Skill",
   "TaskOutput",
@@ -99,6 +100,8 @@ const SOURCE_DERIVED_READ_SHORT_DESCRIPTION = [
   "- Reads images (PNG, JPG, …) and presents them visually.",
   // video 输入一期新增能力行：Read 支持读取视频作为模型输入。
   "- Reads videos (MP4, MOV, WEBM, …) and presents them as video input (subject to NIBI's video input limit).",
+  // notebook 读取：.ipynb 渲染成单元格块，单元格 ID 供 NotebookEdit 定位。
+  "- Reads Jupyter notebooks (.ipynb) as cells with outputs.",
   "- Reading a directory, a missing file, or an empty file returns an error or system reminder rather than content.",
   "- Do NOT re-read a file you just edited to verify — Edit/Write would have errored if the change failed, and the harness tracks file state for you.",
 ].join("\n");

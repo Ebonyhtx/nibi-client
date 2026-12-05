@@ -8,6 +8,8 @@ export * from "./json-schema.js";
 export * from "./read.js";
 export * from "./write.js";
 export * from "./edit.js";
+// NotebookEdit 与 Read 的 notebook 输出同族：漏掉这行 core 的注册拿不到 schema 与描述常量。
+export * from "./notebook-edit.js";
 export * from "./apply-patch.js";
 export * from "./bash.js";
 export * from "./node-repl.js";
