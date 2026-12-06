@@ -3646,6 +3646,12 @@ const jaJP: Record<string, string> = {
   "login.skip": "今はスキップ",
   "login.title": "NIBI へようこそ",
   "login.useApiKey": "API Key を使用",
+  "login.webview.loadFailedDescription":
+    "認証サービスに接続できません（{detail}）。ネットワークまたはプロキシ設定を確認するか、システムブラウザでサインインしてください。",
+  "login.webview.loadFailedTitle": "サインインページを読み込めません",
+  "login.webview.openExternal": "ブラウザで開く",
+  "login.webview.retry": "再読み込み",
+  "login.webview.slowHint": "読み込みに時間がかかる場合はシステムブラウザでサインインできます",
   "logout.confirm.cancel": "キャンセル",
   "logout.confirm.descriptionDefault":
     "接続を解除するとアプリが再起動します。再度アカウントを接続する必要があります。",
@@ -7477,6 +7483,7 @@ const jaJP: Record<string, string> = {
   "workspace.context.lastActivity": "最終アクティブ {time}",
   "workspace.openFolder": "フォルダを開く",
   "workspace.openPluginsSettings": "プラグインマーケットプレイス",
+  "workspace.sidebarPlugins": "プラグイン",
   "workspace.openScheduledSettings": "オートメーション",
   "workspace.openWorkspace": "ワークスペースを開く",
   "workspace.wslUncPrompt.continuePath": "パスで続行",

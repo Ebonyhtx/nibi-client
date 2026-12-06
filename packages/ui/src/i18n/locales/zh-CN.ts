@@ -1318,6 +1318,12 @@ const zhCN: Record<string, string> = {
   "login.oauth.copyLink": "复制登录链接",
   "login.oauth.copyLinkSucceeded": "登录链接已复制到剪贴板",
   "login.oauth.copyLinkFailed": "复制登录链接失败，请重试",
+  "login.webview.loadFailedTitle": "登录页面加载失败",
+  "login.webview.loadFailedDescription":
+    "无法连接认证服务（{detail}）。请检查网络或代理设置，也可以在系统浏览器中完成登录。",
+  "login.webview.retry": "重新加载",
+  "login.webview.openExternal": "在系统浏览器中打开",
+  "login.webview.slowHint": "页面加载较慢？可改用系统浏览器完成登录",
   "login.expired.title": "登录已过期",
   "login.expired.description": "为了保障账号安全，请重新登录。",
   "login.expired.action": "重新登录",
@@ -2133,16 +2139,14 @@ const zhCN: Record<string, string> = {
   "titleBar.menu.help.resourceManager": "资源管理器",
   "titleBar.menu.help.preinstalledTools": "预装工具",
   "preinstalledTools.title": "预装工具",
-  "preinstalledTools.description":
-    "为本机准备好文档与数学建模要用的工具，装好后直接在会话里使用。",
+  "preinstalledTools.description": "为本机准备好文档与数学建模要用的工具，装好后直接在会话里使用。",
   "preinstalledTools.catalogUnavailable":
     "本地清单缺失或无法读取，无法确认工具归属。本页已转为只读：没有改动任何入口或目录。",
   "preinstalledTools.empty": "还没有安装任何预装工具。",
   "preinstalledTools.installedSection": "已安装",
   "preinstalledTools.remove": "移除",
   "preinstalledTools.removeTitle": "移除 {name}？",
-  "preinstalledTools.removeDescription":
-    "只删除入口文件；已安装的程序不受影响，随时可以重新准备。",
+  "preinstalledTools.removeDescription": "只删除入口文件；已安装的程序不受影响，随时可以重新准备。",
   "preinstalledTools.removeCancel": "取消",
   "preinstalledTools.install": "安装",
   "preinstalledTools.update": "更新",
@@ -2291,6 +2295,7 @@ const zhCN: Record<string, string> = {
   "workspace.openWorkspace": "打开工作区",
   "workspace.openFolder": "打开文件夹",
   "workspace.openPluginsSettings": "插件市场",
+  "workspace.sidebarPlugins": "插件市场",
   "workspace.pluginUpdatesAvailable": "{count} 个插件可更新",
   "workspace.backToWorkspace": "返回工作区",
   "workspace.wslUncPrompt.title": "建议通过 WSL 远程连接打开",
@@ -3360,19 +3365,23 @@ const zhCN: Record<string, string> = {
   "settings.general.group.workspace": "语言与工作模式",
   "settings.general.group.workspaceDesc": "配置界面语言、办公或编程工作模式与主动任务推荐。",
   "settings.general.group.notificationsAndRuntime": "通知与桌面运行",
-  "settings.general.group.notificationsAndRuntimeDesc": "控制桌面任务提醒、提示音、托盘驻留及运行期间防休眠策略。",
+  "settings.general.group.notificationsAndRuntimeDesc":
+    "控制桌面任务提醒、提示音、托盘驻留及运行期间防休眠策略。",
   "settings.general.group.conversationDisplay": "对话工具展示",
-  "settings.general.group.conversationDisplayDesc": "自动归类时间线中的文件探索、终端命令与代码变更卡片。",
+  "settings.general.group.conversationDisplayDesc":
+    "自动归类时间线中的文件探索、终端命令与代码变更卡片。",
   "settings.general.group.terminal": "终端环境",
   "settings.general.group.terminalDesc": "配置集成终端 Shell、环境变量继承及等宽字体偏好。",
   "settings.general.group.network": "网络与代理",
   "settings.general.group.networkDesc": "统一配置请求出口代理模式、直连例外与自定义 CA 证书。",
   "settings.general.group.systemAndStorage": "存储、更新与引导",
-  "settings.general.group.systemAndStorageDesc": "管理本地数据根目录、硬件加速、客户端更新策略与新手引导。",
+  "settings.general.group.systemAndStorageDesc":
+    "管理本地数据根目录、硬件加速、客户端更新策略与新手引导。",
   "settings.agentBehavior.group.tools": "搜索与工具发现",
   "settings.agentBehavior.group.toolsDesc": "调整 Agent 调用工具检索与内置搜索增强的行为开关。",
   "settings.agentBehavior.group.interaction": "交互与工作流",
-  "settings.agentBehavior.group.interactionDesc": "配置消息排队、提问自动继续策略以及动态工作流能力。",
+  "settings.agentBehavior.group.interactionDesc":
+    "配置消息排队、提问自动继续策略以及动态工作流能力。",
   "settings.replyLanguage": "回复语言",
   "settings.replyLanguageDescription": "Agent 用这个语言回复。留空时跟随对话语言。",
   "settings.replyLanguagePlaceholder": "例如：简体中文、English、日本語",
@@ -3380,7 +3389,8 @@ const zhCN: Record<string, string> = {
   "settings.replyLanguageLocalOnly":
     "回复语言仅支持在本地桌面端设置，请前往本地桌面端的“行为与工具”设置。",
   "settings.agentBehavior.group.streamAndLogs": "会话展示与记录",
-  "settings.agentBehavior.group.streamAndLogsDesc": "控制思考过程、待办列表可见性及完整模型输入输出保留。",
+  "settings.agentBehavior.group.streamAndLogsDesc":
+    "控制思考过程、待办列表可见性及完整模型输入输出保留。",
   "settings.nav.generalDescription": "语言与当前窗口体验",
   "settings.nav.appearanceDescription": "主题、界面字号与代码显示",
   "settings.themeCardTitle": "主题",
@@ -4880,7 +4890,8 @@ const zhCN: Record<string, string> = {
   "settings.plugins.detail.updateAvailable": "有可用更新 → v{version}",
   "settings.plugins.detail.versionChanged": "有不同版本可用",
   "settings.plugins.detail.updateNewSessionsNote": "将在新会话中生效",
-  "settings.plugins.effect.newSession": "插件的技能与 MCP 工具将随下一条消息生效；插件的命令将在新会话生效",
+  "settings.plugins.effect.newSession":
+    "插件的技能与 MCP 工具将随下一条消息生效；插件的命令将在新会话生效",
   // 工作区目录插件信任（plugins/workspaceTrust）：目录插件默认不加载，用户逐个「信任」后
   // 写入本机用户域存储，之后新建的会话才生效；声明变化（如 git pull）后回到待信任。
   "settings.plugins.workspaceTrust.pending": "待信任",
@@ -4920,8 +4931,7 @@ const zhCN: Record<string, string> = {
   "settings.plugins.consent.permission.network": "访问网络",
   "settings.plugins.consent.permission.filesystemRead": "读取工作区文件",
   "settings.plugins.consent.permission.filesystemWrite": "写入工作区文件",
-  "settings.plugins.consent.permission.fullAccess":
-    "请求完全访问（社区/本地插件不会获得）",
+  "settings.plugins.consent.permission.fullAccess": "请求完全访问（社区/本地插件不会获得）",
   "settings.plugins.consent.permission.unknown": "一项额外能力",
   "settings.plugins.detail.permissions": "权限",
   "settings.plugins.detail.revokeConsent": "撤销授权",

@@ -8,7 +8,7 @@ import {
   isSameWebRemoteControlStatus,
   getFailureDescription,
 } from "@/web-remote-control/domain/presentation.js";
-import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { BotProvider, WebRemoteControlStatus } from "@nibi/shared";
 import { NIBI_PROVIDER_ID } from "@nibi/shared";
 import {
@@ -39,9 +39,27 @@ import { toast } from "@/components/ui/toast.js";
 import { useNibiStore } from "@/store/StoreProvider.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useOAuth } from "@/hooks/useOAuth.js";
+import { useOptionalServices } from "@/hooks/useServices.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { getBotProviderRegionTagLabelId } from "@/botsUi.js";
+
+function isInvalidRefreshGrantError(error: unknown): boolean {
+  const status =
+    error && typeof error === "object" && "status" in error
+      ? (error as { status?: unknown }).status
+      : undefined;
+  if (status === 400 || status === 401 || status === 403) return true;
+  const message = (error instanceof Error ? error.message : String(error ?? "")).toLowerCase();
+  return (
+    message.includes("invalid_grant") ||
+    message.includes("refresh_token") ||
+    message.includes("refresh token") ||
+    message.includes("没有可用的登录 provider") ||
+    message.includes("请重新登录") ||
+    /\bhttp\s*(400|401|403)\b/u.test(message)
+  );
+}
 
 type RemoteControlBotProvider = Extract<BotProvider, "weixin" | "feishu" | "lark" | "telegram">;
 
@@ -106,6 +124,15 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
   initialTaskId?: string;
 }) {
   const platform = usePlatform();
+  const oauthService = useOptionalServices()?.oauthService ?? null;
+  const user = useNibiStore((state) => state.user);
+  const setUser = useNibiStore((state) => state.setUser);
+  const oauthServiceRef = useRef(oauthService);
+  oauthServiceRef.current = oauthService;
+  const userRef = useRef(user);
+  userRef.current = user;
+  const setUserRef = useRef(setUser);
+  setUserRef.current = setUser;
   const { intl } = useNibiIntl();
   const [status, setStatus] = useState<WebRemoteControlStatus>({
     status: "idle",
@@ -146,18 +173,39 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
       try {
         const currentStatus = await platform.getWebRemoteControlStatus();
         let nextStatus: WebRemoteControlStatus;
-        if (
-          currentStatus.status === "auth-required" ||
+        const canReuseCurrent =
           isSameWebRemoteControlTarget(
             currentStatus,
             workspacePath,
             workspaceIdentity,
             remoteSessionId,
-          ) ||
-          isReusableWebRemoteControlSession(currentStatus)
-        ) {
-          nextStatus = currentStatus;
-        } else {
+          ) || isReusableWebRemoteControlSession(currentStatus);
+
+        let shouldStart = false;
+        if (currentStatus.status === "auth-required") {
+          // 侧边栏显示 NIBI 已登录却进入 auth-required（常见于开机断网导致 access token 未续期）：
+          // 仅在 activeProvider 确认为 NIBI 时先尝试续期并解除门禁；若是其它兼容渠道或 refresh_token 已失效，则保持一致。
+          if (userRef.current && oauthServiceRef.current) {
+            try {
+              const activeProvider = await oauthServiceRef.current.getActiveProvider();
+              if (activeProvider === NIBI_PROVIDER_ID) {
+                await oauthServiceRef.current.refreshToken(NIBI_PROVIDER_ID);
+                platform.notifyWebRemoteControlAuthStateChanged?.({ state: "signed-in" });
+                shouldStart = true;
+              }
+            } catch (refreshError) {
+              logger.warn("[WebRemoteControlDialog] 已登录态续期远控认证失败", refreshError);
+              if (isInvalidRefreshGrantError(refreshError)) {
+                await oauthServiceRef.current.logout(NIBI_PROVIDER_ID).catch(() => {});
+                setUserRef.current?.(null);
+              }
+            }
+          }
+        } else if (!canReuseCurrent) {
+          shouldStart = true;
+        }
+
+        if (shouldStart) {
           const startResult = await platform.startWebRemoteControl({
             workspacePath,
             workspaceIdentity,
@@ -166,6 +214,8 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
           });
           // 兼容仍可返回 cancelled 的平台实现；当前 Desktop 不再叠加原生确认。
           nextStatus = startResult.status === "cancelled" ? { status: "idle" } : startResult;
+        } else {
+          nextStatus = currentStatus;
         }
         // Bugfix: 手机端默认主题已统一收敛到 dark，不再依赖二维码 URL 透传 theme。
         // 这里去掉启动参数里的 theme，避免桌面端主题无意义地参与远控链路。

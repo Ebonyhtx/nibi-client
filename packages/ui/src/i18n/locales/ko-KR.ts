@@ -3570,6 +3570,12 @@ const koKR: Record<string, string> = {
   "login.skip": "지금은 건너뛰기",
   "login.title": "NIBI에 오신 것을 환영합니다",
   "login.useApiKey": "API Key 사용",
+  "login.webview.loadFailedDescription":
+    "인증 서비스에 연결할 수 없습니다({detail}). 네트워크 또는 프록시 설정을 확인하거나 시스템 브라우저에서 로그인하세요.",
+  "login.webview.loadFailedTitle": "로그인 페이지를 불러올 수 없습니다",
+  "login.webview.openExternal": "브라우저에서 열기",
+  "login.webview.retry": "새로고침",
+  "login.webview.slowHint": "로딩이 느릴 경우 시스템 브라우저로 로그인할 수 있습니다",
   "logout.confirm.cancel": "취소",
   "logout.confirm.descriptionDefault":
     "연결을 해제하면 앱이 다시 시작됩니다. 계정을 다시 연결해야 합니다.",
@@ -7333,6 +7339,7 @@ const koKR: Record<string, string> = {
   "workspace.context.lastActivity": "마지막 활동 {time}",
   "workspace.openFolder": "폴더 열기",
   "workspace.openPluginsSettings": "플러그인 마켓플레이스",
+  "workspace.sidebarPlugins": "플러그인",
   "workspace.openScheduledSettings": "자동화",
   "workspace.openWorkspace": "워크스페이스 열기",
   "workspace.wslUncPrompt.continuePath": "경로로 계속",

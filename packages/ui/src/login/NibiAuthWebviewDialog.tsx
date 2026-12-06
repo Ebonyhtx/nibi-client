@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Loader2Icon, XIcon } from "lucide-react";
+import { AlertCircleIcon, ExternalLinkIcon, Loader2Icon, RotateCwIcon, XIcon } from "lucide-react";
 import { NIBI_MEMBERSHIP_WEBVIEW_PARTITION } from "@nibi/shared";
 import { Button } from "@/components/ui/button.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
+import { logger } from "@/logger.js";
 
 const OAUTH_CALLBACK_PREFIX = "nibi://oauth/callback";
+const AUTH_WEBVIEW_SLOW_HINT_MS = 8_000;
+
+interface WebviewLoadErrorState {
+  errorCode: number;
+  errorDescription: string;
+}
 
 /**
  * 客户端内嵌 OAuth WebView：桌面主登录页使用。
@@ -31,6 +38,20 @@ export function NibiAuthWebviewDialog({
   const cleanupRef = useRef<(() => void) | null>(null);
   const completedRef = useRef(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<WebviewLoadErrorState | null>(null);
+  const [attemptKey, setAttemptKey] = useState(0);
+  const [slowLoadHint, setSlowLoadHint] = useState(false);
+
+  const openInSystemBrowser = useCallback(() => {
+    platform.openExternal(authorizeUrl);
+  }, [authorizeUrl, platform]);
+
+  const handleRetryLoad = useCallback(() => {
+    setLoadError(null);
+    setSlowLoadHint(false);
+    setLoading(true);
+    setAttemptKey((value) => value + 1);
+  }, []);
 
   const complete = useCallback(
     (url: string) => {
@@ -54,8 +75,14 @@ export function NibiAuthWebviewDialog({
       webviewRef.current = node;
       if (!node) return;
 
-      const handleReady = () => setLoading(false);
-      const handleStart = () => setLoading(true);
+      const handleReady = () => {
+        setLoading(false);
+        setSlowLoadHint(false);
+      };
+      const handleStart = () => {
+        setLoadError(null);
+        setLoading(true);
+      };
       const handleNavigate = (event: ElectronWebviewNavigationEvent) => {
         if (!event.url.startsWith(OAUTH_CALLBACK_PREFIX)) return;
         event.preventDefault();
@@ -68,16 +95,29 @@ export function NibiAuthWebviewDialog({
           return;
         }
         // -3 = ERR_ABORTED：正常跳转/取消中断，不当作登录失败。
-        if (event.errorCode !== -3) setLoading(false);
+        if (event.errorCode === -3) return;
+        const description = event.errorDescription?.trim() || `ERR ${event.errorCode}`;
+        logger.warn("[NibiAuthWebviewDialog] auth webview failed to load", {
+          errorCode: event.errorCode,
+          errorDescription: description,
+        });
+        setLoading(false);
+        setSlowLoadHint(false);
+        setLoadError({
+          errorCode: event.errorCode,
+          errorDescription: description,
+        });
       };
 
       node.addEventListener("dom-ready", handleReady);
+      node.addEventListener("did-stop-loading", handleReady);
       node.addEventListener("did-start-loading", handleStart);
       node.addEventListener("will-navigate", handleNavigate);
       node.addEventListener("will-redirect", handleNavigate);
       node.addEventListener("did-fail-load", handleFail);
       cleanupRef.current = () => {
         node.removeEventListener("dom-ready", handleReady);
+        node.removeEventListener("did-stop-loading", handleReady);
         node.removeEventListener("did-start-loading", handleStart);
         node.removeEventListener("will-navigate", handleNavigate);
         node.removeEventListener("will-redirect", handleNavigate);
@@ -97,6 +137,23 @@ export function NibiAuthWebviewDialog({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onCancel]);
+
+  useEffect(() => {
+    setLoadError(null);
+    setSlowLoadHint(false);
+    setLoading(true);
+  }, [authorizeUrl]);
+
+  useEffect(() => {
+    if (!loading || loadError) {
+      setSlowLoadHint(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSlowLoadHint(true);
+    }, AUTH_WEBVIEW_SLOW_HINT_MS);
+    return () => window.clearTimeout(timer);
+  }, [authorizeUrl, attemptKey, loadError, loading]);
 
   useEffect(
     () => () => {
@@ -142,11 +199,51 @@ export function NibiAuthWebviewDialog({
         <div className="relative min-h-0 flex-1 bg-background">
           {loading ? (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-background">
-              <Loader2Icon className="size-5 animate-spin text-foreground-subtle" aria-hidden="true" />
+              <Loader2Icon
+                className="size-5 animate-spin text-foreground-subtle"
+                aria-hidden="true"
+              />
+            </div>
+          ) : null}
+          {loadError ? (
+            <div
+              role="alert"
+              data-testid="nibi-auth-webview-error"
+              className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-background px-6 text-center"
+            >
+              <div className="flex size-11 items-center justify-center rounded-full border border-border bg-card text-foreground-subtle">
+                <AlertCircleIcon className="size-5" aria-hidden="true" />
+              </div>
+              <div className="max-w-sm space-y-1.5">
+                <p className="text-ui-base font-medium text-foreground">
+                  {intl.formatMessage({ id: "login.webview.loadFailedTitle" })}
+                </p>
+                <p className="text-ui-sm text-foreground-subtle">
+                  {intl.formatMessage(
+                    { id: "login.webview.loadFailedDescription" },
+                    { detail: `${loadError.errorDescription} (${loadError.errorCode})` },
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <Button type="button" onClick={handleRetryLoad} className="gap-1.5">
+                  <RotateCwIcon className="size-3.5" aria-hidden="true" />
+                  {intl.formatMessage({ id: "login.webview.retry" })}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={openInSystemBrowser}
+                  className="gap-1.5"
+                >
+                  <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+                  {intl.formatMessage({ id: "login.webview.openExternal" })}
+                </Button>
+              </div>
             </div>
           ) : null}
           <webview
-            key={authorizeUrl}
+            key={`${authorizeUrl}:${attemptKey}`}
             ref={attachWebview}
             src={authorizeUrl}
             partition={NIBI_MEMBERSHIP_WEBVIEW_PARTITION}
@@ -155,6 +252,24 @@ export function NibiAuthWebviewDialog({
             data-testid="nibi-auth-webview"
           />
         </div>
+        {loading && !loadError && slowLoadHint ? (
+          <footer
+            data-testid="nibi-auth-webview-slow-hint"
+            className="flex items-center justify-between gap-3 border-t border-border bg-header/70 px-5 py-2.5 text-ui-xs text-foreground-subtle"
+          >
+            <span>{intl.formatMessage({ id: "login.webview.slowHint" })}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={openInSystemBrowser}
+              className="shrink-0 gap-1.5"
+            >
+              <ExternalLinkIcon className="size-3" aria-hidden="true" />
+              {intl.formatMessage({ id: "login.webview.openExternal" })}
+            </Button>
+          </footer>
+        ) : null}
       </section>
     </div>,
     document.body,

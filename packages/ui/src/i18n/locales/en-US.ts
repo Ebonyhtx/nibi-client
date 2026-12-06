@@ -1445,6 +1445,12 @@ const enUS: Record<string, string> = {
   "login.oauth.copyLink": "Copy login link",
   "login.oauth.copyLinkSucceeded": "Login link copied to clipboard",
   "login.oauth.copyLinkFailed": "Could not copy the login link. Please try again.",
+  "login.webview.loadFailedTitle": "Unable to load sign-in page",
+  "login.webview.loadFailedDescription":
+    "Could not reach the authentication service ({detail}). Check your network or proxy settings, or sign in with your system browser.",
+  "login.webview.retry": "Reload",
+  "login.webview.openExternal": "Open in browser",
+  "login.webview.slowHint": "Taking a while to load? Sign in using your system browser instead.",
   "login.expired.title": "Your session has expired",
   "login.expired.description": "To keep your account secure, please sign in again.",
   "login.expired.action": "Sign in again",
@@ -2318,11 +2324,14 @@ const enUS: Record<string, string> = {
   "preinstalledTools.update": "Update",
   "preinstalledTools.installing": "Installing…",
   "preinstalledTools.upToDate": "Up to date",
-  "preinstalledTools.installFailed": "Installation failed. Existing entries and the catalog were left untouched.",
-  "preinstalledTools.commandFailed": "The operation failed. Nothing beyond the reported scope was changed.",
+  "preinstalledTools.installFailed":
+    "Installation failed. Existing entries and the catalog were left untouched.",
+  "preinstalledTools.commandFailed":
+    "The operation failed. Nothing beyond the reported scope was changed.",
   "preinstalledTools.entryOutOfSync": "Entry missing",
   "preinstalledTools.entryMissing": "missing",
-  "preinstalledTools.downloadFailed": "Download or verification failed. No entries or catalog changes were made.",
+  "preinstalledTools.downloadFailed":
+    "Download or verification failed. No entries or catalog changes were made.",
   "preinstalledTools.installPhaseDownloading": "Downloading {received} / {total} MB…",
   "preinstalledTools.installPhaseDownloadingUnknown": "Downloading…",
   "preinstalledTools.installPhaseVerifying": "Verifying…",
@@ -2331,9 +2340,11 @@ const enUS: Record<string, string> = {
   "preinstalledTools.installPhaseChecking": "Running checks…",
   "preinstalledTools.installPhaseRegistering": "Registering…",
   "preinstalledTools.bundleDocumentsTitle": "Document tools",
-  "preinstalledTools.bundleDocumentsDescription": "Work with Word, Excel, PDF, and format conversion",
+  "preinstalledTools.bundleDocumentsDescription":
+    "Work with Word, Excel, PDF, and format conversion",
   "preinstalledTools.bundleMathTitle": "Math modeling environment",
-  "preinstalledTools.bundleMathDescription": "Libraries and paper typesetting for the math modeling plugin",
+  "preinstalledTools.bundleMathDescription":
+    "Libraries and paper typesetting for the math modeling plugin",
   "preinstalledTools.bundleOtherTitle": "Other tools",
   "preinstalledTools.bundleOtherDescription": "Preinstalled tools not otherwise grouped",
   "preinstalledTools.bundleReady": "Ready",
@@ -2348,23 +2359,29 @@ const enUS: Record<string, string> = {
   "preinstalledTools.bundleShowTools": "Includes {count} tools",
   "preinstalledTools.bundleHideTools": "Hide",
   "preinstalledTools.toolPythonName": "Python runtime",
-  "preinstalledTools.toolPythonDescription": "Runs document scripts; provides spreadsheet, Word, and PDF libraries",
+  "preinstalledTools.toolPythonDescription":
+    "Runs document scripts; provides spreadsheet, Word, and PDF libraries",
   "preinstalledTools.toolQpdfName": "qpdf",
   "preinstalledTools.toolQpdfDescription": "Split, merge, and repair PDFs",
   "preinstalledTools.toolPandocName": "Pandoc",
-  "preinstalledTools.toolPandocDescription": "Document format conversion (Word, Markdown, and more)",
+  "preinstalledTools.toolPandocDescription":
+    "Document format conversion (Word, Markdown, and more)",
   "preinstalledTools.toolPopplerName": "Poppler",
   "preinstalledTools.toolPopplerDescription": "Convert PDFs to images and extract text",
   "preinstalledTools.toolLibreOfficeName": "LibreOffice",
-  "preinstalledTools.toolLibreOfficeDescription": "Convert documents to PDF/PPT and recalculate spreadsheets",
+  "preinstalledTools.toolLibreOfficeDescription":
+    "Convert documents to PDF/PPT and recalculate spreadsheets",
   "preinstalledTools.toolMathVenvName": "Math modeling Python environment",
-  "preinstalledTools.toolMathVenvDescription": "Libraries the math modeling plugin needs; install once and reuse",
+  "preinstalledTools.toolMathVenvDescription":
+    "Libraries the math modeling plugin needs; install once and reuse",
   "preinstalledTools.toolMathTexName": "Paper typesetting (TeX Live)",
-  "preinstalledTools.toolMathTexDescription": "Typesetting engine and packages needed to produce paper PDFs",
+  "preinstalledTools.toolMathTexDescription":
+    "Typesetting engine and packages needed to produce paper PDFs",
   "preinstalledTools.advancedShow": "Diagnostics",
   "preinstalledTools.advancedHide": "Hide diagnostics",
   "preinstalledTools.advancedBinDir": "Entry directory: {dir}",
-  "preinstalledTools.advancedUnmanaged": "{count} file(s) here do not belong to any registered tool.",
+  "preinstalledTools.advancedUnmanaged":
+    "{count} file(s) here do not belong to any registered tool.",
   "preinstalledTools.openSourceAcknowledgement":
     "Preinstalled tools come from open-source projects. Full licenses and source pointers: docs/preinstalled-tools/licenses.md. Thanks to all upstream projects.",
   "preinstalledTools.loadFailed": "Failed to read preinstalled tool state.",
@@ -2462,6 +2479,7 @@ const enUS: Record<string, string> = {
   "workspace.openWorkspace": "Open workspace",
   "workspace.openFolder": "Open folder",
   "workspace.openPluginsSettings": "Plugin Marketplace",
+  "workspace.sidebarPlugins": "Plugins",
   "workspace.pluginUpdatesAvailable": "{count} plugin updates",
   "workspace.backToWorkspace": "Back to workspace",
   "workspace.wslUncPrompt.title": "Open this through WSL remote connection?",
@@ -3581,21 +3599,29 @@ const enUS: Record<string, string> = {
   "settings.sidebar.group.environment": "Workspace & Devices",
   "settings.sidebar.group.dataAndStats": "Data & Archives",
   "settings.general.group.workspace": "Language & Workspace Mode",
-  "settings.general.group.workspaceDesc": "Configure interface language, office or coding mode, and proactive task suggestions.",
+  "settings.general.group.workspaceDesc":
+    "Configure interface language, office or coding mode, and proactive task suggestions.",
   "settings.general.group.notificationsAndRuntime": "Notifications & Desktop Runtime",
-  "settings.general.group.notificationsAndRuntimeDesc": "Control completion notifications, sound alerts, tray behavior, and wake lock while running.",
+  "settings.general.group.notificationsAndRuntimeDesc":
+    "Control completion notifications, sound alerts, tray behavior, and wake lock while running.",
   "settings.general.group.conversationDisplay": "Conversation Tool Grouping",
-  "settings.general.group.conversationDisplayDesc": "Automatically group exploration steps, terminal commands, and file edits in the timeline.",
+  "settings.general.group.conversationDisplayDesc":
+    "Automatically group exploration steps, terminal commands, and file edits in the timeline.",
   "settings.general.group.terminal": "Terminal Environment",
-  "settings.general.group.terminalDesc": "Choose integrated terminal shell, environment profile inheritance, and font family.",
+  "settings.general.group.terminalDesc":
+    "Choose integrated terminal shell, environment profile inheritance, and font family.",
   "settings.general.group.network": "Network & Proxy",
-  "settings.general.group.networkDesc": "Configure HTTP proxy mode, bypass rules, and custom CA certificates.",
+  "settings.general.group.networkDesc":
+    "Configure HTTP proxy mode, bypass rules, and custom CA certificates.",
   "settings.general.group.systemAndStorage": "Storage, Updates & Onboarding",
-  "settings.general.group.systemAndStorageDesc": "Manage local data root directory, hardware acceleration, updates, and setup guide.",
+  "settings.general.group.systemAndStorageDesc":
+    "Manage local data root directory, hardware acceleration, updates, and setup guide.",
   "settings.agentBehavior.group.tools": "Search & Tool Discovery",
-  "settings.agentBehavior.group.toolsDesc": "Tune how the agent discovers tools and uses enhanced native search.",
+  "settings.agentBehavior.group.toolsDesc":
+    "Tune how the agent discovers tools and uses enhanced native search.",
   "settings.agentBehavior.group.interaction": "Interaction & Workflows",
-  "settings.agentBehavior.group.interactionDesc": "Configure message queuing, auto-continuation on prompts, and dynamic workflows.",
+  "settings.agentBehavior.group.interactionDesc":
+    "Configure message queuing, auto-continuation on prompts, and dynamic workflows.",
   "settings.replyLanguage": "Reply language",
   "settings.replyLanguageDescription":
     "The agent replies in this language. Leave empty to follow the conversation language.",
@@ -3604,7 +3630,8 @@ const enUS: Record<string, string> = {
   "settings.replyLanguageLocalOnly":
     "The reply language can only be set on the local desktop. Open Settings → Behavior and tools in the desktop app.",
   "settings.agentBehavior.group.streamAndLogs": "Stream Display & Retention",
-  "settings.agentBehavior.group.streamAndLogsDesc": "Control reasoning traces, todo list visibility, and full model I/O retention.",
+  "settings.agentBehavior.group.streamAndLogsDesc":
+    "Control reasoning traces, todo list visibility, and full model I/O retention.",
   "settings.nav.generalDescription": "Language and current window experience",
   "settings.nav.appearanceDescription": "Theme, UI font size, and code presentation",
   "settings.themeCardTitle": "Theme",
@@ -5216,7 +5243,8 @@ const enUS: Record<string, string> = {
   "settings.plugins.detail.updateAvailable": "Update available → v{version}",
   "settings.plugins.detail.versionChanged": "A different version is available",
   "settings.plugins.detail.updateNewSessionsNote": "Takes effect in new sessions",
-  "settings.plugins.effect.newSession": "Plugin skills and MCP tools take effect with the next message; plugin commands take effect in new sessions",
+  "settings.plugins.effect.newSession":
+    "Plugin skills and MCP tools take effect with the next message; plugin commands take effect in new sessions",
   // Workspace plugin directory trust (plugins/workspaceTrust): directory plugins stay unloaded
   // until the user trusts them one by one; the decision is stored in the local user-domain store
   // and applies to new sessions only. A changed declaration goes back to pending.
@@ -5225,10 +5253,12 @@ const enUS: Record<string, string> = {
     "This plugin comes from the project directory and is not yet trusted on this machine: hooks do not run, MCP servers do not start, and skills or commands do not appear. Trusting stores the decision in the local user-domain store and takes effect in new sessions.",
   "settings.plugins.workspaceTrust.trust": "Trust",
   "settings.plugins.workspaceTrust.trusted": "Trusted {plugin}; takes effect in new sessions",
-  "settings.plugins.workspaceTrust.changed": "{plugin}'s declaration changed; review it and trust again",
+  "settings.plugins.workspaceTrust.changed":
+    "{plugin}'s declaration changed; review it and trust again",
   "settings.plugins.workspaceTrust.failed": "Could not trust {plugin}",
   "settings.plugins.workspaceTrust.revoke": "Revoke trust",
-  "settings.plugins.workspaceTrust.revoked": "Trust revoked; the plugin will not load in new sessions",
+  "settings.plugins.workspaceTrust.revoked":
+    "Trust revoked; the plugin will not load in new sessions",
   "settings.plugins.checkForUpdates": "Check for updates",
   "settings.plugins.checkForUpdates.found": "Found {count} plugin update(s) available",
   "settings.plugins.checkForUpdates.none": "All installed plugins are up to date",
@@ -5249,8 +5279,7 @@ const enUS: Record<string, string> = {
   "settings.plugins.consent.description":
     "This plugin needs the following capabilities. Only allow plugins you trust.",
   "settings.plugins.consent.confirm": "Allow and enable",
-  "settings.plugins.consent.permission.process":
-    "Run local commands and start helper processes",
+  "settings.plugins.consent.permission.process": "Run local commands and start helper processes",
   "settings.plugins.consent.permission.code": "Run the plugin's extension code",
   "settings.plugins.consent.capability.sessionsRead": "Read sessions in this workspace",
   "settings.plugins.consent.capability.filesRead": "Read files in this workspace",
@@ -6085,7 +6114,8 @@ const enUS: Record<string, string> = {
   "chat.toolbar.modelSwitch.lockedByRunningTask.short": "busy",
   "chat.goal.runningBlocked": "Set a goal after the current task finishes.",
   "chat.goal.planModeBlocked": "Goal is unavailable in Plan mode. Switch modes to continue.",
-  "chat.goal.unsupportedWithAttachments": "Long-term goals can't include attachments or context references.",
+  "chat.goal.unsupportedWithAttachments":
+    "Long-term goals can't include attachments or context references.",
   "chat.slash.app.plan.label": "Plan mode",
   "chat.slash.app.plan.description": "Enable Plan mode",
   "chat.slash.app.reload.description":
@@ -8234,8 +8264,7 @@ const enUS: Record<string, string> = {
   ...requestSecurityMessagesEnUS,
   "settings.plugins.error.membershipRequired":
     "This is a members-only plugin. Get membership and try again.",
-  "settings.plugins.error.sourcePathMissing":
-    "Marketplace source path does not exist: {detail}",
+  "settings.plugins.error.sourcePathMissing": "Marketplace source path does not exist: {detail}",
   "settings.plugins.error.sourceUnsupported": "Unsupported plugin source: {detail}",
   "settings.plugins.error.sourceNotJson": "Marketplace file must be a .json file: {detail}",
   "settings.plugins.error.sourceNotFileOrDir":

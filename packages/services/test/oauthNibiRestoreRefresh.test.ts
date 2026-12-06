@@ -233,3 +233,34 @@ it("NIBI 登录成功会清掉 legacy nibi-jwttoken，避免它反过来污染�
   await f.login();
   expect(f.credentials.has("nibi-jwttoken")).toBe(false);
 });
+
+it("NIBI 启动恢复断网保留过期 token 时，仍会排期后台重试并在恢复后通知 signed-in", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let offline = true;
+  const f = fixture({
+    refreshToken: async (tokenSet) => {
+      if (offline) throw new Error("fetch failed");
+      return {
+        accessToken: FRESH_ACCESS,
+        refreshToken: tokenSet.refreshToken,
+        expiresAt: NOW_MS + 3600_000,
+      };
+    },
+  });
+  const events: string[] = [];
+  const sub = f.service.onDidChangeSession((state) => events.push(state));
+  await f.login();
+  events.length = 0;
+
+  const result = await f.service.restoreCachedSessionState();
+  expect(result.status).toBe("authenticated");
+  expect(f.credentials.get("oauth:nibi:access_token")).toBe(EXPIRED_ACCESS);
+
+  offline = false;
+  await vi.advanceTimersByTimeAsync(30_000);
+
+  expect(f.credentials.get("oauth:nibi:access_token")).toBe(FRESH_ACCESS);
+  expect(events).toEqual(["signed-in"]);
+  sub.dispose();
+  vi.useRealTimers();
+});

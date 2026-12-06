@@ -244,9 +244,11 @@ export class OAuthService implements IOAuthService {
           return this.restoreCachedSessionState();
         }
         if (refreshOutcome === "network-error") {
-          // 网络失败不能误清凭据：refresh token 仍有效，按已登录恢复，后台定时刷新继续重试。
+          // 网络失败不能误清凭据：refresh token 仍可能有效，按已登录恢复，后台定时刷新继续重试。
           log("restoreCachedSession: NIBI refresh failed on network; keeping session");
-          void this.scheduleNibiTokenRefreshFromCredentials(activeProvider);
+          void this.scheduleNibiTokenRefreshFromCredentials(activeProvider, {
+            scheduleRetryIfExpired: true,
+          });
           return { status: "authenticated", userInfo: toUserInfo(profile) };
         }
         // "invalid-grant"：refresh token 已失效，落到旧清理路径。
@@ -806,15 +808,14 @@ export class OAuthService implements IOAuthService {
         return;
       await this.repo.saveActiveTokenSet(refreshed);
       this.scheduleNibiTokenRefresh(targetProvider, refreshed);
+      // 续期写回新 access token 后立即通知监听方（如远控认证门禁解除），无需等到重登。
+      this.sessionChanges.fire("signed-in");
     });
   }
 
-  /**
-   * 启动恢复时只读凭据、不拉整份 token set：用 JWT exp 作为到期时间，
-   * 有 refresh_token 才排期。失败只记日志，不阻塞首屏恢复。
-   */
   private async scheduleNibiTokenRefreshFromCredentials(
     provider: OAuthProviderId,
+    options?: { scheduleRetryIfExpired?: boolean },
   ): Promise<void> {
     if (provider !== NIBI_PROVIDER_ID) return;
     try {
@@ -826,7 +827,13 @@ export class OAuthService implements IOAuthService {
       const refresh = refreshToken?.trim();
       if (!access || !refresh) return;
       const expiration = resolveJwtExpiration(access, this.now());
-      if (expiration.kind !== "valid") return;
+      if (expiration.kind !== "valid") {
+        // 启动恢复遇到断网但 access token 已过期时，仍要按退避计划后台补刷，否则网络恢复后整会话永远拿着过期 token。
+        if (options?.scheduleRetryIfExpired) {
+          this.scheduleNibiRefreshRetry(provider);
+        }
+        return;
+      }
       this.scheduleNibiTokenRefresh(provider, {
         accessToken: access,
         refreshToken: refresh,
@@ -866,23 +873,29 @@ export class OAuthService implements IOAuthService {
       // 让 UI 立刻回到未登录态，而不是带着过期 token 假装已登录。
       const status = error instanceof ApiError ? error.status : undefined;
       if (status === 400 || status === 401 || status === 403) {
-        await this.logoutActiveSession(async () => (await this.repo.getActiveProvider()) === provider);
+        await this.logoutActiveSession(
+          async () => (await this.repo.getActiveProvider()) === provider,
+        );
         return;
       }
       // 网络/服务端错误：指数退避重试；重试不叠层，走完序列后停止等外部触发。
-      if (this.nibiRefreshRetryScheduled) return;
-      const backoff =
-        NIBI_TOKEN_REFRESH_BACKOFF_MS[
-          Math.min(this.nibiRefreshRetryAttempts, NIBI_TOKEN_REFRESH_BACKOFF_MS.length - 1)
-        ];
-      this.nibiRefreshRetryAttempts += 1;
-      this.nibiRefreshRetryScheduled = true;
-      this.nibiRefreshTimer = setTimeout(() => {
-        this.nibiRefreshTimer = undefined;
-        void this.runScheduledNibiRefresh(provider);
-      }, backoff);
-      this.nibiRefreshTimer.unref?.();
+      this.scheduleNibiRefreshRetry(provider);
     }
+  }
+
+  private scheduleNibiRefreshRetry(provider: OAuthProviderId): void {
+    if (this.nibiRefreshRetryScheduled) return;
+    const backoff =
+      NIBI_TOKEN_REFRESH_BACKOFF_MS[
+        Math.min(this.nibiRefreshRetryAttempts, NIBI_TOKEN_REFRESH_BACKOFF_MS.length - 1)
+      ];
+    this.nibiRefreshRetryAttempts += 1;
+    this.nibiRefreshRetryScheduled = true;
+    this.nibiRefreshTimer = setTimeout(() => {
+      this.nibiRefreshTimer = undefined;
+      void this.runScheduledNibiRefresh(provider);
+    }, backoff);
+    this.nibiRefreshTimer.unref?.();
   }
 
   private clearNibiTokenRefreshTimer(): void {

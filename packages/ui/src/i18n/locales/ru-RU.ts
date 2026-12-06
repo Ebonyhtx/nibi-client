@@ -3615,6 +3615,12 @@ const ruRU: Record<string, string> = {
   "login.skip": "Пропустить",
   "login.title": "Добро пожаловать в NIBI",
   "login.useApiKey": "Использовать API Key",
+  "login.webview.loadFailedDescription":
+    "Не удалось подключиться к сервису аутентификации ({detail}). Проверьте сеть или настройки прокси либо выполните вход в системном браузере.",
+  "login.webview.loadFailedTitle": "Не удалось загрузить страницу входа",
+  "login.webview.openExternal": "Открыть в браузере",
+  "login.webview.retry": "Перезагрузить",
+  "login.webview.slowHint": "Долгая загрузка? Войдите через системный браузер",
   "logout.confirm.cancel": "Отмена",
   "logout.confirm.descriptionDefault":
     "После отключения приложение перезапустится. Аккаунт нужно будет подключить заново.",
@@ -7447,6 +7453,7 @@ const ruRU: Record<string, string> = {
   "workspace.context.lastActivity": "Последняя активность {time}",
   "workspace.openFolder": "Открыть папку",
   "workspace.openPluginsSettings": "Маркетплейс плагинов",
+  "workspace.sidebarPlugins": "Плагины",
   "workspace.openScheduledSettings": "Автоматизации",
   "workspace.openWorkspace": "Открыть рабочее пространство",
   "workspace.wslUncPrompt.continuePath": "Продолжить с путём",

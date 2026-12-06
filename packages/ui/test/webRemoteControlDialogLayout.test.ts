@@ -39,8 +39,14 @@ vi.mock("@/components/ui/dialog.js", () => ({
 const feedbackMocks = vi.hoisted(() => ({
   error: vi.fn(),
   info: vi.fn(),
+  warn: vi.fn(),
   toast: vi.fn(),
   requestLoginEntry: vi.fn(),
+  setUser: vi.fn(),
+  user: null as { id: string; username: string; displayName: string } | null,
+  refreshToken: vi.fn(async () => {}),
+  logout: vi.fn(async () => {}),
+  getActiveProvider: vi.fn(async () => "nibi" as string | null),
 }));
 
 vi.mock("@/components/ui/toast.js", () => ({ toast: feedbackMocks.toast }));
@@ -53,10 +59,28 @@ const platformMock = vi.hoisted(() => ({
   getWebRemoteControlStatus: vi.fn(async () => ({ status: "idle" })),
   startWebRemoteControl: vi.fn(async () => ({ status: "running" })),
   stopWebRemoteControl: vi.fn(async () => {}),
+  notifyWebRemoteControlAuthStateChanged: vi.fn(),
 }));
 
 vi.mock("@/hooks/usePlatform.js", () => ({
   usePlatform: () => platformMock,
+}));
+
+vi.mock("@/hooks/useServices.js", () => ({
+  useOptionalServices: () => ({
+    oauthService: {
+      refreshToken: feedbackMocks.refreshToken,
+      logout: feedbackMocks.logout,
+      getActiveProvider: feedbackMocks.getActiveProvider,
+    },
+  }),
+  useServices: () => ({
+    oauthService: {
+      refreshToken: feedbackMocks.refreshToken,
+      logout: feedbackMocks.logout,
+      getActiveProvider: feedbackMocks.getActiveProvider,
+    },
+  }),
 }));
 
 vi.mock("@/hooks/useOAuth.js", () => ({
@@ -67,9 +91,17 @@ vi.mock("@/store/StoreProvider.js", () => ({
   useNibiStore: (
     selector: (state: {
       theme: string;
+      user: typeof feedbackMocks.user;
+      setUser: typeof feedbackMocks.setUser;
       requestLoginEntry: typeof feedbackMocks.requestLoginEntry;
     }) => unknown,
-  ) => selector({ theme: "nibi-dark", requestLoginEntry: feedbackMocks.requestLoginEntry }),
+  ) =>
+    selector({
+      theme: "nibi-dark",
+      user: feedbackMocks.user,
+      setUser: feedbackMocks.setUser,
+      requestLoginEntry: feedbackMocks.requestLoginEntry,
+    }),
 }));
 
 const intlMock = vi.hoisted(() => ({
@@ -86,6 +118,7 @@ vi.mock("@/logger.js", () => ({
   logger: {
     error: feedbackMocks.error,
     info: feedbackMocks.info,
+    warn: feedbackMocks.warn,
   },
 }));
 
@@ -104,9 +137,20 @@ describe("WebRemoteControlDialog layout", () => {
     platformMock.getWebRemoteControlStatus.mockImplementation(async () => ({ status: "idle" }));
     platformMock.startWebRemoteControl.mockClear();
     platformMock.stopWebRemoteControl.mockClear();
+    platformMock.notifyWebRemoteControlAuthStateChanged.mockClear();
     feedbackMocks.error.mockClear();
     feedbackMocks.info.mockClear();
+    feedbackMocks.warn.mockClear();
     feedbackMocks.toast.mockClear();
+    feedbackMocks.requestLoginEntry.mockClear();
+    feedbackMocks.setUser.mockClear();
+    feedbackMocks.user = null;
+    feedbackMocks.refreshToken.mockReset();
+    feedbackMocks.refreshToken.mockImplementation(async () => {});
+    feedbackMocks.logout.mockReset();
+    feedbackMocks.logout.mockImplementation(async () => {});
+    feedbackMocks.getActiveProvider.mockReset();
+    feedbackMocks.getActiveProvider.mockImplementation(async () => "nibi");
   });
 
   it("auth-required 显示登录入口，无二维码、生成中、复制链接或错误toast", async () => {
@@ -132,6 +176,53 @@ describe("WebRemoteControlDialog layout", () => {
     fireEvent.click(login);
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(feedbackMocks.requestLoginEntry).toHaveBeenCalledOnce();
+  });
+
+  it("左下角仍处于已登录态时，auth-required 会先续期并自动恢复启动远控", async () => {
+    feedbackMocks.user = { id: "user-1", username: "admin", displayName: "NIBI Admin" };
+    platformMock.getWebRemoteControlStatus.mockResolvedValue({ status: "auth-required" });
+    platformMock.startWebRemoteControl.mockResolvedValueOnce({
+      status: "running",
+      sessionId: "sid-refreshed",
+      workspacePath: "/tmp/project",
+      qrUrl: "https://nibi.example/remote?sid=sid-refreshed",
+    });
+
+    const view = render(
+      createElement(WebRemoteControlDialog, {
+        open: true,
+        onOpenChange: vi.fn(),
+        workspacePath: "/tmp/project",
+      }),
+    );
+
+    await waitFor(() => expect(feedbackMocks.refreshToken).toHaveBeenCalledWith("nibi"));
+    await waitFor(() =>
+      expect(platformMock.notifyWebRemoteControlAuthStateChanged).toHaveBeenCalledWith({
+        state: "signed-in",
+      }),
+    );
+    await waitFor(() => expect(platformMock.startWebRemoteControl).toHaveBeenCalledOnce());
+    expect(view.queryByRole("button", { name: "webRemoteControl.authRequired.login" })).toBeNull();
+  });
+
+  it("左下角已登录但 refresh_token 已失效时，同步清理假登录态保持两端一致", async () => {
+    feedbackMocks.user = { id: "user-1", username: "admin", displayName: "NIBI Admin" };
+    feedbackMocks.refreshToken.mockRejectedValueOnce(new Error("invalid_grant"));
+    platformMock.getWebRemoteControlStatus.mockResolvedValue({ status: "auth-required" });
+
+    const view = render(
+      createElement(WebRemoteControlDialog, {
+        open: true,
+        onOpenChange: vi.fn(),
+        workspacePath: "/tmp/project",
+      }),
+    );
+
+    await view.findByRole("button", { name: "webRemoteControl.authRequired.login" });
+    expect(feedbackMocks.logout).toHaveBeenCalledWith("nibi");
+    expect(feedbackMocks.setUser).toHaveBeenCalledWith(null);
+    expect(platformMock.startWebRemoteControl).not.toHaveBeenCalled();
   });
   it("启动因缺少JWT失败时读取main的auth-required状态，不展示失败toast", async () => {
     platformMock.getWebRemoteControlStatus
