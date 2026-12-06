@@ -1,6 +1,9 @@
 import { createServer } from "node:http";
 import { gunzipSync } from "node:zlib";
-import { opentelemetry } from "@opentelemetry/otlp-transformer/build/src/generated/root.js";
+import {
+  decodeExportMetricsServiceRequest,
+  decodeExportTraceServiceRequest,
+} from "./otlp-protobuf-decoder.mjs";
 import { afterEach, describe, expect, it } from "vitest";
 import { createOwnedAgentTelemetryRuntime } from "../src/otlp-exporter.js";
 
@@ -126,9 +129,7 @@ describe("ARMS-compatible OTLP/HTTP V4", () => {
     const metricRequest = requests.find((request) => request.url === "/v1/metrics");
     expect(traceRequest?.headers["x-arms-license-key"]).toBe("write-only-test");
     expect(traceRequest?.headers["content-encoding"]).toBe("gzip");
-    const decoded = opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest.decode(
-      gunzipSync(traceRequest!.body),
-    );
+    const decoded = decodeExportTraceServiceRequest(gunzipSync(traceRequest!.body));
     const resource = decoded.resourceSpans[0]?.resource?.attributes ?? [];
     const attributes = Object.fromEntries(
       resource.map((attribute) => [
@@ -156,10 +157,7 @@ describe("ARMS-compatible OTLP/HTTP V4", () => {
 
     expect(metricRequest?.headers["x-arms-license-key"]).toBe("write-only-test");
     expect(metricRequest?.headers["content-encoding"]).toBe("gzip");
-    const decodedMetrics =
-      opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest.decode(
-        gunzipSync(metricRequest!.body),
-      );
+    const decodedMetrics = decodeExportMetricsServiceRequest(gunzipSync(metricRequest!.body));
     const metricResource = decodedMetrics.resourceMetrics[0]?.resource?.attributes ?? [];
     const metricResourceAttributes = Object.fromEntries(
       metricResource.map((attribute) => [

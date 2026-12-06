@@ -1,13 +1,12 @@
 // 本地验收接收器：保留最终 OTLP 解码证据，不拦截内部埋点调用。
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { gunzip } from "node:zlib";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-const require = createRequire(
-  new URL("../../../apps/nibi-cli/packages/telemetry/package.json", import.meta.url),
-);
-const { opentelemetry } = require("@opentelemetry/otlp-transformer/build/src/generated/root.js");
+import {
+  decodeExportMetricsServiceRequest,
+  decodeExportTraceServiceRequest,
+} from "../../../apps/nibi-cli/packages/telemetry/tests/otlp-protobuf-decoder.mjs";
 const unzip = promisify(gunzip);
 const records = [];
 const server = createServer(async (req, res) => {
@@ -31,14 +30,14 @@ const server = createServer(async (req, res) => {
     }
     let body = Buffer.concat(chunks);
     if (req.headers["content-encoding"] === "gzip") body = await unzip(body);
-    const codec =
+    const decode =
       req.url === "/v1/traces"
-        ? opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest
-        : opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest;
+        ? decodeExportTraceServiceRequest
+        : decodeExportMetricsServiceRequest;
     records.push({
       path: req.url,
       receivedAt: Date.now(),
-      data: codec.toObject(codec.decode(body), { longs: String, bytes: String }),
+      data: decode(body),
     });
     if (records.length > 512) records.shift();
     if (req.url === "/v1/traces" && Number(process.argv[3]) > 0)

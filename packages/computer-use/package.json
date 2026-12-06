@@ -84,6 +84,6 @@
     "@trycua/cua-driver": "0.62.1"
   },
   "devDependencies": {
-    "tsx": "^4.19.4"
+    "tsx": "^4.23.15"
   }
 }
