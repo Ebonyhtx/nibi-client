@@ -74,6 +74,9 @@ jobs:
       - name: cargo check
         working-directory: kernel
         run: cargo check --locked --workspace
+      - name: cargo clippy
+        working-directory: kernel
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: nibi-platform tests
         working-directory: kernel
         run: cargo test -p nibi-platform --locked
