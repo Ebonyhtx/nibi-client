@@ -21,6 +21,7 @@ type LocalizedUpdateReleaseNotes = {
 };
 
 export function UpdateStatusDialog({
+  actionError = null,
   displayVersion,
   edgeToEdge = false,
   intl,
@@ -40,6 +41,7 @@ export function UpdateStatusDialog({
   showOverlay = true,
   skippableVersion,
 }: {
+  actionError?: string | null;
   displayVersion: string;
   edgeToEdge?: boolean;
   intl: IntlInstance;
@@ -150,6 +152,15 @@ export function UpdateStatusDialog({
       ) : null}
 
       <div className={cn("[app-region:no-drag]", isDownloading ? "-mt-2" : null)}>
+        {actionError ? (
+          <p
+            role="alert"
+            data-testid="update-dialog-error"
+            className="mb-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-ui-base text-destructive break-words"
+          >
+            {actionError}
+          </p>
+        ) : null}
         {isBeforeDownload ? (
           <label className="mb-4 flex min-w-0 items-center gap-2 text-ui-base leading-5 text-foreground">
             <Checkbox

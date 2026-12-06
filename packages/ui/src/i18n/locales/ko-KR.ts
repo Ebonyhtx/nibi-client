@@ -4733,7 +4733,7 @@ const koKR: Record<string, string> = {
   "settings.embeddedBrowserAllowInsecureCertificatesDescription":
     "켜면 내장 브라우저가 HTTPS 인증서를 검증하지 않습니다. 내장 브라우저에만 적용됩니다. 다시 시작해야 적용됩니다.",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
-    "인증서 설정이 저장되었습니다. 앱을 다시 시작해야 적용됩니다.",
+    "인증서 설정이 저장되어 즉시 적용되었습니다.",
   "settings.fontSize": "코드 글꼴 크기",
   "settings.fontSizeDescription":
     "코드 블록, 파일 미리 보기, Diff 보기의 기본 글꼴 크기를 조정합니다.",
@@ -4813,8 +4813,7 @@ const koKR: Record<string, string> = {
   "settings.httpProxyNoProxyPlaceholder": "예: localhost,127.0.0.1,::1,.example.com,*.corp.com",
   "settings.httpProxyPlaceholder":
     "비워 두면 내장 브라우저가 시스템 프록시를 따릅니다(예: http://127.0.0.1:7890)",
-  "settings.httpProxySavedHint":
-    "네트워크 프록시 설정이 저장되었습니다. 앱을 다시 시작해야 적용됩니다.",
+  "settings.httpProxySavedHint": "네트워크 프록시 설정이 저장되어 즉시 적용되었습니다.",
   "settings.integratedTerminalShell": "통합 터미널 셸",
   "settings.integratedTerminalShell.auto": "자동",
   "settings.integratedTerminalShellDescription":
@@ -7053,6 +7052,7 @@ const koKR: Record<string, string> = {
   "updateDialog.downloadingAction": "다운로드 중",
   "updateDialog.downloadingTitle": "v{version} 다운로드 중",
   "updateDialog.later": "나중에",
+  "updateDialog.actionFailed": "업데이트 작업에 실패했습니다. 잠시 후 다시 시도해 주세요.",
   "updateDialog.readyTitle": "v{version} 준비 완료",
   "updateDialog.releaseDate": "{date}",
   "updateDialog.releaseNotesCollapse": "숨기기",

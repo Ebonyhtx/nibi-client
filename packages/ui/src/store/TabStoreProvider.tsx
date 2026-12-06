@@ -6,7 +6,8 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { shouldExposeE2EStoreBridge } from "@/lib/e2eStoreBridge.js";
-import { createTabStore, type TabStore, type TabStoreState } from "./tabStore.js";
+import { createTabStore, isWorkspaceTab, type TabStore, type TabStoreState } from "./tabStore.js";
+import { registerPinnedSessionStoreWorkspacesResolver } from "./nibiSessionStoreSelectors.js";
 
 declare global {
   interface Window {
@@ -25,16 +26,33 @@ export function TabStoreProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    if (!shouldExposeE2EStoreBridge() || !storeRef.current) {
+    const store = storeRef.current;
+    if (!store) {
       return;
     }
 
-    const store = storeRef.current;
+    registerPinnedSessionStoreWorkspacesResolver(
+      () =>
+        new Set(
+          store
+            .getState()
+            .tabs.filter(isWorkspaceTab)
+            .map((tab) => tab.workspaceIdentity?.trim() || tab.workspacePath),
+        ),
+    );
+
+    if (!shouldExposeE2EStoreBridge()) {
+      return () => {
+        registerPinnedSessionStoreWorkspacesResolver(null);
+      };
+    }
+
     // V4 draft 没有 taskId，E2E 若按 activeTaskId=null 反查 workspace，
     // 多 workspace 会命中任意草稿桶。只在 E2E 构建暴露当前窗口导航 store，供 helper
     // 按 workspaceIdentity?.trim() || workspacePath 精确读取当前草稿。
     window.__nibiTabStoreE2E = store;
     return () => {
+      registerPinnedSessionStoreWorkspacesResolver(null);
       if (window.__nibiTabStoreE2E === store) {
         delete window.__nibiTabStoreE2E;
       }

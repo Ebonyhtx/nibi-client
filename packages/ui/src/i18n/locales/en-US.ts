@@ -2434,6 +2434,7 @@ const enUS: Record<string, string> = {
   "updateDialog.restartToUpdate": "Restart and install",
   "updateDialog.skipVersion": "Skip this version",
   "updateDialog.later": "Later",
+  "updateDialog.actionFailed": "Update action failed. Please try again later.",
   "update.toast.upToDate": "You're on the latest version (v{version})",
   "update.toast.available": "New version v{version} is available",
   "update.toast.downloading": "Downloading new version v{version}",
@@ -3830,7 +3831,7 @@ const enUS: Record<string, string> = {
   "settings.httpProxyCaCertPathDescription":
     "Optional. Set a PEM root certificate path to inject it as NODE_EXTRA_CA_CERTS for models, MCP, and command tools, and to trust it in renderer certificate verification. Restart the app to take effect.",
   "settings.httpProxyCaCertPathPlaceholder": "e.g. /Users/name/certs/root-ca.pem",
-  "settings.httpProxySavedHint": "Network proxy settings saved. Restart the app to take effect.",
+  "settings.httpProxySavedHint": "Network proxy settings saved and applied.",
   "settings.desktopChromiumHardwareAcceleration": "Chrome hardware acceleration",
   "settings.desktopChromiumHardwareAccelerationDescription":
     "Turn this off to work around blank windows, crashes, or rendering issues caused by some GPUs or drivers. Restart the app to take effect.",
@@ -4123,7 +4124,7 @@ const enUS: Record<string, string> = {
   "settings.embeddedBrowserAllowInsecureCertificatesDescription":
     "When enabled, the built-in browser stops verifying HTTPS certificates. Affects the built-in browser only. Restart to take effect.",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
-    "Certificate setting saved. Restart the app to take effect.",
+    "Certificate setting saved and applied.",
   "settings.browser.data.section": "Browser data",
   "settings.browser.desktopOnly": "Browser data can only be managed in the NIBI desktop app.",
   "settings.browser.import.title": "Import Chrome sign-in state",

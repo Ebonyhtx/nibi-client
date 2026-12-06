@@ -8,7 +8,10 @@ import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { PluginStorePage } from "@/settings/PluginStorePage.js";
 import type { PluginStoreActions } from "@/settings/PluginStoreCard.js";
 import type { StorePluginItem } from "@/settings/pluginStoreListing.js";
-import { resetScopedPluginManagementStoresForTests } from "@/store/pluginManagementStore.js";
+import {
+  resetScopedPluginManagementStoresForTests,
+  useScopedPluginManagementStore,
+} from "@/store/pluginManagementStore.js";
 import { resetPluginManagementSnapshotsForTests } from "@/store/pluginManagementStoreLoading.js";
 
 const PLUGIN_ID = "panel@personal-market";
@@ -100,8 +103,8 @@ function makePlugin(overrides: Partial<NibiPluginInfo> = {}): NibiPluginInfo {
   };
 }
 
-function createServiceMock(): IPluginManagementService {
-  let workspacePaused = true;
+function createServiceMock(initialWorkspacePaused = true): IPluginManagementService {
+  let workspacePaused = initialWorkspacePaused;
   return {
     listPlugins: vi.fn(async (params: { configScope?: "user" | "workspace" }) => ({
       plugins: [
@@ -138,9 +141,12 @@ function createServiceMock(): IPluginManagementService {
       diagnostics: [],
     })),
     setPluginEnabled: vi.fn(async (params: { enabled: boolean; scope?: "user" | "workspace" }) => {
-      if (params.enabled && params.scope === "workspace") workspacePaused = false;
+      if (params.scope === "workspace") workspacePaused = !params.enabled;
       return {
-        plugin: makePlugin({ enabled: !workspacePaused, enabledSource: "user" }),
+        plugin: makePlugin({
+          enabled: !workspacePaused,
+          enabledSource: workspacePaused ? "workspace" : "user",
+        }),
         enabled: !workspacePaused,
       };
     }),
@@ -235,5 +241,42 @@ describe("PluginStorePage configScope behavior", () => {
     expect(service.setPluginEnabled).toHaveBeenLastCalledWith(
       expect.objectContaining({ pluginId: PLUGIN_ID, enabled: false, scope: "user" }),
     );
+  });
+
+  it("refreshes cached embedded market projection after an unmounted workspace pause (PLM-UI-001)", async () => {
+    service = createServiceMock(false);
+    await mountPage(true);
+    await vi.waitFor(() => expect(latestItems[0]?.info?.enabled).toBe(true));
+
+    // Close embedded side-pane market so its scoped store unsubscribes while snapshot stays cached.
+    await act(async () => roots.pop()?.unmount());
+
+    // Pause the plugin in workspace scope via a workspace-scoped management store (Main Nav Settings).
+    let workspaceStore!: ReturnType<typeof useScopedPluginManagementStore>;
+    function WorkspacePauseHarness() {
+      workspaceStore = useScopedPluginManagementStore(service, {
+        workspacePath: "/project/a",
+        configScope: "workspace",
+      });
+      return null;
+    }
+    const helperRoot = createRoot(document.createElement("div"));
+    roots.push(helperRoot);
+    await act(async () => {
+      helperRoot.render(createElement(WorkspacePauseHarness));
+    });
+    await act(async () => {
+      await workspaceStore.getState().initialize({
+        workspacePath: "/project/a",
+        configScope: "workspace",
+        pluginService: service,
+      });
+      await workspaceStore.getState().setEnabled(PLUGIN_ID, false, service, "workspace");
+    });
+
+    // Reopen embedded side-pane market: stale snapshot renders first, background refresh must converge to disabled.
+    await mountPage(true);
+    await vi.waitFor(() => expect(latestItems[0]?.info?.enabled).toBe(false));
+    expect(latestItems[0]?.info?.enabledSource).toBe("workspace");
   });
 });

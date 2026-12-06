@@ -58,7 +58,7 @@ describe("Root 账号刷新生命周期", () => {
     try {
       await waitFor(() =>
         expect(logger.warn).toHaveBeenCalledWith("[Root] 启动账号配置刷新失败，继续观察后续更新", {
-          error: expect.any(Error),
+          error: "temporary refresh failure",
         }),
       );
       expect(refreshProviderState).toHaveBeenCalledOnce();

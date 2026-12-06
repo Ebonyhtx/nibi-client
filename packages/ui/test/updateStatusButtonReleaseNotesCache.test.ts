@@ -614,16 +614,11 @@ describe("UpdateStatusButton release notes cache", () => {
       );
     });
 
-    let caughtError: unknown;
     await act(async () => {
-      try {
-        await (latestDialogProps().onRestartUpdate as () => Promise<void>)();
-      } catch (error) {
-        caughtError = error;
-      }
+      await (latestDialogProps().onRestartUpdate as () => Promise<void>)();
     });
 
-    expect(caughtError).toBe(installError);
+    expect(latestDialogProps().actionError).toBe(installError.message);
     expect(latestDialogProps().isUpdateActionPending).toBe(false);
 
     act(() => {

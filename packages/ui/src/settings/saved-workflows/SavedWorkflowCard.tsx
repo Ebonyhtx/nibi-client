@@ -123,55 +123,56 @@ export const SavedWorkflowCard = memo(function SavedWorkflowCard({
   const menuLabel = intl.formatMessage({ id: "workflows.hub.card.menu" });
 
   return (
-    <div
-      data-testid={testId(TID_WORKFLOW_CARD, entry.name)}
-      data-workflow-name={entry.name}
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpen(entry)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen(entry);
-        }
-      }}
-      className="group relative flex h-full min-h-0 cursor-pointer gap-3 overflow-hidden rounded-xl border border-card-border bg-background p-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
-    >
-      <div className="flex h-full min-w-0 flex-1 flex-col gap-3">
-        <span className="block truncate pr-28 text-ui-base font-medium leading-5 text-foreground">
-          {entry.name}
-        </span>
-        <p className="text-wrap-phrase line-clamp-2 h-10 text-ui-base font-normal leading-5 text-foreground-subtle">
-          {entry.description}
-        </p>
-        <div className="mt-auto flex h-6 min-w-0 items-center gap-2 text-ui-base leading-5">
-          <div className="flex min-w-0 flex-1 items-center">
-            <SavedWorkflowLastRunBadge run={lastRun} now={now} />
-          </div>
-          {argNames.length === 0 ? null : (
-            <div className="flex shrink-0 items-center gap-1" data-workflow-args="true">
-              {visibleArgs.map((argName) => (
-                <span
-                  key={argName}
-                  className="rounded-xs border border-border px-1.5 py-0.5 font-mono text-ui-xs leading-none text-foreground-subtlest"
-                >
-                  {argName}
-                </span>
-              ))}
-              {hiddenArgCount > 0 ? (
-                <span className="font-mono text-ui-xs leading-none text-foreground-subtlest">
-                  {intl.formatMessage(
-                    { id: "workflows.hub.card.argsMore" },
-                    { count: String(hiddenArgCount) },
-                  )}
-                </span>
-              ) : null}
+    <div className="group relative h-full min-h-0">
+      <button
+        type="button"
+        data-testid={testId(TID_WORKFLOW_CARD, entry.name)}
+        data-workflow-name={entry.name}
+        onClick={() => onOpen(entry)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            onOpen(entry);
+          }
+        }}
+        className="flex h-full min-h-0 w-full cursor-pointer gap-3 overflow-hidden rounded-xl border border-card-border bg-background p-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
+      >
+        <div className="flex h-full min-w-0 flex-1 flex-col gap-3">
+          <span className="block truncate pr-28 text-ui-base font-medium leading-5 text-foreground">
+            {entry.name}
+          </span>
+          <p className="text-wrap-phrase line-clamp-2 h-10 text-ui-base font-normal leading-5 text-foreground-subtle">
+            {entry.description}
+          </p>
+          <div className="mt-auto flex h-6 min-w-0 items-center gap-2 text-ui-base leading-5">
+            <div className="flex min-w-0 flex-1 items-center">
+              <SavedWorkflowLastRunBadge run={lastRun} now={now} />
             </div>
-          )}
+            {argNames.length === 0 ? null : (
+              <div className="flex shrink-0 items-center gap-1" data-workflow-args="true">
+                {visibleArgs.map((argName) => (
+                  <span
+                    key={argName}
+                    className="rounded-xs border border-border px-1.5 py-0.5 font-mono text-ui-xs leading-none text-foreground-subtlest"
+                  >
+                    {argName}
+                  </span>
+                ))}
+                {hiddenArgCount > 0 ? (
+                  <span className="font-mono text-ui-xs leading-none text-foreground-subtlest">
+                    {intl.formatMessage(
+                      { id: "workflows.hub.card.argsMore" },
+                      { count: String(hiddenArgCount) },
+                    )}
+                  </span>
+                ) : null}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      </button>
 
-      {/* 卡面动作与整卡点击分层：按钮 stopPropagation，键盘上也不会把 Enter 冒泡成「打开详情」。 */}
+      {/* 卡面动作与整卡点击分层：sibling group，键盘与 DOM 层级都不存在嵌套交互元素。 */}
       <div
         role="group"
         className="absolute right-3 top-3 flex items-center gap-1"

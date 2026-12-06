@@ -302,7 +302,8 @@ export function PreviewPaneContent({
       const errorMessage = error ?? intl.formatMessage({ id: "codeViewer.imageUnavailable" });
       return (
         <div
-          className={`p-3 text-ui-base ${
+          role="alert"
+          className={`p-3 text-ui-base break-words ${
             error ? getPreviewPaneErrorTextClass(error, fileMissingMessage) : "text-destructive"
           }`}
         >
@@ -359,7 +360,8 @@ export function PreviewPaneContent({
       const errorMessage = error ?? intl.formatMessage({ id: "codeViewer.pdfUnavailable" });
       return (
         <div
-          className={`p-3 text-ui-base ${
+          role="alert"
+          className={`p-3 text-ui-base break-words ${
             error ? getPreviewPaneErrorTextClass(error, fileMissingMessage) : "text-destructive"
           }`}
         >
@@ -457,7 +459,8 @@ export function PreviewPaneContent({
   if (error && !filePreview) {
     return (
       <div
-        className={`p-3 text-ui-base ${getPreviewPaneErrorTextClass(error, fileMissingMessage)}`}
+        role="alert"
+        className={`p-3 text-ui-base break-words ${getPreviewPaneErrorTextClass(error, fileMissingMessage)}`}
       >
         {error}
       </div>

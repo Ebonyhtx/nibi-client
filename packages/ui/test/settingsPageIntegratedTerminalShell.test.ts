@@ -176,13 +176,24 @@ vi.mock("@/hooks/useWorkspaceServices.js", () => ({
 
 const updateSharedSettings = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/hooks/useSettingService.js", () => ({
-  useSettings: () => ({ settings: sharedSettingsState.value, update: updateSharedSettings }),
+  useSettings: (options?: {
+    services?: { settingService?: { update: (patch: Record<string, unknown>) => Promise<void> } };
+  }) => ({
+    settings: sharedSettingsState.value,
+    update: async (patch: Record<string, unknown>) => {
+      await updateSharedSettings(patch);
+      // 真实 useSettings 会写入传入 services 的 settingService 并即时同步 Main 配置；
+      // 未显式绑定时故意回退到 remoteServices，确保缺失 services 绑定时回归测试能捕获越权写入。
+      const targetServices = options?.services ?? remoteServices;
+      await targetServices.settingService?.update(patch);
+      mockPlatform.syncAppSettings?.(patch);
+    },
+  }),
 }));
 
 vi.mock("@/hooks/useModelProviders.js", () => ({
   useModelProviders: () => ({ loading: false, modelProviders: [] }),
 }));
-
 
 vi.mock("@/store/StoreProvider.js", () => ({
   useNibiStoreWithDefault: (_selector: unknown, fallback: unknown) => fallback,
@@ -228,9 +239,6 @@ vi.mock("@/lib/settingsNavigation.js", () => ({
   shouldFallbackSettingsUsageTabToApp: () => false,
   writeLastSettingsSectionPreference: vi.fn(),
 }));
-
-
-
 
 vi.mock("@/settings/ModelProviderSection.js", () => ({
   ModelProviderSection: () => null,

@@ -21,9 +21,12 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRightIcon, FileTextIcon, InfoIcon } from "lucide-react";
 import {
   conversationShareContentEnvelopeSchema,
@@ -100,6 +103,83 @@ import type { OpenSplitButtonTarget } from "@/OpenSplitButton.js";
 
 import { ConversationShareContent } from "@/v4/ConversationShareContent.js";
 import { logger } from "@/logger.js";
+
+const SHARE_TIMELINE_VIRTUALIZE_MIN_UNITS = 30;
+
+function VirtualizedShareUnits({
+  units,
+  renderUnit,
+}: {
+  units: readonly ConversationTurnRenderUnit[];
+  renderUnit: (unit: ConversationTurnRenderUnit) => ReactNode;
+}) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+
+  useLayoutEffect(() => {
+    const updateMargin = () => {
+      const element = listRef.current;
+      if (!element || typeof window === "undefined") return;
+      const nextMargin = Math.max(
+        0,
+        Math.round(element.getBoundingClientRect().top + window.scrollY),
+      );
+      setScrollMargin((prev) => (prev === nextMargin ? prev : nextMargin));
+    };
+    updateMargin();
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateMargin) : null;
+    if (resizeObserver && typeof document !== "undefined" && document.body) {
+      resizeObserver.observe(document.body);
+    }
+    window.addEventListener("resize", updateMargin);
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", updateMargin);
+    };
+  }, [units.length]);
+
+  const virtualizer = useWindowVirtualizer({
+    count: units.length,
+    estimateSize: () => 320,
+    overscan: 5,
+    scrollMargin,
+    getItemKey: (index) => units[index]?.key ?? index,
+  });
+  const virtualItems = virtualizer.getVirtualItems();
+
+  if (virtualItems.length === 0) {
+    return <>{units.map(renderUnit)}</>;
+  }
+
+  return (
+    <div
+      ref={listRef}
+      style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}
+    >
+      {virtualItems.map((virtualRow) => {
+        const unit = units[virtualRow.index];
+        if (!unit) return null;
+        return (
+          <div
+            key={virtualRow.key}
+            data-index={virtualRow.index}
+            ref={virtualizer.measureElement}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: "100%",
+              transform: `translateY(${virtualRow.start - virtualizer.options.scrollMargin}px)`,
+            }}
+          >
+            {renderUnit(unit)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export interface ConversationShareReadonlyTimelineProps {
   contentBlocks?: readonly unknown[];
@@ -1334,6 +1414,87 @@ function ConversationShareReadonlyTimelineContent({
     workspacePath,
     workspaceRemoteSessionId,
   ]);
+  const [hasBrowserViewport, setHasBrowserViewport] = useState(false);
+  useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.innerHeight > 0 &&
+      typeof ResizeObserver !== "undefined"
+    ) {
+      setHasBrowserViewport(true);
+    }
+  }, []);
+
+  const renderTurnUnit = (original: ConversationTurnRenderUnit) => {
+    const unit = units.get(original.key);
+    const turnBlocks = blocks.filter(
+      (block) =>
+        block.product_turn_id === original.header?.productTurnId &&
+        !(block.payload.unavailable && !block.payload.run && block.payload.artifacts.length === 0),
+    );
+    // 已知但隐藏的占位块仍认领摘要，避免删卡后占位文字又作为 fallback 出现。
+    const fallbackBlocks = envelopes.filter(
+      (block) =>
+        block.product_turn_id === original.header?.productTurnId &&
+        !blocks.some((known) => known.id === block.id),
+    );
+    return (
+      <Fragment key={original.key}>
+        {unit ? (
+          <ReadonlyTurn
+            unit={unit}
+            locale={locale}
+            theme={theme}
+            codePreviewSettings={codePreviewSettings}
+            artifactUrls={artifactUrls}
+            artifactNames={artifactNames}
+            labels={labels}
+            onOpenExternalUrl={openShareExternalUrl}
+          />
+        ) : null}
+        {turnBlocks.length ? (
+          <div className="min-w-0 px-4 pb-5 @md/conversation:px-6">
+            <ConversationShareContent
+              blocks={turnBlocks}
+              fallbacks={fallbacks}
+              artifactUrls={artifactUrls}
+              locale={locale}
+              onOpenResource={
+                artifactOpenContext && onOpenFileLink
+                  ? (id) => {
+                      const path = workspacePath
+                        ? resolveImportedArtifactPath(
+                            workspacePath,
+                            artifactWorkspaceRelativePaths.get(id),
+                          )
+                        : null;
+                      if (path && workspacePath)
+                        onOpenFileLink({
+                          path,
+                          label: artifactNames.get(id) ?? path,
+                          workspacePath,
+                          workspaceIdentity,
+                          workspaceRemoteSessionId,
+                        });
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        ) : null}
+        {fallbackBlocks.map((block) => (
+          <div
+            key={block.id}
+            className="px-4 pb-5 @md/conversation:px-6"
+            data-share-content-fallback={block.id}
+          >
+            <MessageResponse>{fallbacks.get(block.fallback_row_id) ?? ""}</MessageResponse>
+          </div>
+        ))}
+      </Fragment>
+    );
+  };
+
   return (
     <ToolSnapshotContext.Provider value={toolSnapshots}>
       <ToolPresentationCapabilitiesProvider
@@ -1360,81 +1521,11 @@ function ConversationShareReadonlyTimelineContent({
                     <span className="min-w-0 break-words">{labels.unsupportedRows}</span>
                   </div>
                 ) : null}
-                {allUnits.map((original) => {
-                  const unit = units.get(original.key);
-                  const turnBlocks = blocks.filter(
-                    (block) =>
-                      block.product_turn_id === original.header?.productTurnId &&
-                      !(
-                        block.payload.unavailable &&
-                        !block.payload.run &&
-                        block.payload.artifacts.length === 0
-                      ),
-                  );
-                  // 已知但隐藏的占位块仍认领摘要，避免删卡后占位文字又作为 fallback 出现。
-                  const fallbackBlocks = envelopes.filter(
-                    (block) =>
-                      block.product_turn_id === original.header?.productTurnId &&
-                      !blocks.some((known) => known.id === block.id),
-                  );
-                  return (
-                    <Fragment key={original.key}>
-                      {unit ? (
-                        <ReadonlyTurn
-                          unit={unit}
-                          locale={locale}
-                          theme={theme}
-                          codePreviewSettings={codePreviewSettings}
-                          artifactUrls={artifactUrls}
-                          artifactNames={artifactNames}
-                          labels={labels}
-                          onOpenExternalUrl={openShareExternalUrl}
-                        />
-                      ) : null}
-                      {turnBlocks.length ? (
-                        <div className="min-w-0 px-4 pb-5 @md/conversation:px-6">
-                          <ConversationShareContent
-                            blocks={turnBlocks}
-                            fallbacks={fallbacks}
-                            artifactUrls={artifactUrls}
-                            locale={locale}
-                            onOpenResource={
-                              artifactOpenContext && onOpenFileLink
-                                ? (id) => {
-                                    const path = workspacePath
-                                      ? resolveImportedArtifactPath(
-                                          workspacePath,
-                                          artifactWorkspaceRelativePaths.get(id),
-                                        )
-                                      : null;
-                                    if (path && workspacePath)
-                                      onOpenFileLink({
-                                        path,
-                                        label: artifactNames.get(id) ?? path,
-                                        workspacePath,
-                                        workspaceIdentity,
-                                        workspaceRemoteSessionId,
-                                      });
-                                  }
-                                : undefined
-                            }
-                          />
-                        </div>
-                      ) : null}
-                      {fallbackBlocks.map((block) => (
-                        <div
-                          key={block.id}
-                          className="px-4 pb-5 @md/conversation:px-6"
-                          data-share-content-fallback={block.id}
-                        >
-                          <MessageResponse>
-                            {fallbacks.get(block.fallback_row_id) ?? ""}
-                          </MessageResponse>
-                        </div>
-                      ))}
-                    </Fragment>
-                  );
-                })}
+                {hasBrowserViewport && allUnits.length >= SHARE_TIMELINE_VIRTUALIZE_MIN_UNITS ? (
+                  <VirtualizedShareUnits units={allUnits} renderUnit={renderTurnUnit} />
+                ) : (
+                  allUnits.map(renderTurnUnit)
+                )}
               </div>
             </ArtifactOpenContext.Provider>
           </PluginReferenceIconProvider>

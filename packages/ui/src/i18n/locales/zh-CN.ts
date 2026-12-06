@@ -2251,6 +2251,7 @@ const zhCN: Record<string, string> = {
   "updateDialog.restartToUpdate": "重启并安装",
   "updateDialog.skipVersion": "跳过此版本",
   "updateDialog.later": "稍后",
+  "updateDialog.actionFailed": "更新操作失败，请稍后重试。",
   "update.toast.upToDate": "已是最新版本 v{version}",
   "update.toast.available": "发现新版本 v{version}",
   "update.toast.downloading": "正在下载新版本 v{version}",
@@ -3580,7 +3581,7 @@ const zhCN: Record<string, string> = {
   "settings.httpProxyCaCertPathDescription":
     "可选。填写 PEM 根证书路径后，会作为 NODE_EXTRA_CA_CERTS 注入模型、MCP 与命令工具，并用于渲染层证书校验。修改后需重启应用生效。",
   "settings.httpProxyCaCertPathPlaceholder": "例如 /Users/name/certs/root-ca.pem",
-  "settings.httpProxySavedHint": "网络代理设置已保存，重启应用后生效",
+  "settings.httpProxySavedHint": "网络代理设置已保存并立即生效",
   "settings.desktopChromiumHardwareAcceleration": "Chrome 硬件加速",
   "settings.desktopChromiumHardwareAccelerationDescription":
     "关闭后可规避部分显卡或驱动导致的白屏、闪退、渲染异常。修改后需重启应用生效。",
@@ -3857,8 +3858,7 @@ const zhCN: Record<string, string> = {
   "settings.embeddedBrowserAllowInsecureCertificates": "忽略证书校验",
   "settings.embeddedBrowserAllowInsecureCertificatesDescription":
     "开启后内置浏览器不再校验 HTTPS 证书，仅影响内置浏览器。修改后需重启生效。",
-  "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
-    "证书校验设置已保存，重启应用后生效",
+  "settings.embeddedBrowserAllowInsecureCertificatesSavedHint": "证书校验设置已保存并立即生效",
   "settings.browser.data.section": "浏览器数据",
   "settings.browser.desktopOnly": "浏览器数据只能在 NIBI 桌面端管理。",
   "settings.browser.import.title": "导入 Chrome 登录状态",

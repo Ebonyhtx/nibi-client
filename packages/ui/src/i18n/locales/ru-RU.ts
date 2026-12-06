@@ -4797,7 +4797,7 @@ const ruRU: Record<string, string> = {
   "settings.embeddedBrowserAllowInsecureCertificatesDescription":
     "Если включено, встроенный браузер не проверяет HTTPS-сертификаты. Влияет только на встроенный браузер. Требуется перезапуск.",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
-    "Настройка сертификатов сохранена. Перезапустите приложение, чтобы она вступила в силу.",
+    "Настройка сертификатов сохранена и сразу применена.",
   "settings.fontSize": "Размер шрифта кода",
   "settings.fontSizeDescription":
     "Размер шрифта по умолчанию для блоков кода, предпросмотра файлов и diff.",
@@ -4882,8 +4882,7 @@ const ruRU: Record<string, string> = {
     "например, localhost,127.0.0.1,::1,.example.com,*.corp.com",
   "settings.httpProxyPlaceholder":
     "Пусто — встроенный браузер следует системному прокси, например http://127.0.0.1:7890",
-  "settings.httpProxySavedHint":
-    "Настройки сетевого прокси сохранены. Перезапустите приложение, чтобы они вступили в силу.",
+  "settings.httpProxySavedHint": "Настройки сетевого прокси сохранены и сразу применены.",
   "settings.integratedTerminalShell": "Shell встроенного терминала",
   "settings.integratedTerminalShell.auto": "Авто",
   "settings.integratedTerminalShellDescription":
@@ -7158,6 +7157,7 @@ const ruRU: Record<string, string> = {
   "updateDialog.downloadingAction": "Загрузка",
   "updateDialog.downloadingTitle": "Загрузка v{version}",
   "updateDialog.later": "Позже",
+  "updateDialog.actionFailed": "Не удалось выполнить обновление. Повторите попытку позже.",
   "updateDialog.readyTitle": "v{version} готова",
   "updateDialog.releaseDate": "{date}",
   "updateDialog.releaseNotesCollapse": "Скрыть",

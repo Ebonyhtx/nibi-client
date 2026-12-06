@@ -248,17 +248,23 @@ export function PluginStoreDetailView({
           className="flex items-center gap-2 py-2 text-ui-base text-foreground-subtle"
           data-testid="plugin-store-components-loading"
         >
-          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+          <Loader2
+            className="size-3.5 animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
           <span>
             {intl.formatMessage({ id: "settings.plugins.marketplace.componentsLoading" })}
           </span>
         </div>
       ) : componentsFailed ? (
         <div
-          className="flex items-center justify-between gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-ui-base text-foreground-subtle"
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-ui-base text-foreground-subtle"
           data-testid="plugin-store-components-error"
         >
-          <span>{intl.formatMessage({ id: "settings.plugins.marketplace.componentsError" })}</span>
+          <span className="min-w-0 break-words">
+            {intl.formatMessage({ id: "settings.plugins.marketplace.componentsError" })}
+          </span>
           <Button
             type="button"
             variant="outline"

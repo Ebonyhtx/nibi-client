@@ -250,6 +250,16 @@ function ConversationShareSelectionPanelImpl({
                         onClick={() => {
                           if (!item.isRunning) onToggle(item.rowId);
                         }}
+                        onKeyDown={(event) => {
+                          if (
+                            event.target === event.currentTarget &&
+                            !item.isRunning &&
+                            (event.key === "Enter" || event.key === " ")
+                          ) {
+                            event.preventDefault();
+                            onToggle(item.rowId);
+                          }
+                        }}
                       >
                         <div className="relative flex h-5 w-6 shrink-0 items-center justify-center">
                           {/* Bugfix：原先只有 14px Checkbox 本体接收点击，24px 槽位只是布局容器；用不占布局的 32px label 扩大热区，避免改变列表间距和视觉尺寸。 */}

@@ -5,7 +5,6 @@ import type {
 } from "@/project-sidebar/grouped/types.js";
 
 import { ChevronDownIcon, ChevronRightIcon, MessageCirclePlus } from "lucide-react";
-import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 import {
   ContextMenu,
@@ -71,7 +70,7 @@ export function StickyGroupHeader({
       type="button"
       variant="ghost"
       size="icon-sm"
-      className="size-6 shrink-0 text-foreground-subtle hover:bg-hover hover:text-foreground"
+      className="relative z-10 size-6 shrink-0 text-foreground-subtle hover:bg-hover hover:text-foreground"
       aria-label={intl.formatMessage({ id: "taskGroup.newTask" })}
       onClick={(event) => {
         event.stopPropagation();
@@ -96,28 +95,12 @@ export function StickyGroupHeader({
     <div className="px-2 pb-1" data-grouped-sticky-header={node.group.id}>
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div
-            role="button"
-            tabIndex={0}
-            aria-expanded={!collapsed}
-            className={cn(
-              "flex h-8 items-center gap-1 rounded-lg border border-border bg-background pl-1.5 pr-1 text-ui-base text-foreground shadow-sm",
-              "cursor-pointer transition-[border-color,box-shadow] hover:border-border-hover",
-            )}
-            onClick={handleToggle}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" && event.key !== " ") {
-                return;
-              }
-              event.preventDefault();
-              handleToggle();
-            }}
-          >
+          <div className="relative flex h-8 items-center gap-1 rounded-lg border border-border bg-background pl-1.5 pr-1 text-ui-base text-foreground shadow-sm transition-[border-color,box-shadow] hover:border-border-hover">
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
+                  className="relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
                   aria-label={intl.formatMessage({ id: "taskGroup.color" })}
                   onClick={(event) => event.stopPropagation()}
                   onMouseDown={(event) => event.stopPropagation()}
@@ -149,7 +132,12 @@ export function StickyGroupHeader({
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-            <div className="flex min-w-0 flex-1 items-center gap-1">
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              onClick={handleToggle}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm text-left after:absolute after:inset-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
+            >
               <SidebarNativeTooltip>
                 <span
                   className="min-w-0 max-w-full truncate rounded-sm px-1 text-left text-foreground"
@@ -169,7 +157,7 @@ export function StickyGroupHeader({
                   className="size-3.5 shrink-0 text-foreground-subtlest"
                 />
               )}
-            </div>
+            </button>
             <span className="inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-tag/50 px-1.5 py-0.5 text-ui-sm font-medium leading-none text-foreground-subtle">
               {taskCount}
             </span>

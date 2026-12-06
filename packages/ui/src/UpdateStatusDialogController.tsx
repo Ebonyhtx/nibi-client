@@ -32,6 +32,7 @@ export function UpdateStatusDialogController({
   const requestConfirmation = useConfirmDialog();
   const [autoDownloadAndInstallUpdates, setAutoDownloadAndInstallUpdates] = useState(false);
   const [updateActionInFlight, setUpdateActionInFlightState] = useState<UpdateActionInFlight>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const updateActionInFlightRef = useRef<typeof updateActionInFlight>(null);
   const releaseNotesCacheRef = useRef(
     new Map<
@@ -144,6 +145,15 @@ export function UpdateStatusDialogController({
     (url: string) => platform.openExternal(url),
     [platform],
   );
+  const resolveActionErrorMessage = useCallback(
+    (error: unknown): string => {
+      if (error instanceof Error && error.message.trim().length > 0) {
+        return error.message;
+      }
+      return intl.formatMessage({ id: "updateDialog.actionFailed" });
+    },
+    [intl],
+  );
   const handleDownloadUpdate = useCallback(async () => {
     if (updateActionInFlightRef.current) {
       return;
@@ -152,58 +162,75 @@ export function UpdateStatusDialogController({
     // 如果 electron-updater 命中本地已下载缓存，main 侧会直接广播
     // update-downloaded。renderer 不能在 IPC ACK 前后乐观切到“下载中”，否则会闪过
     // 一帧无意义的 0%/下载态；这里只锁按钮，真实阶段完全跟随 main 的状态广播。
+    setActionError(null);
     setUpdateActionInFlight("download");
     try {
       await platform.downloadUpdate();
     } catch (error) {
       setUpdateActionInFlight(null);
-      throw error;
+      setActionError(resolveActionErrorMessage(error));
     }
-  }, [platform, setUpdateActionInFlight]);
+  }, [platform, resolveActionErrorMessage, setUpdateActionInFlight]);
   const handleAutoDownloadAndInstallUpdatesChange = useCallback(
     async (enabled: boolean) => {
+      setActionError(null);
       setAutoDownloadAndInstallUpdates(enabled);
-      await platform.setAutoDownloadAndInstallUpdates?.(enabled);
+      try {
+        await platform.setAutoDownloadAndInstallUpdates?.(enabled);
+      } catch (error) {
+        setAutoDownloadAndInstallUpdates(!enabled);
+        setActionError(resolveActionErrorMessage(error));
+        return;
+      }
       if (enabled && updateState?.kind === "update-available") {
         // 功能原因：用户在“已发现更新”弹窗里勾选自动下载时，期望当前版本也进入自动流程。
         // 这里只触发同一个下载入口；真正是否下载、缓存命中和状态广播仍由 main 进程裁决。
         await handleDownloadUpdate();
       }
     },
-    [handleDownloadUpdate, platform, updateState?.kind],
+    [handleDownloadUpdate, platform, resolveActionErrorMessage, updateState?.kind],
   );
   const handleCancelDownload = useCallback(async () => {
     if (updateActionInFlightRef.current) {
       return;
     }
 
+    setActionError(null);
     setUpdateActionInFlight("cancel");
     try {
       await platform.cancelUpdateDownload();
     } catch (error) {
       setUpdateActionInFlight(null);
-      throw error;
+      setActionError(resolveActionErrorMessage(error));
     }
-  }, [platform, setUpdateActionInFlight]);
+  }, [platform, resolveActionErrorMessage, setUpdateActionInFlight]);
   const handleSkipUpdate = useCallback(async () => {
     if (!skippableVersion || updateActionInFlightRef.current) {
       return;
     }
+    setActionError(null);
     setUpdateActionInFlight("skip");
     try {
       await platform.skipUpdateVersion(skippableVersion);
       onOpenChange(false);
     } catch (error) {
       setUpdateActionInFlight(null);
-      throw error;
+      setActionError(resolveActionErrorMessage(error));
     }
-  }, [onOpenChange, platform, setUpdateActionInFlight, skippableVersion]);
+  }, [
+    onOpenChange,
+    platform,
+    resolveActionErrorMessage,
+    setUpdateActionInFlight,
+    skippableVersion,
+  ]);
   const handleRestartUpdate = useCallback(async () => {
     if (updateActionInFlightRef.current) {
       return;
     }
 
-    const activity = await platform.getDesktopSessionActivity?.();
+    setActionError(null);
+    const activity = await platform.getDesktopSessionActivity?.().catch(() => null);
     const runningTaskCount = activity?.runningAgentSessionCount ?? 0;
     if (runningTaskCount > 0) {
       const confirmed = await requestConfirmation({
@@ -235,9 +262,20 @@ export function UpdateStatusDialogController({
       await platform.quitAndInstallUpdate();
     } catch (error) {
       setUpdateActionInFlight(null);
-      throw error;
+      setActionError(resolveActionErrorMessage(error));
     }
-  }, [displayVersion, intl, platform, requestConfirmation, setUpdateActionInFlight]);
+  }, [
+    displayVersion,
+    intl,
+    platform,
+    requestConfirmation,
+    resolveActionErrorMessage,
+    setUpdateActionInFlight,
+  ]);
+
+  useEffect(() => {
+    setActionError(null);
+  }, [open, updateState?.kind]);
 
   useEffect(() => {
     if (!displayVersion && updateState !== null) {
@@ -286,6 +324,7 @@ export function UpdateStatusDialogController({
 
   return (
     <UpdateStatusDialog
+      actionError={actionError}
       autoDownloadAndInstallUpdates={autoDownloadAndInstallUpdates}
       displayVersion={displayVersion}
       edgeToEdge={edgeToEdge}

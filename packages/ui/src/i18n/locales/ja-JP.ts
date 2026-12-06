@@ -4828,7 +4828,7 @@ const jaJP: Record<string, string> = {
   "settings.embeddedBrowserAllowInsecureCertificatesDescription":
     "有効にすると、内蔵ブラウザは HTTPS 証明書の検証を行いません。内蔵ブラウザのみに影響します。反映には再起動が必要です。",
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
-    "証明書の設定を保存しました。反映にはアプリの再起動が必要です。",
+    "証明書の設定を保存し、すぐに適用しました。",
   "settings.fontSize": "コードのフォントサイズ",
   "settings.fontSizeDescription":
     "コードブロック、ファイルプレビュー、差分ビューのデフォルトのフォントサイズを調整します。",
@@ -4911,8 +4911,7 @@ const jaJP: Record<string, string> = {
   "settings.httpProxyNoProxyPlaceholder": "例: localhost,127.0.0.1,::1,.example.com,*.corp.com",
   "settings.httpProxyPlaceholder":
     "空欄の場合、内蔵ブラウザはシステムのプロキシに従います（例: http://127.0.0.1:7890）",
-  "settings.httpProxySavedHint":
-    "ネットワークプロキシの設定を保存しました。反映にはアプリの再起動が必要です。",
+  "settings.httpProxySavedHint": "ネットワークプロキシの設定を保存し、すぐに適用しました。",
   "settings.integratedTerminalShell": "統合ターミナルのシェル",
   "settings.integratedTerminalShell.auto": "自動",
   "settings.integratedTerminalShellDescription":
@@ -7189,6 +7188,7 @@ const jaJP: Record<string, string> = {
   "updateDialog.downloadingAction": "ダウンロード中",
   "updateDialog.downloadingTitle": "v{version}をダウンロード中",
   "updateDialog.later": "後で",
+  "updateDialog.actionFailed": "アップデートの操作に失敗しました。後でもう一度お試しください。",
   "updateDialog.readyTitle": "v{version}の準備ができました",
   "updateDialog.releaseDate": "{date}",
   "updateDialog.releaseNotesCollapse": "非表示",

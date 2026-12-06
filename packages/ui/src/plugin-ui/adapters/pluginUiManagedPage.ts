@@ -66,8 +66,8 @@ export function createPage(
       "plugin-ui",
     );
   };
-  const bridge = services.pluginUiBridgeService!;
-  const sandboxPlatform = platform.pluginSandbox!;
+  const bridge = services.pluginUiBridgeService;
+  const sandboxPlatform = platform.pluginSandbox;
   const surfaceKey = key;
   const latest = { current: input };
   const listeners = new Set<() => void>();
@@ -89,7 +89,7 @@ export function createPage(
   };
   let snapshot: UsePluginUiHostResult = {
     pageKey: key,
-    supported: true,
+    supported: Boolean(bridge && sandboxPlatform),
     phase: "idle",
     handle: null,
     height: PLUGIN_UI_CARD_DEFAULT_HEIGHT_PX,
@@ -132,7 +132,7 @@ export function createPage(
     const active = controller !== null;
     plane.setExecutionActive(active);
     const handle = snapshot.handle;
-    if (!handle || !sandboxPlatform.setExecutionActive) return;
+    if (!handle || !sandboxPlatform?.setExecutionActive) return;
     const background = active && (!page.visible || document.hidden);
     const nextKey = `${handle.sandboxId}:${handle.initId}:${background}`;
     if (nextKey === executionKey) return;
@@ -151,6 +151,10 @@ export function createPage(
   }
   async function ensure() {
     if (disposed || controller || starting || snapshot.phase === "error") return;
+    if (!bridge || !sandboxPlatform) {
+      patch({ phase: "error", error: "Plugin UI bridge is not available in this workspace" });
+      return;
+    }
     starting = true;
     const epoch = ++incarnation;
     try {
@@ -214,10 +218,12 @@ export function createPage(
     });
     const scope = latest.current.scope;
     const presentation = latest.current.presentation;
+    const activeBridge = bridge!;
+    const activeSandboxPlatform = sandboxPlatform!;
     // 平台交互（downloadFile）与调用方注入的会话交互合成一份；能力声明按合成后的回调是否存在。
     const platformInteractions = createPluginUiDownloadInteraction({
       platform,
-      bridge,
+      bridge: activeBridge,
       scope,
       presentation,
       getInstance: () => {
@@ -226,11 +232,11 @@ export function createPage(
       },
     });
     const nextController = createPluginUiHostController({
-      bridge,
+      bridge: activeBridge,
       sampling: services?.pluginUiSamplingService,
       ...(services?.pluginUiAppToolsService ? { appTools: services.pluginUiAppToolsService } : {}),
       createTransport: createPluginUiMessagePortTransport,
-      platform: sandboxPlatform,
+      platform: activeSandboxPlatform,
       scope,
       presentation,
       // 按代际登记到路由表；该会话的投影 store 收到 pluginUi.* 增量后按 (scopeId, generation) 投递。

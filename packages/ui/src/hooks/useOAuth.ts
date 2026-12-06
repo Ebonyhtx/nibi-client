@@ -17,6 +17,9 @@ import { useServices } from "./useServices.js";
 
 type OAuthStatus = "idle" | "waiting" | "error";
 
+/** 用唯一 owner 标识追踪当前持票中的 useOAuth 实例，避免旧弹层卸载清空新登录流程的 ticket。 */
+let activeAuthWebviewTicketOwner: symbol | null = null;
+
 /**
  * 登录失败的进程内广播：回调/轮询失败在 Root 常驻层判定，而每个 useOAuth 实例
  * （登录页、会员弹窗等）只看得到自己 startLogin 的本地状态。Root 判定失败后调用
@@ -56,8 +59,19 @@ export function useOAuth() {
   // 本次登录是否在客户端内嵌 WebView 打开（桌面主登录页使用；会员/反馈入口仍走系统浏览器）。
   const [webviewMode, setWebviewMode] = useState(false);
   const loginAttemptRef = useRef(0);
+  const ticketOwnerRef = useRef<symbol | null>(null);
   // 广播处理器需要读取"当前是否在等待"，state 在回调闭包里会过期；用 ref 镜像。
   const waitingRef = useRef(false);
+
+  const releaseOwnedAuthWebviewTicket = useCallback(() => {
+    if (ticketOwnerRef.current && activeAuthWebviewTicketOwner === ticketOwnerRef.current) {
+      activeAuthWebviewTicketOwner = null;
+      ticketOwnerRef.current = null;
+      platform.setAuthWebviewTicket?.("");
+    }
+  }, [platform]);
+
+  useEffect(() => () => releaseOwnedAuthWebviewTicket(), [releaseOwnedAuthWebviewTicket]);
   const setOAuthPollingActive = useNibiStore((state) => state.setOAuthPollingActive);
 
   const refreshProviders = useCallback(async () => {
@@ -127,6 +141,9 @@ export function useOAuth() {
           if (loginAttemptRef.current !== loginAttempt) {
             return;
           }
+          const owner = Symbol("auth-webview-ticket");
+          ticketOwnerRef.current = owner;
+          activeAuthWebviewTicketOwner = owner;
           platform.setAuthWebviewTicket(ticket);
         }
 
@@ -180,6 +197,7 @@ export function useOAuth() {
     async (provider?: OAuthProviderId) => {
       loginAttemptRef.current += 1;
       waitingRef.current = false;
+      releaseOwnedAuthWebviewTicket();
       await oauthService.cancelPending(provider);
       setOAuthPollingActive(false);
       setAuthorizeUrl(null);
@@ -188,27 +206,32 @@ export function useOAuth() {
       setError(null);
       setPendingProvider(null);
     },
-    [oauthService, setOAuthPollingActive],
+    [oauthService, releaseOwnedAuthWebviewTicket, setOAuthPollingActive],
   );
 
   const reset = useCallback(() => {
     waitingRef.current = false;
+    releaseOwnedAuthWebviewTicket();
     setAuthorizeUrl(null);
     setWebviewMode(false);
     setStatus("idle");
     setError(null);
     setPendingProvider(null);
-  }, []);
+  }, [releaseOwnedAuthWebviewTicket]);
 
   /** 由 Root/App 层的回调监听器调用，更新 UI 状态 */
-  const setOAuthError = useCallback((message: string) => {
-    waitingRef.current = false;
-    setAuthorizeUrl(null);
-    setWebviewMode(false);
-    setStatus("error");
-    setError(message);
-    setPendingProvider(null);
-  }, []);
+  const setOAuthError = useCallback(
+    (message: string) => {
+      waitingRef.current = false;
+      releaseOwnedAuthWebviewTicket();
+      setAuthorizeUrl(null);
+      setWebviewMode(false);
+      setStatus("error");
+      setError(message);
+      setPendingProvider(null);
+    },
+    [releaseOwnedAuthWebviewTicket],
+  );
 
   // 其他入口判定的登录失败（深链/state 不匹配/用户拒绝/轮询失败）广播到本实例：
   // 只有仍在 waiting 时才接管 UI，避免覆盖用户已经手动重置的状态。
@@ -229,13 +252,14 @@ export function useOAuth() {
   );
 
   const setOAuthSuccess = useCallback(async () => {
+    releaseOwnedAuthWebviewTicket();
     setAuthorizeUrl(null);
     setWebviewMode(false);
     setStatus("idle");
     setError(null);
     setPendingProvider(null);
     await refreshProviders();
-  }, [refreshProviders]);
+  }, [refreshProviders, releaseOwnedAuthWebviewTicket]);
 
   return {
     startLogin,

@@ -16,6 +16,10 @@ import {
   getWorkspaceDisplayedTaskState,
   useNibiSessionStore,
 } from "../src/store/nibiSessionStore.js";
+import {
+  MAX_CACHED_WORKSPACE_BUCKETS,
+  registerPinnedSessionStoreWorkspacesResolver,
+} from "../src/store/nibiSessionStoreSelectors.js";
 import { canGoForward } from "../src/lib/taskNavigationHistory.js";
 import { LAST_SELECTED_AGENT_PROVIDER_STORAGE_KEY } from "../src/lib/nibiProviderPreference.js";
 import { encodeCustomModelValue } from "../src/lib/nibiCustomModelValue.js";
@@ -1206,5 +1210,33 @@ describe("useNibiSessionStore provider preference", () => {
       useNibiSessionStore.getState().getWorkspaceState(workspacePath, workspaceIdentity)
         .configOptionsStatus,
     ).toBe("error");
+  });
+
+  it("bounds idle closed-tab workspace buckets via LRU while preserving running and pinned workspaces", () => {
+    useNibiSessionStore.setState({ workspaces: {} });
+    const pinnedPath = "/tmp/workspace-lru-pinned";
+    const runningPath = "/tmp/workspace-lru-running";
+    registerPinnedSessionStoreWorkspacesResolver(() => new Set([pinnedPath]));
+
+    try {
+      const store = useNibiSessionStore.getState();
+      store.setConfigOptionsStatus(pinnedPath, "ready");
+      store.setTaskRuntimeState(runningPath, "task-run", "streaming");
+
+      const totalIdle = MAX_CACHED_WORKSPACE_BUCKETS + 4;
+      for (let i = 0; i < totalIdle; i += 1) {
+        store.setConfigOptionsStatus(`/tmp/workspace-lru-idle-${i}`, "ready");
+      }
+
+      const keys = Object.keys(useNibiSessionStore.getState().workspaces);
+      expect(keys).toContain(pinnedPath);
+      expect(keys).toContain(runningPath);
+      expect(keys).not.toContain("/tmp/workspace-lru-idle-0");
+      expect(keys).toContain(`/tmp/workspace-lru-idle-${totalIdle - 1}`);
+      expect(keys.length).toBeLessThanOrEqual(MAX_CACHED_WORKSPACE_BUCKETS + 2);
+    } finally {
+      registerPinnedSessionStoreWorkspacesResolver(null);
+      useNibiSessionStore.setState({ workspaces: {} });
+    }
   });
 });

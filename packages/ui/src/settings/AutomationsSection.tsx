@@ -1035,116 +1035,119 @@ export function AutomationsSection({
                         return (
                           <div
                             key={automation.automationId}
-                            data-testid={TID_AUTOMATION_CARD}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => setView({ mode: "edit", automation })}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" || event.key === " ") {
-                                event.preventDefault();
-                                setView({ mode: "edit", automation });
-                              }
-                            }}
-                            className={cn(
-                              // 任务卡与模板卡统一走宣纸卡片厚度，已完成任务保留静态弱化与零悬浮位移。
-                              "group relative flex h-full min-h-0 cursor-pointer gap-3 overflow-hidden rounded-xl border border-card-border bg-card p-3 text-left shadow-[var(--nibi-shadow-card)] transition-[background-color,border-color,box-shadow,translate] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused",
-                              status === "completed"
-                                ? "opacity-60"
-                                : "hover:-translate-y-0.5 hover:border-border-hover hover:bg-card hover:shadow-[var(--nibi-shadow-card-hover)] motion-reduce:hover:translate-y-0",
-                            )}
+                            className="group relative h-full min-h-0"
                           >
-                            <div className="flex h-full min-w-0 flex-1 flex-col gap-3">
-                              <span className="block truncate pr-12 text-ui-base font-medium leading-5 text-foreground">
-                                {automation.title}
-                              </span>
-                              <p className="text-wrap-phrase line-clamp-2 h-10 text-ui-base font-normal leading-5 text-foreground-subtle">
-                                {automationPromptSummary(automation.prompt)}
-                              </p>
-                              <div className="mt-auto flex h-6 min-w-0 items-center gap-2 text-ui-base leading-5">
-                                <div className="flex min-w-0 flex-1 items-center gap-2">
-                                  {hasFailure ? (
-                                    <>
-                                      <span className="inline-flex shrink-0 items-center py-0.5 pl-1 pr-2 font-normal text-destructive">
-                                        <span className="flex size-5 shrink-0 items-center justify-center">
-                                          <TriangleAlert
-                                            className="size-4"
-                                            strokeWidth={1.33}
-                                            aria-hidden="true"
-                                          />
+                            <button
+                              type="button"
+                              data-testid={TID_AUTOMATION_CARD}
+                              onClick={() => setView({ mode: "edit", automation })}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  setView({ mode: "edit", automation });
+                                }
+                              }}
+                              className={cn(
+                                // 任务卡与模板卡统一走宣纸卡片厚度，已完成任务保留静态弱化与零悬浮位移。
+                                "flex h-full min-h-0 w-full cursor-pointer gap-3 overflow-hidden rounded-xl border border-card-border bg-card p-3 text-left shadow-[var(--nibi-shadow-card)] transition-[background-color,border-color,box-shadow,translate] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused",
+                                status === "completed"
+                                  ? "opacity-60"
+                                  : "hover:-translate-y-0.5 hover:border-border-hover hover:bg-card hover:shadow-[var(--nibi-shadow-card-hover)] motion-reduce:hover:translate-y-0",
+                              )}
+                            >
+                              <div className="flex h-full min-w-0 flex-1 flex-col gap-3">
+                                <span className="block truncate pr-12 text-ui-base font-medium leading-5 text-foreground">
+                                  {automation.title}
+                                </span>
+                                <p className="text-wrap-phrase line-clamp-2 h-10 text-ui-base font-normal leading-5 text-foreground-subtle">
+                                  {automationPromptSummary(automation.prompt)}
+                                </p>
+                                <div className="mt-auto flex h-6 min-w-0 items-center gap-2 text-ui-base leading-5">
+                                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                                    {hasFailure ? (
+                                      <>
+                                        <span className="inline-flex shrink-0 items-center py-0.5 pl-1 pr-2 font-normal text-destructive">
+                                          <span className="flex size-5 shrink-0 items-center justify-center">
+                                            <TriangleAlert
+                                              className="size-4"
+                                              strokeWidth={1.33}
+                                              aria-hidden="true"
+                                            />
+                                          </span>
+                                          <span className="pl-1">
+                                            {intl.formatMessage({
+                                              id: "automations.lifecycle.failed",
+                                            })}
+                                          </span>
                                         </span>
-                                        <span className="pl-1">
-                                          {intl.formatMessage({
-                                            id: "automations.lifecycle.failed",
-                                          })}
+                                        {/* 失败态也只展示 cron 摘要，禁止把已过期 nextRunAt 误写成“下次运行”。 */}
+                                        <span className="inline-flex min-w-0 items-center rounded-md bg-success/10 py-0.5 pl-1 pr-2 font-normal text-success opacity-40">
+                                          <span className="flex size-5 shrink-0 items-center justify-center">
+                                            <AutomationClockIcon
+                                              className="size-4"
+                                              aria-hidden="true"
+                                            />
+                                          </span>
+                                          <span className="truncate pl-1">{scheduleCardText}</span>
                                         </span>
-                                      </span>
-                                      {/* 失败态也只展示 cron 摘要，禁止把已过期 nextRunAt 误写成“下次运行”。 */}
-                                      <span className="inline-flex min-w-0 items-center rounded-md bg-success/10 py-0.5 pl-1 pr-2 font-normal text-success opacity-40">
-                                        <span className="flex size-5 shrink-0 items-center justify-center">
-                                          <AutomationClockIcon
-                                            className="size-4"
-                                            aria-hidden="true"
-                                          />
-                                        </span>
-                                        <span className="truncate pl-1">{scheduleCardText}</span>
-                                      </span>
-                                    </>
-                                  ) : status === "active" ? (
-                                    <AutomationScheduleBadge
-                                      text={scheduleCardText}
-                                      icon={
-                                        <StatusIcon
-                                          className="size-4 shrink-0"
-                                          strokeWidth={1.33}
-                                          aria-hidden="true"
-                                        />
-                                      }
-                                    />
-                                  ) : (
-                                    <>
-                                      <span
-                                        className={cn(
-                                          "inline-flex shrink-0 items-center gap-1 font-normal",
-                                          statusMeta.className,
-                                        )}
-                                      >
-                                        <span className="flex size-5 shrink-0 items-center justify-center">
+                                      </>
+                                    ) : status === "active" ? (
+                                      <AutomationScheduleBadge
+                                        text={scheduleCardText}
+                                        icon={
                                           <StatusIcon
                                             className="size-4 shrink-0"
                                             strokeWidth={1.33}
                                             aria-hidden="true"
                                           />
-                                        </span>
-                                        {intl.formatMessage({
-                                          id: `automations.lifecycle.${status}`,
-                                        })}
-                                      </span>
-                                      {status === "paused" || status === "completed" ? (
-                                        /* 暂停/完成后调度不再推进，只展示 cron 摘要，不展示 nextRunAt。 */
-                                        <AutomationScheduleBadge
-                                          dimmed
-                                          text={scheduleCardText}
-                                          icon={
-                                            <AutomationClockIcon
-                                              className="size-4"
+                                        }
+                                      />
+                                    ) : (
+                                      <>
+                                        <span
+                                          className={cn(
+                                            "inline-flex shrink-0 items-center gap-1 font-normal",
+                                            statusMeta.className,
+                                          )}
+                                        >
+                                          <span className="flex size-5 shrink-0 items-center justify-center">
+                                            <StatusIcon
+                                              className="size-4 shrink-0"
+                                              strokeWidth={1.33}
                                               aria-hidden="true"
                                             />
-                                          }
-                                        />
-                                      ) : null}
-                                    </>
-                                  )}
+                                          </span>
+                                          {intl.formatMessage({
+                                            id: `automations.lifecycle.${status}`,
+                                          })}
+                                        </span>
+                                        {status === "paused" || status === "completed" ? (
+                                          /* 暂停/完成后调度不再推进，只展示 cron 摘要，不展示 nextRunAt。 */
+                                          <AutomationScheduleBadge
+                                            dimmed
+                                            text={scheduleCardText}
+                                            icon={
+                                              <AutomationClockIcon
+                                                className="size-4"
+                                                aria-hidden="true"
+                                              />
+                                            }
+                                          />
+                                        ) : null}
+                                      </>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={cn(
+                                      "inline-flex shrink-0 items-center whitespace-nowrap rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle",
+                                      (hasFailure || status === "paused") && "opacity-40",
+                                    )}
+                                  >
+                                    {runCountText}
+                                  </span>
                                 </div>
-                                <span
-                                  className={cn(
-                                    "inline-flex shrink-0 items-center whitespace-nowrap rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle",
-                                    (hasFailure || status === "paused") && "opacity-40",
-                                  )}
-                                >
-                                  {runCountText}
-                                </span>
                               </div>
-                            </div>
+                            </button>
 
                             <div className="absolute right-3 top-3 flex items-center gap-1">
                               {busy ? <Spinner className="size-3.5" /> : null}

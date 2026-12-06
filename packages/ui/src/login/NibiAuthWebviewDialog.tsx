@@ -47,6 +47,7 @@ export function NibiAuthWebviewDialog({
   }, [authorizeUrl, platform]);
 
   const handleRetryLoad = useCallback(() => {
+    completedRef.current = false;
     setLoadError(null);
     setSlowLoadHint(false);
     setLoading(true);
@@ -63,7 +64,23 @@ export function NibiAuthWebviewDialog({
         // Web 端没有内嵌 WebView；桌面端未注入时不应静默卡住。
         return;
       }
-      platform.completeOAuthFromWebview(url);
+      void Promise.resolve(platform.completeOAuthFromWebview(url))
+        .then((accepted) => {
+          if (accepted === false) {
+            completedRef.current = false;
+            setLoadError({
+              errorCode: -1,
+              errorDescription: "OAuth callback was not delivered",
+            });
+          }
+        })
+        .catch((error: unknown) => {
+          completedRef.current = false;
+          setLoadError({
+            errorCode: -1,
+            errorDescription: error instanceof Error ? error.message : String(error),
+          });
+        });
     },
     [platform],
   );
@@ -139,6 +156,7 @@ export function NibiAuthWebviewDialog({
   }, [onCancel]);
 
   useEffect(() => {
+    completedRef.current = false;
     setLoadError(null);
     setSlowLoadHint(false);
     setLoading(true);
@@ -159,10 +177,8 @@ export function NibiAuthWebviewDialog({
     () => () => {
       cleanupRef.current?.();
       cleanupRef.current = null;
-      // 关闭/成功后清掉 ticket，下一次登录重新取。
-      platform.setAuthWebviewTicket?.("");
     },
-    [platform],
+    [],
   );
 
   return createPortal(

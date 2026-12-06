@@ -352,7 +352,10 @@ export function LoginPanel({ active, onComplete, onOpenModelSettings }: LoginPan
           <div className="space-y-4">
             {loadingProviders ? (
               <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-6 text-ui-base text-foreground-subtle">
-                <Loader2Icon className="size-4 animate-spin" />
+                <Loader2Icon
+                  className="size-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
                 {intl.formatMessage({ id: "login.oauth.loadingProviders" })}
               </div>
             ) : null}
@@ -363,7 +366,7 @@ export function LoginPanel({ active, onComplete, onOpenModelSettings }: LoginPan
                 className="flex items-center justify-center gap-2 text-center"
                 data-testid={TID_OAUTH_ERROR}
               >
-                <TriangleAlertIcon className="size-4" />
+                <TriangleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
                 <AlertDescription className="text-center">
                   {intl.formatMessage({ id: "login.oauth.noProviders" })}
                 </AlertDescription>

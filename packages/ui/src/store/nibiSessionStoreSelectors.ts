@@ -139,6 +139,74 @@ export function getWorkspaceState(
   return identityState;
 }
 
+export const MAX_CACHED_WORKSPACE_BUCKETS = 24;
+
+let resolvePinnedWorkspaceKeys: (() => ReadonlySet<string>) | null = null;
+
+export function registerPinnedSessionStoreWorkspacesResolver(
+  resolver: (() => ReadonlySet<string>) | null,
+): void {
+  resolvePinnedWorkspaceKeys = resolver;
+}
+
+function isWorkspaceBucketBusy(bucket: WorkspaceNibiUIState): boolean {
+  if (bucket.draftRuntime.status === "creating" || bucket.draftRuntime.status === "streaming") {
+    return true;
+  }
+  for (const runtime of Object.values(bucket.taskRuntimeByTaskId)) {
+    if (
+      runtime.status === "creating" ||
+      runtime.status === "restoring" ||
+      runtime.status === "streaming" ||
+      runtime.backgroundTaskControls.length > 0
+    ) {
+      return true;
+    }
+  }
+  for (const ui of Object.values(bucket.taskUiByTaskId)) {
+    if (
+      ui.permissionRequest != null ||
+      ui.pendingPermissionRequests.length > 0 ||
+      ui.elicitationRequest != null ||
+      ui.pendingElicitationRequests.length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function pruneIdleSessionStoreWorkspaces(
+  workspaces: Record<string, WorkspaceNibiUIState>,
+  activeWorkspaceKey: string,
+  pinnedKeys: ReadonlySet<string> | undefined = resolvePinnedWorkspaceKeys?.(),
+  maxWorkspaces = MAX_CACHED_WORKSPACE_BUCKETS,
+): Record<string, WorkspaceNibiUIState> {
+  const keys = Object.keys(workspaces);
+  if (keys.length <= maxWorkspaces) {
+    return workspaces;
+  }
+
+  let next: Record<string, WorkspaceNibiUIState> | null = null;
+  let remaining = keys.length;
+  for (const key of keys) {
+    if (remaining <= maxWorkspaces) {
+      break;
+    }
+    if (key === activeWorkspaceKey || pinnedKeys?.has(key)) {
+      continue;
+    }
+    const bucket = workspaces[key];
+    if (!bucket || isWorkspaceBucketBusy(bucket)) {
+      continue;
+    }
+    next ??= { ...workspaces };
+    delete next[key];
+    remaining -= 1;
+  }
+  return next ?? workspaces;
+}
+
 export function updateWorkspaceState(
   state: NibiSessionStoreState,
   workspacePath: string,
@@ -159,24 +227,17 @@ export function updateWorkspaceState(
     return { workspaces: state.workspaces };
   }
 
-  if (workspaceKey === workspacePath) {
-    return {
-      workspaces: {
-        ...state.workspaces,
-        [workspacePath]: nextWorkspaceState,
-      },
-    };
-  }
+  const targetKey = workspaceKey === workspacePath ? workspacePath : workspaceKey;
+  const { [targetKey]: _previous, ...otherWorkspaces } = state.workspaces;
+  // 写入时把最近使用的 workspace 移到对象末尾，配合 pruneIdleSessionStoreWorkspaces 按 LRU 淘汰闲置桶。
+  // 远程 workspace 只写 identity key，不污染 path fallback 桶。
+  const nextWorkspaces: Record<string, WorkspaceNibiUIState> = {
+    ...otherWorkspaces,
+    [targetKey]: nextWorkspaceState,
+  };
 
   return {
-    workspaces: {
-      ...state.workspaces,
-      // 远程 workspace 的 workspace 级状态必须只写 identity key。
-      // 不能为了兼容未透传 identity 的调用同时写 path key：同一路径的另一个远程窗口会从 path fallback
-      // 读到这份状态，造成 slashCommands、模型切换与初始化状态串台。相关调用链已补齐 identity，
-      // 这里不再污染 path 桶。
-      [workspaceKey]: nextWorkspaceState,
-    },
+    workspaces: pruneIdleSessionStoreWorkspaces(nextWorkspaces, targetKey),
   };
 }
 

@@ -1,6 +1,7 @@
 import {
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -246,6 +247,20 @@ export function WorkflowTimelineScrollbar({
       left: direction * viewport.clientWidth,
     });
   };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const element = scrollRef.current;
+    if (element === null) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      event.stopPropagation();
+      element.scrollBy({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        left: event.key === "ArrowLeft" ? -48 : 48,
+      });
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.stopPropagation();
+    }
+  };
   return (
     <div
       aria-controls={controlsId}
@@ -254,13 +269,15 @@ export function WorkflowTimelineScrollbar({
       aria-valuemax={100}
       aria-valuemin={0}
       aria-valuenow={Math.round((100 * Math.min(viewport.scrollLeft, range)) / range)}
-      className="wf-sb absolute inset-x-0 bottom-0 h-0.5 cursor-pointer rounded-full bg-border"
+      className="wf-sb absolute inset-x-0 bottom-0 h-0.5 cursor-pointer rounded-full bg-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
       data-dragging={dragging ? "true" : undefined}
       data-scrolling={viewport.scrolling ? "true" : undefined}
       data-testid="workflow-timeline-scrollbar"
       onClick={stopClick}
+      onKeyDown={onKeyDown}
       onPointerDown={onTrackDown}
       role="scrollbar"
+      tabIndex={0}
     >
       <span
         className="wf-sb-thumb absolute inset-y-0 rounded-full bg-foreground-subtlest"

@@ -1749,7 +1749,7 @@ export const MessageResponse = memo(
             return (
               <code
                 className={cn(
-                  "mx-0.5 rounded-md border border-border/55 bg-markdown-inline-code/55 px-1.5 py-0.5 font-mono text-ui-sm",
+                  "mx-0.5 [overflow-wrap:anywhere] rounded-md border border-border/55 bg-markdown-inline-code/55 px-1.5 py-0.5 font-mono text-ui-sm",
                   codeClassName,
                 )}
                 {...codeProps}

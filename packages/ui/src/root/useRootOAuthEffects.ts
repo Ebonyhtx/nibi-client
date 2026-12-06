@@ -122,7 +122,9 @@ export function useRootOAuthEffects({
       } catch (error) {
         // 启动刷新失败不能跳过后续订阅，否则网络恢复后账号失效协调也永久停止。
         // 保留当前事实，继续由 Provider View 的正常更新驱动，不另起重试循环。
-        logger.warn("[Root] 启动账号配置刷新失败，继续观察后续更新", { error });
+        logger.warn("[Root] 启动账号配置刷新失败，继续观察后续更新", {
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
 

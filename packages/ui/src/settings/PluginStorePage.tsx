@@ -876,9 +876,10 @@ export function PluginStorePage({
         </div>
       ) : null}
 
-      {error && !addSourceOpen ? (
+      {error && !addSourceOpen && !sourcesOpen ? (
         <div
-          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-ui-base text-destructive"
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-ui-base text-destructive break-words"
           data-testid="plugin-store-error"
         >
           {resolvePluginErrorMessage(intl, error, errorCode)}
@@ -1122,6 +1123,7 @@ export function PluginStorePage({
         onUpdateMarketplace={(marketplace) => void updateMarketplace(marketplace, operationService)}
         onRemoveMarketplace={(marketplace) => void removeMarketplace(marketplace, operationService)}
         activeOperations={activeOperations}
+        errorMessage={error ? resolvePluginErrorMessage(intl, error, errorCode) : null}
       />
       <AddMarketplaceSourceDialog
         open={addSourceOpen}

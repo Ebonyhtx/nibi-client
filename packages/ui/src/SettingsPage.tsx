@@ -305,7 +305,11 @@ export function SettingsPage({
           setLinuxCloseToTrayCapability(capability);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) {
+          setLinuxCloseToTrayCapability({ supported: false, gnomeLikeWithoutTray: false });
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -832,19 +836,18 @@ export function SettingsPage({
         action: "save_http_proxy_mode",
         trigger: "switch",
         operation: () =>
-          localHostServices.settingService.update({
+          updateSharedSettings({
             httpProxyMode: mode,
           }),
         completed: {
-          resultSource: "setting_service",
+          resultSource: "shared_settings",
           configured: mode === "system",
-          requiresRestart: true,
         },
       });
       setHttpProxyMode(mode);
       toast(intl.formatMessage({ id: "settings.httpProxySavedHint" }));
     },
-    [localHostServices.settingService, intl],
+    [updateSharedSettings, intl],
   );
   const handleHttpProxyChange = useCallback(
     async (proxy: string) => {
@@ -854,20 +857,19 @@ export function SettingsPage({
         action: "save_http_proxy",
         trigger: "button",
         operation: () =>
-          localHostServices.settingService.update({
+          updateSharedSettings({
             // Bugfix: RPC 会丢弃 undefined；清空代理必须传空串，由服务层删除旧字段。
             httpProxy: normalizedProxy,
           }),
         completed: {
-          resultSource: "setting_service",
+          resultSource: "shared_settings",
           configured: normalizedProxy.length > 0,
-          requiresRestart: true,
         },
       });
       setHttpProxy(normalizedProxy);
       toast(intl.formatMessage({ id: "settings.httpProxySavedHint" }));
     },
-    [localHostServices.settingService, intl],
+    [updateSharedSettings, intl],
   );
   const handleHttpProxyNoProxyChange = useCallback(
     async (noProxy: string) => {
@@ -881,16 +883,16 @@ export function SettingsPage({
         action: "save_no_proxy",
         trigger: "button",
         operation: () =>
-          localHostServices.settingService.update({
+          updateSharedSettings({
             // Bugfix: 清空 No Proxy 必须传空串，否则旧绕过规则会继续影响下次启动。
             httpProxyNoProxy: normalizedNoProxy,
           }),
-        completed: { resultSource: "setting_service", configured: normalizedNoProxy.length > 0 },
+        completed: { resultSource: "shared_settings", configured: normalizedNoProxy.length > 0 },
       });
       setHttpProxyNoProxy(normalizedNoProxy);
       toast(intl.formatMessage({ id: "settings.httpProxySavedHint" }));
     },
-    [localHostServices.settingService, intl],
+    [updateSharedSettings, intl],
   );
   const handleHttpProxyCaCertPathChange = useCallback(
     async (caCertPath: string) => {
@@ -900,20 +902,19 @@ export function SettingsPage({
         action: "save_ca_certificate",
         trigger: "button",
         operation: () =>
-          localHostServices.settingService.update({
+          updateSharedSettings({
             // Bugfix: 清空自定义 CA 必须传空串，否则旧 NODE_EXTRA_CA_CERTS 路径会残留。
             httpProxyCaCertPath: normalizedCaCertPath,
           }),
         completed: {
-          resultSource: "setting_service",
+          resultSource: "shared_settings",
           configured: normalizedCaCertPath.length > 0,
-          requiresRestart: true,
         },
       });
       setHttpProxyCaCertPath(normalizedCaCertPath);
       toast(intl.formatMessage({ id: "settings.httpProxySavedHint" }));
     },
-    [localHostServices.settingService, intl],
+    [updateSharedSettings, intl],
   );
   const handleDataBaseDirChange = useCallback(
     async (dir: string) => {
@@ -1024,24 +1025,22 @@ export function SettingsPage({
         action: "toggle_insecure_certificates",
         trigger: "switch",
         operation: () =>
-          localHostServices.settingService.update({
+          updateSharedSettings({
             embeddedBrowserAllowInsecureCertificates: enabled,
           }),
         completed: {
-          resultSource: "setting_service",
+          resultSource: "shared_settings",
           stateAfter: enabled ? "enabled" : "disabled",
-          requiresRestart: true,
         },
       });
       setEmbeddedBrowserAllowInsecureCertificates(enabled);
-      // 证书策略在 main 启动时装到 Session 上，改完必须重启才会换掉 verifyProc。
       toast(
         intl.formatMessage({
           id: "settings.embeddedBrowserAllowInsecureCertificatesSavedHint",
         }),
       );
     },
-    [localHostServices.settingService, intl],
+    [updateSharedSettings, intl],
   );
   const handleReceivePreviewUpdatesChange = useCallback(
     async (enabled: boolean) => {
