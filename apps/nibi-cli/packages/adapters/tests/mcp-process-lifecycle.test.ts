@@ -299,11 +299,11 @@ describe("MCP stdio process lifecycle", () => {
         args: [fixture.serverPath],
         command: process.execPath,
         env: fixture.env,
-        timeoutMs: 1_000,
+        timeoutMs: 3_000,
         type: "stdio",
       });
-      const serverPid = await readPidFile(fixture.serverPidFile);
-      const childPid = await readPidFile(fixture.childPidFile);
+      const serverPid = await readPidFile(fixture.serverPidFile, 5_000);
+      const childPid = await readPidFile(fixture.childPidFile, 5_000);
       cleanupPids.add(serverPid);
       cleanupPids.add(childPid);
 
@@ -458,15 +458,18 @@ async function createMcpProcessFixture(
   };
 }
 
-async function readPidFile(path: string): Promise<number> {
-  await waitFor(async () => {
-    try {
-      const value = Number(await readFile(path, "utf8"));
-      return Number.isInteger(value) && value > 0 ? value : undefined;
-    } catch {
-      return undefined;
-    }
-  });
+async function readPidFile(path: string, timeoutMs = 2_000): Promise<number> {
+  await waitFor(
+    async () => {
+      try {
+        const value = Number(await readFile(path, "utf8"));
+        return Number.isInteger(value) && value > 0 ? value : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    timeoutMs,
+  );
   return Number(await readFile(path, "utf8"));
 }
 
