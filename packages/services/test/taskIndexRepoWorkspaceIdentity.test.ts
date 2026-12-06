@@ -24,11 +24,7 @@ afterEach(async () => {
   rmSync(tempDir, { recursive: true, force: true });
 });
 
-function task(params: {
-  taskId: string;
-  workspaceIdentity: string;
-  title?: string;
-}): NibiTaskMeta {
+function task(params: { taskId: string; workspaceIdentity: string; title?: string }): NibiTaskMeta {
   return {
     taskId: params.taskId,
     traceId: `trace-${params.taskId}`,
@@ -228,6 +224,7 @@ describe("TaskIndexRepo migration startup barrier", () => {
       { id: "0006_default_workspace_tasks" },
       { id: "0007_initial_workspace_order" },
       { id: "0008_task_worktree_root" },
+      { id: "0009_task_unarchived_at" },
     ];
     expect(db.prepare("select id from schema_migration order by id").all()).toEqual(
       expectedMigrations,

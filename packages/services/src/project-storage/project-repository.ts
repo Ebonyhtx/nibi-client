@@ -269,11 +269,12 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       );
       // 2026-09-15 裁决：纯按 CLI 最后活动时间归档，不再看 last_outcome 与未读；
       // 只有置顶和 syncer 观察到的运行中会话除外。旧判据把 error / 无结果的老会话永远留在列表里。
+      // 同时尊重手动取消归档时间（unarchived_at），避免用户刚恢复的旧会话在下轮扫描立刻被重新归档。
       const candidates = this.db
         .prepare(`SELECT workspace_key,workspace_path,workspace_identity,task_id FROM tasks
         WHERE archived=0 AND pinned=0 AND deleted=0 AND coalesce(cli_deleted,0)=0
-        AND cli_updated_at < ? AND host_id=?`)
-        .all(input.cutoff, this.ownerHostId ?? "local");
+        AND cli_updated_at < ? AND coalesce(unarchived_at,0) < ? AND host_id=?`)
+        .all(input.cutoff, input.cutoff, this.ownerHostId ?? "local");
       const result: ProjectTaskRef[] = [];
       for (const row of candidates) {
         if (active.has(JSON.stringify([row.workspace_key, row.task_id]))) continue;

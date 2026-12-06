@@ -18,7 +18,7 @@ Host 项目组织态的持久化升级。调用者持有 app SQLite 连接，CLI
 
 新建项目在原写事务内分配同 Host 的最小 position 减一（空集合为 0），排在已有项目之前；编辑/恢复不改 position。position 保留为首次显示的初始化依据；控制端拖拽使用侧栏偏好，不向远端调用 reorderProjects。既有行不重排，不增加迁移。
 
-自动归档以 cli_updated_at/cli_last_outcome 为筛选依据，排除已有非终态订阅，只写 archived；不按 project_id 或默认目录过滤。
+自动归档以 cli_updated_at 与 unarchived_at（均需早于 cutoff，排除刚手动取消归档的旧会话）/cli_last_outcome 为筛选依据，排除已有非终态订阅，只写 archived；不按 project_id 或默认目录过滤。`0009_task_unarchived_at` 增加只增可空列 `tasks.unarchived_at`。
 
 定时/闲时派发提供已保存的附加目录快照（含空数组），预留只验证同 Host 的既有项目，允许 roots 已编辑或项目已软删除；普通创建仍校验 cwd 属于当前未删除项目。快照不改写项目 roots，重复预留不覆盖已有归属。
 

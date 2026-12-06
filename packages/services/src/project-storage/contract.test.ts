@@ -107,6 +107,7 @@ describe("project-storage migration contract", () => {
       { id: "0006_default_workspace_tasks" },
       { id: "0007_initial_workspace_order" },
       { id: "0008_task_worktree_root" },
+      { id: "0009_task_unarchived_at" },
     ]);
   });
 
@@ -130,6 +131,7 @@ describe("project-storage migration contract", () => {
       "0006_default_workspace_tasks",
       "0007_initial_workspace_order",
       "0008_task_worktree_root",
+      "0009_task_unarchived_at",
     ]);
     expect(
       db.prepare("SELECT id,checksum FROM schema_migration WHERE id='0005_projects'").all(),

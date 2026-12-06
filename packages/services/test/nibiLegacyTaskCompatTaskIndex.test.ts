@@ -1828,7 +1828,7 @@ describe("Nibi legacy task compat task index", () => {
   });
 
   it("broadcasts explicit task list membership reasons for pin and archive actions", async () => {
-    const { service } = createService();
+    const { service, taskIndexRepo } = createService();
     const events: Array<{ reason?: string; taskId?: string }> = [];
     const disposable = service.onDynamicWorkspaceEvent({ workspacePath: "/repo" })((event) => {
       if (event.type === "workspace_task_list_changed") {
@@ -1864,6 +1864,17 @@ describe("Nibi legacy task compat task index", () => {
       { reason: "task_archived", taskId: task.taskId },
       { reason: "task_unarchived", taskId: task.taskId },
     ]);
+
+    const { projectStorage } = await import("../src/project-storage/index.js");
+    taskIndexRepo
+      .getDatabase()
+      .prepare("UPDATE tasks SET cli_updated_at=? WHERE task_id=?")
+      .run(10, task.taskId);
+    expect(
+      projectStorage
+        .repository(taskIndexRepo.getDatabase())
+        .archiveInactive({ cutoff: 100, activeTasks: [] }),
+    ).toEqual([]);
   });
 
   it("does not clear a newer unread marker when the system clock does not advance", async () => {

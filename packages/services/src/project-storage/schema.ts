@@ -43,6 +43,13 @@ export const TASK_WORKTREE_ROOT_SQL = `
 ALTER TABLE tasks ADD COLUMN worktree_root TEXT;
 CREATE INDEX IF NOT EXISTS idx_tasks_host_worktree ON tasks(host_id, worktree_root) WHERE worktree_root IS NOT NULL;`;
 
+/**
+ * 手动取消归档的时间戳（epoch ms）。手动取消归档时写入当前时间，手动归档时清空为 NULL；
+ * 自动归档同时要求 coalesce(unarchived_at, 0) < cutoff，防止刚恢复的旧会话立即被重归档。
+ */
+export const TASK_UNARCHIVED_AT_SQL = `
+ALTER TABLE tasks ADD COLUMN unarchived_at INTEGER;`;
+
 export const PROJECT_MIGRATION_TABLES = [
   "tasks",
   "task_groups",

@@ -15,6 +15,7 @@ import {
   PROJECT_MIGRATION_TABLES,
   PROJECT_SCHEMA_SQL,
   TASK_PROJECT_COLUMNS,
+  TASK_UNARCHIVED_AT_SQL,
   TASK_WORKTREE_ROOT_SQL,
   tableExists,
 } from "#src/project-storage/schema.js";
@@ -67,6 +68,16 @@ export const projectStorage: ProjectStorageContract = {
           // 生产 tasks_index 恒有该表；账本仍按同一 SQL 记录，不改变已应用迁移的 checksum。
           apply: (database) => {
             if (tableExists(database, "tasks")) database.exec(TASK_WORKTREE_ROOT_SQL);
+          },
+        },
+        {
+          // 手动取消归档的时间戳；旧行全部为 NULL，不改变既有列与索引语义。
+          id: "0009_task_unarchived_at",
+          appVersion: "4.1.8",
+          touchedTables: ["tasks"],
+          sql: TASK_UNARCHIVED_AT_SQL,
+          apply: (database) => {
+            if (tableExists(database, "tasks")) database.exec(TASK_UNARCHIVED_AT_SQL);
           },
         },
       ],

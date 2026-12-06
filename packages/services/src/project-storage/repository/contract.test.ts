@@ -151,14 +151,13 @@ describe("project repository contract", () => {
         .prepare("SELECT project_id,cli_updated_at,updated_at FROM tasks WHERE task_id='stale'")
         .get(),
     ).toEqual({ project_id: null, cli_updated_at: 10, updated_at: 2 });
-    expect(
-      repo.archiveInactive({
-        cutoff: 100,
-        activeTasks: [{ workspacePath: "/outside/running", taskId: "running" }],
-      }),
-    ).toEqual([]);
+    const activeTasks = [{ workspacePath: "/outside/running", taskId: "running" }];
+    expect(repo.archiveInactive({ cutoff: 100, activeTasks })).toEqual([]);
+    db.exec("UPDATE tasks SET archived=0, unarchived_at=150 WHERE task_id='stale'");
+    expect(repo.archiveInactive({ cutoff: 100, activeTasks })).toEqual([]);
+    const rearchived = repo.archiveInactive({ cutoff: 200, activeTasks });
+    expect(rearchived.map((t) => t.taskId)).toEqual(["stale"]);
   });
-
   it("reserves creation before facts, keeps explicit NULL and never overwrites a later move on retry", async () => {
     const { db, context } = await fixture();
     await port.migrate(db, context);

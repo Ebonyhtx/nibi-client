@@ -85,6 +85,7 @@ interface TaskIndexWriteRecord {
 interface TaskIndexStatePatch {
   pinned?: boolean;
   archived?: boolean;
+  unarchivedAt?: number;
   unreadAt?: number;
 }
 
@@ -1506,6 +1507,9 @@ export class TaskIndexRepo {
         const row = this.getTaskRow(params);
         if (!row || row.deleted === 1)
           throw new Error(`task index 中不存在 task: ${params.taskId}`);
+        const hasArchived = params.patch.archived !== undefined;
+        const unarchivedAt =
+          params.patch.archived === false ? (params.patch.unarchivedAt ?? Date.now()) : null;
         const hasUnread = "unreadAt" in params.patch;
         // marker 的 watermark 在清除后仍保留；旧手机 CAS 不能清除同毫秒内的新未读。
         const unread =
@@ -1513,10 +1517,13 @@ export class TaskIndexRepo {
             ? Math.max(params.patch.unreadAt, row.last_unread_at + 1, (row.unread_at ?? 0) + 1)
             : null;
         db.prepare(`UPDATE tasks SET pinned=coalesce(?,pinned),archived=coalesce(?,archived),
+          unarchived_at=CASE WHEN ? THEN ? ELSE unarchived_at END,
           unread_at=CASE WHEN ? THEN ? ELSE unread_at END,
           last_unread_at=max(last_unread_at,coalesce(?,0)) WHERE workspace_key=? AND task_id=?`).run(
           params.patch.pinned === undefined ? null : Number(params.patch.pinned),
           params.patch.archived === undefined ? null : Number(params.patch.archived),
+          Number(hasArchived),
+          unarchivedAt,
           Number(hasUnread),
           unread,
           hasUnread ? unread : null,
