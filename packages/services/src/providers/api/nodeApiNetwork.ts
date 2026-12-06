@@ -21,6 +21,7 @@ export interface HostApiNetworkOptions {
 
 export interface HostApiNetworkTransport {
   fetch: typeof fetch;
+  invalidate?(): void;
   dispose(): void;
   disposeAndWait(): Promise<void>;
 }
@@ -230,8 +231,21 @@ export function createHostApiNetworkTransport(
     return disposePromise;
   };
 
+  const closeStaleDispatchers = () => {
+    const stale = [...dispatcherPromises.values()];
+    dispatcherPromises.clear();
+    for (const stalePromise of stale) {
+      void stalePromise.then((dispatcher) => dispatcher.close()).catch(() => {});
+    }
+  };
+
   return {
     fetch,
+    invalidate() {
+      if (disposed) return;
+      optionsPromise = undefined;
+      closeStaleDispatchers();
+    },
     dispose() {
       void startDispose("destroy");
     },

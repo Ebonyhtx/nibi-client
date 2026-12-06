@@ -191,7 +191,10 @@ function createSettingsMutationTarget(
       if (builtinResult.status === "rejected") {
         log.warn(undefined, "Builtin 远端更新失败，继续使用本地配置", {
           reason,
-          error: builtinResult.reason,
+          error:
+            builtinResult.reason instanceof Error
+              ? builtinResult.reason.message
+              : String(builtinResult.reason),
         });
       }
       const snapshot = await registryService.refresh(reason);

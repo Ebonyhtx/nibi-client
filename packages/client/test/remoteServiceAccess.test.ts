@@ -49,6 +49,23 @@ describe("RemoteServiceAccess optional channels", () => {
     expect(local.managedWorktreeService).toBeDefined();
     expect(getChannel).toHaveBeenCalledWith(IManagedWorktreeService.channelName);
   });
+
+  it("omits host-only marketing/plugin-ui/app-control proxies unless explicitly enabled", () => {
+    const getChannel = vi.fn(() => channel);
+    const scoped = new RemoteServiceAccess({ getChannel } as IChannelClient);
+    expect(scoped.marketingTouchService).toBeUndefined();
+    expect(scoped.pluginUiBridgeService).toBeUndefined();
+    expect(scoped.appControlNavigationService).toBeUndefined();
+
+    const local = new RemoteServiceAccess({ getChannel } as IChannelClient, {
+      marketingTouchService: true,
+      pluginUiBridgeService: true,
+      appControlNavigationService: true,
+    });
+    expect(local.marketingTouchService).toBeDefined();
+    expect(local.pluginUiBridgeService).toBeDefined();
+    expect(local.appControlNavigationService).toBeDefined();
+  });
 });
 
 it("MRO02：窗口目录只由显式能力创建，原工作区 project 频道保留", async () => {

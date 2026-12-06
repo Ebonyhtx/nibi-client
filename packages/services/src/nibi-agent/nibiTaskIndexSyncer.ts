@@ -288,6 +288,11 @@ export function createNibiTaskIndexSyncer(
   const readyEventEmitter = new Emitter<NibiTaskIndexReadyEvent>();
   let disposed = false;
 
+  const isBenignTeardownError = (error: unknown): boolean => {
+    if (disposed) return true;
+    const message = error instanceof Error ? error.message : String(error);
+    return /disposed|channel closed|not open|sqlite.*closed/iu.test(message);
+  };
   const indexTopicFor = (state: WorkspaceIngestState) =>
     sessionsIndexTopic(resolveWorkspaceKey(state.target));
   const configTopicFor = (state: WorkspaceIngestState) =>
@@ -396,6 +401,7 @@ export function createNibiTaskIndexSyncer(
         runtimePolicy: "existing-only",
       });
     } catch (error) {
+      if (isBenignTeardownError(error)) return;
       logger.warn(
         undefined,
         `清理 task index sessions-index 订阅失败 workspace=${state.target.workspacePath}`,
@@ -414,6 +420,7 @@ export function createNibiTaskIndexSyncer(
         runtimePolicy: "existing-only",
       });
     } catch (error) {
+      if (isBenignTeardownError(error)) return;
       logger.warn(
         undefined,
         `清理 task index workspace-config 订阅失败 workspace=${state.target.workspacePath}`,
@@ -498,6 +505,7 @@ export function createNibiTaskIndexSyncer(
         broadcastReason: "task_status_changed",
       });
     } catch (error) {
+      if (isBenignTeardownError(error)) return;
       logger.warn(
         undefined,
         `回源同步 task index 行失败 reason=${reason} taskId=${target.sessionId}`,

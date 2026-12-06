@@ -921,7 +921,7 @@ export interface IPlatformService {
    * 内嵌 WebView 拦到 `nibi://oauth/callback` 后交回 Main，走与系统 deep link 相同的路由。
    * 仅桌面端实现；Web 端保持外部浏览器跳转。
    */
-  completeOAuthFromWebview?(url: string): void;
+  completeOAuthFromWebview?(url: string): Promise<boolean> | void;
 
   /**
    * 设置 auth WebView 请求要带的客户端登录 ticket（10 分钟，api 签发）。

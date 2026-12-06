@@ -628,9 +628,10 @@ export const appSettingsPatchSchema = z.object({
   terminalFontFamily: nonEmptyStringSchema.optional(),
   integratedTerminalShell: integratedTerminalShellSelectionSchema.optional(),
   httpProxyMode: z.enum(["system", "manual"]).optional(),
-  httpProxy: nonEmptyStringSchema.optional(),
-  httpProxyNoProxy: nonEmptyStringSchema.optional(),
-  httpProxyCaCertPath: nonEmptyStringSchema.optional(),
+  // 允许传空串 "" 清除代理/bypass/CA（RPC 会忽略 undefined，见 SettingsPage 与 normalizeSettingsPatch）。
+  httpProxy: z.string().optional(),
+  httpProxyNoProxy: z.string().optional(),
+  httpProxyCaCertPath: z.string().optional(),
   embeddedBrowserAllowInsecureCertificates: z.boolean().optional(),
   embeddedBrowserViewportPreference: embeddedBrowserViewportPreferenceSchema.optional(),
   fileTreeHtmlClickOpensBrowser: z.boolean().optional(),

@@ -149,7 +149,7 @@ export function normalizeNibiEndpointOrigin(value: string): string {
   return parsed.origin;
 }
 
-function isLoopbackHostname(hostname: string): boolean {
+export function isLoopbackHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
 }
 
@@ -242,9 +242,7 @@ export function resolveRuntimeNibiEndpointOrigin(
   });
 }
 
-export function buildRuntimeNibiEndpointUrls(
-  env: RuntimeNibiEndpointEnv = {},
-): NibiEndpointUrls {
+export function buildRuntimeNibiEndpointUrls(env: RuntimeNibiEndpointEnv = {}): NibiEndpointUrls {
   return buildNibiEndpointUrls(resolveRuntimeNibiEndpointOrigin(env));
 }
 

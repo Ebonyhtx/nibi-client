@@ -59,11 +59,17 @@ export function parseJsonRecord(value: string): Record<string, unknown> | null {
 }
 
 export function parseJsonObjectFromText(text: string): Record<string, unknown> | null {
-  const unfenced = text
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
+  let unfenced = text.trim();
+  if (unfenced.startsWith("```")) {
+    unfenced = unfenced.slice(3);
+    if (unfenced.slice(0, 4).toLowerCase() === "json") {
+      unfenced = unfenced.slice(4);
+    }
+    unfenced = unfenced.trimStart();
+  }
+  if (unfenced.endsWith("```")) {
+    unfenced = unfenced.slice(0, -3).trimEnd();
+  }
   const start = unfenced.indexOf("{");
   const end = unfenced.lastIndexOf("}");
   if (start < 0 || end < start) {

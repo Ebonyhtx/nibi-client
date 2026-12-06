@@ -1,5 +1,5 @@
 /* HTTP、WebSocket 与静态资源路由集中注册，保持同一鉴权顺序。 */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
 import * as nodePath from "node:path";
@@ -250,23 +250,85 @@ function parseCookieHeader(header: string | undefined): Map<string, string> {
   return cookies;
 }
 
+const AUTH_FAILURE_WINDOW_MS = 60_000;
+const AUTH_FAILURE_MAX_ATTEMPTS = 20;
+const AUTH_FAILURE_MAX_TRACKED_CLIENTS = 1024;
+
+function tokensEqualConstantTime(candidate: string, expected: string): boolean {
+  const candidateDigest = createHash("sha256").update(candidate).digest();
+  const expectedDigest = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(candidateDigest, expectedDigest);
+}
+
+function decodeCookieComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function isHttpsRequest(c: Context, url: URL): boolean {
+  const forwardedProto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  return url.protocol === "https:" || forwardedProto === "https";
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const normalized = hostname.replace(/^\[(.*)\]$/u, "$1").toLowerCase();
+  return normalized === "127.0.0.1" || normalized === "localhost" || normalized === "::1";
+}
+
+function isWebSocketOriginAllowed(c: Context): boolean {
+  const origin = c.req.header("origin");
+  if (!origin) return true;
+  if (origin === "null") return false;
+  try {
+    const originUrl = new URL(origin);
+    const hostHeader = c.req.header("host")?.trim();
+    if (!hostHeader) return false;
+    if (originUrl.host.toLowerCase() === hostHeader.toLowerCase()) {
+      return true;
+    }
+    const requestHostname = hostHeader.startsWith("[")
+      ? (hostHeader.match(/^\[[^\]]+\]/u)?.[0] ?? hostHeader)
+      : (hostHeader.split(":")[0] ?? hostHeader);
+    return isLoopbackHost(originUrl.hostname) && isLoopbackHost(requestHostname);
+  } catch {
+    return false;
+  }
+}
+
+function resolveAuthClientKey(c: Context): string {
+  const remoteAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } })?.incoming
+    ?.socket?.remoteAddress;
+  return remoteAddress || "unknown";
+}
+
 function hasValidLiteToken(c: Context, token: string): boolean {
   const authorization = c.req.header("authorization");
-  if (
-    authorization?.startsWith("Bearer ") &&
-    authorization.slice("Bearer ".length).trim() === token
-  ) {
-    return true;
+  if (authorization?.startsWith("Bearer ")) {
+    const bearer = authorization.slice("Bearer ".length).trim();
+    if (tokensEqualConstantTime(bearer, token)) {
+      return true;
+    }
   }
   const url = new URL(c.req.url);
-  if (url.searchParams.get("token") === token) {
+  const queryToken = url.searchParams.get("token");
+  if (queryToken && tokensEqualConstantTime(queryToken, token)) {
     c.header(
       "Set-Cookie",
-      `${nibiLiteTokenCookieName}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax`,
+      `${nibiLiteTokenCookieName}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${
+        isHttpsRequest(c, url) ? "; Secure" : ""
+      }`,
     );
     return true;
   }
-  return parseCookieHeader(c.req.header("cookie")).get(nibiLiteTokenCookieName) === token;
+  const cookieToken = parseCookieHeader(c.req.header("cookie")).get(nibiLiteTokenCookieName);
+  if (!cookieToken) return false;
+  return (
+    tokensEqualConstantTime(decodeCookieComponent(cookieToken), token) ||
+    tokensEqualConstantTime(cookieToken, token)
+  );
 }
 
 function isTokenProtectedPath(pathname: string): boolean {
@@ -359,17 +421,51 @@ export function createHttpServer(
   const hostCapabilities = createHostCapabilityStore();
 
   const authToken = options.authToken?.trim();
+  const authFailures = new Map<string, { count: number; resetAt: number }>();
   if (authToken) {
     app.use("*", async (c, next) => {
       const pathname = new URL(c.req.url).pathname;
-      const validToken = hasValidLiteToken(c, authToken);
-      if (!isTokenProtectedPath(pathname) || validToken) {
+      if (!isTokenProtectedPath(pathname)) {
         await next();
         return;
       }
+      const clientKey = resolveAuthClientKey(c);
+      const now = Date.now();
+      const failureEntry = authFailures.get(clientKey);
+      if (
+        failureEntry &&
+        failureEntry.resetAt > now &&
+        failureEntry.count >= AUTH_FAILURE_MAX_ATTEMPTS
+      ) {
+        c.header("Retry-After", String(Math.ceil((failureEntry.resetAt - now) / 1000)));
+        return c.json({ error: "Too many authentication attempts" }, 429);
+      }
+      if (hasValidLiteToken(c, authToken)) {
+        authFailures.delete(clientKey);
+        await next();
+        return;
+      }
+      const nextCount = failureEntry && failureEntry.resetAt > now ? failureEntry.count + 1 : 1;
+      const resetAt =
+        failureEntry && failureEntry.resetAt > now
+          ? failureEntry.resetAt
+          : now + AUTH_FAILURE_WINDOW_MS;
+      if (!authFailures.has(clientKey) && authFailures.size >= AUTH_FAILURE_MAX_TRACKED_CLIENTS) {
+        const oldestKey = authFailures.keys().next().value;
+        if (oldestKey !== undefined) authFailures.delete(oldestKey);
+      }
+      authFailures.set(clientKey, { count: nextCount, resetAt });
       return c.json({ error: "Unauthorized" }, 401);
     });
   }
+
+  // 浏览器 CSWSH 防护：带 Origin 头的 WebSocket 握手必须来自同 Host 或本机回环。
+  app.use("/ws", async (c, next) => {
+    if (!isWebSocketOriginAllowed(c)) {
+      return c.json({ error: "Forbidden origin" }, 403);
+    }
+    await next();
+  });
 
   app.get("/api/server-info", (c) => c.json(createServerInfo(options)));
   app.post("/api/rpc-host-capability", (c) => c.json(hostCapabilities.issue()));

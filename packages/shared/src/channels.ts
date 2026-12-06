@@ -1186,7 +1186,7 @@ export interface PlatformChannelMap {
   };
   [PlatformChannels.OAuthCompleteUrl]: {
     request: string;
-    response: void;
+    response: boolean;
   };
   [PlatformChannels.SetAuthWebviewTicket]: {
     request: string;

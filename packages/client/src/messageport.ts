@@ -22,9 +22,13 @@ export interface MessagePortServiceConnection {
  * scoped remote session 换代时必须同时释放 ChannelClient 和底层 port，
  * 否则旧 attachment 上的挂起 RPC 无法 settle，并会继续占用上层去重状态。
  */
+export type MessagePortServiceConnectionOptions = ConstructorParameters<
+  typeof RemoteServiceAccess
+>[1];
+
 export function createMessagePortServiceConnection(
   port: MessagePort,
-  options: { sourceServerManagementService?: boolean; managedWorktreeService?: boolean } = {},
+  options: MessagePortServiceConnectionOptions = {},
 ): MessagePortServiceConnection {
   logMessagePortDebug("[messageport] creating protocol and client...");
   const protocol = new MessagePortProtocol(port);
@@ -57,7 +61,7 @@ export function createMessagePortServiceConnection(
  */
 export function connectViaMessagePort(
   port: MessagePort,
-  options: { sourceServerManagementService?: boolean; managedWorktreeService?: boolean } = {},
+  options: MessagePortServiceConnectionOptions = {},
 ): IServiceAccessor {
   return createMessagePortServiceConnection(port, options).services;
 }

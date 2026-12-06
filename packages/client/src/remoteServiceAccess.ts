@@ -105,12 +105,12 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly clientConfigService: IClientConfigService;
   readonly clientScenesService: IClientScenesService;
   readonly cloudContentService: ICloudContentService;
-  readonly marketingTouchService: IMarketingTouchService;
+  readonly marketingTouchService?: IMarketingTouchService;
   readonly skillsService: ISkillsService;
   readonly skillSyncService: ISkillSyncService;
   readonly mcpSyncService: IMcpSyncService;
   readonly genUiService: IGenUiService;
-  readonly pluginUiBridgeService: IPluginUiBridgeService;
+  readonly pluginUiBridgeService?: IPluginUiBridgeService;
   readonly pluginUiSamplingService: IPluginUiSamplingService;
   readonly pluginUiAppToolsService: IPluginUiAppToolsService;
   readonly pluginSyncService: IPluginSyncService;
@@ -132,6 +132,10 @@ export class RemoteServiceAccess implements IServiceAccessor {
       windowProjectDirectory?: boolean;
       /** 仅本地 base attachment 置 true；远端 scoped port 不得注入。 */
       managedWorktreeService?: boolean;
+      /** Host 本地服务才注册的可选能力；远端工作区与手机 allowlist 不建立假 Proxy，避免触发 Unknown channel。 */
+      appControlNavigationService?: boolean;
+      marketingTouchService?: boolean;
+      pluginUiBridgeService?: boolean;
     } = {},
   ) {
     // 远端工作区的 project 必须保留 Source 语义；只有显式能力才创建完整窗口目录组。
@@ -186,11 +190,11 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.windowControllerService = ProxyChannel.toService<IWindowControllerService>(
       channelClient.getChannel(IWindowControllerService.channelName),
     );
-    // Host 未注册（手机 allowlist / 旧 host）时 getChannel 仍返回代理，调用按 undefined 处理；
-    // 这里保持可选字段语义，由消费方按能力探测。
-    this.appControlNavigationService = ProxyChannel.toService<IAppControlNavigationService>(
-      channelClient.getChannel(IAppControlNavigationService.channelName),
-    );
+    this.appControlNavigationService = options.appControlNavigationService
+      ? ProxyChannel.toService<IAppControlNavigationService>(
+          channelClient.getChannel(IAppControlNavigationService.channelName),
+        )
+      : undefined;
     this.nibiAgentService = ProxyChannel.toService<INibiAgentService>(
       channelClient.getChannel(INibiAgentService.channelName),
     );
@@ -262,9 +266,11 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.cloudContentService = ProxyChannel.toService<ICloudContentService>(
       channelClient.getChannel(ICloudContentService.channelName),
     );
-    this.marketingTouchService = ProxyChannel.toService<IMarketingTouchService>(
-      channelClient.getChannel(IMarketingTouchService.channelName),
-    );
+    this.marketingTouchService = options.marketingTouchService
+      ? ProxyChannel.toService<IMarketingTouchService>(
+          channelClient.getChannel(IMarketingTouchService.channelName),
+        )
+      : undefined;
     this.skillsService = ProxyChannel.toService<ISkillsService>(
       channelClient.getChannel(ISkillsService.channelName),
     );
@@ -277,9 +283,11 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.genUiService = ProxyChannel.toService<IGenUiService>(
       channelClient.getChannel(IGenUiService.channelName),
     );
-    this.pluginUiBridgeService = ProxyChannel.toService<IPluginUiBridgeService>(
-      channelClient.getChannel(IPluginUiBridgeService.channelName),
-    );
+    this.pluginUiBridgeService = options.pluginUiBridgeService
+      ? ProxyChannel.toService<IPluginUiBridgeService>(
+          channelClient.getChannel(IPluginUiBridgeService.channelName),
+        )
+      : undefined;
     this.pluginUiSamplingService = ProxyChannel.toService<IPluginUiSamplingService>(
       channelClient.getChannel(IPluginUiSamplingService.channelName),
     );

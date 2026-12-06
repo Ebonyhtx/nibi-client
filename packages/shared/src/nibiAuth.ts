@@ -1,3 +1,5 @@
+import { isLoopbackHostname, normalizeNibiEndpointOrigin } from "./nibiEndpoint.js";
+
 /**
  * NIBI 账号中心（Zitadel）的公开常量。
  *
@@ -39,9 +41,56 @@ export const NIBI_OIDC_SCOPE = [
 ].join(" ");
 
 /** 读环境变量覆盖（联调与自建账号中心用；空值按未设置处理）。 */
-export function resolveNibiAuthOrigin(
-  env: Record<string, string | undefined> = {},
-): string {
+export function resolveNibiAuthOrigin(env: Record<string, string | undefined> = {}): string {
   const configured = env.NIBI_AUTH_ORIGIN?.trim();
   return (configured || NIBI_AUTH_ORIGIN).replace(/\/+$/u, "");
+}
+
+export function resolveTrustedNibiAuthOrigins(
+  env: Record<string, string | undefined> = {},
+): string[] {
+  const origins = new Set<string>([NIBI_AUTH_ORIGIN]);
+  try {
+    origins.add(normalizeNibiEndpointOrigin(resolveNibiAuthOrigin(env)));
+  } catch {
+    // 忽略非法 NIBI_AUTH_ORIGIN，继续保留默认受信任账号中心源。
+  }
+  const authorizeUrl = env.NIBI_OAUTH_AUTHORIZE_URL?.trim();
+  if (authorizeUrl) {
+    try {
+      origins.add(normalizeNibiEndpointOrigin(authorizeUrl));
+    } catch {
+      // ignore invalid override
+    }
+  }
+  return [...origins];
+}
+
+export function resolveTrustedNibiAuthUrlPatterns(
+  env: Record<string, string | undefined> = {},
+): string[] {
+  return resolveTrustedNibiAuthOrigins(env).map((origin) => `${origin}/*`);
+}
+
+/**
+ * 判断 webview URL 是否为受信任的 NIBI OAuth 授权入口（用于划分 auth guest，不走普通浏览栏策略）。
+ */
+export function isTrustedNibiAuthWebviewUrl(
+  value: string | null | undefined,
+  options?: {
+    env?: Record<string, string | undefined>;
+    e2eStoreBridgeEnabled?: boolean;
+  },
+): boolean {
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    const origin = normalizeNibiEndpointOrigin(parsed.origin);
+    if (resolveTrustedNibiAuthOrigins(options?.env).includes(origin)) {
+      return true;
+    }
+    return options?.e2eStoreBridgeEnabled === true && isLoopbackHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
 }

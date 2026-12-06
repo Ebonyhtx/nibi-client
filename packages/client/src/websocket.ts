@@ -15,9 +15,12 @@ export interface WebSocketConnectionCloseEvent {
   wasClean: boolean;
 }
 
+export type ProtocolServiceAccessOptions = ConstructorParameters<typeof RemoteServiceAccess>[1];
+
 interface WebSocketConnectionOptions {
   onClose?: (event: WebSocketConnectionCloseEvent) => void;
   onOpenSocket?: (socket: WebSocket) => void;
+  serviceAccess?: ProtocolServiceAccessOptions;
 }
 
 function wrapBrowserWebSocket(ws: WebSocket): ISocket {
@@ -127,7 +130,7 @@ export function connectViaWebSocket(
       settled = true;
       options?.onOpenSocket?.(ws);
       const socket = wrapBrowserWebSocket(ws);
-      resolve(connectViaProtocol(new SocketProtocol(socket)));
+      resolve(connectViaProtocol(new SocketProtocol(socket), options?.serviceAccess));
     };
 
     ws.addEventListener("error", handleError);
@@ -138,7 +141,7 @@ export function connectViaWebSocket(
 
 export function connectViaProtocol(
   protocol: IMessagePassingProtocol,
-  options: { windowProjectDirectory?: boolean } = {},
+  options: ProtocolServiceAccessOptions = {},
 ): IServiceAccessor {
   const client = new ChannelClient(protocol);
   return new RemoteServiceAccess(client, options);

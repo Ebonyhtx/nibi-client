@@ -295,7 +295,7 @@ declare global {
       /** 上报 OAuth state 用于 deep link 路由 */
       registerOAuthState(payload: OAuthStateRegistration): void;
       /** 内嵌 WebView 拦到 nibi://oauth/callback 后交回 Main 路由 */
-      completeOAuthFromWebview?(url: string): void;
+      completeOAuthFromWebview?(url: string): Promise<boolean>;
       /** 设置 auth WebView 请求要带的客户端登录 ticket */
       setAuthWebviewTicket?(ticket: string): void;
       notifyWebRemoteControlAuthStateChanged(change: WebRemoteControlAuthStateChange): void;

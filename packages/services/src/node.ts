@@ -167,6 +167,11 @@ export {
   createSettingService,
   createSettingServiceWithMigrations,
 } from "./setting/settingService.js";
+export {
+  createObservableSettingService,
+  type ObservableSettingService,
+  type SettingServiceUpdatedEvent,
+} from "./setting/observableSettingService.js";
 export { createCredentialService } from "./credential/credentialService.js";
 export { createBroadcastService } from "./broadcast/broadcastService.js";
 export { createNibiAgentService } from "./nibi-agent/nibiAgentService.js";
@@ -3042,7 +3047,28 @@ export function createLocalServices(options: {
       await defaultCuaProductHelperLifecycle.dispose();
     },
   });
-  registerHostApiNetworkTransportForDispose(services, hostApiNetworkTransport);
+  const stopProxyInvalidationWatch = settingService.onDidUpdate((event) => {
+    if (
+      event.keys.includes("httpProxy") ||
+      event.keys.includes("httpProxyMode") ||
+      event.keys.includes("httpProxyNoProxy") ||
+      event.keys.includes("httpProxyCaCertPath")
+    ) {
+      hostApiNetworkTransport.invalidate?.();
+    }
+  });
+  registerHostApiNetworkTransportForDispose(services, {
+    fetch: hostApiNetworkTransport.fetch,
+    invalidate: () => hostApiNetworkTransport.invalidate?.(),
+    dispose() {
+      stopProxyInvalidationWatch();
+      hostApiNetworkTransport.dispose();
+    },
+    disposeAndWait() {
+      stopProxyInvalidationWatch();
+      return hostApiNetworkTransport.disposeAndWait();
+    },
+  });
   // disposer 注册完成后才排预热。若 createLocalServices 中途抛错，不能留下一个无人持有、却会在当前
   // 调用栈结束后才创建的高权限 Helper；若返回后立即 dispose，terminal fence 会先于 acquire 生效。
   // Helper 懒启动：不预热——Helper 由 SDK 首次 CUA 调用拉起（spawn env 注入

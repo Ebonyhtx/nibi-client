@@ -270,4 +270,32 @@ describe("Host API proxy routing", () => {
     expect(dispatcher.close).not.toHaveBeenCalled();
     expect(directFetch).not.toHaveBeenCalled();
   });
+
+  it("invalidate() 清空缓存配置与 dispatcher，下次请求立即使用新代理", async () => {
+    let currentProxy = "http://proxy-1.example.com:8080";
+    const resolveOptions = vi.fn(async () => ({ httpProxy: currentProxy }));
+    const firstDispatcher = createDispatcherDouble();
+    const secondDispatcher = createDispatcherDouble();
+    const createDispatcher = vi
+      .fn()
+      .mockResolvedValueOnce(firstDispatcher)
+      .mockResolvedValueOnce(secondDispatcher);
+    const transport = createHostApiNetworkTransport(resolveOptions, {
+      resolveSystemProxy: async () => null,
+      createDispatcher,
+      fetchWithDispatcher: async () => new Response("proxied"),
+    });
+
+    await transport.fetch("https://api.example.com/one");
+    expect(resolveOptions).toHaveBeenCalledTimes(1);
+    expect(createDispatcher).toHaveBeenCalledTimes(1);
+
+    currentProxy = "http://proxy-2.example.com:8080";
+    transport.invalidate?.();
+    await transport.fetch("https://api.example.com/two");
+
+    expect(resolveOptions).toHaveBeenCalledTimes(2);
+    expect(createDispatcher).toHaveBeenCalledTimes(2);
+    expect(firstDispatcher.close).toHaveBeenCalledOnce();
+  });
 });
