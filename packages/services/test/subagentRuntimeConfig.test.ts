@@ -694,4 +694,46 @@ describe("Host incremental subagent snapshots", () => {
     for (const [, options] of vi.mocked(fs.watch).mock.calls)
       expect(options?.signal?.aborted).toBe(true);
   });
+
+  it("drops stale-case change events after rename and clears old-case cache keys on lowercase unlink", async () => {
+    const f = await fixture();
+    const upper = join(f.userRoot, "Researcher.MD");
+    const lower = join(f.userRoot, "researcher.md");
+    await writeFile(upper, markdown("researcher", "old"));
+    await f.cache.prepare(f.workspace);
+    expect(await f.read()).toMatchObject({
+      profiles: [{ name: "researcher", path: upper, systemPrompt: "old" }],
+    });
+
+    await rename(upper, lower);
+    await writeFile(lower, markdown("researcher", "new"));
+    f.emit(upper, "change");
+    await until(async () => expect(await f.read()).toMatchObject({ profiles: [] }));
+
+    f.emit(lower, "add");
+    await until(async () =>
+      expect(await f.read()).toMatchObject({
+        profiles: [{ name: "researcher", path: lower, systemPrompt: "new" }],
+      }),
+    );
+
+    const upperAgain = join(f.userRoot, "Planner.MD");
+    const lowerAgain = join(f.userRoot, "planner.md");
+    await writeFile(upperAgain, markdown("planner", "old"));
+    f.emit(upperAgain, "add");
+    await until(async () =>
+      expect(await f.read()).toMatchObject({
+        profiles: [{ name: "planner" }, { name: "researcher" }],
+      }),
+    );
+
+    await rename(upperAgain, lowerAgain);
+    await rm(lowerAgain);
+    f.emit(lowerAgain, "unlink");
+    await until(async () =>
+      expect(await f.read()).toMatchObject({
+        profiles: [{ name: "researcher", path: lower }],
+      }),
+    );
+  });
 });

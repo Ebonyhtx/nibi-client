@@ -1,5 +1,7 @@
+import { realpath } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import {
   parseAgentProfileFromMarkdown,
   resolveSubagentRuntimeProfiles,
@@ -15,6 +17,7 @@ import {
 
 const logger = createServiceLogger("subagentRuntimeConfig");
 const INITIAL_LOAD_WAIT_MS = 5000;
+const realpathNative = promisify(realpath.native);
 
 /**
  * 清掉"仅大小写不同、而磁盘上并不存在该拼写"的陈旧 key。
@@ -83,10 +86,23 @@ async function loadDocuments(
       : new Map<string, ReturnType<typeof parseAgentProfileFromMarkdown>>();
   const updates =
     changes ?? new Map((await listDocuments(root)).map((path) => [path, "read" as const]));
+  let onDiskPromise: Promise<Set<string>> | undefined;
+  const getOnDisk = () =>
+    (onDiskPromise ??= listDirectoryNames(root).then((names) => new Set(names)));
   await Promise.all(
     [...updates].map(async ([path, action]) => {
       if (action === "remove") {
-        next.delete(path);
+        if (!next.delete(path) && changes) {
+          const lower = path.toLowerCase();
+          if ([...next.keys()].some((existing) => existing.toLowerCase() === lower)) {
+            const onDisk = await getOnDisk();
+            for (const existing of next.keys()) {
+              if (existing.toLowerCase() === lower && !onDisk.has(basename(existing))) {
+                next.delete(existing);
+              }
+            }
+          }
+        }
         return;
       }
       if (!(await context.waitForStableFile(path))) {
@@ -102,6 +118,22 @@ async function loadDocuments(
       if (content === undefined) {
         next.delete(path);
         return;
+      }
+      if (changes) {
+        const exactPath = await realpathNative(path).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        });
+        if (!exactPath) {
+          next.delete(path);
+          return;
+        }
+        // 大小写不敏感卷上（如 Windows NTFS）若 chokidar 仍用旧拼写触发 change，
+        // readFile 会静默命中新文件并保留陈旧 key；用真实路径与目录核对拦截陈旧拼写。
+        if (basename(exactPath) !== basename(path) && !(await getOnDisk()).has(basename(path))) {
+          next.delete(path);
+          return;
+        }
       }
       context.signal.throwIfAborted();
       const parsed = parseAgentProfileFromMarkdown({ content, path, source });
