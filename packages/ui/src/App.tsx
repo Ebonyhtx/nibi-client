@@ -1,6 +1,14 @@
 import { PluginExtensionUiBridge, PluginUiWorkspaceProvider } from "@/plugin-ui/index.js";
 /* eslint-disable max-lines -- App 当前集中编排 workspace 级状态、导航、Git 派生数据和 shell wiring；已将新增 side pane memory 桥接抽出，剩余拆分需要按 shell 边界单独重构。 */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useShallow } from "zustand/react/shallow";
 import { resolveWorkspaceKey, type GitChangeSourceId, type WorkspacePurpose } from "@nibi/shared";
 import { useNibiStore } from "@/store/StoreProvider.js";
@@ -38,7 +46,11 @@ import {
   navigateTaskFindSelection,
 } from "@/quickpick/taskFindNavigationState.js";
 import { createQuickPickCommands } from "@/quickpick/quickPickCommands.js";
-import { CommandCenterDialog } from "@/command-center/CommandCenterDialog.js";
+const CommandCenterDialog = lazy(() =>
+  import("@/command-center/CommandCenterDialog.js").then((module) => ({
+    default: module.CommandCenterDialog,
+  })),
+);
 import { FeedbackHost } from "@/feedback/FeedbackHost.js";
 import { useFeedbackStore } from "@/feedback/feedbackStore.js";
 import { usePreinstalledToolsDialogStore } from "@/preinstalledToolsDialogStore.js";
@@ -343,6 +355,10 @@ export function App({
   ]);
   const [testMessages, setTestMessages] = useState<TestChatMessage[] | null>(null);
   const [isQuickPickOpen, setIsQuickPickOpen] = useState(false);
+  const [commandCenterMounted, setCommandCenterMounted] = useState(isQuickPickOpen);
+  useEffect(() => {
+    if (isQuickPickOpen) setCommandCenterMounted(true);
+  }, [isQuickPickOpen]);
   const [isTaskFindOpen, setIsTaskFindOpen] = useState(false);
   const [taskFindFocusRequestId, setTaskFindFocusRequestId] = useState(0);
   const [conversationFindState, setConversationFindState] = useState(createTaskFindNavigationState);
@@ -1175,19 +1191,23 @@ export function App({
 
   return (
     <>
-      <CommandCenterDialog
-        open={isQuickPickOpen}
-        commands={quickPickCommands}
-        workspaceAbsPath={workspaceAbsPath}
-        workspaceIdentity={workspaceIdentity}
-        activeTaskId={activeTaskId}
-        activeTaskChangeSummary={activeTaskChangeSummary}
-        workspaceTabs={commandCenterWorkspaceTabs}
-        onOpenChange={setIsQuickPickOpen}
-        onSelectTask={handleSelectTask}
-        onSearchResultHighlightRequest={handleSearchResultHighlightRequest}
-        onOpenCodeViewer={handleOpenCodeViewerIfWritable}
-      />
+      {isQuickPickOpen || commandCenterMounted ? (
+        <Suspense fallback={null}>
+          <CommandCenterDialog
+            open={isQuickPickOpen}
+            commands={quickPickCommands}
+            workspaceAbsPath={workspaceAbsPath}
+            workspaceIdentity={workspaceIdentity}
+            activeTaskId={activeTaskId}
+            activeTaskChangeSummary={activeTaskChangeSummary}
+            workspaceTabs={commandCenterWorkspaceTabs}
+            onOpenChange={setIsQuickPickOpen}
+            onSelectTask={handleSelectTask}
+            onSearchResultHighlightRequest={handleSearchResultHighlightRequest}
+            onOpenCodeViewer={handleOpenCodeViewerIfWritable}
+          />
+        </Suspense>
+      ) : null}
       {/* Bugfix: 反馈是应用级能力，必须固定走本机 base host；SSH session 连接中或断开时，
           workspace-scoped services 会切成断连代理，不能让反馈提交跟随远程 session 失效。 */}
       <FeedbackHost feedbackService={baseFeedbackService} platform={platform} />

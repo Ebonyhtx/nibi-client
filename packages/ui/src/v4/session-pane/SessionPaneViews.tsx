@@ -1,11 +1,19 @@
-import { useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ModelSelectionView } from "@nibi/provider";
 import type { NibiProvider } from "@nibi/shared";
 import type { Locale } from "@nibi/shared";
 import type { ConversationSnapshot } from "@nibi/shared/nibi-protocol-v4";
 import { TID_CHAT_EMPTY } from "@nibi/shared/test-ids";
-import { ConversationSharePopover } from "@/conversation-share-interaction/ConversationSharePopover.js";
-import { ConversationSharePreflightStatus } from "@/conversation-share-interaction/ConversationSharePreflightStatus.js";
+const ConversationSharePopover = lazy(() =>
+  import("@/conversation-share-interaction/ConversationSharePopover.js").then((module) => ({
+    default: module.ConversationSharePopover,
+  })),
+);
+const ConversationSharePreflightStatus = lazy(() =>
+  import("@/conversation-share-interaction/ConversationSharePreflightStatus.js").then((module) => ({
+    default: module.ConversationSharePreflightStatus,
+  })),
+);
 import type { useNibiIntl } from "@/i18n/IntlProvider.js";
 import type { CodePreviewSettings } from "@/lib/codePreviewSettings.js";
 import type { Theme } from "@/useTheme.js";
@@ -25,10 +33,26 @@ import { ConversationComposer } from "@/v4/ConversationComposer.js";
 import { ConversationDraftEmptyState } from "@/v4/ConversationDraftEmptyState.js";
 import { ConversationDraftSuggestedPromptsContainer } from "@/v4/ConversationDraftSuggestedPromptsContainer.js";
 import { ConversationQueuePanel } from "@/v4/ConversationQueuePanel.js";
-import { ConversationShareConfirmationDock } from "@/v4/ConversationShareConfirmationDock.js";
-import { ConversationShareImportNotice } from "@/v4/ConversationShareImportNotice.js";
-import { ConversationShareSelectionPanel } from "@/v4/ConversationShareSelectionPanel.js";
-import { ConversationShareSuccessDock } from "@/v4/ConversationShareSuccessDock.js";
+const ConversationShareConfirmationDock = lazy(() =>
+  import("@/v4/ConversationShareConfirmationDock.js").then((module) => ({
+    default: module.ConversationShareConfirmationDock,
+  })),
+);
+const ConversationShareImportNotice = lazy(() =>
+  import("@/v4/ConversationShareImportNotice.js").then((module) => ({
+    default: module.ConversationShareImportNotice,
+  })),
+);
+const ConversationShareSelectionPanel = lazy(() =>
+  import("@/v4/ConversationShareSelectionPanel.js").then((module) => ({
+    default: module.ConversationShareSelectionPanel,
+  })),
+);
+const ConversationShareSuccessDock = lazy(() =>
+  import("@/v4/ConversationShareSuccessDock.js").then((module) => ({
+    default: module.ConversationShareSuccessDock,
+  })),
+);
 import { ComposerStatusRow, ConversationStatusPanel } from "@/v4/ConversationStatusPanel.js";
 import type { ConversationLatestTurnSummary } from "@/v4/conversationTimelineLiveTail.js";
 import { getV4EditorId } from "@/v4/editorIdentity.js";
@@ -202,6 +226,13 @@ export function SessionShareControls({
   sharePreflightState,
   sharePublishState,
 }: SessionShareViewsProps) {
+  const shareControlsActive =
+    sharePreflightState.shareActive || sharePreflightState.shareSelectionPanelVisible;
+  const [shareControlsMounted, setShareControlsMounted] = useState(shareControlsActive);
+  useEffect(() => {
+    if (shareControlsActive) setShareControlsMounted(true);
+  }, [shareControlsActive]);
+
   const shareDock = sharePreflightState.shareDock;
   const sharePreflightContent = useMemo(
     () => (
@@ -277,8 +308,10 @@ export function SessionShareControls({
       />
     );
 
+  if (!shareControlsActive && !shareControlsMounted) return null;
+
   return (
-    <>
+    <Suspense fallback={null}>
       {sessionId && !compactForRemoteControl ? (
         <ConversationSharePopover
           key={sessionId}
@@ -304,7 +337,7 @@ export function SessionShareControls({
         onConfirm={sharePublishState.handleConfirmShareSelection}
         onCancel={sharePreflightState.dismissShareSelectionPanel}
       />
-    </>
+    </Suspense>
   );
 }
 
@@ -723,22 +756,24 @@ export function useTimelineHeaderSlot(options: {
       // unsupportedRowCount 也要开这个门：整份副本的行都被本 build 跳过时
       // rows 为空，但只读块必须留下来显示「需要更新 Nibi」，不能整块消失。
       importedShare && (importedShare.rows.length > 0 || importedShare.unsupportedRowCount > 0) ? (
-        <ConversationShareImportNotice
-          rows={importedShare.rows}
-          contentBlocks={importedShare.contentBlocks}
-          unsupportedRowCount={importedShare.unsupportedRowCount}
-          artifactNames={importedShareArtifactNames}
-          artifactWorkspaceRelativePaths={importedShareArtifactWorkspaceRelativePaths}
-          workspacePath={workspacePath}
-          {...(workspaceIdentity ? { workspaceIdentity } : {})}
-          {...(remoteSessionId ? { workspaceRemoteSessionId: remoteSessionId } : {})}
-          locale={locale}
-          theme={theme}
-          codePreviewSettings={codePreviewSettings}
-          onOpenShareUrl={onOpenBrowserUrl ? onOpenImportedShareUrl : undefined}
-          onOpenFileLink={onOpenFileLink}
-          onOpenCodeViewer={onOpenCodeViewer}
-        />
+        <Suspense fallback={null}>
+          <ConversationShareImportNotice
+            rows={importedShare.rows}
+            contentBlocks={importedShare.contentBlocks}
+            unsupportedRowCount={importedShare.unsupportedRowCount}
+            artifactNames={importedShareArtifactNames}
+            artifactWorkspaceRelativePaths={importedShareArtifactWorkspaceRelativePaths}
+            workspacePath={workspacePath}
+            {...(workspaceIdentity ? { workspaceIdentity } : {})}
+            {...(remoteSessionId ? { workspaceRemoteSessionId: remoteSessionId } : {})}
+            locale={locale}
+            theme={theme}
+            codePreviewSettings={codePreviewSettings}
+            onOpenShareUrl={onOpenBrowserUrl ? onOpenImportedShareUrl : undefined}
+            onOpenFileLink={onOpenFileLink}
+            onOpenCodeViewer={onOpenCodeViewer}
+          />
+        </Suspense>
       ) : null,
     [
       codePreviewSettings,
