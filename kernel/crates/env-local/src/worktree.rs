@@ -29,12 +29,13 @@ struct Git {
 }
 
 impl Git {
-    fn new(projected: BTreeMap<String, String>) -> Self {
+    async fn new(cwd: &Path, projected: BTreeMap<String, String>) -> Self {
         let mut env = projected;
         let (name, value) = crate::git::NO_TERMINAL_PROMPT;
         env.insert(name.to_owned(), value.to_owned());
         env.insert("GIT_ASKPASS".to_owned(), String::new());
         env.insert("LC_ALL".to_owned(), "C".to_owned());
+        crate::git::append_custom_driver_guards(cwd, &mut env).await;
         Self { env }
     }
 
@@ -127,8 +128,8 @@ pub(crate) async fn create(
     request: WorktreeCreate,
     projected: BTreeMap<String, String>,
 ) -> Result<WorktreeCreated, EnvError> {
-    let git = Git::new(projected);
     let cwd = PathBuf::from(request.cwd.as_str());
+    let git = Git::new(&cwd, projected).await;
     let Some(root) = git.canonical_root(&cwd).await else {
         return Ok(WorktreeCreated::NotARepository);
     };
@@ -202,8 +203,8 @@ pub(crate) async fn list(
     cwd: &EnvPath,
     projected: BTreeMap<String, String>,
 ) -> Result<WorktreeList, EnvError> {
-    let git = Git::new(projected);
     let cwd = PathBuf::from(cwd.as_str());
+    let git = Git::new(&cwd, projected).await;
     let Some(root) = git.canonical_root(&cwd).await else {
         return Ok(WorktreeList {
             root: None,
@@ -244,8 +245,8 @@ pub(crate) async fn changes(
     request: WorktreeInspect,
     projected: BTreeMap<String, String>,
 ) -> Result<Option<WorktreeChanges>, EnvError> {
-    let git = Git::new(projected);
     let path = PathBuf::from(request.path.as_str());
+    let git = Git::new(&path, projected).await;
     let Some(status) = git.stdout(&path, &["status", "--porcelain"]).await else {
         return Ok(None);
     };
@@ -271,8 +272,8 @@ pub(crate) async fn remove(
     request: WorktreeRemove,
     projected: BTreeMap<String, String>,
 ) -> Result<bool, EnvError> {
-    let git = Git::new(projected);
     let path = PathBuf::from(request.path.as_str());
+    let git = Git::new(&path, projected).await;
     let Some(root) = git.canonical_root(&path).await else {
         return Ok(false);
     };

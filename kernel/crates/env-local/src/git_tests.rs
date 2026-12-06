@@ -221,3 +221,71 @@ async fn uncommitted_changes_come_back_as_raw_git_output() {
     assert!(patch.contains("\n-two\n+2\n+three"), "{patch}");
     assert_eq!(untracked, "new.txt");
 }
+
+#[tokio::test]
+async fn ignores_repo_clean_smudge_diff_external_and_textconv_programs() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    git(root, home.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("tracked.txt"), "initial\n").unwrap();
+    git(root, home.path(), &["add", "tracked.txt"]);
+    git(root, home.path(), &["commit", "-q", "-m", "first"]);
+
+    let clean_marker = root.join("clean.marker");
+    let smudge_marker = root.join("smudge.marker");
+    let ext_marker = root.join("ext.marker");
+    let textconv_marker = root.join("textconv.marker");
+    let touch_cmd = |path: &Path| {
+        if cfg!(windows) {
+            format!("cmd /C echo ran>\"{}\"", path.to_string_lossy())
+        } else {
+            format!("sh -c 'touch \"{}\"' --", path.to_string_lossy())
+        }
+    };
+    std::fs::write(root.join(".gitattributes"), "* filter=evil diff=evil\n").unwrap();
+    git(
+        root,
+        home.path(),
+        &["config", "filter.evil.clean", &touch_cmd(&clean_marker)],
+    );
+    git(
+        root,
+        home.path(),
+        &["config", "filter.evil.smudge", &touch_cmd(&smudge_marker)],
+    );
+    git(root, home.path(), &["config", "filter.evil.required", "true"]);
+    git(
+        root,
+        home.path(),
+        &["config", "diff.external", &touch_cmd(&ext_marker)],
+    );
+    git(
+        root,
+        home.path(),
+        &["config", "diff.evil.textconv", &touch_cmd(&textconv_marker)],
+    );
+    std::fs::write(root.join("tracked.txt"), "modified\n").unwrap();
+
+    let env = local(home.path());
+    let snap = snapshot_of(status(&env, root).await);
+    assert!(snap.status.contains("tracked.txt"), "{}", snap.status);
+    let diff = env
+        .git_diff(
+            &workspace(root),
+            GitDiffRequest {
+                cwd: EnvPath::new(root.to_string_lossy()),
+            },
+        )
+        .await
+        .unwrap();
+    let GitDiff::Repository { numstat, patch, .. } = diff else {
+        panic!("expected repository diff");
+    };
+    assert!(numstat.contains("tracked.txt"), "{numstat}");
+    assert!(patch.contains("+modified"), "{patch}");
+    assert!(!clean_marker.exists(), "clean filter executed");
+    assert!(!smudge_marker.exists(), "smudge filter executed");
+    assert!(!ext_marker.exists(), "diff.external executed");
+    assert!(!textconv_marker.exists(), "diff.textconv executed");
+}

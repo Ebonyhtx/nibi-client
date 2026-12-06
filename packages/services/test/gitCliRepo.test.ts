@@ -1,4 +1,5 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -468,5 +469,65 @@ describe("gitCliRepo", () => {
       afterContent: null,
       summary: null,
     });
+  });
+
+  it("blocks repo clean/smudge filters, diff.external, and textconv during status and diff", async () => {
+    const root = makeTempDir("nibi-git-filter-guard-");
+    const runGit = (args: string[]) =>
+      execFileSync("git", args, {
+        cwd: root,
+        env: {
+          ...process.env,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_AUTHOR_NAME: "Tester",
+          GIT_AUTHOR_EMAIL: "tester@example.com",
+          GIT_COMMITTER_NAME: "Tester",
+          GIT_COMMITTER_EMAIL: "tester@example.com",
+        },
+        encoding: "utf8",
+      });
+
+    runGit(["init", "-q", "-b", "main"]);
+    const tracked = join(root, "tracked.txt");
+    writeFileSync(tracked, "initial\n");
+    runGit(["add", "tracked.txt"]);
+    runGit(["commit", "-q", "-m", "init"]);
+
+    const cleanMarker = join(root, "clean.marker");
+    const smudgeMarker = join(root, "smudge.marker");
+    const extMarker = join(root, "ext.marker");
+    const textconvMarker = join(root, "textconv.marker");
+    const markerCmd = (markerPath: string) =>
+      `node -e "require('node:fs').writeFileSync(${JSON.stringify(markerPath)},'1')"`;
+
+    writeFileSync(join(root, ".gitattributes"), "* filter=evil diff=evil\n");
+    runGit(["config", "filter.evil.clean", markerCmd(cleanMarker)]);
+    runGit(["config", "filter.evil.smudge", markerCmd(smudgeMarker)]);
+    runGit(["config", "filter.evil.required", "true"]);
+    runGit(["config", "diff.external", markerCmd(extMarker)]);
+    runGit(["config", "diff.evil.textconv", markerCmd(textconvMarker)]);
+
+    writeFileSync(tracked, "modified\n");
+
+    const repo = createGitCliRepo();
+    const status = await repo.getStatus(root);
+    expect(status.summary.isDirty).toBe(true);
+    expect(status.entries.some((entry) => entry.path === "tracked.txt")).toBe(true);
+
+    const diff = await repo.getDiff({
+      workspacePath: root,
+      path: tracked,
+      sourceId: "unstaged",
+    });
+    expect(diff.availability).toBe("patch");
+    if (diff.availability === "patch") {
+      expect(diff.beforeContent).toBe("initial\n");
+      expect(diff.afterContent).toBe("modified\n");
+    }
+
+    expect(existsSync(cleanMarker)).toBe(false);
+    expect(existsSync(smudgeMarker)).toBe(false);
+    expect(existsSync(extMarker)).toBe(false);
+    expect(existsSync(textconvMarker)).toBe(false);
   });
 });

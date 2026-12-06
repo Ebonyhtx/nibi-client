@@ -20,12 +20,84 @@ const TIMEOUT: Duration = Duration::from_secs(600);
 /// 读分支的命令不跑仓库的 hook 与 fsmonitor。
 const NO_HOOKS: [&str; 4] = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor="];
 
-/// 挡住 remote helper 的配置项（经 `GIT_CONFIG_PARAMETERS` 传入）。
-const GUARD: &str = "'alias.remote-none=version' 'alias.remote-none.command=version' \
-                     'alias.remote-/.command=version' 'fetch.bundleURI=' 'help.autocorrect=0'";
+/// 挡住 remote helper、hooks、fsmonitor 与默认 filter 的配置项（经 `GIT_CONFIG_PARAMETERS` 传入）。
+const BASE_FILTER_AND_HOOK_GUARD: &str =
+    "'alias.remote-none=version' 'alias.remote-none.command=version' \
+     'alias.remote-/.command=version' 'fetch.bundleURI=' 'help.autocorrect=0' \
+     'core.hooksPath=/dev/null' 'core.fsmonitor=' \
+     'filter.lfs.clean=' 'filter.lfs.smudge=' 'filter.lfs.process=' \
+     'filter.lfs.required=false' 'diff.lfs.textconv='";
 
 /// git 不交互地要凭据（git 的安全环境里有；worktree 也用，F55：以前写了两次）。
 pub(crate) const NO_TERMINAL_PROMPT: (&str, &str) = ("GIT_TERMINAL_PROMPT", "0");
+
+/// 为 `cwd` 下任意仓库补充自定义 `filter.*` / `diff.*` 外部命令禁用项，供 `git` 与 `worktree` 共用。
+pub(crate) async fn append_custom_driver_guards(
+    cwd: &Path,
+    env: &mut BTreeMap<String, String>,
+) {
+    env.entry("GIT_LFS_SKIP_SMUDGE".to_owned())
+        .or_insert_with(|| "1".to_owned());
+    env.entry("GIT_CONFIG_PARAMETERS".to_owned())
+        .or_insert_with(|| BASE_FILTER_AND_HOOK_GUARD.to_owned());
+    let mut command = nibi_kernel_proc::command("git");
+    command
+        .args([
+            "config",
+            "--null",
+            "--get-regexp",
+            r"^(filter|diff)\..*\.(clean|smudge|process|required|textconv|command)$",
+        ])
+        .current_dir(cwd)
+        .env_clear()
+        .envs(&*env)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let Ok(Ok(output)) = tokio::time::timeout(TIMEOUT, command.output()).await else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let mut extra = Vec::new();
+    let mut seen_filters = std::collections::BTreeSet::new();
+    let mut seen_diffs = std::collections::BTreeSet::new();
+    for record in raw.split('\0') {
+        let key = record.lines().next().unwrap_or("").trim();
+        if key.is_empty() {
+            continue;
+        }
+        let Some((section_and_driver, _field)) = key.rsplit_once('.') else {
+            continue;
+        };
+        if let Some(driver) = section_and_driver.strip_prefix("filter.") {
+            if driver.eq_ignore_ascii_case("lfs") || !seen_filters.insert(driver.to_owned()) {
+                continue;
+            }
+            let esc = driver.replace('\'', "'\\''");
+            extra.push(format!("'filter.{esc}.clean='"));
+            extra.push(format!("'filter.{esc}.smudge='"));
+            extra.push(format!("'filter.{esc}.process='"));
+            extra.push(format!("'filter.{esc}.required=false'"));
+        } else if let Some(driver) = section_and_driver.strip_prefix("diff.") {
+            if driver.eq_ignore_ascii_case("lfs") || !seen_diffs.insert(driver.to_owned()) {
+                continue;
+            }
+            let esc = driver.replace('\'', "'\\''");
+            extra.push(format!("'diff.{esc}.textconv='"));
+            extra.push(format!("'diff.{esc}.command='"));
+        }
+    }
+    if !extra.is_empty()
+        && let Some(base_params) = env.get_mut("GIT_CONFIG_PARAMETERS")
+    {
+        if !base_params.is_empty() {
+            base_params.push(' ');
+        }
+        base_params.push_str(&extra.join(" "));
+    }
+}
 
 /// 白名单投影后再加受限的变量：不提示输入、不走网络取对象、不用 ssh、
 /// PATH 只留绝对路径。
@@ -33,7 +105,7 @@ fn restricted(projected: BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut env = projected;
     for (name, value) in [
         ("GIT_ALLOW_PROTOCOL", "/"),
-        ("GIT_CONFIG_PARAMETERS", GUARD),
+        ("GIT_CONFIG_PARAMETERS", BASE_FILTER_AND_HOOK_GUARD),
         ("GIT_NO_LAZY_FETCH", "1"),
         ("GIT_NO_REPLACE_OBJECTS", "1"),
         NO_TERMINAL_PROMPT,
@@ -141,9 +213,11 @@ pub(crate) async fn status(
     if root.is_none() {
         return Ok(GitStatus::NotRepository);
     }
+    let mut env = restricted(projected);
+    append_custom_driver_guards(cwd, &mut env).await;
     let git = Git {
         cwd: cwd.to_path_buf(),
-        env: restricted(projected),
+        env,
     };
     let (branch, default_branch, status, recent_commits, user_name) = tokio::join!(
         git.branch(),
@@ -181,13 +255,28 @@ pub(crate) async fn diff(
     if root.is_none() {
         return Ok(GitDiff::NotRepository);
     }
+    let mut env = restricted(projected);
+    append_custom_driver_guards(cwd, &mut env).await;
     let git = Git {
         cwd: cwd.to_path_buf(),
-        env: restricted(projected),
+        env,
     };
     let (numstat, patch, untracked) = tokio::join!(
-        git.output(&["--no-optional-locks", "diff", "HEAD", "--numstat"]),
-        git.output(&["--no-optional-locks", "diff", "HEAD"]),
+        git.output(&[
+            "--no-optional-locks",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD",
+            "--numstat"
+        ]),
+        git.output(&[
+            "--no-optional-locks",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD"
+        ]),
         git.output(&[
             "--no-optional-locks",
             "ls-files",

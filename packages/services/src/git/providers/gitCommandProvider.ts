@@ -1,5 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { DEFAULT_GIT_COMMAND_TIMEOUT_MS, DEFAULT_GIT_OUTPUT_BYTES } from "../config.js";
+import { readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import {
+  appendGitConfigParameters,
+  DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+  DEFAULT_GIT_OUTPUT_BYTES,
+  getGitNullDevicePath,
+  getGitSubcommand,
+  isGitHookSensitiveCommand,
+} from "../config.js";
 import {
   createGitEnvironmentProvider,
   type GitEnvironmentProvider,
@@ -43,6 +52,132 @@ export interface GitCommandProvider {
 const DEFAULT_TIMEOUT_KILL_GRACE_MS = 2_000;
 const DEFAULT_TIMEOUT_FORCE_KILL_GRACE_MS = 2_000;
 const WINDOWS_TASKKILL_TIMEOUT_MS = 2_000;
+const DIFF_OPTION_SUBCOMMANDS = new Set(["diff", "show", "log"]);
+const BASE_GIT_CONFIG_GUARD_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+  ["core.fsmonitor", ""],
+  ["fetch.bundleURI", ""],
+  ["help.autocorrect", "0"],
+  ["alias.remote-none", "version"],
+  ["alias.remote-none.command", "version"],
+  ["alias.remote-/.command", "version"],
+  ["filter.lfs.clean", ""],
+  ["filter.lfs.smudge", ""],
+  ["filter.lfs.process", ""],
+  ["filter.lfs.required", "false"],
+  ["diff.lfs.textconv", ""],
+];
+
+function injectSafeDiffArgs(args: readonly string[]): string[] {
+  const subcommand = getGitSubcommand(args);
+  if (!subcommand || !DIFF_OPTION_SUBCOMMANDS.has(subcommand)) {
+    return [...args];
+  }
+  const hasNoExtDiff = args.includes("--no-ext-diff");
+  const hasNoTextconv = args.includes("--no-textconv");
+  if (hasNoExtDiff && hasNoTextconv) {
+    return [...args];
+  }
+  const result: string[] = [];
+  let injected = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index]!;
+    result.push(token);
+    if (!injected && token.toLowerCase() === subcommand && !args.slice(0, index).includes("--")) {
+      if (!hasNoExtDiff) result.push("--no-ext-diff");
+      if (!hasNoTextconv) result.push("--no-textconv");
+      injected = true;
+    }
+  }
+  return result;
+}
+
+function collectCustomDriverDisableEntries(
+  configContent: string,
+  entries: Array<readonly [string, string]>,
+  seenFilters: Set<string>,
+  seenDiffs: Set<string>,
+): void {
+  for (const rawLine of configContent.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("[") || !line.endsWith("]")) continue;
+    const quotedMatch = /^\[\s*(filter|diff)\s+"([^"\r\n]+)"\s*\]$/i.exec(line);
+    const dottedMatch = quotedMatch
+      ? null
+      : /^\[\s*(filter|diff)\.([^\]\s\r\n]+)\s*\]$/i.exec(line);
+    const section = (quotedMatch?.[1] ?? dottedMatch?.[1])?.toLowerCase();
+    const driver = (quotedMatch?.[2] ?? dottedMatch?.[2])?.trim();
+    if (!section || !driver || driver.toLowerCase() === "lfs") continue;
+    if (section === "filter" && !seenFilters.has(driver)) {
+      seenFilters.add(driver);
+      entries.push(
+        [`filter.${driver}.clean`, ""],
+        [`filter.${driver}.smudge`, ""],
+        [`filter.${driver}.process`, ""],
+        [`filter.${driver}.required`, "false"],
+      );
+    } else if (section === "diff" && !seenDiffs.has(driver)) {
+      seenDiffs.add(driver);
+      entries.push([`diff.${driver}.textconv`, ""], [`diff.${driver}.command`, ""]);
+    }
+  }
+}
+
+function readSafeRepoFilterEntries(
+  cwd: string,
+  globalConfigPath?: string,
+): Array<readonly [string, string]> {
+  const configPaths: string[] = [];
+  if (globalConfigPath?.trim()) {
+    configPaths.push(globalConfigPath.trim());
+  }
+  let current = resolve(cwd);
+  for (let depth = 0; depth < 16; depth += 1) {
+    const dotGitPath = join(current, ".git");
+    try {
+      const info = statSync(dotGitPath);
+      if (info.isDirectory()) {
+        configPaths.push(join(dotGitPath, "config"));
+        break;
+      }
+      if (info.isFile()) {
+        const pointer = readFileSync(dotGitPath, "utf8");
+        const match = /^\s*gitdir:\s*(.+)$/im.exec(pointer);
+        if (match?.[1]) {
+          const gitDir = resolve(current, match[1].trim());
+          configPaths.push(join(gitDir, "config"));
+          try {
+            const commonDirRaw = readFileSync(join(gitDir, "commondir"), "utf8");
+            const commonDir = commonDirRaw.trim();
+            if (commonDir) {
+              configPaths.push(join(resolve(gitDir, commonDir), "config"));
+            }
+          } catch {
+            // Standard worktrees without commondir need only gitDir/config.
+          }
+        }
+        break;
+      }
+    } catch {
+      // Directory not present or inaccessible; continue walking up.
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+
+  const entries: Array<readonly [string, string]> = [];
+  const seenFilters = new Set<string>();
+  const seenDiffs = new Set<string>();
+  for (const configPath of new Set(configPaths)) {
+    try {
+      const content = readFileSync(configPath, "utf8");
+      collectCustomDriverDisableEntries(content, entries, seenFilters, seenDiffs);
+    } catch {
+      // Ignore missing or unreadable config files.
+    }
+  }
+  return entries;
+}
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -96,9 +231,29 @@ export function createGitCommandProvider(options?: {
 
       const timeoutMs = command.timeoutMs ?? DEFAULT_GIT_COMMAND_TIMEOUT_MS;
       const maxOutputBytes = command.maxOutputBytes ?? DEFAULT_GIT_OUTPUT_BYTES;
-      const env = {
-        ...environmentProvider.createCommandEnv(),
+      const baseEnv = environmentProvider.createCommandEnv();
+      const mergedBaseEnv = {
+        ...baseEnv,
         ...command.env,
+      };
+      const effectiveArgs = injectSafeDiffArgs(command.args);
+      const customDriverEntries = isGitHookSensitiveCommand(effectiveArgs)
+        ? []
+        : readSafeRepoFilterEntries(command.cwd, mergedBaseEnv.GIT_CONFIG_GLOBAL);
+      const guardEntries: Array<readonly [string, string]> = [
+        ...BASE_GIT_CONFIG_GUARD_ENTRIES,
+        ...(!isGitHookSensitiveCommand(effectiveArgs)
+          ? ([["core.hooksPath", getGitNullDevicePath()]] as const)
+          : []),
+        ...customDriverEntries,
+      ];
+      const env: NodeJS.ProcessEnv = {
+        ...mergedBaseEnv,
+        GIT_LFS_SKIP_SMUDGE: mergedBaseEnv.GIT_LFS_SKIP_SMUDGE ?? "1",
+        GIT_CONFIG_PARAMETERS: appendGitConfigParameters(
+          mergedBaseEnv.GIT_CONFIG_PARAMETERS,
+          guardEntries,
+        ),
       };
       const startedAt = Date.now();
 
@@ -114,7 +269,7 @@ export function createGitCommandProvider(options?: {
         let outputTruncated = false;
         let settled = false;
 
-        const child = spawn(binaryPath, command.args, {
+        const child = spawn(binaryPath, effectiveArgs, {
           cwd: command.cwd,
           env,
           stdio: [command.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],

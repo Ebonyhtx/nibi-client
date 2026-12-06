@@ -73,6 +73,7 @@ export function getGitCommandEnv(): NodeJS.ProcessEnv {
 
   return {
     ...env,
+    GIT_LFS_SKIP_SMUDGE: "1",
     GIT_OPTIONAL_LOCKS: "0",
     GIT_PAGER: "cat",
     PAGER: "cat",
@@ -80,6 +81,51 @@ export function getGitCommandEnv(): NodeJS.ProcessEnv {
     LC_ALL: "C",
     LANG: "C",
   };
+}
+
+const HOOK_SENSITIVE_GIT_SUBCOMMANDS = new Set(["commit", "push"]);
+
+export function getGitSubcommand(args: readonly string[]): string | null {
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index];
+    if (!token) continue;
+    if (token === "--") break;
+    if (token === "-C" || token === "-c" || token === "--git-dir" || token === "--work-tree") {
+      index += 1;
+      continue;
+    }
+    if (token.startsWith("-")) continue;
+    return token.toLowerCase();
+  }
+  return null;
+}
+
+export function isGitHookSensitiveCommand(args: readonly string[]): boolean {
+  const subcommand = getGitSubcommand(args);
+  return subcommand !== null && HOOK_SENSITIVE_GIT_SUBCOMMANDS.has(subcommand);
+}
+
+function escapeGitConfigParameterValue(value: string): string {
+  return value.replace(/'/g, "'\\''");
+}
+
+export function formatGitConfigParameters(
+  entries: ReadonlyArray<readonly [string, string]>,
+): string {
+  return entries
+    .map(([key, value]) => `'${escapeGitConfigParameterValue(`${key}=${value}`)}'`)
+    .join(" ");
+}
+
+export function appendGitConfigParameters(
+  existing: string | undefined,
+  entries: ReadonlyArray<readonly [string, string]>,
+): string {
+  const encoded = formatGitConfigParameters(entries);
+  const trimmedExisting = existing?.trim();
+  if (!trimmedExisting) return encoded;
+  if (!encoded) return trimmedExisting;
+  return `${trimmedExisting} ${encoded}`;
 }
 
 export function getGitNullDevicePath(): string {
