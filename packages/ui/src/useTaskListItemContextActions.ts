@@ -9,7 +9,7 @@ import { readLastSelectedEditorId } from "@/lib/editorPreference.js";
 import { sortInstalledEditorsForOpenWith } from "@/lib/openWithEditors.js";
 import { logger } from "@/logger.js";
 
-interface TaskPathState {
+export interface TaskPathState {
   loading: boolean;
   path: string | null;
   exists: boolean;

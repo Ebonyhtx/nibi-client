@@ -49,13 +49,13 @@ describe("data sync single entry", () => {
     const skills = readSourceText(`${UI_SRC}/settings/SkillsSection.tsx`);
     const mcp = readSourceText(`${UI_SRC}/settings/McpSettingsSection.tsx`);
     const plugins = readSourceText(`${UI_SRC}/settings/PluginsSection.tsx`);
-    const header = readSourceText(`${UI_SRC}/WorkspaceHeaderSections.tsx`);
+    const header = readSourceText(`${UI_SRC}/WorkspaceHeaderSections/WorkspaceHeaderTaskMenu.tsx`);
     const settingsPage = readSourceText(`${UI_SRC}/SettingsPage.tsx`);
 
     expect(skills).toContain('<DataSyncEntryButton category="skills"');
     expect(mcp).toContain('<DataSyncEntryButton category="mcp"');
     // 插件市场的「重装到设备」语义是把手头插件推到目标设备，必须落到 plugins 分类。
-    expect(plugins).toContain('<DataSyncEntryButton');
+    expect(plugins).toContain("<DataSyncEntryButton");
     expect(plugins).toContain('category="plugins"');
     expect(header).toContain("<DataSyncEntryMenuItems");
     expect(settingsPage).toContain("initialCategory={dataSyncCategoryTarget}");

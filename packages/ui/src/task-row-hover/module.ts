@@ -4,7 +4,7 @@
  */
 export const taskRowHoverModule = {
   id: "task-row-hover",
-  requires: ["shared", "ui"],
+  requires: ["shared", "ui", "ui-workspace-header-sections"],
   provides: ["task-row-hover"],
   publicEntrypoints: ["index.ts", "contract.ts"],
 } as const;

@@ -314,7 +314,7 @@ modules:
     roots:
       - packages/ui/src/task-row-hover
     managed: true
-    requires: [shared, ui]
+    requires: [shared, ui, ui-workspace-header-sections]
     publicEntrypoints:
       - packages/ui/src/task-row-hover/index.ts
       - packages/ui/src/task-row-hover/contract.ts
@@ -826,6 +826,7 @@ modules:
       - services
       - shared
       - ui
+      - ui-bots-dialog
     publicEntrypoints:
       - packages/ui/src/web-remote-control/index.ts
       - packages/ui/src/web-remote-control/contract.ts
@@ -1404,6 +1405,66 @@ modules:
     layers:
       adapters: .
     owner: desktop
+  # ui-permission-dialog：由 architecture:adopt 登记
+  - id: ui-permission-dialog
+    roots:
+      - packages/ui/src/PermissionDialog
+    managed: true
+    requires:
+      - shared
+      - ui
+    publicEntrypoints:
+      - packages/ui/src/PermissionDialog/index.ts
+      - packages/ui/src/PermissionDialog/contract.ts
+    layers:
+      ui: .
+    owner: conversation
+  # ui-workspace-header-sections：由 architecture:adopt 登记
+  - id: ui-workspace-header-sections
+    roots:
+      - packages/ui/src/WorkspaceHeaderSections
+    managed: true
+    requires:
+      - shared
+      - ui
+    publicEntrypoints:
+      - packages/ui/src/WorkspaceHeaderSections/index.ts
+      - packages/ui/src/WorkspaceHeaderSections/contract.ts
+      - packages/ui/src/WorkspaceHeaderSections/WorkspaceContextPath.tsx
+      - packages/ui/src/WorkspaceHeaderSections/WorkspaceLastActivity.tsx
+      - packages/ui/src/WorkspaceHeaderSections/workspaceContextPathFormat.ts
+    layers:
+      ui: .
+    owner: conversation
+  # ui-bots-dialog：由 architecture:adopt 登记
+  - id: ui-bots-dialog
+    roots:
+      - packages/ui/src/BotsDialog
+    managed: true
+    requires:
+      - shared
+      - ui
+    publicEntrypoints:
+      - packages/ui/src/BotsDialog/index.ts
+      - packages/ui/src/BotsDialog/contract.ts
+      - packages/ui/src/BotsDialog/shared.tsx
+    layers:
+      ui: .
+    owner: remote
+  # ui-file-menu-actions：由 architecture:adopt 登记
+  - id: ui-file-menu-actions
+    roots:
+      - packages/ui/src/file-menu
+    managed: true
+    requires:
+      - shared
+      - ui
+    publicEntrypoints:
+      - packages/ui/src/file-menu/index.ts
+      - packages/ui/src/file-menu/contract.ts
+    layers:
+      ui: .
+    owner: conversation
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。
@@ -1886,15 +1947,6 @@ exceptions:
       - packages/ui/src/v4/imageFilePreviewContext.ts
     reason: >-
       按上游 ConversationImageFileMention / useImageFilePreview 移植的图片文件引用预览链路： 行级 workspace 上下文注入、宿主读取 hook 与行内预览按钮，复用既有 image-preview-editor、 markdownFileLink 和 codeViewer，不新增跨层依赖。packages/ui 仍是 managed:false 的遗留大区， 按文件准入，不接管整目录。
-
-  - id: ui-file-menu-actions
-    rule: unmanaged-new-file
-    paths:
-      - packages/ui/src/file-menu/FileSaveAsMenuItem.tsx
-      - packages/ui/src/file-menu/fileCopy.ts
-      - packages/ui/src/file-menu/index.ts
-    reason: >-
-      按上游 file-menu/FileSaveAsMenuItem + fileCopy 移植的「另存为」动作：把 workspace 文件 字节写到本地、限制大小并在失败时如实提示，供 OpenSplitButton、消息文件链接和文件树共用。 只依赖既有 platform/fileService 能力，不新增跨层依赖；packages/ui 仍是 managed:false 的 遗留大区，按文件准入，不接管整目录。
 
   - id: tier2-managed-worktree-phase1
     rule: unmanaged-new-file

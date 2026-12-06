@@ -1,118 +1,22 @@
-/* eslint-disable max-lines -- ProviderSettingsCard 集中维护 Bot 凭据、二维码和绑定状态机展示；后续拆分 provider 子组件后移除。 */
-import {
-  CircleAlert,
-  Clock3,
-  Copy,
-  ExternalLink,
-  KeyRound,
-  LoaderCircle,
-  QrCode,
-  Unlink,
-} from "lucide-react";
-import QRCode from "qrcode";
-import { useEffect, useState, type ReactNode } from "react";
+// Bot 凭据、二维码和绑定状态机卡片主体（详情面板已拆至 ProviderDetailPanels 子组件）。
+import type { ReactNode } from "react";
+import { ExternalLink, LoaderCircle, QrCode, Unlink } from "lucide-react";
 import type { BotConfig, BotServiceStatus } from "@nibi/shared";
 import { isFeishuBotProvider } from "@nibi/shared";
+import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
-import { Input } from "@/components/ui/input.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { SettingsGroupCard, SettingsRow } from "@/settings/SettingsPageParts.js";
-import { cn } from "@/components/lib/utils.js";
-import { logger } from "@/logger.js";
+import {
+  BindCodeDetailPanel,
+  DeliveryFailureDetailPanel,
+  DetailPanel,
+  FeishuRegistrationDetailPanel,
+  RuntimeErrorDetailPanel,
+  TelegramBotFatherQrPanel,
+  WeixinRegistrationDetailPanel,
+} from "./ProviderDetailPanels.js";
 import type { BindCodeState, FeishuRegistrationState, WeixinRegistrationState } from "./shared.js";
-import { PrivateDeliveryRetry } from "@/BotsDialog/PrivateDeliveryRetry.js";
-import { TELEGRAM_BOTFATHER_URL, formatBindCountdown } from "./shared.js";
-
-function DetailPanel({ children }: { children: ReactNode }) {
-  return (
-    <div className="rounded-xl border border-card-border/75 bg-card/80 p-3.5 shadow-[var(--nibi-shadow-card)]">
-      {children}
-    </div>
-  );
-}
-
-function TelegramBotFatherQrPanel({
-  credentialValue,
-  secretSaving,
-  onCredentialValueChange,
-  onSaveSecret,
-}: {
-  credentialValue: string;
-  secretSaving: boolean;
-  onCredentialValueChange: (value: string) => void;
-  onSaveSecret: () => void;
-}) {
-  const { intl } = useNibiIntl();
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void QRCode.toDataURL(TELEGRAM_BOTFATHER_URL, {
-      margin: 1,
-      width: 220,
-    })
-      .then((dataUrl) => {
-        if (!cancelled) {
-          setQrDataUrl(dataUrl);
-        }
-      })
-      .catch((error: unknown) => {
-        logger.error(
-          "[BotsDialog] 生成 Telegram BotFather 二维码失败",
-          error instanceof Error ? error.message : String(error),
-        );
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  return (
-    <DetailPanel>
-      <div className="flex flex-wrap items-start justify-center gap-4">
-        {qrDataUrl ? (
-          <img
-            src={qrDataUrl}
-            alt={intl.formatMessage({ id: "bots.telegramBotFatherQrAlt" })}
-            className="size-40 shrink-0 rounded-xl border border-border bg-white p-2 shadow-xs"
-          />
-        ) : null}
-        <div className="min-w-52 flex-1 space-y-3 text-ui-base text-foreground-subtle">
-          <div>{intl.formatMessage({ id: "bots.telegramBotFatherScanHint" })}</div>
-          <div className="rounded-md bg-surface px-2 py-1 font-mono text-foreground">
-            @BotFather
-          </div>
-          <div className="flex w-full min-w-0 items-center gap-2">
-            <Input
-              size="lg"
-              type="password"
-              value={credentialValue}
-              onChange={(event) => onCredentialValueChange(event.target.value)}
-              placeholder={intl.formatMessage({
-                id: "bots.credentialPlaceholder",
-              })}
-              className="min-w-0 flex-1"
-              disabled={secretSaving}
-            />
-            <Button
-              variant="outline"
-              size="lg"
-              onClick={onSaveSecret}
-              disabled={secretSaving || !credentialValue.trim()}
-            >
-              {secretSaving ? (
-                <LoaderCircle className="size-4 animate-spin" />
-              ) : (
-                <KeyRound className="size-4" />
-              )}
-              {intl.formatMessage({ id: "bots.saveSecret" })}
-            </Button>
-          </div>
-        </div>
-      </div>
-    </DetailPanel>
-  );
-}
 
 export function ProviderSettingsCard({
   bot,
@@ -257,192 +161,28 @@ export function ProviderSettingsCard({
   }
 
   if (isFeishuLike && hasRuntimeError) {
-    const errorCode = runtime.message?.match(/\b\d{7,}\b/)?.[0];
     detail = (
-      <DetailPanel>
-        <div className="flex items-start gap-2">
-          <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
-          <div className="min-w-0 flex-1">
-            <div className="text-ui-base font-medium text-foreground">
-              {intl.formatMessage({
-                id: isConnected
-                  ? bot.provider === "lark"
-                    ? "bots.runtime.larkConnectionInterrupted"
-                    : "bots.runtime.feishuConnectionInterrupted"
-                  : bot.provider === "lark"
-                    ? "bots.runtime.cannotConnectLark"
-                    : "bots.runtime.cannotConnectFeishu",
-              })}
-            </div>
-            <div className="mt-1 text-ui-base leading-5 text-foreground-subtle">
-              {intl.formatMessage({
-                id: isConnected
-                  ? bot.provider === "lark"
-                    ? "bots.runtime.larkConnectionRecoverySuggestion"
-                    : "bots.runtime.feishuConnectionRecoverySuggestion"
-                  : "bots.runtime.connectionBlocksBinding",
-              })}
-            </div>
-            <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-base leading-5">
-              {errorCode ? (
-                <>
-                  <dt className="text-foreground-subtle">
-                    {intl.formatMessage({ id: "bots.runtime.errorCode" })}
-                  </dt>
-                  <dd className="min-w-0 break-all font-mono text-foreground">{errorCode}</dd>
-                </>
-              ) : null}
-              <dt className="text-foreground-subtle">
-                {intl.formatMessage({ id: "bots.runtime.errorDetail" })}
-              </dt>
-              <dd className="min-w-0 break-words text-foreground">
-                {runtime.message ?? intl.formatMessage({ id: "bots.runtime.unknownError" })}
-              </dd>
-            </dl>
-          </div>
-        </div>
-      </DetailPanel>
+      <RuntimeErrorDetailPanel
+        provider={bot.provider}
+        isConnected={isConnected}
+        runtime={runtime}
+      />
     );
   } else if (showBindCode) {
-    const bindCommand = `/bind ${bindCode.code}`;
     detail = (
-      <DetailPanel>
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-ui-base font-medium text-foreground">
-              {intl.formatMessage({ id: "bots.bindCommand" })}
-            </div>
-            <div className="mt-1 text-ui-base leading-5 text-foreground-subtle">
-              {intl.formatMessage({ id: "bots.bindCommandGuide" })}
-            </div>
-          </div>
-          <Button variant="ghost" size="sm" onClick={onCreateBindCode}>
-            <QrCode className="size-3" />
-            {intl.formatMessage({ id: "bots.setup.refreshBindCode" })}
-          </Button>
-        </div>
-        <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md bg-surface px-2 py-1.5">
-          <span
-            className={cn(
-              "min-w-0 break-all font-mono text-ui-base leading-5",
-              bindExpired ? "text-foreground-subtle" : "text-foreground",
-            )}
-          >
-            {bindCommand}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onCopyBindCommand}
-            disabled={bindExpired}
-            title={intl.formatMessage({ id: "bots.copyBindCommand" })}
-          >
-            <Copy className="size-4" />
-            {intl.formatMessage({ id: "bots.copyBindCommand" })}
-          </Button>
-        </div>
-        <ol className="mt-2 list-decimal space-y-1 pl-4 text-ui-base leading-5 text-foreground-subtle">
-          <li>{intl.formatMessage({ id: "bots.bindCommandStep.copy" })}</li>
-          <li>{intl.formatMessage({ id: "bots.bindCommandStep.openChat" })}</li>
-          <li>{intl.formatMessage({ id: "bots.bindCommandStep.send" })}</li>
-        </ol>
-        <div className="mt-2 flex items-center gap-2 text-ui-base text-foreground-subtle">
-          <Clock3 className="size-3" />
-          {bindExpired
-            ? intl.formatMessage({ id: "bots.bindCodeExpired" })
-            : intl.formatMessage(
-                { id: "bots.bindCodeExpires" },
-                { time: formatBindCountdown(bindRemainingMs) },
-              )}
-        </div>
-        <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface">
-          <div
-            key={bindCode.code}
-            className={cn(
-              "h-full origin-left rounded-full transition-transform duration-300 ease-linear",
-              bindExpired
-                ? "bg-border"
-                : bindCountdownProgress <= 10
-                  ? "bg-destructive"
-                  : bindRemainingMs <= 10_000
-                    ? "bg-warning"
-                    : "bg-primary",
-            )}
-            style={{ transform: `scaleX(${bindCountdownProgress / 100})` }}
-          />
-        </div>
-      </DetailPanel>
+      <BindCodeDetailPanel
+        bindCode={bindCode}
+        bindExpired={bindExpired}
+        bindRemainingMs={bindRemainingMs}
+        bindCountdownProgress={bindCountdownProgress}
+        onCreateBindCode={onCreateBindCode}
+        onCopyBindCommand={onCopyBindCommand}
+      />
     );
   } else if (hasActiveFeishuRegistration) {
-    detail = (
-      <DetailPanel>
-        <div className="flex flex-wrap items-start justify-center gap-4">
-          {feishuRegistration.qrDataUrl ? (
-            <img
-              src={feishuRegistration.qrDataUrl}
-              alt={intl.formatMessage({ id: "bots.feishuRegistrationQrAlt" })}
-              className="size-40 shrink-0 rounded-xl border border-border bg-white p-2 shadow-xs"
-            />
-          ) : null}
-          <div className="min-w-52 flex-1 space-y-3 text-ui-base text-foreground-subtle">
-            <div>
-              {intl.formatMessage({
-                id: `bots.feishuRegistrationScanHint.${feishuRegistration.domain}`,
-              })}
-            </div>
-            <div className="rounded-md bg-surface px-2 py-1 font-mono text-foreground">
-              {feishuRegistration.userCode}
-            </div>
-            <div>
-              {feishuRegistration.status === "pending" ? (
-                <span className="inline-flex items-center gap-1">
-                  <LoaderCircle className="size-3 animate-spin" />
-                  {intl.formatMessage({ id: "common.loading" })}
-                </span>
-              ) : (
-                (feishuRegistration.message ??
-                intl.formatMessage({
-                  id: `bots.feishuRegistration.${feishuRegistration.status}`,
-                }))
-              )}
-            </div>
-          </div>
-        </div>
-      </DetailPanel>
-    );
+    detail = <FeishuRegistrationDetailPanel registration={feishuRegistration} />;
   } else if (hasActiveWeixinRegistration) {
-    detail = (
-      <DetailPanel>
-        <div className="flex flex-wrap items-start justify-center gap-4">
-          {weixinRegistration.qrDataUrl ? (
-            <img
-              src={weixinRegistration.qrDataUrl}
-              alt={intl.formatMessage({ id: "bots.weixinRegistrationQrAlt" })}
-              className="size-40 shrink-0 rounded-xl border border-border bg-white p-2 shadow-xs"
-            />
-          ) : null}
-          <div className="min-w-52 flex-1 space-y-3 text-ui-base text-foreground-subtle">
-            <div>{intl.formatMessage({ id: "bots.weixinRegistrationScanHint" })}</div>
-            <div>
-              {weixinRegistration.status === "pending" ||
-              weixinRegistration.status === "scanned" ? (
-                <span className="inline-flex items-center gap-1">
-                  <LoaderCircle className="size-3 animate-spin" />
-                  {intl.formatMessage({
-                    id: `bots.weixinRegistration.${weixinRegistration.status}`,
-                  })}
-                </span>
-              ) : (
-                (weixinRegistration.message ??
-                intl.formatMessage({
-                  id: `bots.weixinRegistration.${weixinRegistration.status}`,
-                }))
-              )}
-            </div>
-          </div>
-        </div>
-      </DetailPanel>
-    );
+    detail = <WeixinRegistrationDetailPanel registration={weixinRegistration} />;
   }
 
   return (
@@ -454,26 +194,11 @@ export function ProviderSettingsCard({
         detail={
           bot.enabled && runtime?.deliveryError ? (
             <>
-              <DetailPanel>
-                <div role="alert" className="min-w-0 space-y-2 text-ui-base">
-                  <div className="font-medium text-destructive">
-                    {intl.formatMessage({ id: "bots.runtime.deliveryFailed" })}
-                  </div>
-                  <div className="text-foreground-subtle">
-                    {intl.formatMessage({ id: "bots.runtime.deliveryFailedDescription" })}
-                  </div>
-                  <div className="whitespace-pre-wrap break-all text-foreground-subtle">
-                    {runtime.deliveryError}
-                  </div>
-                  {runtime.deliveryRetryId ? (
-                    <PrivateDeliveryRetry
-                      key={runtime.deliveryRetryId}
-                      botId={bot.id}
-                      deliveryId={runtime.deliveryRetryId}
-                    />
-                  ) : null}
-                </div>
-              </DetailPanel>
+              <DeliveryFailureDetailPanel
+                botId={bot.id}
+                deliveryError={runtime.deliveryError}
+                deliveryRetryId={runtime.deliveryRetryId}
+              />
               {detail}
             </>
           ) : (
