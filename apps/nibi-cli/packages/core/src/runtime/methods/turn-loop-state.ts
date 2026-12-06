@@ -12,7 +12,7 @@ import type {
 } from "../deps.js";
 import type { ActiveTurnSteeringState } from "../types.js";
 import type { ModelToolContract, SubagentRunOptions } from "@nibi/contracts";
-import type { DrainedPendingInputDiagnostics, ModelExecutionContext } from "../types.js";
+import type { DrainedPendingInputDiagnostics } from "../types.js";
 import type { TurnMachineImpl } from "../deps.js";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 

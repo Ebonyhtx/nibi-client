@@ -1556,7 +1556,7 @@ function scanOfficialCache(
   // 不能简单选择最高 semver，否则官方回滚版本时仍会错误加载旧缓存。
   const bundledRoots = loadBundledOfficialPluginRootsSync(storageRoot);
   if (bundledRoots !== undefined) {
-    for (const rootPath of bundledRoots) {
+    for (const _rootPath of bundledRoots) {
       throwIfAborted(options);
     }
     return resolveBundledRootsAgainstInstalledRecords(storageRoot, bundledRoots);

@@ -108,9 +108,7 @@ import { optionalModelSelectionFromString } from "./model-mapper.js";
 import {
   ProtocolRequestError,
   assertExpectedRevision,
-  createProtocolLogger,
   createProtocolRootTraceContext,
-  protocolTraceFromTraceContext,
   parseParams,
   requireSession,
   type NibiProtocolAgentServerContext,

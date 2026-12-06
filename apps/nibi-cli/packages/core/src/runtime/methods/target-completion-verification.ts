@@ -349,19 +349,6 @@ function evaluateRuntimeAcceptance(
   });
 }
 
-/**
- * 把本工作区生效的插件验收合同摊平成 prompt 段。
- *
- * 多个插件各带一份合同时全部注入：宿主的语义是「所有 required 检查都得过」，
- * 没有优先级的空间——优先级只会让某个插件的门禁可以被另一个插件绕过。
- * 同名检查按「插件名:检查 id」去重，避免不同插件用通用 id（如 `gate`）互相覆盖。
- */
-function formatAcceptancePromptForVerifier(
-  runtime: AgentRuntimeInternal,
-): GoalCompletionVerificationAcceptancePrompt | undefined {
-  return buildAcceptanceVerifierPrompt(runtime.config.pluginAcceptance ?? []);
-}
-
 /** 纯函数版本：便于单测与预览直接调用同一份实现（不要在别处重写一遍）。 */
 export function buildAcceptanceVerifierPrompt(
   contracts: readonly ActivePluginAcceptance[],

@@ -13,10 +13,7 @@ import {
   type CliMemoryDiagnosticCounters,
   type MemoryDiagnosticsConfig,
 } from "@nibi/shared";
-import {
-  createMemoryDiagnosticRecorder,
-  MEMORY_DIAGNOSTIC_INTERVAL_MS,
-} from "./recorder.js";
+import { createMemoryDiagnosticRecorder } from "./recorder.js";
 import { writeMemoryDiagnostic } from "./storage.js";
 import { createAllocationProfiler } from "./profiler.js";
 import type {

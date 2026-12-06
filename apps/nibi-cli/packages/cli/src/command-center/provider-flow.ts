@@ -119,10 +119,10 @@ export function parseProviderRenameArgs(
 export function customProviderStep(values: readonly string[]): CustomProviderStep {
   const [baseUrl, modelId, cw, mo, modalities, reasoning, apiKey] = values;
   const limits = parseLimits(cw, mo);
-  const base = { baseUrl, modelId, ...(limits ?? {}) };
   if (!baseUrl) return { step: 0 };
   if (!modelId) return { step: 1, baseUrl };
   if (!limits) return { step: 2, baseUrl, modelId };
+  const base = { baseUrl, modelId, ...limits };
   if (modalities === undefined) return { ...base, step: 3 };
   const modalityList = parseList(modalities) ?? [];
   if (reasoning === undefined) return { ...base, modalities: modalityList, step: 4 };

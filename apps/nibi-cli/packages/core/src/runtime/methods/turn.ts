@@ -21,7 +21,6 @@ import type {
   MessageId,
   MessagePart,
   Model,
-  ModelSelection,
   QueryId,
   SessionEvent,
   SessionGoal,
@@ -325,9 +324,7 @@ export async function executeTurnCommand(
         turnTraceContext,
         "regular",
         creationFailure === undefined,
-        {
-          ...(options?.inputId === undefined ? {} : { inputId: options.inputId }),
-        },
+        options?.inputId === undefined ? {} : { inputId: options.inputId },
       );
       this.logger?.info("Turn started", {
         ...traceContextToLogContext(turnTraceContext),

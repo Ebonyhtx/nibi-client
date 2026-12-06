@@ -636,7 +636,7 @@ export class SqliteSessionStore
         messageRepository.saveMessage(this.db, {
           ...contextMessage.info,
           metadata: {
-            ...(contextMessage.info.metadata ?? {}),
+            ...contextMessage.info.metadata,
             sharedContextStatus: input.status,
           },
         });

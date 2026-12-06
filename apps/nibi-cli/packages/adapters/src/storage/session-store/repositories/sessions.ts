@@ -369,8 +369,6 @@ const ARTIFACT_SCHEMES = ["nibi-artifact://", "zcode-artifact://"] as const;
 /** 一条 `in (…)` 里最多的 id。 */
 const SQL_ID_CHUNK = 400;
 
-type ArtifactScheme = (typeof ARTIFACT_SCHEMES)[number];
-
 function asSessionId(value: string): SessionId {
   return value as SessionId;
 }

@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { RuntimeConfigPatch } from "@nibi/contracts";
 
 const stringRecordSchema = z.record(z.string(), z.string());
-const unknownRecordSchema = z.record(z.string(), z.unknown());
 const positiveNumberSchema = z.number().finite().positive();
 const positiveIntegerSchema = z.number().int().positive();
 const modelStreamSchema = z.object({
@@ -495,10 +494,6 @@ function formatMcpServerError(error: z.ZodError): string {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readPositiveNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 function parseSkillsRuntimeConfig(

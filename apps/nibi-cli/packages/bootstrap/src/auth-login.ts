@@ -15,7 +15,6 @@ export type {
 } from "./auth-login-contract.js";
 import {
   NibiCliLoginError,
-  type CodingPlanProviderId,
   type LoginNibiCliOptions,
   type LoginNibiCliResult,
   type ConfigureCodingPlanApiKeyOptions,

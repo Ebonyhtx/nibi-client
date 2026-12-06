@@ -96,6 +96,7 @@ export async function prepareProtocolStartupStorage(options: {
   void acknowledgement.catch(() => {});
   let store: SqliteSessionStore | undefined;
   let failure: unknown;
+  let closeError: unknown;
   const write = (frame: unknown) =>
     new Promise<void>((resolve, reject) => {
       options.output.write(`${JSON.stringify(frame)}\n`, (error?: Error | null) =>
@@ -141,7 +142,8 @@ export async function prepareProtocolStartupStorage(options: {
     try {
       store?.close();
     } catch (error) {
-      if (!failure) throw error;
+      if (!failure) closeError = error;
     }
   }
+  if (closeError !== undefined) throw closeError;
 }

@@ -10,16 +10,13 @@ import { mapAttachmentRefsToTurnAttachments } from "../attachment-refs.js";
 import {
   applyHeldQueueDisposition,
   hasPromptInput,
-  resolveOrdinaryQueueModelSelection,
   resolveSubmittedExecutionState,
   V4InputAdmissionRejectedError,
 } from "../input-admission.js";
 import { inputIntentMetadata } from "../input-intent.js";
 import {
-  resolveTurnAutomationId,
   startPromptTurn,
   turnBackgroundAttributionOf,
-  V4PromptRejectedError,
 } from "../prompt-turn.js";
 import { requireRecord } from "../record-access.js";
 import type { V4CommandCoreHost, V4SessionRecordView } from "../types.js";
@@ -54,10 +51,6 @@ async function sendText(
   ) {
     throw new V4InputAdmissionRejectedError("proto.invalidPayload", "input must not be empty");
   }
-  const activeAutomationId = resolveTurnAutomationId({
-    automationId: rawPayload.automationId,
-    inputId: envelope.commandId,
-  });
   const payload: CommandPayloadMap["sendText"] = rawPayload;
   // canonical intent 必须和 admission 看同一份净荷。
   const intentEnvelope = envelope;
@@ -153,8 +146,6 @@ async function sendText(
       // 抢占完成后的 startNow 会先落 deferred queue，待 lease 释放后再被自动 drain。
       ...(forceStartNow ? { requireIdle: true } : {}),
     });
-  } catch (error) {
-    throw error;
   } finally {
     releaseForegroundPromotionLease();
   }

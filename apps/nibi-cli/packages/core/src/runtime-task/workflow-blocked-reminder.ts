@@ -148,7 +148,7 @@ export class WorkflowBlockedReminderClock {
     const live = this.host.liveRunIds();
     if (this.sent.size > 0) {
       const alive = new Set(live);
-      for (const runId of [...this.sent.keys()]) {
+      for (const runId of Array.from(this.sent.keys())) {
         if (!alive.has(runId)) this.sent.delete(runId);
       }
     }

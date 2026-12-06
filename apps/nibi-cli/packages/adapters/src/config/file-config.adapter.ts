@@ -8,7 +8,6 @@ import type { RuntimeConfigPatch, UiLocale } from "@nibi/contracts";
 import { z } from "zod";
 import { resolveCliRoot } from "../cli-storage-root.js";
 import {
-  CANONICAL_CUA_PLUGIN_ID,
   canonicalizePluginId,
   parseConfigFileToRuntimePatchWithDiagnostics,
   pluginIdAliases,

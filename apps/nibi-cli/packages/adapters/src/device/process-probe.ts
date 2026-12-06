@@ -10,7 +10,6 @@ import {
   groupProcessTrees,
   isSamplablePid,
   toSample,
-  PROCESS_PROBE_SAMPLE_TIMEOUT_MS,
   resolveProcessProbeSampleTimeoutMs,
   type ProcessProbeExecFile,
   type ProcessProbeSample,

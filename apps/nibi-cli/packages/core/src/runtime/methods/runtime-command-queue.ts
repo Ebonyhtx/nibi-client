@@ -23,12 +23,6 @@ import type {
 } from "../types.js";
 
 export function enqueueRuntimeCommand(this: AgentRuntimeInternal, command: RuntimeCommand): void {
-  const sourceTaskId =
-    command.mode === "task-notification"
-      ? command.taskId
-      : command.mode === "subagent-message"
-        ? command.agentId
-        : undefined;
   this.runtimeCommandQueue.enqueue(command);
   if (command.mode === "task-notification") {
     this.logger?.info?.("Background task notification enqueued into runtime command queue", {

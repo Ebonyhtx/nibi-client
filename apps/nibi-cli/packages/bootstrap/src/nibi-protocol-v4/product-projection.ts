@@ -755,7 +755,7 @@ export class ProductProjection {
     const running = seed.running.filter((item) => allowed.has(item.childSessionId));
     const runningIds = new Set(running.map((item) => item.childSessionId));
     // 幽灵 child 的终态事实同步出计数侧表：manifest 是权威目录，计数只认它名下的身份。
-    for (const childId of [...this.subagentOutcomeByChildId.keys()]) {
+    for (const childId of Array.from(this.subagentOutcomeByChildId.keys())) {
       if (!allowed.has(childId)) this.subagentOutcomeByChildId.delete(childId);
     }
     const dismissed = this.snapshot.activitySummaryDismissed;

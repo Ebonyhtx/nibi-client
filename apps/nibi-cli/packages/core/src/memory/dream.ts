@@ -1,5 +1,4 @@
 import { mkdir, readFile, stat, unlink, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { joinPathLikeRoot } from "./directory.js";
 
 import type { ModelToolCall } from "@nibi/contracts";

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { createInterface } from "node:readline";
 import { isDeepStrictEqual } from "node:util";
@@ -748,7 +748,7 @@ export async function removeNibiPluginMarketplace(
 export async function updateNibiPluginMarketplace(
   options: UpdateNibiMarketplaceOptions,
 ): Promise<NibiMarketplaceUpdateData> {
-  const { configResult, pluginStorageRoot, workingDirectory } = resolvePluginContext(options);
+  const { configResult, pluginStorageRoot } = resolvePluginContext(options);
   ensureDefaultPluginMarketplaces(pluginStorageRoot);
   const declared = resolveDeclaredMarketplaceSources({
     configResult,
@@ -1862,7 +1862,6 @@ interface ExtensionProcessState {
 }
 
 const EXTENSION_ACTIVATION_TIMEOUT_MS = 15_000;
-const EXTENSION_CAPABILITY_TIMEOUT_MS = 30_000;
 const EXTENSION_MAX_FILE_BYTES = 1_048_576;
 
 /**
@@ -2142,9 +2141,9 @@ export async function activatePluginExtensions(
       let value: unknown;
       if (capability === "nibi.sessions.read") {
         if (!options.handlers?.readSessions) throw new Error("capability_unavailable");
-        value = await options.handlers.readSessions({
-          ...(typeof params?.limit === "number" ? { limit: params.limit } : {}),
-        });
+        value = await options.handlers.readSessions(
+          typeof params?.limit === "number" ? { limit: params.limit } : {},
+        );
       } else if (capability === "nibi.workspace.files.read") {
         value = await readWorkspaceFile(plugin, params ?? {});
       } else if (capability === "nibi.ui.view") {

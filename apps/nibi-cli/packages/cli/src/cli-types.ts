@@ -29,8 +29,6 @@ import type {
   listNibiSkills,
   ListNibiSessionsOptions,
   ListNibiSkillsOptions,
-  loginNibiAccount,
-  logoutNibiAccount,
   NibiLoginOptions,
   NibiLoginResult,
   NibiLogoutResult,

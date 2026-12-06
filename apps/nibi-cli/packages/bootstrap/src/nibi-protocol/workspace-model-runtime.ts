@@ -15,7 +15,6 @@ import {
 } from "./server-types.js";
 import { runSessionModelConfigMutation } from "../nibi-protocol-v4/model-config-mutation.js";
 import { createProviderRuntimeHeadersPort } from "./provider-runtime-headers.js";
-import { V4_NOTIFICATIONS } from "@nibi/shared/nibi-protocol-v4";
 
 export async function readWorkspacePresentation(
   context: NibiProtocolAgentServerContext,

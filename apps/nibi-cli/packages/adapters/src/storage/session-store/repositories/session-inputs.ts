@@ -262,7 +262,7 @@ export function promoteSessionInput(
           saveMessage(db, {
             ...contextMessage.info,
             metadata: {
-              ...(contextMessage.info.metadata ?? {}),
+              ...contextMessage.info.metadata,
               sharedContextStatus: "attached",
             },
           });

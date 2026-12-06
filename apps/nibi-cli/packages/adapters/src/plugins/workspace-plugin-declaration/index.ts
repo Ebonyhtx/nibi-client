@@ -36,13 +36,6 @@ import type {
 const DIGEST_VERSION = 1;
 /** Agent Plugins 固定根（NIBI loader 先读）与旧过渡文件，两个都进摘要。 */
 const MCP_DECLARATION_PATHS = ["mcp.json", ".mcp.json"] as const;
-/** 与插件发现相同的 manifest 查找顺序（PLUGIN_MANIFEST_CANDIDATES）：第一个存在的生效。 */
-const MANIFEST_PATHS = [
-  "plugin.json",
-  join(".claude-plugin", "plugin.json"),
-  join(".codex-plugin", "plugin.json"),
-  join(".zcode-plugin", "plugin.json"),
-] as const;
 
 /** 同步文本读取器：文件不存在或读不出时返回 undefined（摘要里记 null）。 */
 export type WorkspacePluginTextReader = (path: string) => string | undefined;
@@ -54,8 +47,7 @@ export function workspacePluginRootKey(workspaceRoot: string, rootPath: string):
 }
 
 /**
- * 与插件发现相同的 manifest 查找：MANIFEST_PATHS 第一个存在的生效；都没有时按 DSH
- * 组合包规则读 package.json（findPluginManifest 单点，避免两处查找顺序漂移）。
+ * 与插件发现相同的 manifest 查找顺序（findPluginManifest 单点，避免两处查找顺序漂移）。
  * 没有任何清单形态时返回 null。
  */
 export function findWorkspacePluginManifestPath(rootPath: string): string | null {

@@ -26,7 +26,6 @@ import {
   type NibiProtocolRequest,
   type NibiProtocolRequestId,
   type NibiProtocolTrace,
-  type NibiSessionMode,
   type NibiSessionPersistence,
   type NibiWorkspaceRef,
 } from "@nibi/shared";
