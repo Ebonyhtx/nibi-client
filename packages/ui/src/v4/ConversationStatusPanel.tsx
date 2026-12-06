@@ -9,7 +9,9 @@ import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import { useSecondClock } from "@/hooks/useRunningBackgroundTaskElapsedClock.js";
 import {
   createContext,
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -66,8 +68,11 @@ import { foldWorkflowRunRail } from "@/lib/workflowRunLine.js";
 import { useNowTicker } from "@/components/workflow-graph/use-now-ticker.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { formatBackgroundTaskElapsedLabel } from "@/BackgroundTaskElapsedLabel.js";
-import { GitActionMenu } from "@/GitActionMenu.js";
 import { GitBranchSwitcher } from "@/GitBranchSwitcher.js";
+
+const LazyGitActionMenu = lazy(() =>
+  import("@/GitActionMenu.js").then((module) => ({ default: module.GitActionMenu })),
+);
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import type {
@@ -1180,15 +1185,17 @@ function GitStatusDetails({
         popoverSide="top"
         showFooterActions
       />
-      <GitActionMenu
-        workspacePath={workspacePath}
-        workspaceIdentity={workspaceIdentity}
-        gitSummary={gitSummary}
-        activeTaskChangeSummary={activeTaskChangeSummary ?? null}
-        onRefreshGit={onRefreshGit}
-        triggerLayout="status-row"
-        className="w-full"
-      />
+      <Suspense fallback={null}>
+        <LazyGitActionMenu
+          workspacePath={workspacePath}
+          workspaceIdentity={workspaceIdentity}
+          gitSummary={gitSummary}
+          activeTaskChangeSummary={activeTaskChangeSummary ?? null}
+          onRefreshGit={onRefreshGit}
+          triggerLayout="status-row"
+          className="w-full"
+        />
+      </Suspense>
     </div>
   );
 }
