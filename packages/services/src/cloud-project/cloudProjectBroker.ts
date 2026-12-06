@@ -240,7 +240,7 @@ export function createCloudProjectBroker(options: {
 
   return {
     async envForWorkspace(workspacePath: string) {
-      if (!workspacePath.trim()) throw new Error("缺少工作区路径");
+      if (!workspacePath.trim()) throw new Error("Missing workspace path.");
       const url = await ensureStarted();
       prune();
       const token = randomBytes(32).toString("hex");

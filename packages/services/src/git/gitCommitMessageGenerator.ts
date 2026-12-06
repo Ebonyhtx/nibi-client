@@ -350,7 +350,7 @@ function stripGeneratedCommitMessageDecorations(value: string): string {
 
 function normalizeModelText(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) {
-    throw new Error("模型响应缺少文本内容。");
+    throw new Error("Model response did not include any text content.");
   }
   return value.trim();
 }

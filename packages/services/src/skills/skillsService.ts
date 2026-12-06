@@ -1217,7 +1217,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
       const inUserCommon = normalizedPath.includes(`${userCommonRoot}/`);
       const inWorkspaceCommon = normalizedPath.includes(`${workspaceCommonRoot}/`);
       if (!inUserCommon && !inWorkspaceCommon) {
-        throw new Error("该技能不在通用目录中");
+        throw new Error("This skill is not located in a common skills directory.");
       }
       await rm(dirname(skill.path), { recursive: true, force: true });
     },
@@ -1237,7 +1237,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
       }
       // plugin 作用域的技能由其所属插件管理，应通过卸载插件移除，这里拒绝单独删除。
       if (skill.scope === "plugin") {
-        throw new Error("插件提供的技能不可单独删除，请卸载对应插件");
+        throw new Error("Plugin-provided skills cannot be deleted individually; uninstall the plugin instead.");
       }
 
       // 用发现阶段命中的原始路径（sourcePath，未 realpath）定位技能目录项。

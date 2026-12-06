@@ -168,7 +168,7 @@ export function createProviderSettingsService(
     testModelConnectivity: async (input) => {
       await ensureReady();
       if (!testConnectivity) {
-        throw new Error("当前 Environment 未装配模型连通性测试能力");
+        throw new Error("Model connectivity check is unavailable in the current environment.");
       }
       await facade.waitForProviderOperations(input.providerId);
       // 禁用对象仍存在于配置视图，但不进入执行 Registry；不能把未发布误报成配置丢失。
