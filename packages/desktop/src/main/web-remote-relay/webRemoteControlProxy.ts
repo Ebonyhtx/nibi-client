@@ -212,7 +212,17 @@ export function createRelayProxyResolver(
   };
 }
 
-export function __resetRelayProxyCacheForTests(): void {
+export function clearRelayProxyCaches(): void {
+  for (const dispatcher of httpDispatchers.values()) {
+    void dispatcher.close().catch(() => {});
+  }
   httpDispatchers.clear();
+  for (const agent of wsAgents.values()) {
+    agent.destroy();
+  }
   wsAgents.clear();
+}
+
+export function __resetRelayProxyCacheForTests(): void {
+  clearRelayProxyCaches();
 }

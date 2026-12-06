@@ -5,6 +5,7 @@ import { app } from "electron";
 import { type Locale } from "@nibi/shared";
 import type { ForceUpdateDialogText, ForceUpdateGuardLogger } from "./forceUpdateGuard.js";
 import type { ForceAutoUpdateState } from "./autoUpdater.js";
+import { attachStrictInlineWindowGuards } from "./window-navigation-guards/index.js";
 
 const FORCE_UPDATE_PROMPT_WIDTH = 480;
 const FORCE_UPDATE_PROMPT_HEIGHT = 256;
@@ -635,6 +636,10 @@ export async function showForceUpdatePrompt(
         contextIsolation: true,
         sandbox: true,
       },
+    });
+    attachStrictInlineWindowGuards(win.webContents, {
+      label: "force-update-prompt",
+      logger,
     });
 
     const updatePromptState = (state: ForceUpdatePromptState) => {

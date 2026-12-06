@@ -267,6 +267,7 @@ function createDragPanelForSession(
       preloadPath: join(import.meta.dirname, "../preload/cuaPermissionPanel.cjs"),
       rendererDir: join(import.meta.dirname, "../renderer"),
       rendererDevUrl: process.env["ELECTRON_RENDERER_URL"],
+      logger,
     }),
     getDisplayWorkArea: () => screen.getPrimaryDisplay().workArea,
     getSettingsBounds: () => watcher.latest(),

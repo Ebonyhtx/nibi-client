@@ -6,5 +6,5 @@ const RECORDER_PORT_CHANNEL = "nibi-browser-video-recorder:port";
 // 同一个受信任 recorder 文档，不暴露 ipcRenderer 或任何通用 Electron 能力。
 ipcRenderer.once(RECORDER_PORT_CHANNEL, (event) => {
   const [port] = event.ports;
-  if (port) window.postMessage(RECORDER_PORT_CHANNEL, "*", [port]);
+  if (port) window.postMessage(RECORDER_PORT_CHANNEL, "/", [port]);
 });

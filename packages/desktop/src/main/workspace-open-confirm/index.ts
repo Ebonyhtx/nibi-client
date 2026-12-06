@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { BrowserWindow, ipcMain, nativeTheme } from "electron";
 import {
   WORKSPACE_OPEN_CONFIRM_ARG_PREFIX,
@@ -89,6 +90,24 @@ export async function confirmWorkspaceOpenInWindow(input: {
 
   activeWindow = win;
   win.setMenu(null);
+  const confirmHtmlPath = join(import.meta.dirname, "../renderer/workspace-open-confirm.html");
+  const expectedConfirmUrl = pathToFileURL(confirmHtmlPath).href;
+  const normalizeFileHref = (value: string): string =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  win.webContents.setWindowOpenHandler?.((details) => {
+    input.logger.warn("[workspace-open-confirm] blocked unexpected window.open", {
+      url: details.url,
+    });
+    return { action: "deny" };
+  });
+  win.webContents.on?.("will-navigate", (event, targetUrl) => {
+    if (normalizeFileHref(targetUrl) !== normalizeFileHref(expectedConfirmUrl)) {
+      input.logger.warn("[workspace-open-confirm] blocked unexpected navigation", {
+        targetUrl,
+      });
+      event.preventDefault();
+    }
+  });
 
   return await new Promise<boolean | undefined>((resolve) => {
     let settled = false;
@@ -119,8 +138,6 @@ export async function confirmWorkspaceOpenInWindow(input: {
       win.show();
       win.focus();
     });
-    void win
-      .loadFile(join(import.meta.dirname, "../renderer/workspace-open-confirm.html"))
-      .catch(() => finish(undefined));
+    void win.loadFile(confirmHtmlPath).catch(() => finish(undefined));
   });
 }

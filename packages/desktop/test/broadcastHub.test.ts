@@ -166,4 +166,38 @@ describe("BroadcastHub claim", () => {
       vi.useRealTimers();
     }
   });
+
+  it("committed claim expires after 24 hours so long-lived main process claims remain bounded", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-08-17T00:00:00.000Z"));
+      const hub = new BroadcastHub();
+      const first = new FakeHostProcess();
+      const second = new FakeHostProcess();
+      hub.register(1, asUtilityProcess(first));
+      hub.register(2, asUtilityProcess(second));
+
+      first.emitMessage(claimRequest("req-1", "quota-reset:ttl"));
+      const acquired = first.postedMessages[0] as { claimToken: string };
+      first.emitMessage({
+        type: HostResponseTypes.BroadcastClaimCommit,
+        key: "quota-reset:ttl",
+        claimToken: acquired.claimToken,
+      });
+
+      vi.setSystemTime(new Date("2026-08-17T12:00:00.000Z"));
+      second.emitMessage(claimRequest("req-still-held", "quota-reset:ttl"));
+      expect(second.postedMessages[0]).toEqual(
+        expect.objectContaining({ requestId: "req-still-held", status: "committed" }),
+      );
+
+      vi.setSystemTime(new Date("2026-08-18T00:00:01.000Z"));
+      second.emitMessage(claimRequest("req-expired", "quota-reset:ttl"));
+      expect(second.postedMessages[1]).toEqual(
+        expect.objectContaining({ requestId: "req-expired", status: "acquired" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

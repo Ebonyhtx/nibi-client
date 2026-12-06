@@ -56,6 +56,7 @@ import { randomUUID } from "node:crypto";
 import type { UtilityProcess as ElectronUtilityProcess } from "electron";
 import { spawn } from "node:child_process";
 import { basename, join, resolve } from "node:path";
+import { attachRendererWindowNavigationGuards } from "./window-navigation-guards/index.js";
 import { homedir, hostname } from "node:os";
 import {
   createCredentialService,
@@ -140,6 +141,7 @@ import {
 } from "./startupWorkspaceDeepLinkGate.js";
 import { createWebRemoteControlManager } from "./webRemoteControlManager.js";
 import {
+  clearRelayProxyCaches,
   createRelayProxyResolver,
   createWebRemoteControlDeviceStorage,
 } from "#src/main/web-remote-relay/index.js";
@@ -1160,8 +1162,53 @@ function syncCloseToTrayOnWindows(value: unknown) {
   logger.info(`[settings] closeToTrayOnWindows=${value}`);
 }
 
+let networkPolicyReloadQueue: Promise<void> = Promise.resolve();
+
+function hasNetworkPolicySettingChange(
+  patch: ReturnType<typeof appSettingsPatchSchema.parse>,
+): boolean {
+  return (
+    patch.httpProxyMode !== undefined ||
+    patch.httpProxy !== undefined ||
+    patch.httpProxyNoProxy !== undefined ||
+    patch.httpProxyCaCertPath !== undefined ||
+    patch.embeddedBrowserAllowInsecureCertificates !== undefined
+  );
+}
+
+function scheduleDesktopNetworkPolicyReload(
+  patch: ReturnType<typeof appSettingsPatchSchema.parse>,
+): void {
+  networkPolicyReloadQueue = networkPolicyReloadQueue
+    .catch(() => {})
+    .then(async () => {
+      const persisted: Partial<AppSettings> = await mainSettingService.get().catch(() => ({}));
+      const merged = {
+        httpProxyMode: patch.httpProxyMode ?? persisted.httpProxyMode,
+        httpProxy: patch.httpProxy ?? persisted.httpProxy,
+        httpProxyNoProxy: patch.httpProxyNoProxy ?? persisted.httpProxyNoProxy,
+        httpProxyCaCertPath: patch.httpProxyCaCertPath ?? persisted.httpProxyCaCertPath,
+        embeddedBrowserAllowInsecureCertificates:
+          patch.embeddedBrowserAllowInsecureCertificates ??
+          persisted.embeddedBrowserAllowInsecureCertificates,
+      };
+      if (merged.httpProxy === "") delete merged.httpProxy;
+      if (merged.httpProxyNoProxy === "") delete merged.httpProxyNoProxy;
+      if (merged.httpProxyCaCertPath === "") delete merged.httpProxyCaCertPath;
+      clearRelayProxyCaches();
+      await applyDesktopChromiumNetworkPolicies(session, merged, logger);
+    })
+    .catch((error) => {
+      logger.warn("[desktop-network] Chromium network policy reload failed:", error);
+    });
+}
+
 function syncImmediateAppSettings(patch: ReturnType<typeof appSettingsPatchSchema.parse>) {
   syncCloseToTrayOnWindows(patch.closeToTrayOnWindows);
+
+  if (hasNetworkPolicySettingChange(patch)) {
+    scheduleDesktopNetworkPolicyReload(patch);
+  }
 
   if (typeof patch.keepAwakeWhileRunning === "boolean") {
     keepAwakeWhileRunning = patch.keepAwakeWhileRunning;
@@ -1941,9 +1988,17 @@ function openUpdateStatusWindow() {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       webviewTag: false,
       additionalArguments: [`--device-id=${deviceMid}`],
     },
+  });
+  attachRendererWindowNavigationGuards(win.webContents, {
+    label: "update-status-window",
+    isPackaged: app.isPackaged,
+    devRendererUrl: process.env["ELECTRON_RENDERER_URL"],
+    mainRendererDir: resolve(import.meta.dirname, "../renderer"),
+    logger,
   });
   // 更新窗口要保留系统窗口控件，但不能允许缩放或全屏。
   // 构造参数之外再显式锁定一次，避免不同平台对标题栏控件能力的默认处理不一致。
@@ -2662,11 +2717,10 @@ if (!gotTheLock) {
       onOAuthCallbackHandledSideEffect: () => {
         void armsUserIdentitySync.refresh();
       },
-      handleOAuthCallbackUrl: (url) => {
+      handleOAuthCallbackUrl: (url) =>
         handleDeepLink(url, logger, {
           resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
-        });
-      },
+        }),
       appTelemetryCore,
       reportRemoteUsageEvent: reportRemoteUsageEventForRenderer,
       armsCustomContext: {
@@ -2712,12 +2766,12 @@ if (!gotTheLock) {
       listSSHConfigAliases,
     });
 
-    // 有界等待 ARMS init 与独立的启动策略准备并行完成，避免串行叠加延迟。
-    const [autoUpdaterNetworkPolicyError, , , , forceUpdateEndpointOrigin] = await Promise.all([
+    // 启动主窗前并行等待必需的策略/升级检查；ARMS 初始化与 timeout 日志不阻塞窗口创建。
+    void waitForArmsStartupInit();
+    const [autoUpdaterNetworkPolicyError, , , forceUpdateEndpointOrigin] = await Promise.all([
       networkPolicyPromise,
       permissionPolicyPromise,
       releaseNotesPromise,
-      waitForArmsStartupInit(),
       forceUpdateEndpointOriginPromise,
     ]);
     if (autoUpdaterNetworkPolicyError) {

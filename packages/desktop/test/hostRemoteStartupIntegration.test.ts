@@ -234,6 +234,10 @@ describe("Window Host 的 Source 重连与数据库启动整合", () => {
         createSettingServiceWithMigrations: () => ({
           service: {},
         }),
+        createObservableSettingService: (service: Record<string, unknown>) => ({
+          ...service,
+          onDidUpdate: () => () => {},
+        }),
         createHostApiNetworkTransport: () => ({ fetch() {} }),
         initializeHostApiNetworkTransportOwner: async (params: { establishOwner(): unknown }) =>
           params.establishOwner(),

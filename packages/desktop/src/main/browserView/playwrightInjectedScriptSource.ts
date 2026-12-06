@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -37,13 +38,18 @@ function readStringLiteralEnd(source: string, start: number): number {
 export function getPlaywrightInjectedScriptSource(): string {
   if (cachedSource) return cachedSource;
 
-  const packageJsonPath = runtimeRequire.resolve("playwright-core/package.json");
-  const generatedSourcePath = join(
-    dirname(packageJsonPath),
-    "lib",
-    "generated",
-    "injectedScriptSource.js",
+  const stagedSourcePath = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "playwrightInjectedScriptSource.js",
   );
+  const generatedSourcePath = existsSync(stagedSourcePath)
+    ? stagedSourcePath
+    : join(
+        dirname(runtimeRequire.resolve("playwright-core/package.json")),
+        "lib",
+        "generated",
+        "injectedScriptSource.js",
+      );
   const generatedModule = readFileSync(generatedSourcePath, "utf8");
   const assignment = GENERATED_SOURCE_ASSIGNMENT.exec(generatedModule);
   if (!assignment) {

@@ -16,6 +16,7 @@ import {
 } from "@nibi/shared";
 import { logger } from "./logger.js";
 import { configureNetworkCaptureHost, observeNetworkWindow } from "./resourceManagerNetwork.js";
+import { attachRendererWindowNavigationGuards } from "./window-navigation-guards/index.js";
 import { normalizeElectronCpuToMachinePercent } from "./electronCpuNormalization.js";
 import type { ChromiumProcessRolePids } from "./processResourceRoleClassifier.js";
 import { buildAuxiliaryRendererName } from "./resourceManagerProcessNames.js";
@@ -272,7 +273,16 @@ export function openResourceManager(): void {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
+  });
+
+  attachRendererWindowNavigationGuards(instance.webContents, {
+    label: "resource-manager",
+    isPackaged: app.isPackaged,
+    devRendererUrl: process.env["ELECTRON_RENDERER_URL"],
+    mainRendererDir: join(import.meta.dirname, "../renderer"),
+    logger,
   });
 
   observeNetworkWindow(instance, () => hostProcesses.values());
@@ -404,9 +414,7 @@ function collectElectronProcesses(): ResourceUsageProcess[] {
   for (const [label, child] of hostProcesses) {
     if (child.pid == null) continue;
     const { cpuPercent, memoryBytes } = metricsOf(child.pid);
-    push(
-      baseProcess(child.pid, formatNibiHostProcessName(label), "host", cpuPercent, memoryBytes),
-    );
+    push(baseProcess(child.pid, formatNibiHostProcessName(label), "host", cpuPercent, memoryBytes));
   }
 
   for (const m of metrics) {

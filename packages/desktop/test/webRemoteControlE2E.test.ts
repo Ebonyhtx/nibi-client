@@ -399,6 +399,16 @@ describe("握手（X25519 + HKDF-SHA256，规格 §3）", () => {
     // 明文帧不受影响
     const plain = { nibi_type: "bootstrap-request", requestId: "plain" };
     expect(channel.handleIncoming(plain)).toEqual({ kind: "pass", payload: plain });
+
+    // 进入 secure 状态后拒绝明文业务帧（防止中间人剥离加密降级），但 reset 后恢复明文支持
+    const handshake = channel.handleIncoming(initPayload(clientSecret, clientNonce));
+    expect(handshake.kind).toBe("keyneg-response");
+    expect(channel.handleIncoming(plain)).toEqual({
+      kind: "dropped",
+      reason: "plaintext-after-handshake",
+    });
+    channel.reset();
+    expect(channel.handleIncoming(plain)).toEqual({ kind: "pass", payload: plain });
   });
 });
 

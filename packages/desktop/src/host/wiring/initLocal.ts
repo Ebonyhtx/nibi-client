@@ -15,6 +15,7 @@ import {
   bindRemoteProjectIdentities,
   createHostApiNetworkTransport,
   createLocalServices,
+  createObservableSettingService,
   createRemoteIdentityRegistrationCache,
   createRemoteProjectConnectionAdmission,
   createSettingServiceWithMigrations,
@@ -290,8 +291,9 @@ async function handleInitLocalMessage(
       initializeServices: async () => {
         logger.info("initializing local services");
         activeSessionRealtimePort = createTaskRealtimeBridgeForHostInit(msg, parentPort);
-        const { service: settingService, setWorkspaceProjection } =
+        const { service: rawSettingService, setWorkspaceProjection } =
           createSettingServiceWithMigrations();
+        const settingService = createObservableSettingService(rawSettingService);
         const hostApiNetworkTransport = createHostApiNetworkTransport(async () => {
           const settings = await settingService.get();
           return {
@@ -301,8 +303,30 @@ async function handleInitLocalMessage(
             caCertPath: settings.httpProxyCaCertPath,
           };
         });
+        const stopProxyInvalidationWatch = settingService.onDidUpdate((event) => {
+          if (
+            event.keys.includes("httpProxy") ||
+            event.keys.includes("httpProxyMode") ||
+            event.keys.includes("httpProxyNoProxy") ||
+            event.keys.includes("httpProxyCaCertPath")
+          ) {
+            hostApiNetworkTransport.invalidate?.();
+          }
+        });
+        const trackedHostApiNetworkTransport = {
+          fetch: hostApiNetworkTransport.fetch,
+          invalidate: () => hostApiNetworkTransport.invalidate?.(),
+          dispose() {
+            stopProxyInvalidationWatch();
+            hostApiNetworkTransport.dispose();
+          },
+          disposeAndWait() {
+            stopProxyInvalidationWatch();
+            return hostApiNetworkTransport.disposeAndWait();
+          },
+        };
         const services = await initializeHostApiNetworkTransportOwner({
-          transport: hostApiNetworkTransport,
+          transport: trackedHostApiNetworkTransport,
           log: (message, details) => logger.warn(message, details),
           establishOwner: () => {
             // 一键回退：NIBI_PLUGIN_ROUTING=agent 时恢复旧的 agent 代理路径（R30 缓解）。
@@ -532,7 +556,7 @@ async function handleInitLocalMessage(
               },
               parentPort,
               settingService,
-              hostApiNetworkTransport,
+              hostApiNetworkTransport: trackedHostApiNetworkTransport,
               resolveClientLanguage: () => applicationLocale,
               // 只有 Desktop 本机 Host 注入回复语言；远端/Web 宿主一律由服务层回答 null。
               resolveReplyLanguage: () => replyLanguage,

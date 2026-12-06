@@ -418,4 +418,41 @@ describe("registerPlatformIpcHandlers", () => {
     );
     expect(applyReplyLanguage).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects malformed OpenInFileManager and OpenInEditor payloads cleanly without throwing", async () => {
+    const { registerRegisterPlatformHandlersForValidationTest } = await Promise.resolve({
+      registerRegisterPlatformHandlersForValidationTest: async () => {
+        const { registerPlatformIpcHandlers } =
+          await import("../src/main/desktopMainIpcPlatform.js");
+        registerPlatformIpcHandlers({
+          logger: { info: vi.fn(), warn: vi.fn() },
+          applyApplicationLocale: vi.fn(async () => {}),
+          applyReplyLanguage: vi.fn(async () => {}),
+          focusWorkspaceInExistingWindow: vi.fn(() => ({ activated: false })),
+          windowWorkspaceMap: new Map(),
+          windowUnreadCountMap: new Map(),
+          currentApplicationLocale: () => "en-US",
+          executeDesktopCommand: vi.fn(async () => {}),
+          acknowledgePostUpdateReleaseNotes: vi.fn(async () => {}),
+          syncTaskRealtimeWorkspaceKeys: vi.fn(),
+          getUpdateState: vi.fn(() => ({ status: "idle" })),
+          syncWebRemoteControlWorkspaces: vi.fn(),
+          deviceMid: "test-device-mid",
+        });
+      },
+    });
+    await registerRegisterPlatformHandlersForValidationTest();
+
+    const openFileManager = electronMocks.handlers.get(PlatformChannels.OpenInFileManager);
+    const openEditor = electronMocks.handlers.get(PlatformChannels.OpenInEditor);
+    await expect(openFileManager?.({}, "")).resolves.toMatchObject({ success: false });
+    await expect(openFileManager?.({}, "foo\0bar")).resolves.toMatchObject({ success: false });
+    await expect(openEditor?.({}, null)).resolves.toMatchObject({ success: false });
+    await expect(openEditor?.({}, { editorId: "", path: "/tmp" })).resolves.toMatchObject({
+      success: false,
+    });
+    await expect(
+      openEditor?.({}, { editorId: "vscode", path: "/tmp", options: { pathKind: "invalid" } }),
+    ).resolves.toMatchObject({ success: false });
+  });
 });

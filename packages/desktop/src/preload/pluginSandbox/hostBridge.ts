@@ -44,7 +44,7 @@ export function installPluginSandboxHostBridge(): void {
           sandboxId: payload.sandboxId,
           initId: payload.initId,
         },
-        "*",
+        "/",
         event.ports,
       );
     },

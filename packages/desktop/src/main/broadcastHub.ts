@@ -21,6 +21,7 @@ import { logger, parseHostResponseMessageCached } from "./logger.js";
  */
 const MAX_BROADCAST_CLAIMS = 1_024;
 const BROADCAST_CLAIM_RESERVATION_TTL_MS = 5_000;
+const BROADCAST_CLAIM_COMMITTED_TTL_MS = 24 * 60 * 60 * 1_000;
 const BROADCAST_CLAIM_RETRY_MS = 250;
 let claimTokenSequence = 0;
 
@@ -88,7 +89,7 @@ export class BroadcastHub {
 
   private pruneExpiredReservations(now = Date.now()): void {
     for (const [key, claim] of this.claims) {
-      if (claim.status === "reserved" && claim.expiresAt !== null && claim.expiresAt <= now) {
+      if (claim.expiresAt !== null && claim.expiresAt <= now) {
         this.claims.delete(key);
       }
     }
@@ -152,14 +153,20 @@ export class BroadcastHub {
   }
 
   private handleClaimCommit(windowId: number, key: string, claimToken: string): void {
-    this.pruneExpiredReservations();
+    const now = Date.now();
+    this.pruneExpiredReservations(now);
     const current = this.claims.get(key);
     if (
       current?.status === "reserved" &&
       current.ownerWindowId === windowId &&
       current.token === claimToken
     ) {
-      this.claims.set(key, { ...current, status: "committed", expiresAt: null });
+      this.claims.delete(key);
+      this.claims.set(key, {
+        ...current,
+        status: "committed",
+        expiresAt: now + BROADCAST_CLAIM_COMMITTED_TTL_MS,
+      });
     }
   }
 

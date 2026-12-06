@@ -12,6 +12,7 @@ import {
   NIBI_VERSION,
 } from "@nibi/shared";
 import { createCustomAboutDialogHtml } from "./aboutWindow.js";
+import { attachStrictInlineWindowGuards } from "./window-navigation-guards/index.js";
 
 interface DesktopBuildMetadata {
   appVersion?: string;
@@ -289,6 +290,10 @@ export async function showAboutDialog(
     },
   });
   aboutWindow.setMenuBarVisibility(false);
+  attachStrictInlineWindowGuards(aboutWindow.webContents, {
+    label: "about-window",
+    logger: { warn: (...args) => console.warn(...args) },
+  });
   aboutWindow.once("ready-to-show", () => {
     aboutWindow.show();
   });

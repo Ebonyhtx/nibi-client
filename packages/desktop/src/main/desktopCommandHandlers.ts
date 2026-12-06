@@ -24,6 +24,7 @@ import { app, BrowserWindow, dialog, session, shell } from "electron";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { showAboutDialog } from "./about.js";
+import { attachStrictInlineWindowGuards } from "./window-navigation-guards/index.js";
 import { resolveSecondaryWindowBackgroundColor } from "./desktopWindowChrome.js";
 import { reloadRendererInDevelopment } from "./desktopDevRelaunch.js";
 import { checkForUpdateMenuClick } from "./autoUpdater.js";
@@ -535,6 +536,10 @@ function showNibiEndpointPromptWindow(options: {
         sandbox: true,
       },
     });
+    attachStrictInlineWindowGuards(promptWindow.webContents, {
+      label: "nibi-endpoint-prompt",
+      logger: { warn: (...args) => console.warn(...args) },
+    });
 
     const finish = (value: string | undefined) => {
       if (settled) {
@@ -623,10 +628,7 @@ function resolveChangelogUrl(
   return locale === "zh-CN" ? `${origin}/cn/changelog` : `${origin}/en/changelog`;
 }
 
-export async function openChangelog(
-  locale: Locale,
-  endpointOrigin = DEFAULT_NIBI_ENDPOINT_ORIGIN,
-) {
+export async function openChangelog(locale: Locale, endpointOrigin = DEFAULT_NIBI_ENDPOINT_ORIGIN) {
   await openSafeExternalUrl(resolveChangelogUrl(locale, endpointOrigin));
 }
 

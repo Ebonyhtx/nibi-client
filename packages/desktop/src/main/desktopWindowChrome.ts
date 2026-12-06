@@ -1,7 +1,6 @@
 /* eslint-disable max-lines -- 桌面窗口 chrome、webview 安全策略和 popup 路由共享同一 BrowserWindow 生命周期上下文。 */
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, screen, shell } from "electron";
-import { isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import type {
   ContextMenuParams,
   Input,
@@ -15,6 +14,7 @@ import {
   DEFAULT_LOCALE,
   desktopMenuMessageIds,
   getDesktopMenuMessage,
+  isTrustedNibiAuthWebviewUrl,
   isTrustedNibiMembershipWebviewUrl,
   PlatformChannels,
 } from "@nibi/shared";
@@ -42,6 +42,7 @@ import { getPluginSandboxHost, isPluginSandboxSrc } from "./pluginSandbox/index.
 import { installEmbeddedBrowserBluetoothDeviceGuard } from "./embeddedBrowserBluetoothGuard.js";
 import { attachMembershipGuestNavigationGuard } from "./membershipWebviewPolicy.js";
 import { getEmbeddedBrowserDevicePicker } from "./embeddedBrowserPermissionUiBridge.js";
+import { attachRendererWindowNavigationGuards } from "./window-navigation-guards/index.js";
 // CDP-on-guest pivot：内置浏览器改回 `<webview>` 渲染，宿主 BrowserWindow 需重新开 webviewTag，
 // 并在 will/did-attach-webview 里做 guest 硬化 + URL 白名单 + popup 路由回内部 tab。
 const ALLOWED_EMBEDDED_BROWSER_PROTOCOLS = new Set([
@@ -216,40 +217,6 @@ function attachWindowsWindowRepaint(targetWindow: BrowserWindow) {
 
 const mainRendererDir = resolve(import.meta.dirname, "../renderer");
 
-function isAllowedRendererNavigationUrl(targetUrl: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(targetUrl);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol === "about:" && targetUrl === "about:blank") {
-    return true;
-  }
-  if (!app.isPackaged && process.env["ELECTRON_RENDERER_URL"]) {
-    try {
-      const devOrigin = new URL(process.env["ELECTRON_RENDERER_URL"]).origin;
-      if (parsed.origin === devOrigin) {
-        return true;
-      }
-    } catch {
-      // ignore invalid ELECTRON_RENDERER_URL
-    }
-  }
-  if (parsed.protocol === "file:") {
-    try {
-      const targetPath = resolve(fileURLToPath(parsed));
-      const baseDir = process.platform === "win32" ? mainRendererDir.toLowerCase() : mainRendererDir;
-      const normalizedTarget = process.platform === "win32" ? targetPath.toLowerCase() : targetPath;
-      const rel = relative(baseDir, normalizedTarget);
-      return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
-
 function isAllowedEmbeddedBrowserUrl(url: string): boolean {
   try {
     return ALLOWED_EMBEDDED_BROWSER_PROTOCOLS.has(new URL(url).protocol);
@@ -368,7 +335,6 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
     });
     return { action: "deny" };
   });
-
 }
 
 function buildTextContextMenuTemplate(
@@ -502,23 +468,19 @@ export function createBrowserWindow(options: {
   win.on("maximize", () => syncDesktopWindowChromeState(win));
   win.on("unmaximize", () => syncDesktopWindowChromeState(win));
   attachWindowsWindowRepaint(win);
-  win.webContents.setWindowOpenHandler?.((details) => {
-    options.logger.warn("[desktop-window] blocked unexpected window.open from main renderer", {
-      url: details.url,
-    });
-    return { action: "deny" };
-  });
-  win.webContents.on("will-navigate", (event, targetUrl) => {
-    if (!isAllowedRendererNavigationUrl(targetUrl)) {
-      options.logger.warn("[desktop-window] blocked unexpected main renderer navigation", {
-        targetUrl,
-      });
-      event.preventDefault();
-    }
+  attachRendererWindowNavigationGuards(win.webContents, {
+    label: "desktop-window",
+    isPackaged: app.isPackaged,
+    devRendererUrl: process.env["ELECTRON_RENDERER_URL"],
+    mainRendererDir,
+    logger: options.logger,
   });
   // will-attach 与 did-attach 按顺序配对；队列元素记录 guest 种类，did-attach 据此分派策略。
   const pendingWebviewGuestKinds: Array<
-    { kind: "browser" } | { kind: "membership" } | { kind: "pluginSandbox"; sandboxId: string }
+    | { kind: "browser" }
+    | { kind: "membership" }
+    | { kind: "auth" }
+    | { kind: "pluginSandbox"; sandboxId: string }
   > = [];
 
   win.webContents.once("did-finish-load", () => {
@@ -600,10 +562,16 @@ export function createBrowserWindow(options: {
       return;
     }
 
-    // 会员购买 guest 单独标记：did-attach 据此挂导航 allowlist（只允许官网 /membership）。
-    pendingWebviewGuestKinds.push(
-      isNibiMembershipEmbeddedWebviewSrc(targetUrl) ? { kind: "membership" } : { kind: "browser" },
-    );
+    // 会员购买 / 登录授权 guest 单独标记：会员只允许官网 /membership，OAuth 登录不走普通内置浏览器导航拦截与蓝牙 picker。
+    const guestKind = isNibiMembershipEmbeddedWebviewSrc(targetUrl)
+      ? ({ kind: "membership" } as const)
+      : isTrustedNibiAuthWebviewUrl(targetUrl, {
+            env: process.env,
+            e2eStoreBridgeEnabled: process.env.VITE_NIBI_E2E_STORE_BRIDGE === "1",
+          })
+        ? ({ kind: "auth" } as const)
+        : ({ kind: "browser" } as const);
+    pendingWebviewGuestKinds.push(guestKind);
   });
 
   win.webContents.on("did-attach-webview", (_event, guestWebContents) => {
@@ -635,7 +603,9 @@ export function createBrowserWindow(options: {
         targetUrl: string,
       ) => {
         if (!isAllowedEmbeddedBrowserUrl(targetUrl)) {
-          options.logger.warn(`[browser-pane] blocked unsupported webview navigation: ${targetUrl}`);
+          options.logger.warn(
+            `[browser-pane] blocked unsupported webview navigation: ${targetUrl}`,
+          );
           event.preventDefault();
         }
       };

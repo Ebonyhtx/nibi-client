@@ -1,5 +1,9 @@
 import { session as electronSession } from "electron";
-import { NIBI_MEMBERSHIP_WEBVIEW_PARTITION, isTrustedNibiMembershipWebviewUrl } from "@nibi/shared";
+import {
+  NIBI_MEMBERSHIP_WEBVIEW_PARTITION,
+  isTrustedNibiMembershipWebviewUrl,
+  resolveTrustedNibiAuthUrlPatterns,
+} from "@nibi/shared";
 
 /**
  * 会员购买 webview 的会话级闸门。
@@ -43,7 +47,7 @@ export function applyMembershipWebviewSessionPolicy(): void {
   // 服务端 Caddy 只对带 ticket（或 VPN 网段）的请求放行 /ui/v2/login/*；
   // login-ui 验签后换 2 小时 Cookie，填表/等验证码不受 ticket 过期影响。
   membershipSession.webRequest.onBeforeSendHeaders(
-    { urls: ["https://auth.nibistudio.cn/*"] },
+    { urls: resolveTrustedNibiAuthUrlPatterns(process.env) },
     (details, callback) => {
       details.requestHeaders["X-NIBI-Client"] = "1";
       if (authWebviewTicket) {

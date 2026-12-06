@@ -18,6 +18,7 @@
 
 import type { CuaPermissionKind, Locale } from "@nibi/shared";
 import { resolvePanelBounds, type PanelSize, type Rect } from "./cuaPermissionPanelPositioner.js";
+import { attachRendererWindowNavigationGuards } from "./window-navigation-guards/index.js";
 
 /** 浮窗需要的最小窗口能力面，便于测试替身实现。 */
 export interface CuaPermissionPanelWindow {
@@ -206,6 +207,7 @@ export function createRealCuaPermissionPanelWindow(deps: {
   preloadPath: string;
   rendererDir: string;
   rendererDevUrl?: string | undefined;
+  logger?: { warn: (...args: unknown[]) => void };
 }): (initialBounds: Rect) => CuaPermissionPanelWindow {
   return (initialBounds: Rect) => {
     const win = new deps.BrowserWindow({
@@ -228,7 +230,16 @@ export function createRealCuaPermissionPanelWindow(deps: {
         preload: deps.preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
+        sandbox: true,
       },
+    });
+
+    attachRendererWindowNavigationGuards(win.webContents, {
+      label: "cua-permission-panel",
+      isPackaged: deps.app.isPackaged,
+      devRendererUrl: deps.rendererDevUrl,
+      mainRendererDir: deps.rendererDir,
+      logger: deps.logger ?? console,
     });
 
     // 与主窗口保持一致：生产包始终加载签名包内的渲染资源。

@@ -61,6 +61,7 @@ vi.stubGlobal("window", {
 
 afterEach(() => {
   stubProcessPlatform(originalPlatform);
+  delete (window as { location?: unknown }).location;
 });
 
 beforeEach(() => {
@@ -72,6 +73,8 @@ beforeEach(() => {
   mockWebFrame.getZoomFactor.mockClear();
   mockWebFrame.getZoomFactor.mockReturnValue(1);
   vi.mocked(window.addEventListener).mockClear();
+  vi.mocked(window.postMessage).mockClear();
+  delete (window as { location?: unknown }).location;
   exposedApi = {};
 });
 
@@ -520,5 +523,33 @@ describe("preload IPC disposer", () => {
     const handlersAfterDispose = listeners.get(channel![0] as string);
     // handler 应该已经被移除
     expect(handlersAfterDispose?.size ?? 0).toBe(0);
+  });
+
+  it("HTTP renderer 使用明确 origin 投递 ServicePort，打包 file://（opaque null）回落为通配 targetOrigin", async () => {
+    (window as { location?: { protocol: string; origin: string } }).location = {
+      protocol: "http:",
+      origin: "http://127.0.0.1:5173",
+    };
+    await loadPreload();
+    let stateHandler = Array.from(listeners.get(InternalChannels.DatabaseStartupState) ?? []).at(
+      -1,
+    );
+    stateHandler?.({}, { phase: "ready" });
+    expect(window.postMessage).toHaveBeenCalledWith(
+      { type: InternalChannels.DatabaseStartupState, state: { phase: "ready" } },
+      "http://127.0.0.1:5173",
+    );
+
+    vi.mocked(window.postMessage).mockClear();
+    (window as { location?: { protocol: string; origin: string } }).location = {
+      protocol: "file:",
+      origin: "null",
+    };
+    stateHandler = Array.from(listeners.get(InternalChannels.DatabaseStartupState) ?? []).at(-1);
+    stateHandler?.({}, { phase: "ready" });
+    expect(window.postMessage).toHaveBeenCalledWith(
+      { type: InternalChannels.DatabaseStartupState, state: { phase: "ready" } },
+      "*",
+    );
   });
 });

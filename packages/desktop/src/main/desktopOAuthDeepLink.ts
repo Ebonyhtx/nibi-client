@@ -31,12 +31,29 @@ interface DeepLinkWorkspaceGateOptions {
 
 export type { ExternalWorkspaceOpenDialogCopy } from "./workspace-open-confirm/contract.js";
 
+const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
+
 interface OAuthRouteTarget {
   windowId: number;
   provider?: OAuthProviderId;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 const oauthStateToWindow = new Map<string, OAuthRouteTarget>();
+
+function deleteOAuthRouteState(state: string): void {
+  const existing = oauthStateToWindow.get(state);
+  if (!existing) return;
+  clearTimeout(existing.timer);
+  oauthStateToWindow.delete(state);
+}
+
+function resolveReadyFallbackOAuthWindow(): BrowserWindow | null {
+  const ready = BrowserWindow.getAllWindows().find(
+    (window) => !window.isDestroyed() && rendererReadyWebContentsIds.has(window.webContents.id),
+  );
+  return ready ?? null;
+}
 const rendererReadyWebContentsIds = new Set<number>();
 let pendingDeepLinkUrl: string | null = null;
 let pendingPaymentDeepLinkUrl: string | null = null;
@@ -408,15 +425,16 @@ export function handleDeepLink(
   }
 
   const routeTarget = oauthStateToWindow.get(state);
-  const targetWindow = routeTarget
+  const exactWindow = routeTarget
     ? BrowserWindow.getAllWindows().find((window) => window.webContents.id === routeTarget.windowId)
     : null;
+  const targetWindow = exactWindow ?? (routeTarget ? resolveReadyFallbackOAuthWindow() : null);
   const shouldCompleteOAuthRoute = hasOAuthAuthorizationCode(parsedUrl);
 
   if (targetWindow) {
     targetWindow.webContents.send(PlatformChannels.OAuthCallback, url);
     if (shouldCompleteOAuthRoute) {
-      oauthStateToWindow.delete(state);
+      deleteOAuthRouteState(state);
     }
     focusDeepLinkTargetWindow(targetWindow);
     logger.info("[deep-link] OAuth 回调路由成功", {
@@ -491,12 +509,16 @@ export function registerDeepLinkProtocol(
 }
 
 export function registerOAuthState(windowId: number, registration: OAuthStateRegistration): void {
+  deleteOAuthRouteState(registration.state);
+  const timer = setTimeout(() => {
+    oauthStateToWindow.delete(registration.state);
+  }, OAUTH_STATE_TTL_MS);
+  timer.unref?.();
   oauthStateToWindow.set(registration.state, {
     windowId,
     provider: registration.provider,
+    timer,
   });
-
-  setTimeout(() => oauthStateToWindow.delete(registration.state), 5 * 60 * 1000);
 }
 
 export function deliverPendingDeepLink(webContents: WebContents): boolean {
@@ -548,7 +570,7 @@ export function clearOAuthRoutesForWindow(windowId: number): void {
 
   for (const [state, routeTarget] of oauthStateToWindow) {
     if (routeTarget.windowId === windowId) {
-      oauthStateToWindow.delete(state);
+      deleteOAuthRouteState(state);
     }
   }
 }

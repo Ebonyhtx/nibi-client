@@ -763,7 +763,7 @@ contextBridge.exposeInMainWorld("nibi", {
     ipcRenderer.send(PlatformChannels.OAuthRegisterState, payload),
   /** 内嵌 WebView 拦到 nibi://oauth/callback 后交回 Main 路由 */
   completeOAuthFromWebview: (url: string) =>
-    ipcRenderer.send(PlatformChannels.OAuthCompleteUrl, url),
+    ipcRenderer.invoke(PlatformChannels.OAuthCompleteUrl, url),
   /** 设置 auth WebView 请求要带的客户端登录 ticket */
   setAuthWebviewTicket: (ticket: string) =>
     ipcRenderer.send(PlatformChannels.SetAuthWebviewTicket, ticket),
@@ -1005,7 +1005,11 @@ installPluginSandboxHostBridge();
 ipcRenderer.on(InternalChannels.ServicePort, (event, payload: unknown) => {
   const [port] = event.ports;
   if (port && isRecord(payload))
-    window.postMessage({ type: InternalChannels.ServicePort, ...payload }, "*", [port]);
+    window.postMessage(
+      { type: InternalChannels.ServicePort, ...payload },
+      resolveSelfPostMessageTargetOrigin(),
+      [port],
+    );
   else port?.close();
 });
 
@@ -1017,7 +1021,7 @@ ipcRenderer.on(InternalChannels.ScopedServicePort, (event, payload: unknown) => 
       type: InternalChannels.ScopedServicePort,
       ...payload,
     },
-    "*",
+    resolveSelfPostMessageTargetOrigin(),
     [port],
   );
 });
@@ -1039,7 +1043,7 @@ ipcRenderer.on(
         attachmentId: payload.attachmentId,
         sourceServerId: payload.sourceServerId,
       },
-      "*",
+      resolveSelfPostMessageTargetOrigin(),
       [port],
     );
   },
@@ -1074,7 +1078,10 @@ window.addEventListener("message", (event) => {
 ipcRenderer.on(
   PlatformChannels.TaskNotificationSound,
   (_event, status: TaskNotificationPayload["status"]) => {
-    window.postMessage({ type: InternalChannels.TaskNotificationSound, status }, "*");
+    window.postMessage(
+      { type: InternalChannels.TaskNotificationSound, status },
+      resolveSelfPostMessageTargetOrigin(),
+    );
   },
 );
 
@@ -1099,7 +1106,10 @@ scheduleArmsEventBridgePatch();
 // 启动控制面先于普通 RPC；reload 从 Main 的通知镜像补齐，不触发新迁移。
 ipcRenderer.on(InternalChannels.DatabaseStartupState, (_event, raw: unknown) => {
   if (isRecord(raw))
-    window.postMessage({ type: InternalChannels.DatabaseStartupState, state: raw }, "*");
+    window.postMessage(
+      { type: InternalChannels.DatabaseStartupState, state: raw },
+      resolveSelfPostMessageTargetOrigin(),
+    );
 });
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.data?.type !== InternalChannels.DatabaseStartupControl)
@@ -1109,6 +1119,17 @@ window.addEventListener("message", (event) => {
   if (isRecord(control) && typeof control.action === "string")
     ipcRenderer.send(InternalChannels.DatabaseStartupControl, control);
 });
+
+function resolveSelfPostMessageTargetOrigin(): string {
+  const protocol = typeof window !== "undefined" ? window.location?.protocol : undefined;
+  const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
+  // 仅 HTTP(S) dev/remote 渲染页拥有明确源；打包后的 file:// 渲染页 origin 为不透明 "null"，
+  // 传 "/" 会导致 Chromium 丢弃同窗口 MessagePort 与启动状态投递，需回落到 "*"。
+  if ((protocol === "http:" || protocol === "https:") && origin && origin !== "null") {
+    return origin;
+  }
+  return "*";
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

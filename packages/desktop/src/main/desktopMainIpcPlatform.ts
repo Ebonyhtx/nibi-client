@@ -405,9 +405,16 @@ export function registerPlatformIpcHandlers(options: {
     );
   });
 
-  ipcMain.handle(PlatformChannels.OpenInFileManager, async (_event, rawPath: string) =>
-    openPathInFileManager(rawPath, options.logger),
-  );
+  ipcMain.handle(PlatformChannels.OpenInFileManager, async (_event, rawPath: unknown) => {
+    const parsed = nonEmptyStringSchema.safeParse(rawPath);
+    if (!parsed.success || parsed.data.includes("\0")) {
+      return {
+        success: false,
+        error: parsed.success ? "invalid path" : formatZodError(parsed.error),
+      };
+    }
+    return openPathInFileManager(parsed.data, options.logger);
+  });
 
   // 内置浏览器的人类导航同样必须走签名目录协议：renderer 只拿得到结果或失败原因，
   // 拿不到也构造不出签名密钥，因此不会出现“解析失败就退回 file:”的分支。
@@ -504,11 +511,32 @@ export function registerPlatformIpcHandlers(options: {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     return captureWindowScreenshot(senderWindow);
   });
-  ipcMain.handle(
-    PlatformChannels.OpenInEditor,
-    (_event, payload: { editorId: string; path: string; options?: OpenInEditorOptions }) =>
-      openInEditor(payload.editorId, payload.path, payload.options),
-  );
+  ipcMain.handle(PlatformChannels.OpenInEditor, async (_event, rawPayload: unknown) => {
+    if (!rawPayload || typeof rawPayload !== "object") {
+      return { success: false, error: "invalid openInEditor payload" };
+    }
+    const candidate = rawPayload as Record<string, unknown>;
+    const editorIdResult = nonEmptyStringSchema.safeParse(candidate.editorId);
+    const pathResult = nonEmptyStringSchema.safeParse(candidate.path);
+    if (!editorIdResult.success || !pathResult.success || pathResult.data.includes("\0")) {
+      return { success: false, error: "invalid editorId or path" };
+    }
+    const rawOpts = candidate.options;
+    if (rawOpts !== undefined) {
+      if (typeof rawOpts !== "object" || rawOpts === null || Array.isArray(rawOpts)) {
+        return { success: false, error: "invalid openInEditor options" };
+      }
+      const pathKind = (rawOpts as { pathKind?: unknown }).pathKind;
+      if (pathKind !== undefined && pathKind !== "file" && pathKind !== "directory") {
+        return { success: false, error: "invalid openInEditor pathKind" };
+      }
+    }
+    return openInEditor(
+      editorIdResult.data,
+      pathResult.data,
+      rawOpts as OpenInEditorOptions | undefined,
+    );
+  });
 
   registerDesktopCommandIpcHandler({
     executeDesktopCommand: options.executeDesktopCommand,

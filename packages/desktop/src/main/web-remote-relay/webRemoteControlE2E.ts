@@ -223,7 +223,9 @@ export type DesktopE2EDropReason =
   /** 握手完成前收到的 enc：规格 §4 要求丢弃。 */
   | "enc-before-handshake"
   /** 版本不符/非法 base64/错钥/篡改。 */
-  | "enc-rejected";
+  | "enc-rejected"
+  /** 已完成 E2E 握手（secure）后收到的未加密明文业务帧：拒绝降级攻击。 */
+  | "plaintext-after-handshake";
 
 export type DesktopE2EIncomingResult =
   /** 明文帧，原样进入业务管线（旧对端/降级/控制帧）。 */
@@ -274,6 +276,9 @@ export class DesktopE2EChannel {
     if (type === E2E_KEYNEG_INIT_TYPE) return this.negotiate(payload);
     if (type === E2E_KEYNEG_RESPONSE_TYPE) return { kind: "dropped", reason: "keyneg-unexpected" };
     if (type === E2E_ENVELOPE_TYPE) return this.open(payload);
+    if (this.current === "secure") {
+      return { kind: "dropped", reason: "plaintext-after-handshake" };
+    }
     return { kind: "pass", payload };
   }
 

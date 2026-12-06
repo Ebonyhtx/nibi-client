@@ -1392,6 +1392,18 @@ modules:
     layers:
       domain: .
     owner: remote
+  # desktop-window-navigation-guards：由 architecture:adopt 登记
+  - id: desktop-window-navigation-guards
+    roots:
+      - packages/desktop/src/main/window-navigation-guards
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/desktop/src/main/window-navigation-guards/index.ts
+      - packages/desktop/src/main/window-navigation-guards/contract.ts
+    layers:
+      adapters: .
+    owner: desktop
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。
