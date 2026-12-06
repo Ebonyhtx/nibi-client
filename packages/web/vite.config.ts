@@ -129,21 +129,27 @@ export default defineConfig(({ mode }) => {
       "import.meta.env.VITE_NIBI_ENDPOINT_ORIGIN": JSON.stringify(nibiEndpointOrigin),
     },
     build: {
-      modulePreload: {
-        resolveDependencies(_filename, deps) {
-          return deps.filter(
-            (dep) =>
-              !/(?:^|\/)(?:i18n-|vendor-(?:xterm|pdf|office|charts|xyflow|mermaid|diffs|math|lexical)|emacs-lisp|cpp|wasm)/.test(
-                dep,
-              ),
-          );
-        },
-      },
+      // 这里不过滤 modulepreload。入口的静态依赖（语言包、界面库、高亮引擎等）必须和入口脚本
+      // 同时开始下载；把它们从预加载清单里去掉，只会让它们等入口脚本下载并解析之后才被发现。
+      // 真正按需加载的分块本来就不在入口的预加载清单里，不需要在这里再筛一遍。
       rolldownOptions: {
         output: {
           codeSplitting: {
             minSize: 20_000,
             groups: [
+              // 入口首屏真正静态依赖的第三方模块必须单独成组，并且优先级要高于下面所有分组。
+              // 分组默认会把它收录的模块的依赖一起收进来：下面某个分组收录一个大库时，会把同时被
+              // 入口静态依赖的公共模块（列表虚拟滚动、按需加载用的预加载函数等）一起收走，入口为了
+              // 拿到这些公共模块只能把整个分组当作首屏静态依赖下载。实测 Office 分组因此进了登录页
+              // 首屏（4.07 MB，占首屏脚本的 46%）。这一组先把这些模块接走，其余分组就收录不到它们，
+              // Office、PDF、图表、流程图这些库真正用到时才下载。
+              // 不设 maxSize：拆成多块后这几块之间会互相引用，合成一块则没有互相引用的分块。
+              {
+                name: "initial-vendor",
+                priority: 100,
+                tags: ["$initial"],
+                test: /[\\/]node_modules[\\/]/,
+              },
               {
                 name: "i18n-zh-CN",
                 priority: 40,
@@ -162,8 +168,8 @@ export default defineConfig(({ mode }) => {
               // 这里不给 lucide-react 单独分组。ClientSceneLucideIcon 按服务端下发的名称动态加载图标
               // （lucide-react/dynamic 的全量映射，约 1600 个模块），而图标模块同时被包内的桶文件
               // 静态 re-export，分块阶段分不出哪些图标真的被页面静态用到。整包并成一组时，组里只要有
-              // 一个静态引用，整个图标库就随首屏加载（实测 654.6 KB，占首屏脚本 gzip 的 18%）。
-              // 不分组则每个图标是自己的懒加载分块，与桌面端一致：用到哪个才取哪个。
+              // 一个静态引用，整个图标库就随首屏加载（实测约 650 KB）。不分组则每个图标是自己的
+              // 懒加载分块，与桌面端一致：用到哪个才取哪个。
               {
                 name: "vendor-ui",
                 priority: 25,
