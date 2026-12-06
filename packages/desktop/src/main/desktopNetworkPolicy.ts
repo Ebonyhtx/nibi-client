@@ -6,6 +6,7 @@ import { NIBI_MEMBERSHIP_WEBVIEW_PARTITION } from "@nibi/shared";
 import {
   detectSystemProxy,
   mergeImplicitNoProxy,
+  mergeNoProxyRules,
   resolveHttpProxyMode,
   type SystemProxyDetection,
 } from "@nibi/shared/node";
@@ -212,8 +213,7 @@ export async function applyDesktopSessionNetworkPolicy(
   logger: DesktopNetworkPolicyLogger,
   options: DesktopSessionNetworkPolicyOptions = {},
 ): Promise<void> {
-  const systemProxy =
-    options.systemProxy !== undefined ? options.systemProxy : detectSystemProxy();
+  const systemProxy = options.systemProxy !== undefined ? options.systemProxy : detectSystemProxy();
   const proxyConfig = buildElectronProxyConfig(
     settings.httpProxy,
     settings.httpProxyNoProxy,
@@ -306,9 +306,13 @@ export function buildElectronProxyConfig(
     mode: "fixed_servers",
     proxyRules,
   };
-  const proxyBypassRules = normalizeProxyBypassRules(
-    mergeImplicitNoProxy(noProxy),
-  );
+  const effectiveNoProxy =
+    resolveHttpProxyMode({ httpProxy, httpProxyMode: proxyMode }) === "system" &&
+    systemProxy?.url &&
+    systemProxy.bypassRules
+      ? mergeNoProxyRules(noProxy, systemProxy.bypassRules)
+      : noProxy;
+  const proxyBypassRules = normalizeProxyBypassRules(mergeImplicitNoProxy(effectiveNoProxy));
   if (proxyBypassRules) {
     proxyConfig.proxyBypassRules = proxyBypassRules;
   }
@@ -489,10 +493,7 @@ function isIssuedBy(child: X509Certificate, issuer: X509Certificate): boolean {
   }
   // checkIssued 只比较名称/AKI/SKI，不验证签名；这里必须再做一次真实验签，
   // 否则伪造 issuer 名称的证书会被当成已由显式 CA 签发。
-  return (
-    (nameMatches || child.issuer === issuer.subject) &&
-    isCertificateSignedBy(child, issuer)
-  );
+  return (nameMatches || child.issuer === issuer.subject) && isCertificateSignedBy(child, issuer);
 }
 
 function isCertificateSignedBy(child: X509Certificate, issuer: X509Certificate): boolean {
@@ -521,10 +522,7 @@ function isCertificateTimeValid(certificate: X509Certificate, now = Date.now()):
   const validFrom = certificate.validFromDate.getTime();
   const validTo = certificate.validToDate.getTime();
   return (
-    Number.isFinite(validFrom) &&
-    Number.isFinite(validTo) &&
-    validFrom <= now &&
-    now <= validTo
+    Number.isFinite(validFrom) && Number.isFinite(validTo) && validFrom <= now && now <= validTo
   );
 }
 
@@ -875,9 +873,7 @@ function normalizeProxyRules(value: string | undefined): string | undefined {
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
   try {
     const url = new URL(candidate);
-    const auth = url.username
-      ? `${url.username}${url.password ? `:${url.password}` : ""}@`
-      : "";
+    const auth = url.username ? `${url.username}${url.password ? `:${url.password}` : ""}@` : "";
     return `${url.protocol}//${auth}${url.host}`;
   } catch {
     return undefined;

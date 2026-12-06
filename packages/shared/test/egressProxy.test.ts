@@ -40,7 +40,9 @@ describe("出口代理解析", () => {
   it("resolve：未配置 → 直连；配置且未命中 noProxy → 代理；命中 → 直连", () => {
     expect(resolveEgressProxyForUrl("https://api.nibistudio.cn/x", null)).toBeNull();
     expect(
-      resolveEgressProxyForUrl("https://api.nibistudio.cn/x", { httpProxy: "http://127.0.0.1:7897" }),
+      resolveEgressProxyForUrl("https://api.nibistudio.cn/x", {
+        httpProxy: "http://127.0.0.1:7897",
+      }),
     ).toBe("http://127.0.0.1:7897/");
     expect(
       resolveEgressProxyForUrl("https://api.nibistudio.cn/x", {
@@ -69,12 +71,7 @@ describe("出口代理解析", () => {
 
   it("隐式 noProxy 合并用户规则且去重", () => {
     const merged = mergeImplicitNoProxy("localhost,.corp.example,127.0.0.1");
-    expect(merged.split(",")).toEqual([
-      "localhost",
-      "127.0.0.1",
-      "::1",
-      ".corp.example",
-    ]);
+    expect(merged.split(",")).toEqual(["localhost", "127.0.0.1", "::1", ".corp.example"]);
   });
 });
 
@@ -83,25 +80,61 @@ describe("代理方式（跟随系统 / 手动）", () => {
     expect(resolveHttpProxyMode({ httpProxy: "http://127.0.0.1:7897" })).toBe("manual");
     expect(resolveHttpProxyMode({ httpProxy: "  " })).toBe("system");
     expect(resolveHttpProxyMode({})).toBe("system");
-    expect(resolveHttpProxyMode({ httpProxy: "http://127.0.0.1:7897", httpProxyMode: "system" }))
-      .toBe("system");
+    expect(
+      resolveHttpProxyMode({ httpProxy: "http://127.0.0.1:7897", httpProxyMode: "system" }),
+    ).toBe("system");
   });
 
   it("system 用系统代理；manual 空地址直连、不回落系统", () => {
     expect(
-      withEffectiveEgressProxy({ httpProxyMode: "system", httpProxy: "http://old:1" }, "http://sys:2"),
+      withEffectiveEgressProxy(
+        { httpProxyMode: "system", httpProxy: "http://old:1" },
+        "http://sys:2",
+      ),
     ).toMatchObject({ httpProxy: "http://sys:2" });
     expect(
       withEffectiveEgressProxy({ httpProxyMode: "manual", httpProxy: "" }, "http://sys:2"),
     ).toMatchObject({ httpProxy: undefined });
     expect(
-      withEffectiveEgressProxy({ httpProxyMode: "manual", httpProxy: "http://manual:3" }, "http://sys:2"),
+      withEffectiveEgressProxy(
+        { httpProxyMode: "manual", httpProxy: "http://manual:3" },
+        "http://sys:2",
+      ),
     ).toMatchObject({ httpProxy: "http://manual:3" });
   });
 
-  it("manual 保留原始非法值，交给出口判失败（不能悄悄变直连）", () => {
+  it("noProxy 支持分号、*.通配、127.* 前缀与 <local>", () => {
+    expect(
+      matchesNoProxyRule(
+        new URL("https://auth.nibistudio.cn/ui/v2/login"),
+        "localhost;127.*;<local>;*.nibistudio.cn",
+      ),
+    ).toBe(true);
+    expect(matchesNoProxyRule(new URL("http://intranet/health"), "<local>")).toBe(true);
+    expect(matchesNoProxyRule(new URL("https://127.0.0.2:8080/x"), "127.*")).toBe(true);
+  });
+
+  it("manual 保留原始非法值，交给出口判失败（不能悄悄变直连）；system 继承系统绕过规则", () => {
     expect(
       withEffectiveEgressProxy({ httpProxyMode: "manual", httpProxy: "not a url" }, null),
     ).toMatchObject({ httpProxy: "not a url" });
+    expect(
+      withEffectiveEgressProxy(
+        { httpProxyMode: "system", httpProxyNoProxy: "corp.test" },
+        { url: "http://sys:2", bypassRules: "*.nibistudio.cn,<local>" },
+      ),
+    ).toMatchObject({
+      httpProxy: "http://sys:2",
+      httpProxyNoProxy: "corp.test,*.nibistudio.cn,<local>",
+    });
+    expect(
+      withEffectiveEgressProxy(
+        { httpProxyMode: "manual", httpProxy: "http://manual:3", httpProxyNoProxy: "corp.test" },
+        { url: "http://sys:2", bypassRules: "*.nibistudio.cn" },
+      ),
+    ).toMatchObject({
+      httpProxy: "http://manual:3",
+      httpProxyNoProxy: "corp.test",
+    });
   });
 });

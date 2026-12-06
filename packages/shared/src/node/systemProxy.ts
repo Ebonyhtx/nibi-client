@@ -17,6 +17,8 @@ import { execFileSync } from "node:child_process";
 export interface SystemProxyDetection {
   url: string | null;
   source: "windows-registry" | "macos-scutil" | "linux-env" | "pac-unsupported" | "none";
+  /** 操作系统代理例外列表（Windows ProxyOverride / macOS ExceptionsList，逗号分隔）。 */
+  bypassRules?: string | null;
 }
 
 const CACHE_MS = 30_000;
@@ -83,13 +85,44 @@ export function parseMacProxyOutput(output: string): string | null {
   return null;
 }
 
+/** 解析 Windows `reg query ... /v ProxyOverride` 输出，归一化为逗号分隔的绕过规则。 */
+export function parseWindowsBypassOutput(output: string): string | null {
+  const match = output.match(/^\s*ProxyOverride\s+REG_\w+\s+(.+?)\s*$/imu);
+  const raw = match?.[1]?.trim();
+  if (!raw) return null;
+  const tokens = raw
+    .split(/[;,\s]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  return tokens.length > 0 ? [...new Set(tokens)].join(",") : null;
+}
+
+/** 解析 macOS `scutil --proxy` 输出中的 `ExceptionsList` 数组。 */
+export function parseMacBypassOutput(output: string): string | null {
+  const block = output.match(/ExceptionsList\s*:\s*<array>\s*\{([\s\S]*?)\}/iu);
+  if (!block?.[1]) return null;
+  const tokens: string[] = [];
+  for (const line of block[1].split(/\r?\n/u)) {
+    const item = line.match(/^\s*\d+\s*:\s*(.+?)\s*$/u);
+    const value = item?.[1]?.trim();
+    if (value) tokens.push(value);
+  }
+  return tokens.length > 0 ? [...new Set(tokens)].join(",") : null;
+}
+
 function detectWindows(): SystemProxyDetection {
   const base = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
   const enableOutput = run("reg", ["query", base, "/v", "ProxyEnable"]);
   const serverOutput = run("reg", ["query", base, "/v", "ProxyServer"]);
   if (enableOutput && serverOutput) {
     const url = parseWindowsProxyOutput(enableOutput, serverOutput);
-    if (url) return { url, source: "windows-registry" };
+    if (url) {
+      const overrideOutput = run("reg", ["query", base, "/v", "ProxyOverride"]);
+      const bypassRules = overrideOutput ? parseWindowsBypassOutput(overrideOutput) : null;
+      return bypassRules
+        ? { url, source: "windows-registry", bypassRules }
+        : { url, source: "windows-registry" };
+    }
   }
   const autoConfig = run("reg", ["query", base, "/v", "AutoConfigURL"]);
   if (autoConfig && /AutoConfigURL\s+REG_SZ\s+\S/iu.test(autoConfig)) {
@@ -101,11 +134,22 @@ function detectWindows(): SystemProxyDetection {
 function detectMac(): SystemProxyDetection {
   const output = run("scutil", ["--proxy"]);
   const url = output ? parseMacProxyOutput(output) : null;
-  return url ? { url, source: "macos-scutil" } : { url: null, source: "none" };
+  if (!url) return { url: null, source: "none" };
+  const bypassRules = output ? parseMacBypassOutput(output) : null;
+  return bypassRules
+    ? { url, source: "macos-scutil", bypassRules }
+    : { url, source: "macos-scutil" };
 }
 
 function detectLinux(): SystemProxyDetection {
-  for (const key of ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"]) {
+  for (const key of [
+    "https_proxy",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "HTTP_PROXY",
+    "all_proxy",
+    "ALL_PROXY",
+  ]) {
     const url = normalize(process.env[key]);
     if (url) return { url, source: "linux-env" };
   }
@@ -122,6 +166,10 @@ export function detectSystemProxy(options: { force?: boolean } = {}): SystemProx
   else value = detectLinux();
   cache = { at: now, value };
   return value;
+}
+
+export async function resolveSystemProxy(): Promise<SystemProxyDetection> {
+  return detectSystemProxy();
 }
 
 export async function resolveSystemProxyUrl(): Promise<string | null> {

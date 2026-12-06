@@ -33,7 +33,7 @@ export {
 } from "@nibi/shared/node";
 import {
   resolveEgressProxyForUrl,
-  resolveSystemProxyUrl,
+  resolveSystemProxy,
   withEffectiveEgressProxy,
 } from "@nibi/shared/node";
 
@@ -103,8 +103,9 @@ function openTunnel(
   const connectEvent = proxy.protocol === "https:" ? "secureConnect" : "connect";
   proxySocket.once(connectEvent, () => {
     const credentials = proxyAuthorization(proxy);
-    const authority =
-      targetHost.includes(":") ? `[${targetHost}]:${targetPort}` : `${targetHost}:${targetPort}`;
+    const authority = targetHost.includes(":")
+      ? `[${targetHost}]:${targetPort}`
+      : `${targetHost}:${targetPort}`;
     proxySocket.write(
       `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n` +
         (credentials ? `Proxy-Authorization: ${credentials}\r\n` : "") +
@@ -117,8 +118,7 @@ function openTunnel(
       const headerEnd = buffered.indexOf("\r\n\r\n");
       if (headerEnd < 0) return;
       proxySocket.off("data", onData);
-      const statusLine =
-        buffered.subarray(0, headerEnd).toString("latin1").split("\r\n")[0] ?? "";
+      const statusLine = buffered.subarray(0, headerEnd).toString("latin1").split("\r\n")[0] ?? "";
       const rest = buffered.subarray(headerEnd + 4);
       if (rest.length > 0) proxySocket.unshift(rest);
       if (!/^HTTP\/1\.[01] 2\d\d\b/.test(statusLine)) {
@@ -152,10 +152,7 @@ class ConnectProxyHttpsAgent extends HttpsAgent {
     super({ keepAlive: false });
   }
 
-  override createConnection(
-    options: ClientRequestArgs,
-    callback?: ConnectCallback,
-  ): undefined {
+  override createConnection(options: ClientRequestArgs, callback?: ConnectCallback): undefined {
     const done = callback ?? (() => {});
     return openTunnel(this.proxy, this.tunnelTimeoutMs, options as ConnectOptions, true, done);
   }
@@ -169,10 +166,7 @@ class ConnectProxyHttpAgent extends HttpAgent {
     super({ keepAlive: false });
   }
 
-  override createConnection(
-    options: ClientRequestArgs,
-    callback?: ConnectCallback,
-  ): undefined {
+  override createConnection(options: ClientRequestArgs, callback?: ConnectCallback): undefined {
     const done = callback ?? (() => {});
     return openTunnel(this.proxy, this.tunnelTimeoutMs, options as ConnectOptions, false, done);
   }
@@ -209,7 +203,7 @@ export function createRelayProxyResolver(
     try {
       const settings = await loadSettings();
       // system 用系统代理；manual 只用手填地址（空即直连）。回环/镜像隐式直连。
-      const effective = withEffectiveEgressProxy(settings, await resolveSystemProxyUrl());
+      const effective = withEffectiveEgressProxy(settings, await resolveSystemProxy());
       return resolveEgressProxyForUrl(url, effective);
     } catch {
       // 设置读取失败按未配置代理处理：不能因为代理配置读不到就把远控彻底打死。

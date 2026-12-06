@@ -159,6 +159,41 @@ describe("desktopNetworkPolicy", () => {
     expect(logger.info).toHaveBeenCalledWith(
       expect.stringContaining("auto-updater policy proxy=system-pac"),
     );
+
+    const bypassConfig = buildElectronProxyConfig(
+      undefined,
+      "corp.internal",
+      "system",
+      {
+        url: "http://127.0.0.1:7897/",
+        source: "windows-registry",
+        bypassRules: "*.nibistudio.cn,auth.nibistudio.cn,<local>",
+      },
+      "system",
+    );
+    expect(bypassConfig).toEqual({
+      mode: "fixed_servers",
+      proxyRules: "http://127.0.0.1:7897",
+      proxyBypassRules:
+        "localhost,127.0.0.1,::1,corp.internal,*.nibistudio.cn,auth.nibistudio.cn,<local>",
+    });
+
+    const manualBypassConfig = buildElectronProxyConfig(
+      "http://127.0.0.1:8888",
+      "corp.internal",
+      "system",
+      {
+        url: "http://127.0.0.1:7897/",
+        source: "windows-registry",
+        bypassRules: "*.nibistudio.cn",
+      },
+      "manual",
+    );
+    expect(manualBypassConfig).toEqual({
+      mode: "fixed_servers",
+      proxyRules: "http://127.0.0.1:8888",
+      proxyBypassRules: "localhost,127.0.0.1,::1,corp.internal",
+    });
   });
 
   it("continues configuring the embedded Browser session when the default session fails", async () => {
@@ -374,7 +409,12 @@ describe("desktopNetworkPolicy", () => {
 
   it("builds a fixed-server proxy config from the explicit setting", () => {
     expect(
-      buildElectronProxyConfig("127.0.0.1:7890", " localhost, 127.0.0.1 ,.example.com ", "direct", null),
+      buildElectronProxyConfig(
+        "127.0.0.1:7890",
+        " localhost, 127.0.0.1 ,.example.com ",
+        "direct",
+        null,
+      ),
     ).toEqual({
       mode: "fixed_servers",
       proxyBypassRules: "localhost,127.0.0.1,::1,.example.com",

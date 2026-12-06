@@ -34,7 +34,7 @@ import { IGenUiService } from "./gen-ui/contract.js";
 import { createGenUiService } from "./gen-ui/node.js";
 import {
   mergeImplicitNoProxy,
-  resolveSystemProxyUrl,
+  resolveSystemProxy,
   withEffectiveEgressProxy,
 } from "@nibi/shared/node";
 import { channelReplyHostRequestSchema, channelReplyResultSchema } from "@nibi/shared";
@@ -2560,11 +2560,14 @@ export function createLocalServices(options: {
             };
       // system 用系统代理，manual 只用手填地址（空即直连，不回落系统）。
       // 回环另有隐式直连规则（agent 侧同款），noProxy 始终合并这组默认值。
-      const effectiveAgentProxy = withEffectiveEgressProxy(
+      const effectiveAgentNetwork = withEffectiveEgressProxy(
         agentNetwork,
-        await resolveSystemProxyUrl(),
-      ).httpProxy;
-      const effectiveNoProxy = mergeImplicitNoProxy(agentNetwork.noProxy);
+        await resolveSystemProxy(),
+      );
+      const effectiveAgentProxy = effectiveAgentNetwork.httpProxy;
+      const effectiveNoProxy = mergeImplicitNoProxy(
+        effectiveAgentNetwork.noProxy ?? effectiveAgentNetwork.httpProxyNoProxy,
+      );
       const cuaPluginEnabled = isCuaEnabledForContext(context);
       let cuaProductHelperEnv: Record<string, string> = {};
       if (cuaPluginEnabled && (process.platform === "darwin" || process.platform === "win32")) {

@@ -2,9 +2,12 @@ import { readFile } from "node:fs/promises";
 import { rootCertificates } from "node:tls";
 import {
   isImplicitDirectUrl,
-  resolveSystemProxyUrl as defaultResolveSystemProxyUrl,
+  matchesNoProxyRule,
+  mergeNoProxyRules,
+  resolveSystemProxy as defaultResolveSystemProxy,
   withEffectiveEgressProxy,
   type HttpProxyMode,
+  type SystemProxyDetection,
 } from "@nibi/shared/node";
 import { Agent, ProxyAgent, fetch as undiciFetch, type Dispatcher } from "undici";
 
@@ -12,6 +15,7 @@ export interface HostApiNetworkOptions {
   httpProxy?: string;
   httpProxyMode?: HttpProxyMode;
   noProxy?: string;
+  httpProxyNoProxy?: string;
   caCertPath?: string;
 }
 
@@ -49,23 +53,6 @@ function normalizeProxyUrl(value: string): string | undefined {
   }
 }
 
-function matchesNoProxy(url: URL, value: string | undefined): boolean {
-  const host = url.hostname.toLowerCase();
-  const port = url.port || (url.protocol === "https:" ? "443" : "80");
-  return (value ?? "").split(/[\s,]+/).some((rawRule) => {
-    const rule = rawRule.trim().toLowerCase();
-    if (!rule) return false;
-    if (rule === "*") return true;
-
-    const ruleWithoutScheme = rule.replace(/^[a-z][a-z\d+.-]*:\/\//, "");
-    const [ruleHost = "", rulePort] = ruleWithoutScheme.split(":");
-    const normalizedHost = ruleHost.replace(/^\*\.?/, "").replace(/^\./, "");
-    if (!normalizedHost) return false;
-    const hostMatches = host === normalizedHost || host.endsWith(`.${normalizedHost}`);
-    return hostMatches && (!rulePort || rulePort === port);
-  });
-}
-
 export function resolveHostProxyForUrl(
   requestUrl: string | URL,
   options: HostApiNetworkOptions,
@@ -83,7 +70,8 @@ export function resolveHostProxyForUrl(
   if (isImplicitDirectUrl(url)) {
     return { kind: "direct", noProxyMatched: true };
   }
-  if (matchesNoProxy(url, options.noProxy)) {
+  const combinedNoProxy = mergeNoProxyRules(options.noProxy, options.httpProxyNoProxy);
+  if (matchesNoProxyRule(url, combinedNoProxy)) {
     return { kind: "direct", noProxyMatched: true };
   }
   const configuredProxy = options.httpProxy?.trim();
@@ -99,7 +87,7 @@ export function resolveHostProxyForUrl(
 interface HostApiNetworkTransportDependencies {
   createDispatcher?: typeof createDispatcher;
   /** 系统代理探测（测试注入；缺省读操作系统设置）。 */
-  resolveSystemProxy?: () => Promise<string | null>;
+  resolveSystemProxy?: () => Promise<string | SystemProxyDetection | null>;
   fetchWithDispatcher?: (
     input: string,
     init: Omit<RequestInit, "dispatcher"> & { dispatcher: Dispatcher },
@@ -122,7 +110,7 @@ export function createHostApiNetworkTransport(
   const lateDisposePromises: Promise<void>[] = [];
   let disposePromise: Promise<void> | undefined;
   let disposeMode: "close" | "destroy" | undefined;
-  const resolveSystemProxy = dependencies.resolveSystemProxy ?? defaultResolveSystemProxyUrl;
+  const resolveSystemProxy = dependencies.resolveSystemProxy ?? defaultResolveSystemProxy;
   const dispatcherFactory = dependencies.createDispatcher ?? createDispatcher;
   const fetchWithDispatcher =
     dependencies.fetchWithDispatcher ??

@@ -56,15 +56,29 @@ export function chooseEgressProxyUrl(
  */
 export function withEffectiveEgressProxy<T extends EgressProxySettings>(
   settings: T | null | undefined,
-  systemProxyUrl: string | null | undefined,
-): T & { httpProxy?: string } {
-  const selected =
-    resolveHttpProxyMode(settings) === "manual"
-      ? settings?.httpProxy?.trim()
-      : systemProxyUrl?.trim();
+  systemProxy: string | { url?: string | null; bypassRules?: string | null } | null | undefined,
+): T & { httpProxy?: string; httpProxyNoProxy?: string } {
+  const mode = resolveHttpProxyMode(settings);
+  const systemProxyUrl = typeof systemProxy === "string" ? systemProxy : systemProxy?.url;
+  const systemBypassRules =
+    mode === "system" && systemProxy && typeof systemProxy !== "string"
+      ? systemProxy.bypassRules
+      : undefined;
+  const selected = mode === "manual" ? settings?.httpProxy?.trim() : systemProxyUrl?.trim();
+  const mergedBypass = mergeNoProxyRules(settings?.httpProxyNoProxy, systemBypassRules);
+  const hasExplicitNoProxy = Boolean(
+    settings &&
+    "noProxy" in settings &&
+    typeof (settings as { noProxy?: unknown }).noProxy === "string",
+  );
+  const mergedAgentNoProxy = hasExplicitNoProxy
+    ? mergeNoProxyRules((settings as { noProxy?: string }).noProxy, systemBypassRules)
+    : undefined;
   return {
     ...(settings ?? ({} as T)),
     httpProxy: selected || undefined,
+    ...(mergedBypass ? { httpProxyNoProxy: mergedBypass } : {}),
+    ...(hasExplicitNoProxy && mergedAgentNoProxy ? { noProxy: mergedAgentNoProxy } : {}),
   };
 }
 
@@ -88,28 +102,57 @@ function targetParts(target: URL): { host: string; port: string } {
   return { host, port: target.port || (isSecure ? "443" : "80") };
 }
 
+function splitNoProxyTokens(value: string | null | undefined): string[] {
+  return (value ?? "")
+    .split(/[,;\s]+/u)
+    .map((rule) => rule.trim())
+    .filter(Boolean);
+}
+
+/** 合并并去重多组 noProxy / 系统代理例外规则。 */
+export function mergeNoProxyRules(...values: Array<string | null | undefined>): string | undefined {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    for (const token of splitNoProxyTokens(value)) {
+      if (seen.has(token)) continue;
+      seen.add(token);
+      merged.push(token);
+    }
+  }
+  return merged.length > 0 ? merged.join(",") : undefined;
+}
+
 /**
- * noProxy 规则（逗号分隔）：`*`、`example.com`、`.example.com`、`example.com:8443`、IP。
+ * noProxy 规则（逗号/分号分隔）：`*`、`<local>`、`example.com`、`.example.com`、
+ * `*.example.com`、`example.com:8443`、`127.*`、IP。
  * 域名规则同时匹配自身与子域；带端口时端口必须一致。空规则 = 不绕过。
  */
-export function matchesNoProxyRule(
-  target: URL,
-  noProxy: string | null | undefined,
-): boolean {
-  const rules = (noProxy ?? "")
-    .split(",")
-    .map((rule) => rule.trim().toLowerCase())
-    .filter(Boolean);
+export function matchesNoProxyRule(target: URL, noProxy: string | null | undefined): boolean {
+  const rules = splitNoProxyTokens(noProxy).map((rule) => rule.toLowerCase());
   if (rules.length === 0) return false;
   const { host, port } = targetParts(target);
+  const isIpv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/u.test(host);
   for (const rule of rules) {
     if (rule === "*") return true;
-    const lastColon = rule.lastIndexOf(":");
-    const portSuffix = lastColon >= 0 ? rule.slice(lastColon + 1) : "";
+    if (rule === "<local>") {
+      if (!host.includes(".") || isLoopbackOrLocalHost(host)) return true;
+      continue;
+    }
+    const withoutScheme = rule.replace(/^[a-z][a-z\d+.-]*:\/\//iu, "");
+    const lastColon = withoutScheme.lastIndexOf(":");
+    const portSuffix = lastColon >= 0 ? withoutScheme.slice(lastColon + 1) : "";
     const hasPort = /^\d+$/.test(portSuffix);
-    const ruleHost = (hasPort ? rule.slice(0, lastColon) : rule).replace(/^\./, "");
-    if (!ruleHost) continue;
+    const rawHost = hasPort ? withoutScheme.slice(0, lastColon) : withoutScheme;
+    if (!rawHost) continue;
     if (hasPort && portSuffix !== port) continue;
+    // Windows ProxyOverride 常见前缀通配：`127.*`、`192.168.*`、`10.*`
+    if (/^(?:\d{1,3}\.)+\*$/u.test(rawHost)) {
+      if (isIpv4 && host.startsWith(rawHost.slice(0, -1))) return true;
+      continue;
+    }
+    const ruleHost = rawHost.replace(/^\*\.?/u, "").replace(/^\./u, "");
+    if (!ruleHost) continue;
     if (host === ruleHost || host.endsWith(`.${ruleHost}`)) return true;
   }
   return false;
@@ -137,7 +180,12 @@ export function isImplicitDirectUrl(target: string | URL): boolean {
   } catch {
     return false;
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "ws:" && url.protocol !== "wss:") {
+  if (
+    url.protocol !== "http:" &&
+    url.protocol !== "https:" &&
+    url.protocol !== "ws:" &&
+    url.protocol !== "wss:"
+  ) {
     return false;
   }
   return isLoopbackOrLocalHost(url.hostname);
@@ -146,10 +194,7 @@ export function isImplicitDirectUrl(target: string | URL): boolean {
 /** 把隐式直连规则并入用户 noProxy（用于注入子进程 env / Electron bypass）。 */
 export function mergeImplicitNoProxy(noProxy: string | null | undefined): string {
   const defaults = ["localhost", "127.0.0.1", "::1"];
-  const user = (noProxy ?? "")
-    .split(",")
-    .map((rule) => rule.trim())
-    .filter(Boolean);
+  const user = splitNoProxyTokens(noProxy);
   return [...new Set([...defaults, ...user])].join(",");
 }
 

@@ -14,6 +14,7 @@ export {
   isImplicitDirectUrl,
   matchesNoProxyRule,
   mergeImplicitNoProxy,
+  mergeNoProxyRules,
   normalizeEgressProxyUrl,
   resolveEgressProxyForUrl,
   resolveHttpProxyMode,
@@ -24,8 +25,11 @@ export {
 export {
   clearSystemProxyCache,
   detectSystemProxy,
+  parseMacBypassOutput,
   parseMacProxyOutput,
+  parseWindowsBypassOutput,
   parseWindowsProxyOutput,
+  resolveSystemProxy,
   resolveSystemProxyUrl,
   type SystemProxyDetection,
 } from "./node/systemProxy.js";

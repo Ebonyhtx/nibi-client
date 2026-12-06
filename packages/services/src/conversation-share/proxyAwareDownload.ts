@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { fetch as undiciFetch, ProxyAgent } from "undici";
 import {
   resolveEgressProxyForUrl,
-  resolveSystemProxyUrl,
+  resolveSystemProxy,
   withEffectiveEgressProxy,
   type EgressProxySettings,
 } from "@nibi/shared/node";
@@ -103,7 +103,7 @@ export function createProxyAwareShareDownload(
     }
     // system 模式用探测到的系统代理；manual 模式只用手填地址，空即直连。
     // 镜像与回环由 egressProxy 隐式直连。
-    const effective = withEffectiveEgressProxy(settings, await resolveSystemProxyUrl());
+    const effective = withEffectiveEgressProxy(settings, await resolveSystemProxy());
     const proxyUrl = resolveEgressProxyForUrl(url, effective);
     if (!proxyUrl) return fetch(url, { signal: init?.signal });
     const agent = agentFor(proxyUrl, readCaPem(settings?.httpProxyCaCertPath));
