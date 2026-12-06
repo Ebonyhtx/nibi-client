@@ -248,7 +248,7 @@ fn artifact_images_are_inlined_from_the_resolved_media() {
         content: vec![ContentBlock::Image {
             source: ImageSource::Artifact {
                 media_type: "image/png".to_owned(),
-                artifact: artifact.clone(),
+                artifact,
             },
         }],
         origin: UserOrigin::Human,

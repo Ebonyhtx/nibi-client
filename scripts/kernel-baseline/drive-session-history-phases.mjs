@@ -215,13 +215,8 @@ export async function runSessionHistoryPhases({
     if (ackEd.status !== "accepted") {
       throw new Error(`editUserQuery ${ackEd.status}: ${ackEd.reasonCode} ${ackEd.message}`);
     }
-    // 等新回合的 assistant 回复**已提交**。
-    // 已知 kernel 行为问题（driver 发现）：rewind 后的 queued Submit（delivery=Queue）
-    // 被接受但回合不跑——assistant 回复不来，committed 停在 3。Node 端 editUserQuery
-    // 的 startCanonicalIntent 走 prompt turn（不是 queued Submit），kernel 的 queued
-    // Submit 在 rewind 之后的排水行为需要调查。此处容忍超时、跳过 retry。
-    // 等新回合完成（假 provider 即时回复，2s 充裕）。retryTurn 的 transcript 解析
-    // 自己会等已提交的 assistant 消息出现。
+    // 等新回合的 assistant 回复**已提交**（假 provider 即时回复，2s 充裕；
+    // rewind 完成后 kernel 会立即 drain 排队的 Submit，retryTurn 的 transcript 解析会再等已提交的回复）。
     await new Promise((resolve) => setTimeout(resolve, 2000));
     editResubmitted = true;
     checks.editStatus = ackEd.status;
@@ -232,12 +227,6 @@ export async function runSessionHistoryPhases({
     const ack4 = await rowTargetCommand("retryTurn");
     checks.retryStatus = ack4.status;
     console.log(`retryTurn: accepted`);
-  } else if (phases.includes("retry")) {
-    // 已知 kernel 行为问题：rewind 后 actor 不响应后续请求。
-    // skip compact/retry（它们需要 actor 存活）。
-    console.log(
-      `retryTurn: skipped; compact: skipped (kernel unresponsive after rewind+queued Submit)`,
-    );
   }
 
   // 拒绝路径 1：cancelBackgroundWork 指向不存在的任务 → 明确 fault（不是假装成功）。

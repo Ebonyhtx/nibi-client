@@ -81,8 +81,7 @@ fn header(projection: &Projection) -> serde_json::Map<String, Value> {
     projection
         .rows()
         .into_iter()
-        .filter(|row| row["kind"] == "turnHeader")
-        .next_back()
+        .rfind(|row| row["kind"] == "turnHeader")
         .expect("a turn header")
 }
 

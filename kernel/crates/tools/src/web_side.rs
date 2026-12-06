@@ -79,11 +79,12 @@ pub(crate) async fn apply_prompt(
     let mut text = String::new();
     while let Some(event) = stream.next().await {
         match event.map_err(|error| failed(error.to_string()))? {
-            ModelEvent::BlockStart { index, block } if first.is_none() => {
-                if let ContentBlock::Text { text: start } = block {
-                    first = Some(index);
-                    text.push_str(&start);
-                }
+            ModelEvent::BlockStart {
+                index,
+                block: ContentBlock::Text { text: start },
+            } if first.is_none() => {
+                first = Some(index);
+                text.push_str(&start);
             }
             ModelEvent::BlockDelta {
                 index,

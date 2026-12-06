@@ -371,6 +371,10 @@ impl Inner {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "dispatches a single restricted memory tool call with explicit turn context"
+    )]
     async fn execute_tool(
         &self,
         turn: &ProjectMemoryTurn,
@@ -705,7 +709,7 @@ async fn scan_manifest(
 ) -> Vec<ManifestEntry> {
     let mut entries = Vec::new();
     scan_dir(files, workspace, root, root, 0, &mut entries).await;
-    entries.sort_by(|left, right| right.mtime_ms.cmp(&left.mtime_ms));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.mtime_ms));
     entries.truncate(MANIFEST_FILE_LIMIT);
     entries
 }

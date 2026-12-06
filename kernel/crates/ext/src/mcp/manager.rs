@@ -34,6 +34,8 @@ use super::rpc::{Client, Notice, RpcError};
 use super::telemetry::McpTelemetrySlot;
 use super::tool::{McpTool, name_too_long, note_long_names};
 
+type ConnectionLostFn = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// 断开后重连的次数与退避。
 const MAX_RECONNECTS: u32 = 5;
 const INITIAL_BACKOFF_MS: u64 = 1_000;
@@ -154,7 +156,7 @@ pub(crate) struct Inner {
     /// UI 事件出口（`pluginUi.*` 增量）：入口接上；None 时（TUI、测试）什么都不发。
     ui_events: OnceLock<tokio::sync::mpsc::UnboundedSender<McpUiEvent>>,
     /// 一个服务器的连接断了（含重连前的换代）：让 MCP Apps 的实例凭证失效并取消进行中的调用/采样。
-    connection_lost: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    connection_lost: Mutex<Option<ConnectionLostFn>>,
     /// 令牌端口（Node 的 `AuthProvider`）：入口装上；没有时带 `oauth` 的服务器连上只会得到 401。
     oauth: OnceLock<Arc<dyn nibi_kernel_api::mcp::McpOAuthPort>>,
     /// 付费插件执行期门禁（工具表冻结，调用时复核）；入口装上。
@@ -416,6 +418,7 @@ impl Inner {
     /// - 服务器或代理把连接关闭转成 JSON-RPC -32000 且消息命中 `Connection closed`——这是
     ///   「不用错误文本做流程判断」规则的文档化例外（-32000 是通用服务端错误码，只有消息
     ///   能区分连接关闭）。
+    ///
     /// 服务端其余 JSON-RPC 错误、响应丢失（发送失败）、超时不重试：服务器明说的错误重发没有意义。
     pub(crate) fn retryable_call_error(&self, server: &str, error: &RpcError) -> bool {
         let remote = self.servers().get(server).is_some_and(|server| {

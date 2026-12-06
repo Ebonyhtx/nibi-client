@@ -369,10 +369,14 @@ impl Interactions for ActorSink {
     /// 抢占认领的改挂清单：本回合挂起的、发起方是子代理工具调用的询问。
     async fn turn_asks_by_agent(&self, _session: &SessionId, asked_by: &str) -> Vec<ToolUseId> {
         let (reply, answer) = oneshot::channel();
-        let _ = self.sender.clone().send(SinkRequest::TurnAsksByAgent {
-            asked_by: asked_by.to_owned(),
-            reply,
-        });
+        let _ = self
+            .sender
+            .clone()
+            .send(SinkRequest::TurnAsksByAgent {
+                asked_by: asked_by.to_owned(),
+                reply,
+            })
+            .await;
         answer.await.unwrap_or_default()
     }
 

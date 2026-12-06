@@ -8,11 +8,14 @@ use serde_json::{Value, json};
 
 use super::*;
 
+type BasicAuthHeader = Option<(String, Option<String>)>;
+type RecordedPost = (String, Vec<(String, String)>, BasicAuthHeader);
+
 #[derive(Default)]
 struct Fake {
     gets: Mutex<VecDeque<(u16, Value)>>,
     posts: Mutex<VecDeque<(u16, Value)>>,
-    seen: Mutex<Vec<(String, Vec<(String, String)>, Option<(String, Option<String>)>)>>,
+    seen: Mutex<Vec<RecordedPost>>,
     urls: Mutex<Vec<String>>,
 }
 

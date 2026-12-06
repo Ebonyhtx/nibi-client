@@ -91,11 +91,12 @@ async fn without_sixel_the_masthead_has_no_bird() {
                 .is_some_and(|buffer| wordmark_cells(buffer) > 40)
         })
         .await;
-        let guard = ui.buffer.lock().unwrap();
-        let buffer = guard.as_ref().unwrap();
-        let text = text_of(buffer);
-        assert_eq!(text.matches("NIBI v0.1.0").count(), 1, "{text}");
-        drop(guard);
+        {
+            let guard = ui.buffer.lock().unwrap();
+            let buffer = guard.as_ref().unwrap();
+            let text = text_of(buffer);
+            assert_eq!(text.matches("NIBI v0.1.0").count(), 1, "{text}");
+        }
         assert!(
             ui.images.lock().unwrap().is_empty(),
             "no image without sixel"

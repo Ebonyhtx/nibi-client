@@ -40,7 +40,7 @@ pub fn language_of_reminder_body(body: &str) -> Option<String> {
     let body_len = body.chars().count();
     let empty_len = empty.chars().count();
     let (head_len, head) = (LANGUAGE_REMINDER_HEAD.chars().count(), LANGUAGE_REMINDER_HEAD);
-    if body_len < empty_len || (body_len - empty_len) % 3 != 0 {
+    if body_len < empty_len || !(body_len - empty_len).is_multiple_of(3) {
         return None;
     }
     let language_length = (body_len - empty_len) / 3;
@@ -114,7 +114,7 @@ pub(crate) fn announce(history: &[Message], current: Option<&str>) -> Option<(St
         // 没有公告或已清除时不发。
         None => return None,
     };
-    if language.as_str() == latest.as_deref().unwrap_or_default() {
+    if language.as_str() == latest.unwrap_or_default() {
         return None;
     }
     Some((language, json!({})))

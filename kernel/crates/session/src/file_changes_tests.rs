@@ -56,6 +56,10 @@ fn artifact(tool: &str, path: &str, before: Option<&str>, after: &str) -> Vec<u8
     .expect("serializable")
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "checkpoint test fixture builds explicit workspace diff fields"
+)]
 async fn checkpoint(
     store: &MemoryArtifacts,
     id: &str,

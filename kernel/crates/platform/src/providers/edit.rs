@@ -199,7 +199,7 @@ pub fn summaries(builtin: &Value, personal: &Value) -> Vec<Summary> {
                     .and_then(template_of)
                     .map(|preset| preset.name.as_str())
             })
-            .unwrap_or(&id)
+            .unwrap_or(id)
             .to_owned();
         let mut models = ids(&config["builtinModelIds"]);
         for model in ids(&config["personalModelIds"]) {
@@ -346,15 +346,17 @@ fn rules_mut(body: &mut Map<String, Value>, group: &str, key: &str) -> Vec<Value
     if !rules.is_object() {
         *rules = json!({});
     }
-    let values = rules
-        .as_object_mut()
-        .expect("object")
-        .entry(key)
-        .or_insert_with(|| json!([]));
+    let Some(rules_map) = rules.as_object_mut() else {
+        return Vec::new();
+    };
+    let values = rules_map.entry(key).or_insert_with(|| json!([]));
     if !values.is_array() {
         *values = json!([]);
     }
-    values.as_array_mut().expect("array").drain(..).collect()
+    values
+        .as_array_mut()
+        .map(std::mem::take)
+        .unwrap_or_default()
 }
 
 fn set_rules(body: &mut Map<String, Value>, group: &str, key: &str, values: Vec<Value>) {
@@ -362,10 +364,9 @@ fn set_rules(body: &mut Map<String, Value>, group: &str, key: &str, values: Vec<
     if !rules.is_object() {
         *rules = json!({});
     }
-    rules
-        .as_object_mut()
-        .expect("object")
-        .insert(key.to_owned(), Value::Array(values));
+    if let Some(rules_map) = rules.as_object_mut() {
+        rules_map.insert(key.to_owned(), Value::Array(values));
+    }
 }
 
 /// 新建或修改一个个人 Provider，返回它的 id。写文件持目录锁、原子替换、权限 0600；其余字段原样保留。

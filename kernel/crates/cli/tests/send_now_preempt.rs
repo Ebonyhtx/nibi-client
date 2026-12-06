@@ -106,7 +106,7 @@ impl ModelPort for Routed {
                 // 请求先登记（计数含挂起的这一个），剧本在放行后才放出。
                 let scripted = self.child.stream(request, cancel.clone());
                 let release = self.release.clone();
-                let cancel_for_gate = cancel.clone();
+                let cancel_for_gate = cancel;
                 stream::once(async move {
                     release.notified().await;
                     scripted
@@ -180,7 +180,7 @@ fn harness() -> Harness {
             LocalEnvironment::new(Some(home)).with_shell(shell),
         )),
         store: store.clone(),
-        artifacts: store.clone(),
+        artifacts: store,
         clock,
         ids,
     };
@@ -216,20 +216,31 @@ struct Host {
     next_id: u64,
 }
 
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "test duplex writer serializes sequential JSON lines over tokio::sync::Mutex"
+)]
+async fn write_json_line(
+    writer: &tokio::sync::Mutex<DuplexStream>,
+    value: &Value,
+) -> std::io::Result<()> {
+    let mut output = writer.lock().await;
+    output
+        .write_all(format!("{value}\n").as_bytes())
+        .await
+}
+
 impl Host {
     /// 发一个 v4/command 请求并等它的回包。
     async fn request(&mut self, params: Value) -> Value {
         self.next_id += 1;
         let id = Value::from(self.next_id);
-        let line = json!({"id": id, "method": "v4/command", "params": params}).to_string();
-        {
-            let mut output = self.output.lock().await;
-            output
-                .write_all(format!("{line}
-").as_bytes())
-                .await
-                .unwrap();
-        }
+        write_json_line(
+            &self.output,
+            &json!({"id": id, "method": "v4/command", "params": params}),
+        )
+        .await
+        .unwrap();
         loop {
             let message = tokio::time::timeout(Duration::from_secs(30), self.messages.recv())
                 .await
@@ -287,9 +298,7 @@ async fn protocol(harness: &Harness) -> (Host, TaskScope) {
             };
             if message.get("id").is_some() && message.get("method").is_some() {
                 let reply = json!({"id": message["id"].clone(), "result": {}});
-                let mut writer = writer.lock().await;
-                let _ = writer.write_all(format!("{reply}
-").as_bytes()).await;
+                let _ = write_json_line(&writer, &reply).await;
                 continue;
             }
             if messages.send(message).await.is_err() {

@@ -106,6 +106,9 @@ const fn other(name: &'static str, protocol: WireProtocol) -> Profile {
     }
 }
 
+const ANTHROPIC_COMPATIBLE_FALLBACK: Profile =
+    other("anthropic-compatible", WireProtocol::AnthropicMessages);
+
 /// 方案表（model.md §3.2 的表，顺序即优先级）。
 ///
 /// 修复线 F58：智谱的端点以前是三种精确地址（照 nibi-builtin.json 的站点规则），与 ToolSearch 的域名规则不一致；
@@ -130,7 +133,7 @@ pub(crate) static PROFILES: [Profile; 8] = [
         WireProtocol::OpenAiChatCompletions,
     ),
     openai_official("openai-official-responses", WireProtocol::OpenAiResponses),
-    other("anthropic-compatible", WireProtocol::AnthropicMessages),
+    ANTHROPIC_COMPATIBLE_FALLBACK,
     other("openai-chat", WireProtocol::OpenAiChatCompletions),
     other("openai-responses", WireProtocol::OpenAiResponses),
 ];
@@ -180,12 +183,7 @@ pub(crate) fn select(protocol: WireProtocol, base_url: &str, model: &str) -> &'s
         })
         .map(|(profile, _)| profile)
         // 最后三条按协议兜底，Anthropic 协议有“其他 Anthropic 兼容”：不会走到这里。
-        .unwrap_or_else(|| {
-            PROFILES
-                .iter()
-                .find(|profile| profile.name == "anthropic-compatible")
-                .expect("the anthropic-compatible fallback profile exists")
-        })
+        .unwrap_or(&ANTHROPIC_COMPATIBLE_FALLBACK)
 }
 
 /// 经网关：兼容端点的 base URL 既不是 Anthropic 官方（`anthropic-official` 的端点正则）也不是智谱（model.md §3.1 的

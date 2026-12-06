@@ -531,24 +531,13 @@ async fn invalid_combinations_are_rejected() {
 }
 
 /// Host 模式的替身：记录收到的 DTO，返回 Host 形状的 automation。
+#[derive(Default)]
 struct FakeAutomation {
     created: std::sync::Mutex<Vec<nibi_kernel_api::automation::AutomationCreate>>,
     updated: std::sync::Mutex<Vec<nibi_kernel_api::automation::AutomationUpdate>>,
     list: std::sync::Mutex<Vec<nibi_kernel_api::automation::AutomationRecord>>,
     deleted: std::sync::Mutex<Vec<String>>,
     bound: bool,
-}
-
-impl Default for FakeAutomation {
-    fn default() -> Self {
-        Self {
-            created: std::sync::Mutex::default(),
-            updated: std::sync::Mutex::default(),
-            list: std::sync::Mutex::default(),
-            deleted: std::sync::Mutex::default(),
-            bound: false,
-        }
-    }
 }
 
 impl FakeAutomation {

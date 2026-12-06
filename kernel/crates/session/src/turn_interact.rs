@@ -117,7 +117,7 @@ impl Actor {
                     InteractionRequest::Permission { asked_by: Some(name), .. } if name == asked_by
                 )
             })
-            .filter_map(|pending| Some(pending.request.tool_use().clone()))
+            .map(|pending| pending.request.tool_use().clone())
             .collect()
     }
 

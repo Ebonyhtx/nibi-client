@@ -68,7 +68,7 @@ fn the_shape_is_camel_case_and_skips_absent_fields() {
 #[test]
 fn facts_round_trip() {
     let fact = facts();
-    let back: LocalTtftFacts = serde_json::from_value(json!(fact.clone())).expect("round trip");
+    let back: LocalTtftFacts = serde_json::from_value(json!(&fact)).expect("round trip");
     assert_eq!(back, fact);
 }
 

@@ -1,4 +1,8 @@
 //! 个人 Provider 的加、改、删（`/provider`、`nibi provider`）：写出来的文件能被同一套解析读回。
+#![expect(
+    clippy::disallowed_methods,
+    reason = "测试读写临时目录下的个人 provider 配置文件并校验落盘内容"
+)]
 
 use nibi_kernel_base::secret::RedactedString;
 use nibi_kernel_paths::StoragePaths;

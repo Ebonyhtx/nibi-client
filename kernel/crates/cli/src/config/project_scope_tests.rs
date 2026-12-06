@@ -153,6 +153,10 @@ fn a_sibling_directory_with_the_same_prefix_is_not_inside_the_root() {
 
 /// 词法路径在工作区内、realpath 在工作区外的符号链接必须被丢弃。
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test creates real temp symlinks to verify project_scope drops workspace escapes"
+)]
 #[test]
 fn a_symlinked_plugin_dir_resolving_outside_the_root_is_dropped() {
     use std::os::unix::fs::symlink;

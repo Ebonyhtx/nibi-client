@@ -339,12 +339,14 @@ fn worktree_creations(
         .collect()
 }
 
+type TurnTimingRow = (u64, Option<u64>, Option<u64>);
+
 /// `turn_usage` 的计时，键是触发这一轮的 user 消息（`user_message_id`）。值：
 /// `(started_at, completed_at, duration_ms)`。
 fn turn_timings(
     conn: &Connection,
     session: &SessionId,
-) -> Result<HashMap<String, (u64, Option<u64>, Option<u64>)>, StoreError> {
+) -> Result<HashMap<String, TurnTimingRow>, StoreError> {
     let mut query = conn
         .prepare(
             "select user_message_id, started_at, completed_at, duration_ms from turn_usage \

@@ -91,19 +91,29 @@ fn read() -> Option<ProcessUsage> {
 /// Linux 读 `/proc/self/statm` 的第二列（常驻页数）；其他 Unix 用 `ru_maxrss`（峰值，不是当前值，
 /// 但 macOS 没有更便宜的办法，且峰值对「资源面板看有没有涨」足够）。
 #[cfg(unix)]
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::disallowed_methods,
+        reason = "/proc/self/statm is a kernel pseudo-file read synchronously during self-sampling"
+    )
+)]
 #[expect(unsafe_code, reason = "sysconf(3) 与 getrusage(2) 是 libc 的 FFI，没有安全封装")]
 fn resident_bytes() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
         let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
         let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        // SAFETY: `_SC_PAGESIZE` is a valid `sysconf` query name with no pointer arguments or preconditions.
         let page_size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
         Some(pages.saturating_mul(page_size))
     }
     #[cfg(not(target_os = "linux"))]
     {
         // macOS / BSD：`ru_maxrss` 是字节（macOS）或 KB（BSD）；这里只覆盖 macOS，按字节读。
+        // SAFETY: `libc::rusage` is a plain C POD struct where all-zeros is a valid initial state.
         let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        // SAFETY: `RUSAGE_SELF` queries the calling process and `&mut usage` points to a valid `libc::rusage`.
         if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
             return None;
         }

@@ -652,7 +652,7 @@ impl App {
                             None
                         } else {
                             // 回到列表。
-                            return Some(Action::Provider(Request::List));
+                            Some(Action::Provider(Request::List))
                         }
                     }
                     KeyCode::Char('c') if ctrl => {
@@ -799,7 +799,7 @@ impl App {
                 }
                 // 最后一步（key）：留空表示保留原来的 key；新建时留空也能保存，列表里会标出「缺 API key」。
                 form.saving = true;
-                return Some(Action::Provider(Request::Save(form.draft())));
+                Some(Action::Provider(Request::Save(form.draft())))
             }
             KeyCode::Up if form.step == Step::Protocol => {
                 form.protocol = previous_protocol(form.protocol);

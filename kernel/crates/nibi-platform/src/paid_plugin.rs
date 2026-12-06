@@ -184,13 +184,16 @@ pub trait PaidLicenseSource: Send + Sync {
 /// 默认缓存 5 秒：续费/拒绝最多这么晚生效；`exp` 每次都用当前时钟判，不受缓存影响。
 const DEFAULT_LICENSE_TTL: Duration = Duration::from_secs(5);
 
+pub type NowMsFn = Arc<dyn Fn() -> u64 + Send + Sync>;
+pub type KeyLookupFn = Arc<dyn Fn(Option<&str>) -> Option<[u8; 32]> + Send + Sync>;
+
 pub struct PaidPluginRuntime {
     paid: RwLock<BTreeSet<String>>,
     source: Arc<dyn PaidLicenseSource>,
     cache: Mutex<Option<(Instant, PaidLicenseFacts)>>,
     ttl: Duration,
-    now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
-    keys: Arc<dyn Fn(Option<&str>) -> Option<[u8; 32]> + Send + Sync>,
+    now_ms: NowMsFn,
+    keys: KeyLookupFn,
 }
 
 impl PaidPluginRuntime {
@@ -201,7 +204,7 @@ impl PaidPluginRuntime {
     /// 测试用：固定时钟与 TTL。
     pub fn with_clock(
         source: Arc<dyn PaidLicenseSource>,
-        now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+        now_ms: NowMsFn,
         ttl: Duration,
     ) -> Self {
         Self {
@@ -215,10 +218,7 @@ impl PaidPluginRuntime {
     }
 
     /// 测试用：换验签公钥。
-    pub fn with_keys(
-        mut self,
-        keys: Arc<dyn Fn(Option<&str>) -> Option<[u8; 32]> + Send + Sync>,
-    ) -> Self {
+    pub fn with_keys(mut self, keys: KeyLookupFn) -> Self {
         self.keys = keys;
         self
     }
@@ -303,6 +303,10 @@ impl PaidPluginGate for PaidPluginRuntime {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nibi-platform supplies the host wall-clock default when callers omit PaidPluginRuntime::with_clock"
+)]
 fn unix_now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

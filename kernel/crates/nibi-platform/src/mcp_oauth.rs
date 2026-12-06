@@ -341,6 +341,10 @@ pub fn record(token: &Token, client_id: &str, client_secret: Option<&str>, issue
 }
 
 /// 每次写回的随机代际（Node `createCredentialGeneration`）。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nibi-platform owns OS cryptographic randomness (§4)"
+)]
 fn generation() -> String {
     let mut bytes = [0u8; 16];
     let _ = ring::rand::SystemRandom::new().fill(&mut bytes);

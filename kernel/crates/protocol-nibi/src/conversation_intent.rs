@@ -153,7 +153,7 @@ pub fn model_text(text: &str, quotes: Option<&Value>, source: Option<&Value>) ->
                                             part.get(key).cloned().unwrap_or(Value::Null),
                                         );
                                     }
-                                    if let Some(current) = is_current_bot(&part, identity) {
+                                    if let Some(current) = is_current_bot(part, identity) {
                                         mention.insert("isCurrentBot".to_owned(), json!(current));
                                     }
                                     Value::Object(mention)

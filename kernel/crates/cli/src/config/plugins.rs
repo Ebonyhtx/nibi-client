@@ -197,6 +197,7 @@ pub(crate) async fn sources(
         for plugin in installed {
             // 优先 Node 物化的 view root，两端读同一个根（见 plugin_read_root）。
             let dir = plugin_read_root(storage, &plugin)
+                .await
                 .to_string_lossy()
                 .into_owned();
             candidates.push(candidate(

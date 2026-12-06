@@ -257,7 +257,7 @@ mod tests {
         let first = sampler.sample_at(&fake, start + Duration::from_secs(1)).unwrap();
         fake.set(usage(2_000, 0, 1024));
         let second = sampler.sample_at(&fake, start + Duration::from_secs(2)).unwrap();
-        let token = first.instance_token.clone().expect("a token");
+        let token = first.instance_token.expect("a token");
         assert_eq!(second.instance_token, Some(token.clone()));
         assert_eq!(token.len(), 16);
         assert!(token.chars().all(|c| c.is_ascii_hexdigit()));

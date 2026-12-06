@@ -653,6 +653,10 @@ const WORKTREE_CWD_UNAVAILABLE: &str = "guard.worktreeCwdUnavailable";
 const WORKTREE_CWD_UNTRUSTED: &str = "guard.worktreeCwdUntrusted";
 const WORKTREE_CWD_MISMATCH: &str = "guard.worktreeCwdMismatch";
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "validates Host-supplied worktree directory existence and canonical identity on the OS filesystem"
+)]
 fn existing_directory(path: &str, what: &str) -> Result<PathBuf, (&'static str, String)> {
     if !Path::new(path).is_absolute() {
         return Err((
@@ -678,6 +682,10 @@ fn existing_directory(path: &str, what: &str) -> Result<PathBuf, (&'static str, 
 /// Host 可信的会话 cwd（受管 worktree）：目录必须存在；与 workspace 相同视为无覆盖；
 /// 不同时必须带 `worktreeCreation` 且 cwd 在其根内。返回 `None` 表示沿用 workspace 根。
 /// Renderer/模型不能伪造：两个字段只由 Host 的 worktree 服务在可信命令里携带。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "compares Host-supplied worktree cwd against workspace root canonical path"
+)]
 fn trusted_session_cwd(
     workspace_root: &str,
     cwd: Option<&str>,
@@ -2152,6 +2160,10 @@ fn queue_refusal(
 }
 
 /// 队列 payload 的必填字符串（schema 已校验；处理器直接调用时同样 fail-closed）。
+#[expect(
+    clippy::result_large_err,
+    reason = "private payload helper returns Ack directly for early return at call sites"
+)]
 fn payload_string<'a>(envelope: &'a Envelope, field: &str) -> Result<&'a str, Ack> {
     let revision = 0;
     envelope.payload[field]
@@ -2169,6 +2181,10 @@ fn payload_string<'a>(envelope: &'a Envelope, field: &str) -> Result<&'a str, Ac
 }
 
 /// 可选字符串：缺省/null 是 None，类型不对或空串是 invalid payload。
+#[expect(
+    clippy::result_large_err,
+    reason = "private payload helper returns Ack directly for early return at call sites"
+)]
 fn optional_payload_string(envelope: &Envelope, field: &str) -> Result<Option<String>, Ack> {
     match envelope.payload.get(field) {
         None | Some(Value::Null) => Ok(None),

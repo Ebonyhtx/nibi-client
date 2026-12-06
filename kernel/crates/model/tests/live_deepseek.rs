@@ -13,7 +13,8 @@
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
-    reason = "运营者手跑的测试：失败即测试失败，错误信息要给足"
+    clippy::disallowed_methods,
+    reason = "运营者手跑的测试：直接读 env key 与真实系统时钟；失败即测试失败，错误信息要给足"
 )]
 
 use std::sync::{Arc, Mutex};

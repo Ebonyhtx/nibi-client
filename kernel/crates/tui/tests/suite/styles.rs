@@ -61,8 +61,10 @@ async fn assert_selected_bar(ui: &mut Ui, row: &str, name: &str, bar: Color) {
     assert_eq!(last.bg, bar, "the bar reaches the end of the row");
 }
 
+type ThemeSelectionTuple = ((u8, u8, u8), (u8, u8, u8), Color);
+
 /// 选中行的底色条取自 `Palette::selection()`（深底品牌沙色、浅底暖色浅底），不是写死的颜色。
-fn selection_themes() -> [((u8, u8, u8), (u8, u8, u8), Color); 2] {
+fn selection_themes() -> [ThemeSelectionTuple; 2] {
     let bar = |background: (u8, u8, u8)| {
         Palette::new(ColorLevel::TrueColor, Some(background))
             .selection()

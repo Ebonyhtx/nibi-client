@@ -530,10 +530,11 @@ pub(crate) async fn run(
                 // 锚点 = 剥块后历史的末条（标记紧挨它之后插回）。剥块成功意味着历史里有过
                 // 已签名块，所以末条一定存在。
                 let id = scope.parts.ids.message();
-                let after = history
-                    .last()
-                    .map(|message| message.id().clone())
-                    .expect("strip removed signed reasoning, so history is not empty");
+                let Some(after) = history.last().map(|message| message.id().clone()) else {
+                    return Err(QueryError::Model(ModelError::ThinkingSignatureRejected {
+                        message,
+                    }));
+                };
                 scope
                     .sink
                     .commit_message(Message::System(SystemMessage::SignedReasoningReset {

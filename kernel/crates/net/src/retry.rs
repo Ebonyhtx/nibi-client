@@ -40,6 +40,10 @@ impl RetryPolicy {
     /// 生产入口用的策略：默认值再叠加 `NIBI_MODEL_RETRY_*` 环境变量（与 Node
     /// `resolveAiSdkModelRetryOptions` 同名口径）。`MAX_RETRIES` 是首次请求之外的重试次数；
     /// 非法/空值忽略，保留默认。退出测试用 [`Self::with_env`] 注入，不读进程环境。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "process-env compatibility constructor for ProviderModel::new; callers/tests inject RetryPolicy::with_env"
+    )]
     pub fn from_env() -> Self {
         Self::default().with_env(|name| std::env::var(name).ok())
     }

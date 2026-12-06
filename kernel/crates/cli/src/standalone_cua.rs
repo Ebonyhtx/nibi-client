@@ -116,6 +116,7 @@ fn mint_authority() -> String {
 ///   1. 快照里显式的 `NIBI_NODE_EXEC_PATH`（桌面/用户注入；无凭据但显式给了执行面时沿用）；
 ///   2. 本二进制同目录的 `node[.exe]`（npm 全局/nvm 布局里 bin 目录与 shim 同层）；
 ///   3. 快照 PATH 逐目录找（`nibi` 经 npm 安装的用户必有 node 在 PATH 上）。
+///
 /// 只做存在性检查（`nibi-kernel-fs` 的同款口径）；node 损坏时 node_repl MCP 启动失败会把真实
 /// 原因暴露出来，首调 CUA 报错可见。
 async fn resolve_node(env: &EnvSnapshot) -> Option<String> {

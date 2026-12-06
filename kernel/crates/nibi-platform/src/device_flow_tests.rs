@@ -10,11 +10,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
+type RecordedForms = Vec<(String, Vec<(String, String)>)>;
+
 /// 记录请求并按队列回包的替身传输。
 #[derive(Default)]
 struct Fake {
     replies: Mutex<VecDeque<Result<(u16, Value), String>>>,
-    posts: Mutex<Vec<(String, Vec<(String, String)>)>>,
+    posts: Mutex<RecordedForms>,
     gets: Mutex<Vec<(String, String)>>,
 }
 

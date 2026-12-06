@@ -20,15 +20,14 @@ use nibi_kernel_node_store::{NodeIds, NodeStore, SystemClock};
 use nibi_kernel_paths::{StoragePaths, StorageSettings};
 
 /// Node 账本 id 形如 `0001_base_session_store`；取前四位的数字。
-fn migration_number(id: &str) -> i64 {
-    id.trim()
-        .split('_')
-        .next()
-        .expect("migration id is non-empty")
-        .parse::<i64>()
-        .expect("migration id starts with a number")
+fn migration_number(id: &str) -> Option<i64> {
+    id.trim().split('_').next()?.parse::<i64>().ok()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "integration test reads explicit interop db path and home from env"
+)]
 fn required_env(name: &str) -> Option<String> {
     match std::env::var(name) {
         Ok(value) if !value.trim().is_empty() => Some(value),
@@ -48,11 +47,12 @@ async fn cold_opens_database_generated_by_node_kernel() {
     };
     let database = PathBuf::from(database);
     let home = PathBuf::from(home);
-    assert!(
-        database.is_file(),
-        "interop db missing: {}",
-        database.display()
-    );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "verifies externally supplied interop db exists before read-only open"
+    )]
+    let db_exists = database.is_file();
+    assert!(db_exists, "interop db missing: {}", database.display());
 
     // 直接读一次 Node 库，拿到会话与它所属的目录；这一步只用 rusqlite，不经过 node-store，
     // 避免“Rust 自己写了一条记录再自己读回来”的假阳性。
@@ -69,7 +69,7 @@ async fn cold_opens_database_generated_by_node_kernel() {
             .expect("query ledger")
             .collect::<Result<_, _>>()
             .expect("collect ledger");
-        let ledger: Vec<i64> = ledger.iter().map(|id| migration_number(id)).collect();
+        let ledger: Vec<Option<i64>> = ledger.iter().map(|id| migration_number(id)).collect();
         let (session_id, directory): (String, String) = connection
             .query_row(
                 "select id, directory from session order by time_created desc limit 1",
@@ -82,7 +82,7 @@ async fn cold_opens_database_generated_by_node_kernel() {
 
     assert_eq!(
         ledger_before,
-        (1..=24).collect::<Vec<_>>(),
+        (1..=24).map(Some).collect::<Vec<_>>(),
         "Node database must use ledger 0001-0024"
     );
 
@@ -118,7 +118,7 @@ async fn cold_opens_database_generated_by_node_kernel() {
     assert_eq!(loaded.meta.id.as_str(), session_id);
 
     // 冷开不得新增/改写账本。
-    let ledger_after: Vec<i64> = {
+    let ledger_after: Vec<Option<i64>> = {
         let connection = rusqlite::Connection::open_with_flags(
             &database,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,

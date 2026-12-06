@@ -236,7 +236,7 @@ fn harness(answer: Option<Value>) -> Harness {
                 }),
             };
             let mut text = response.to_string();
-            text.push_str("\n");
+            text.push('\n');
             if tokio::io::AsyncWriteExt::write_all(&mut host_out, text.as_bytes())
                 .await
                 .is_err()

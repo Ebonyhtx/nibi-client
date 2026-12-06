@@ -322,6 +322,10 @@ where
     result.map(|()| code)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "wires app-server event loop from startup services and input stream"
+)]
 async fn serve<R>(
     startup: crate::Startup,
     paths: nibi_kernel_paths::StoragePaths,

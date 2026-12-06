@@ -49,7 +49,7 @@ fn declaration_digest_uses_the_canonical_execution_config() {
         DIGEST_VECTOR_EXPECTED
     );
     // env / args 变化就是另一条声明。
-    let mut changed = server.clone();
+    let mut changed = server;
     changed.transport = McpTransportConfig::Stdio {
         command: "node".to_owned(),
         args: vec!["server.mjs".to_owned()],
@@ -83,7 +83,7 @@ fn untrusted_project_server_is_rejected_and_never_loaded() {
 fn changed_digest_invalidates_the_old_grant() {
     let server = stdio("probe", "node");
     let old = declaration_digest(DIGEST_VECTOR, &server);
-    let mut changed = server.clone();
+    let mut changed = server;
     changed.options.always_load = true;
     let trust = ProjectMcpTrust::from_records(
         DIGEST_VECTOR,

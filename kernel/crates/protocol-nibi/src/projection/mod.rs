@@ -902,12 +902,10 @@ impl Projection {
             KernelEvent::CompactDone { .. } => {
                 self.compact_done();
             }
-            KernelEvent::WorkflowRunProgress { progress } => {
+            KernelEvent::WorkflowRunProgress { progress } if self.workflow_runs.apply(progress) => {
                 // 整键替换（`workflowRuns` 是高频派生状态，Node 发键级增量；Rust 这一版先发整键，
                 // 行数与条目都由归约的界压住）。语义无变化时不发，与 Node reducer 的幂等同规。
-                if self.workflow_runs.apply(progress) {
-                    patch.insert("workflowRuns".into(), json!(self.workflow_runs));
-                }
+                patch.insert("workflowRuns".into(), json!(self.workflow_runs));
             }
             event @ KernelEvent::Subagent { .. } => {
                 self.subagent_event(event, now, seq, &mut out);

@@ -250,7 +250,7 @@ pub(crate) async fn run(command: Command, context: &Context<'_>) -> u8 {
             0
         }
         Err(message) => {
-            eprintln!("Error: {message}");
+            crate::output::eprint_line(&format!("Error: {message}"));
             1
         }
     }
@@ -436,7 +436,7 @@ fn summary_json(item: &ProviderSummary) -> Value {
         "id": item.id,
         "name": item.name,
         "baseUrl": item.base_url,
-        "protocol": item.protocol.map(|protocol| protocol.as_str()),
+        "protocol": item.protocol.map(nibi_kernel_api::provider::WireProtocol::as_str),
         "models": item.models,
         "hasKey": item.has_key,
         "account": item.account,
@@ -461,7 +461,7 @@ fn render(item: &ProviderSummary) -> String {
     lines.push(field(
         "protocol",
         item.protocol
-            .map(|protocol| protocol.as_str())
+            .map(nibi_kernel_api::provider::WireProtocol::as_str)
             .unwrap_or("-"),
     ));
     lines.push(field(

@@ -1266,7 +1266,7 @@ fn questions_and_plan_approval_project_user_input_pendings() {
         interaction: InteractionId::new("int_q"),
         request: InteractionRequest::Question {
             tool_use: question_tool,
-            questions: questions.clone(),
+            questions,
         },
     });
     assert_eq!(asked[0]["row"]["status"], "pendingApproval");
@@ -1336,7 +1336,7 @@ fn a_selection_side_chat_starts_after_its_boundary() {
     side_chat.meta.kind = SessionKind::SelectionSideChat;
     let projection = Projection::from_view(&side_chat, Followup::Queue, Vec::new());
     let rows = projection.rows();
-    fn text_of<'a>(row: &'a serde_json::Map<String, serde_json::Value>) -> &'a str {
+    fn text_of(row: &serde_json::Map<String, serde_json::Value>) -> &str {
         row.get("text")
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()

@@ -115,7 +115,9 @@ async fn owned(
         if !can_walk {
             return Ok(false);
         }
-        let parent = current.parent.clone().expect("can_walk 要求有父会话");
+        let Some(parent) = current.parent else {
+            return Ok(false);
+        };
         let Some(next) = fetch(server, &parent).await? else {
             return Ok(false);
         };

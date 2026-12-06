@@ -45,6 +45,10 @@ fn insert_run(
     .unwrap();
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "SQL test fixture row helper mirrors dwf_node columns"
+)]
 fn insert_node(
     conn: &Connection,
     run: &str,
@@ -399,7 +403,7 @@ fn artifacts_merge_versions_and_put_the_deliverable_first() {
         "completed",
         None,
         Some(
-            &r#"{"id":"report","kind":"file","version":2,"title":"v2","uri":"nibi-artifact://sess_1/report-2","publishedAt":1002}"#,
+            r#"{"id":"report","kind":"file","version":2,"title":"v2","uri":"nibi-artifact://sess_1/report-2","publishedAt":1002}"#,
         ),
         None,
         Some("report"),

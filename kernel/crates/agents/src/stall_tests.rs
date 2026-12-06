@@ -247,8 +247,8 @@ fn model_requests_tools_and_permissions_count_as_progress() {
     let mut activity = Activity::default();
     let started = tool_started("bash-1");
     assert!(Activity::relevant(&started));
-    activity.apply(&started, 1 * MINUTE);
-    assert_eq!(activity.last_progress_ms, Some(1 * MINUTE));
+    activity.apply(&started, MINUTE);
+    assert_eq!(activity.last_progress_ms, Some(MINUTE));
     assert_eq!(activity.running.len(), 1);
     assert_eq!(activity.running[0].name, "Bash");
     assert_eq!(
@@ -312,7 +312,7 @@ fn a_reminder_is_stale_once_the_agent_ends_moves_or_makes_progress() {
     finished.state = AgentState::Finished(Ending::Completed);
     assert!(!stamp.matches(&finished));
 
-    let mut foreground = entry.clone();
+    let mut foreground = entry;
     foreground.background = false;
     assert!(!stamp.matches(&foreground));
 }

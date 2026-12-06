@@ -58,6 +58,10 @@ impl Store {
     }
 
     /// 解密后的整份记录（读不出来按空）。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "synchronous credential store snapshot read before async updates"
+    )]
     pub fn record(&self) -> BTreeMap<String, String> {
         let raw = match std::fs::read_to_string(&self.file) {
             Ok(raw) => raw,
@@ -170,6 +174,10 @@ impl Store {
     }
 
     /// 设备标识（Node `ensureDeviceId`）：已有且长度合法就复用，否则生成一个 UUID。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "deviceId preserves RFC4122 UUID v4 parity with Node randomUUID"
+    )]
     pub async fn ensure_device_id(&self) -> Result<String, String> {
         if let Some(existing) = self.load(DEVICE_ID_KEY) {
             let existing = existing.trim().to_owned();

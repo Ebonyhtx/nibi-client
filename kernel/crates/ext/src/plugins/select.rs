@@ -295,7 +295,6 @@ impl Admission<'_> {
         let name = manifest_name(&manifest)
             .map_err(|error| skip(None, SkipReason::ManifestInvalid(error)))?;
         let id = format!("{name}@{}", candidate.marketplace);
-        let reject = |reason| Err(skip(Some(&id), reason));
         if candidate.origin == PluginOrigin::Official
             && self.sources.suppressed_builtins.contains(&id)
         {
@@ -304,7 +303,7 @@ impl Admission<'_> {
                 .await);
         }
         if !self.seen.insert(id.clone()) {
-            return reject(SkipReason::DuplicateId);
+            return Err(skip(Some(&id), SkipReason::DuplicateId));
         }
         let default = candidate.origin == PluginOrigin::ConfigDir
             || (candidate.marketplace == OFFICIAL && DEFAULT_ENABLED.contains(&name.as_str()));

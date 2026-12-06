@@ -664,6 +664,10 @@ async fn publish_artifact(shared: &EngineShared, params: &Value) -> Value {
             });
         }
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "artifact publication records wall-clock timestamp at host boundary"
+    )]
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)

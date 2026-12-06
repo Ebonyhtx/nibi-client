@@ -199,7 +199,11 @@ fn parse_linux_stat(line: &str) -> Option<Relation> {
 )]
 async fn linux_rss(pids: &[i32]) -> HashMap<i32, u64> {
     let mut rss = HashMap::with_capacity(pids.len());
-    for pid in pids.iter().copied().collect::<BTreeSet<_>>() {
+    let mut seen = BTreeSet::new();
+    for &pid in pids {
+        if !seen.insert(pid) {
+            continue;
+        }
         let Ok(text) = tokio::fs::read_to_string(format!("/proc/{pid}/status")).await else {
             continue;
         };

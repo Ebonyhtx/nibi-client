@@ -464,7 +464,7 @@ async fn check_storage(paths: &nibi_kernel_paths::StoragePaths) -> Vec<Check> {
             let last = facts
                 .applied
                 .last()
-                .map_or_else(|| "none".to_owned(), |id| id.clone());
+                .map_or_else(|| "none".to_owned(), std::clone::Clone::clone);
             let summary = format!("data root writable; schema {applied} applied");
             let detail = format!(
                 "{} · last migration {last} · {pending} pending",

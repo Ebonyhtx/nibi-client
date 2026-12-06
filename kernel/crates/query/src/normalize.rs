@@ -188,7 +188,7 @@ impl Builder {
     /// 运行时输入（模型不支持 system turn 时）：独立文本块，带 `<system-reminder>` 包装，接在上一条
     /// user 消息后面；末尾是工具结果时也不并进它（Node 的 runtime user entry 与工具结果并列）。
     fn push_runtime_notice(&mut self, value: String) {
-        let wrapped = reminder::wrap(&reminder::unwrap(&value));
+        let wrapped = reminder::wrap(reminder::unwrap(&value));
         match self.out.last_mut() {
             Some(last) if last.role == ApiRole::User => {
                 last.content.push(text(wrapped));

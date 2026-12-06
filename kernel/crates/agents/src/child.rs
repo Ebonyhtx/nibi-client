@@ -24,6 +24,9 @@ use crate::live::{Live, Mail};
 /// 子代理输入在会话记录上的合成来源（Node `SyntheticUserMessageSource` 的 `subagent`）。
 const SUBAGENT_SOURCE: &str = "subagent";
 
+pub(crate) type ReclassifyFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+pub(crate) type ReclassifyAskFn<'a> = dyn Fn(&ToolUseId) -> ReclassifyFuture + Send + Sync + 'a;
+
 /// 父会话的会话级询问入口（`Interactions::lasting`）：后台子代理在父回合结束之后经它询问。子代理的条目要能复制、
 /// 打印，所以包一层。
 #[derive(Clone)]
@@ -160,11 +163,8 @@ impl ChildSink {
     /// 等审批的子代理同样转后台：它挂在父回合上的审批（`asked_by` 是子代理名的，agents.md
     /// §4.1.1 的同一判据）改挂到会话级——回合收尾的 `cancel_turn_asks` 只清回合级，这条询问
     /// 留着，用户批准或拒绝后子代理继续（上游：审批请求属于 child，不随父轮关闭）。
-    pub(crate) async fn claim(
-        &self,
-        request_reclassification: &(dyn Fn(&ToolUseId) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync),
-    ) {
-        let Some(parent) = self.parent().clone() else {
+    pub(crate) async fn claim(&self, request_reclassification: &ReclassifyAskFn<'_>) {
+        let Some(parent) = self.parent() else {
             return;
         };
         *self

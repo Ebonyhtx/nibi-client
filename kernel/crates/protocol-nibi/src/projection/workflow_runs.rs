@@ -389,9 +389,7 @@ impl WorkflowRun {
                 let previous = previous_index.map(|index| self.nodes[index].clone());
                 // 派发是「一个实例第一次真正开跑」：计一步（源侧的 nodesUsed 同一判据）。
                 if event == "node-dispatched"
-                    && previous
-                        .as_ref()
-                        .map_or(true, |node| node.phase == "queued")
+                    && previous.as_ref().is_none_or(|node| node.phase == "queued")
                 {
                     self.usage.nodes_used += 1;
                 }
@@ -407,8 +405,8 @@ impl WorkflowRun {
                 } else {
                     None
                 };
-                let mut node = previous.clone().unwrap_or_default();
-                node.site_id = site_id.clone();
+                let mut node = previous.unwrap_or_default();
+                node.site_id = site_id;
                 node.ordinal = ordinal;
                 node.phase = phase.to_owned();
                 if let Some(kind) = kind {

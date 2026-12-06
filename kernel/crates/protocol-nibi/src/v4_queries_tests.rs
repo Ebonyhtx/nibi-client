@@ -509,11 +509,13 @@ async fn capabilities_report_the_real_kernel_surface() {
 /// 内核失败必须上行 JSON-RPC 错误，不能回空结果假装成功。
 #[tokio::test]
 async fn release_under_directory_reports_the_kernel_result() {
-    let mut kernel = FakeKernel::default();
-    kernel.release_reported = Mutex::new(Some((
-        vec![SessionId::new("sess_a")],
-        vec![SessionId::new("sess_b")],
-    )));
+    let kernel = FakeKernel {
+        release_reported: Mutex::new(Some((
+            vec![SessionId::new("sess_a")],
+            vec![SessionId::new("sess_b")],
+        ))),
+        ..FakeKernel::default()
+    };
     let (server, seen) = fake_with(kernel);
     let reply = Handler(server)
         .request(
@@ -534,8 +536,10 @@ async fn release_under_directory_reports_the_kernel_result() {
 
 #[tokio::test]
 async fn release_under_directory_surfaces_kernel_failure() {
-    let mut kernel = FakeKernel::default();
-    kernel.release_error = true;
+    let kernel = FakeKernel {
+        release_error: true,
+        ..FakeKernel::default()
+    };
     let (server, _seen) = fake_with(kernel);
     let error = request_error(server, "session/releaseUnderDirectory", json!({"directory": "/w"})).await;
     assert!(

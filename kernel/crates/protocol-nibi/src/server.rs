@@ -717,8 +717,8 @@ impl Server {
             self.evict_session_tables(session);
         }
         Ok(json!({
-            "released": report.released.iter().map(|session| session.as_str()).collect::<Vec<_>>(),
-            "busy": report.busy.iter().map(|session| session.as_str()).collect::<Vec<_>>(),
+            "released": report.released.iter().map(nibi_kernel_api::ids::SessionId::as_str).collect::<Vec<_>>(),
+            "busy": report.busy.iter().map(nibi_kernel_api::ids::SessionId::as_str).collect::<Vec<_>>(),
         }))
     }
 

@@ -89,6 +89,7 @@ fn windows_release() -> Option<String> {
         dwOSVersionInfoSize: u32::try_from(std::mem::size_of::<OSVERSIONINFOW>()).ok()?,
         ..Default::default()
     };
+    // SAFETY: `info` sits on the stack zero-initialized with `dwOSVersionInfoSize` set cleanly before `RtlGetVersion`.
     // STATUS_SUCCESS 是 0；失败时保持空串。
     if unsafe { RtlGetVersion(&mut info) } != 0 {
         return None;

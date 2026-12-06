@@ -68,8 +68,13 @@ pub(crate) fn encode(frame: &scene::Frame, scale: u16, background: (u8, u8, u8))
             None => [background.0, background.1, background.2],
         }
     };
-    for index in 1..=usize::from(background_index) {
-        if !used[index] {
+    for (index, &is_used) in used
+        .iter()
+        .enumerate()
+        .take(usize::from(background_index) + 1)
+        .skip(1)
+    {
+        if !is_used {
             continue;
         }
         let color = color_of(index);
@@ -84,8 +89,13 @@ pub(crate) fn encode(frame: &scene::Frame, scale: u16, background: (u8, u8, u8))
 
     for top in (0..height).step_by(6) {
         let mut first = true;
-        for index in 1..=usize::from(background_index) {
-            if !used[index] {
+        for (index, &is_used) in used
+            .iter()
+            .enumerate()
+            .take(usize::from(background_index) + 1)
+            .skip(1)
+        {
+            if !is_used {
                 continue;
             }
             let color = u8::try_from(index).unwrap_or(0);

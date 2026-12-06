@@ -397,7 +397,7 @@ pub(crate) fn format(reminder: &StallReminder) -> String {
             )
         })
         .collect();
-    tools.sort_by(|left, right| right.1.cmp(&left.1));
+    tools.sort_by_key(|item| std::cmp::Reverse(item.1));
     let listed = &tools[..tools.len().min(RUNNING_TOOLS_MAX)];
     let mut lines: Vec<String> = SYSTEM_NOTIFICATION_BANNER
         .iter()

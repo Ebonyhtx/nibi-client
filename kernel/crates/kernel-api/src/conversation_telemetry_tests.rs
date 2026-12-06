@@ -217,7 +217,7 @@ fn facts_round_trip() {
         task_trigger: None,
         scheduled_at: None,
     };
-    let value = json!(fact.clone());
+    let value = json!(&fact);
     let back: ConversationTelemetryFact = serde_json::from_value(value).expect("round trip");
     assert_eq!(back, fact);
 }

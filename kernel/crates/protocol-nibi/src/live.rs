@@ -82,6 +82,10 @@ pub struct Live {
 }
 
 impl Live {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "wires Live session bridge from injected kernel and runtime dependencies"
+    )]
     pub fn new(
         context: Arc<Context>,
         topics: Arc<Topics>,

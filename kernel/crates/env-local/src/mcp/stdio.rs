@@ -98,7 +98,10 @@ pub(crate) async fn start(
     launch: Launch<'_>,
     events: EventSender,
 ) -> Result<(std::sync::Arc<StdioLink>, nibi_kernel_base::OwnedTask<()>), McpError> {
+    #[cfg(windows)]
     let mut env = child_env(launch.snapshot, launch.overrides, launch.env);
+    #[cfg(not(windows))]
+    let env = child_env(launch.snapshot, launch.overrides, launch.env);
     // Windows 的 CreateProcess 只认 `.exe`：先按 PATH/PATHEXT 解析（用户自己的 node/npm/npx 优先），
     // 再回退到 Host 下发的 Electron Node（docs/design/v2/mcp-node-fallback.md）。
     #[cfg(windows)]

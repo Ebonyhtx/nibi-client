@@ -256,7 +256,10 @@ async fn open_output(plan: &Plan, path: &Path) -> std::io::Result<std::fs::File>
     // 缺陷修复 R2-1：输出只给本用户读（原来按默认权限建，常见是 0644）。
     #[cfg(unix)]
     options.mode(0o600);
+    #[cfg(windows)]
     let mut file = options.open(path).await?;
+    #[cfg(not(windows))]
+    let file = options.open(path).await?;
     #[cfg(windows)]
     {
         use tokio::io::AsyncSeekExt as _;

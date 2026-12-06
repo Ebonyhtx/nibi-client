@@ -73,6 +73,10 @@ fn normalize_workspace_path(value: &str, windows: bool) -> String {
     let absolute = if value.starts_with('/') {
         value.to_owned()
     } else {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "matches Node path.resolve(value) relative fallback when callers do not pass cwd"
+        )]
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
         format!("{}/{}", cwd.to_string_lossy().trim_end_matches('/'), value)
     };
@@ -131,7 +135,7 @@ fn normalize_windows(value: &str) -> String {
     } else if let Some(rest) = replaced.strip_prefix('\\') {
         ("\\".to_owned(), rest.to_owned(), true)
     } else {
-        (String::new(), replaced.clone(), false)
+        (String::new(), replaced, false)
     };
     let mut parts: Vec<&str> = Vec::new();
     for part in rest.split('\\') {

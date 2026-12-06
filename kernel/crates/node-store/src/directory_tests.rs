@@ -191,7 +191,7 @@ async fn the_directory_carries_the_columns_the_host_reads() {
         .find(|entry| entry.id.as_str() == "sess_wf")
         .unwrap();
     assert_eq!(wf.task_type, "workflow_parent");
-    assert_eq!(wf.parent.as_ref().map(|p| p.as_str()), Some("sess_root"));
+    assert_eq!(wf.parent.as_ref().map(nibi_kernel_api::ids::SessionId::as_str), Some("sess_root"));
     // 首条输入会写标题来源（Node `first_input`）。
     assert_eq!(root.title_source.as_deref(), Some("first_input"));
 }

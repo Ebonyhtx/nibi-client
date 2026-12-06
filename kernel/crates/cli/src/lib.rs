@@ -153,6 +153,10 @@ pub(crate) fn read_paid_license_from(
         &paths.credentials(),
         |key| env.get(key).map(str::to_owned),
     );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "synchronous license validity window check against current wall clock"
+    )]
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)

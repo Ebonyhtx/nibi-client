@@ -108,6 +108,10 @@ fn scope_plugin_dirs(value: &Value, base_dir: &str, workspace_root: &str) -> (Va
 
 /// 路径存在时取 canonicalize（解开符号链接）；不存在或读取失败时退回词法路径。
 /// Windows 的 canonicalize 带 `\\?\` 前缀，`PathStyle` 的 normalize 不认它，必须剥掉。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "synchronously resolves canonical path when target exists while falling back to lexical path"
+)]
 fn canonicalize_existing_path(path: &str) -> String {
     match std::fs::canonicalize(path) {
         Ok(canonical) => strip_windows_verbatim_prefix(&canonical.to_string_lossy()),

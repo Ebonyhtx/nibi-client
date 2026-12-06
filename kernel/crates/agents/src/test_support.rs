@@ -566,6 +566,10 @@ pub(crate) fn failing_harness(gate: Option<Arc<Notify>>) -> Harness {
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test harness matrix builder preserves explicit per-dimension overrides"
+)]
 fn built_full(
     gate: Option<Gate>,
     keep_alive: bool,

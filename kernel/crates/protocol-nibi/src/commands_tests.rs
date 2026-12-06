@@ -698,6 +698,10 @@ fn send_text_tool_disallowlist_is_parsed_deduped_and_optional() {
 
 // ── 受管 worktree 的会话 cwd 校验（createSession.cwd / forkAssistant.targetCwd）──
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test creates temp worktree fixtures for trusted_session_cwd checks"
+)]
 fn worktree_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("worktrees").join("3f2a").join("repo");
@@ -732,6 +736,10 @@ fn trusted_cwd_equal_to_the_workspace_is_not_an_override() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test creates temp outside directory fixture for worktree boundary checks"
+)]
 fn trusted_cwd_rejects_missing_relative_and_outside_directories() {
     let (root, worktree, _cwd) = worktree_fixture();
     let creation = json!({"path": worktree.to_string_lossy(), "sha": "abc", "ref": null, "output": ""});
@@ -994,8 +1002,8 @@ async fn plain_allow_does_not_touch_the_permission_mode() {
 }
 
 
-/// sendText 的立即发送抢占（agents.md §4.1.1）：忙时 startNow 照常入队后立即提升
-/// （sendQueuedNow 的同一条通道），ack 报 startNow；空闲与显式 queue 的形状不变。
+// sendText 的立即发送抢占（agents.md §4.1.1）：忙时 startNow 照常入队后立即提升
+// （sendQueuedNow 的同一条通道），ack 报 startNow；空闲与显式 queue 的形状不变。
 
 /// 只登记发往内核的命令的会话句柄。
 struct SendNowHandle {

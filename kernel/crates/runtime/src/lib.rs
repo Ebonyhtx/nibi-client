@@ -774,13 +774,13 @@ impl LocalKernel {
         // 抽取器拿主循环的同一套模型、工具、上下文与执行环境；它只读历史、只写记忆目录。
         let memory = Arc::new(memory::MemoryExtractor::new(
             parts.clone(),
-            memory_prefs.clone(),
+            memory_prefs,
             memory_dir.map(PathBuf::from),
             scope.spawner(),
         ));
         let closer = Arc::new(Closer {
             sessions: Arc::downgrade(&sessions),
-            context: context.clone(),
+            context,
             read_files,
             worktrees,
             gate: gate.clone(),

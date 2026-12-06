@@ -178,14 +178,14 @@ const VIEWS_DIR: &str = "views";
 ///
 /// 只认「目录存在且含规范 `plugin.json`」的视图根；否则回退源目录。视图根缺失不会报错：
 /// Rust CLI 可能在没有 Node 物化过的机器上直接运行，此时读缓存目录是正确行为。
-pub fn plugin_read_root(root: &StoragePath, plugin: &InstalledPlugin) -> PathBuf {
+pub async fn plugin_read_root(root: &StoragePath, plugin: &InstalledPlugin) -> PathBuf {
     let segment = sanitize(&plugin.id);
     // 与 Node 一致：空串/`.`/`..` 这类危险 id 不走视图根（Node 用 hash 目录名，Rust 不复刻）。
     if segment.is_empty() || segment == "." || segment == ".." {
         return installed_root(root, plugin);
     }
     let view_root = root.as_path().join(VIEWS_DIR).join(&segment);
-    if view_root.join("plugin.json").is_file() {
+    if nibi_kernel_fs::is_file(&view_root.join("plugin.json")).await {
         return view_root;
     }
     installed_root(root, plugin)

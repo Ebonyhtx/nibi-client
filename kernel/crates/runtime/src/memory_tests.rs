@@ -24,8 +24,16 @@ fn write(id: &str, path: &str) -> Message {
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests build synthetic temp-prefixed path values without disk IO"
+)]
+fn temp_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(name)
+}
+
 fn memory_root() -> PathBuf {
-    std::env::temp_dir().join("nibi-memory-root-test")
+    temp_path("nibi-memory-root-test")
 }
 
 #[test]
@@ -93,8 +101,7 @@ fn the_cursor_limits_the_messages_that_are_considered() {
 fn only_markdown_inside_the_memory_root_is_writable() {
     let root = memory_root();
     let inside = root.join("fact.md").to_string_lossy().into_owned();
-    let outside = std::env::temp_dir()
-        .join("nibi-memory-outside.md")
+    let outside = temp_path("nibi-memory-outside.md")
         .to_string_lossy()
         .into_owned();
     assert!(contained_markdown(&inside, &root, None));
@@ -116,7 +123,7 @@ async fn extraction_writes_the_index_through_the_restricted_write_tool() {
         tool_use_response,
     };
 
-    let root = std::env::temp_dir().join("nibi-memory-extraction-test");
+    let root = temp_path("nibi-memory-extraction-test");
     let root_text = root.to_string_lossy().into_owned();
     let facts = nibi_kernel_api::env::EnvFacts {
         cwd: EnvPath::new(root_text.clone()),

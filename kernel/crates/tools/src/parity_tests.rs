@@ -493,6 +493,10 @@ async fn rust_registry_matches_canonical() {
 /// `cargo test -p nibi-kernel-tools --lib dump_tool_contract_for_dual_kernel_parity -- --exact`
 /// 调用，所以导出的是测试同款注册表，不另建一套组装。
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "only writes tool contract snapshot when NIBI_DUAL_KERNEL_CONTRACT_OUT is explicitly set"
+)]
 fn dump_tool_contract_for_dual_kernel_parity() {
     let Some(output) = std::env::var_os("NIBI_DUAL_KERNEL_CONTRACT_OUT") else {
         return;

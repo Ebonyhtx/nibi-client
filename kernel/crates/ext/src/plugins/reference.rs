@@ -51,6 +51,10 @@ fn qualified(plugin: &str, names: &[String]) -> Vec<String> {
 }
 
 /// 目录里的一条（身份面 + 展示面）。`listing` 是商店目录按稳定 ID join 到的展示投影。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "joins catalog entry identity and display metadata without a temporary builder"
+)]
 fn entry(
     plugin_id: &str,
     name: &str,

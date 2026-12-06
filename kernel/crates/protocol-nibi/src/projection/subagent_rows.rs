@@ -277,15 +277,16 @@ impl Projection {
     }
 }
 
+type ToolResultFacts = HashMap<String, (bool, String)>;
+type SubagentColdFacts = (
+    ToolResultFacts,
+    HashMap<String, String>,
+    HashMap<String, String>,
+);
+
 /// 冷投影能拿到的三类事实：每个 tool result 的文本/错误位、task notification 的终态，
 /// 以及失败通知里的 provider 原文（`<error>`）。
-fn cold_facts(
-    view: &SessionView,
-) -> (
-    HashMap<String, (bool, String)>,
-    HashMap<String, String>,
-    HashMap<String, String>,
-) {
+fn cold_facts(view: &SessionView) -> SubagentColdFacts {
     let mut results = HashMap::new();
     let mut statuses = HashMap::new();
     let mut errors = HashMap::new();

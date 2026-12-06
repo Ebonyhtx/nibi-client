@@ -1,4 +1,8 @@
 //! `nibi login` / `nibi logout` 的参数、会话写入与输出形状（Node `login-command.ts`）。
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests inspect persisted credentials.json ciphertext and corruption recovery directly"
+)]
 
 use nibi_platform::device_flow::{TokenSet, UserProfile};
 use serde_json::{Value, json};

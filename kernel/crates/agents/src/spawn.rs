@@ -540,6 +540,10 @@ pub(crate) fn ending_of(
 /// 一段无 await 的同步代码里读原因、查注册表、选分支。所有等待出口（子循环先结束、取消先到、
 /// 子循环出错）都汇进这段或 [`Waited`] 的两个分支：收尾期间的抢占不再误认领（注册表里已不是
 /// 运行中，认领被拒），认了领的收尾按后台分支走路（agents.md §4.1.1）。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "unpacks explicit child loop wiring without adding a single-use parameter struct"
+)]
 async fn run_loop(
     core: &Arc<Core>,
     agent: &LiveAgent,

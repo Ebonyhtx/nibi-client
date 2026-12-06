@@ -26,7 +26,19 @@ fn plant(path: &Path) {
     reason = "测试创建符号链接，验证工作区边界的双向拒绝"
 )]
 fn link(target: &Path, at: &Path) {
+    if let Some(parent) = at.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
     std::os::unix::fs::symlink(target, at).unwrap();
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "测试移除已种植的假 SDK 可执行文件，覆盖回退顺位"
+)]
+fn remove_file(path: &Path) {
+    std::fs::remove_file(path).unwrap();
 }
 
 /// 判定事实：style 按工作区根的写法推断（与 [`super::bash`] 的生产路径一致）。
@@ -320,7 +332,7 @@ async fn posix_sdk_defaults_resolve_from_home() {
         }
     );
     // ANDROID_HOME 没有时才轮到缺省位置；两个缺省位置里 Library 在前。
-    std::fs::remove_file(&library).unwrap();
+    remove_file(&library);
     let expected = expected_pinned(&android, facts.style).await;
     let outcome = admit_with_env("adb devices", &facts, &env_of(&[])).await;
     assert_eq!(
@@ -587,7 +599,6 @@ async fn workspace_symlinks_are_rejected_in_both_directions() {
         let facts = facts(workspace.path(), workspace.path());
         plant(&workspace.path().join("adb"));
         let into_workspace = outside.path().join("linked").join("adb");
-        std::fs::create_dir_all(into_workspace.parent().unwrap()).unwrap();
         link(&workspace.path().join("adb"), &into_workspace);
         let outcome = admit_with_env(
             &format!("{} devices", word(&into_workspace)),

@@ -106,7 +106,7 @@ pub fn strip_signed_reasoning(history: &mut [Message]) -> bool {
 
 /// 冷恢复装配：按历史里的 `SignedReasoningReset` 标记把标记之前的已签名/redacted 推理块剥掉
 /// （与修复那次发出的请求前缀一致）。取**最后一个**标记：它之后的签名块是修复之后生成的，必须保留。
-pub fn apply_signed_reasoning_resets(history: &mut Vec<Message>) {
+pub fn apply_signed_reasoning_resets(history: &mut [Message]) {
     let Some(marker) = history.iter().rposition(|message| {
         matches!(
             message,

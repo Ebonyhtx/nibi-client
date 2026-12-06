@@ -52,6 +52,7 @@ pub(crate) fn system_proxy() -> Option<SystemProxy> {
 
 /// `ProxyServer` 的三种写法：`host:port`、`http=host:port;https=host:port`（按协议分开）、
 /// 以及混合写法。优先 `https`，其次 `http`，最后裸地址；没有可用的返回 None。
+#[cfg(any(windows, test))]
 pub(crate) fn proxy_url(server: &str) -> Option<String> {
     let (mut https, mut http, mut plain) = (None, None, None);
     for part in server.split(';') {
@@ -272,6 +273,7 @@ mod win {
     pub(super) fn string(name: &str) -> Option<String> {
         let (subkey, value) = (wide(KEY), wide(name));
         let mut size: u32 = 0;
+        // SAFETY: `subkey`/`value` are valid NUL-terminated UTF-16 buffers, output pointers are null with `RRF_RT_REG_SZ`, and `size` points to a valid `u32`.
         let probe = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -288,6 +290,7 @@ mod win {
         }
         // 注册表字符串的字节数（含结尾的 NUL），换算成 u16 的个数。
         let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+        // SAFETY: `buffer` is writable for at least `size` bytes as updated by the probe call and matches `size`.
         let status = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -314,6 +317,7 @@ mod win {
         let (subkey, value) = (wide(KEY), wide(name));
         let mut data: u32 = 0;
         let mut size = u32::try_from(std::mem::size_of::<u32>()).ok()?;
+        // SAFETY: `subkey`/`value` are NUL-terminated UTF-16, `&mut data` holds a valid `u32` matching `size`, and `RRF_RT_REG_DWORD` restricts output size.
         let status = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,

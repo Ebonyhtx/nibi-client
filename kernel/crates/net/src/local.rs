@@ -52,9 +52,12 @@ impl LocalListener {
     }
 
     /// 接受一个连接。Windows 在交出当前实例后立刻建下一个实例，保证下一个客户端能连上。
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "net is the socket entry (README §4): local IPC for the node_repl browser broker"
+    #[cfg_attr(
+        windows,
+        expect(
+            clippy::disallowed_methods,
+            reason = "net is the socket entry (README §4): local IPC for the node_repl browser broker"
+        )
     )]
     pub async fn accept(&mut self) -> io::Result<LocalServerStream> {
         #[cfg(unix)]

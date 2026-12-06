@@ -15,6 +15,10 @@ const SENSITIVE_IDENTIFIER: &str = concat!(
 /// 七条掩码规则按 Node 版的同一顺序与分组：`(正则, 替换串)`，替换串保留分组、只盖住值。
 /// 值的字符集都比 Node 版多排除一个掩码字符 `•`：已经盖住的值不再被后面的规则二次匹配，
 /// 否则裸键值规则的值类（不排除 `&`）会把掩码连同后续文本一起吞掉。
+#[expect(
+    clippy::unwrap_used,
+    reason = "all regex patterns are static compile-time literals validated in unit tests"
+)]
 static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     vec![
         // URL userinfo：scheme://user:pass@

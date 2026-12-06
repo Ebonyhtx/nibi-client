@@ -74,7 +74,7 @@ pub(crate) async fn suggested(server: &Server, params: &Value) -> Result<Value, 
     let workspace = server.workspace(&workspace_path);
     for key in ["operationId", "clientMode", "deliveryKind"] {
         if params.get(key).and_then(Value::as_str).is_none() {
-            return Err(RpcError::invalid_params(&format!("{key} must be a string")));
+            return Err(RpcError::invalid_params(format!("{key} must be a string")));
         }
     }
     let stable_id = params
@@ -156,7 +156,7 @@ pub(crate) async fn suggested(server: &Server, params: &Value) -> Result<Value, 
             "listing": listing.listing,
             "diagnostics": [],
         });
-        if let Some(icon) = listing.listing.icon.clone() {
+        if let Some(icon) = listing.listing.icon {
             result["icon"] = json!(icon);
         }
         return Ok(result);
