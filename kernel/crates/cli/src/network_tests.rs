@@ -123,10 +123,7 @@ fn an_invalid_standard_proxy_is_a_startup_error() {
 fn no_proxy_prefers_zcode_then_merges_the_standard_pair() {
     let of = |vars: &[(&str, &str)]| no_proxy(&env(vars));
     assert_eq!(
-        of(&[
-            ("NIBI_NO_PROXY", " a.test,b.test "),
-            ("NO_PROXY", "c.test")
-        ]),
+        of(&[("NIBI_NO_PROXY", " a.test,b.test "), ("NO_PROXY", "c.test")]),
         NoProxy::Node("a.test,b.test".to_owned())
     );
     // 去空白后为空等于没有。
@@ -326,7 +323,11 @@ fn the_proxy_mode_separates_manual_direct_from_system() {
     let system = Some("http://system.example:7890/".to_owned());
     // 手动模式：有手填地址用它，留空直连。
     assert_eq!(
-        effective_proxy(Some("http://manual.example:3128/".to_owned()), true, system.clone()),
+        effective_proxy(
+            Some("http://manual.example:3128/".to_owned()),
+            true,
+            system.clone()
+        ),
         Some("http://manual.example:3128/".to_owned())
     );
     assert_eq!(effective_proxy(None, true, system.clone()), None);
@@ -343,4 +344,16 @@ async fn manual_mode_without_an_address_never_uses_the_system_proxy() {
         .unwrap();
     assert_eq!(network.policy.proxy, None);
     assert_eq!(network.policy.no_proxy, NoProxy::None);
+}
+
+#[test]
+fn system_no_proxy_always_includes_loopback_addresses() {
+    assert_eq!(
+        merge_system_no_proxy(Some("localhost,127.*,10.*")),
+        NoProxy::Standard("localhost,127.0.0.1,::1,localhost,127.*,10.*".to_owned())
+    );
+    assert_eq!(
+        merge_system_no_proxy(None),
+        NoProxy::Standard("localhost,127.0.0.1,::1".to_owned())
+    );
 }

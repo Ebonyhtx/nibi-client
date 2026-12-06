@@ -63,14 +63,18 @@ pub(crate) async fn network(env: &EnvSnapshot, cwd: &Path) -> Result<Network> {
     } else {
         None
     };
-    let proxy = effective_proxy(explicit, manual, system.as_ref().map(|found| found.url.clone()));
+    let proxy = effective_proxy(
+        explicit,
+        manual,
+        system.as_ref().map(|found| found.url.clone()),
+    );
     let no_proxy = match &system {
-        // 用了系统代理而环境里没写 no_proxy：用系统的忽略列表；没有列表时至少放过本机。
-        Some(found) if no_proxy(env) == NoProxy::None => found
-            .no_proxy
-            .clone()
-            .map(NoProxy::Standard)
-            .unwrap_or_else(|| NoProxy::Standard("localhost,127.0.0.1,::1".to_owned())),
+        // 用了系统代理而环境里没写 no_proxy：用系统的忽略列表，并始终兜底放行本机地址
+        // （Windows 代理工具常把 ProxyOverride 写成 `localhost;127.*;...` 而省略 `<local>`，
+        // 若不显式补全 `127.0.0.1,::1`，本机 MCP / 回调 / 回归夹具会绕进系统代理导致挂起或断连）。
+        Some(found) if no_proxy(env) == NoProxy::None => {
+            merge_system_no_proxy(found.no_proxy.as_deref())
+        }
         _ => no_proxy(env),
     };
     let mut warnings = Vec::new();
@@ -88,6 +92,15 @@ pub(crate) async fn network(env: &EnvSnapshot, cwd: &Path) -> Result<Network> {
         },
         warnings,
     })
+}
+
+pub(crate) fn merge_system_no_proxy(system_no_proxy: Option<&str>) -> NoProxy {
+    const LOCALS: &str = "localhost,127.0.0.1,::1";
+    let merged = match system_no_proxy.map(str::trim) {
+        Some(list) if !list.is_empty() => format!("{LOCALS},{list}"),
+        _ => LOCALS.to_owned(),
+    };
+    NoProxy::Standard(merged)
 }
 
 /// App 的代理方式（Host spawn agent 时注入；CLI/TUI 不设）。
@@ -146,9 +159,10 @@ pub(crate) fn proxy(env: &EnvSnapshot) -> Result<Option<String>, InvalidProxy> {
     if let Some(url) = var(env, "NIBI_HTTP_PROXY").and_then(node_proxy_url) {
         return Ok(Some(url));
     }
-    let Some((source, value)) = STANDARD_PROXY.iter().find_map(|name| {
-        var_entry(env, name).filter(|(_, value)| !value.is_empty())
-    }) else {
+    let Some((source, value)) = STANDARD_PROXY
+        .iter()
+        .find_map(|name| var_entry(env, name).filter(|(_, value)| !value.is_empty()))
+    else {
         return Ok(None);
     };
     // `new URL(value)` 能解析且有主机。值原样（不去空白）。

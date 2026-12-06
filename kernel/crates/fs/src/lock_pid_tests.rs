@@ -21,6 +21,12 @@ fn owner_text(pid: u32) -> String {
 
 /// 一个已经退出的进程的 pid。
 fn dead_pid() -> u32 {
+    #[cfg(windows)]
+    let mut child = std::process::Command::new("cmd")
+        .args(["/C", "exit", "0"])
+        .spawn()
+        .unwrap();
+    #[cfg(not(windows))]
     let mut child = std::process::Command::new("sh")
         .args(["-c", "exit 0"])
         .spawn()
