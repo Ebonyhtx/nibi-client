@@ -200,7 +200,7 @@ async function hashBuildFiles(directory) {
   const files = await listFiles(directory);
   const hash = createHash("sha256");
   for (const filePath of files) {
-    const relativePath = filePath.slice(directory.length + 1);
+    const relativePath = filePath.slice(directory.length + 1).replaceAll("\\", "/");
     hash.update(relativePath);
     hash.update("\0");
     hash.update(await readFile(filePath));

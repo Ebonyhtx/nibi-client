@@ -7,6 +7,25 @@ export function parseLintCommand(command) {
   return command.split(" ").slice(1);
 }
 
+/**
+ * 解析 oxlint JSON 输出：容忍前置 BOM 或包管理器提示行，从首个 `{` 开始截取报告对象。
+ */
+export function parseOxlintJsonReport(stdout) {
+  const normalized = String(stdout ?? "").replace(/^\uFEFF/u, "");
+  for (
+    let jsonStart = normalized.indexOf("{");
+    jsonStart >= 0;
+    jsonStart = normalized.indexOf("{", jsonStart + 1)
+  ) {
+    try {
+      return JSON.parse(normalized.slice(jsonStart));
+    } catch {
+      // 继续尝试后续的 `{`，跳过前置 pnpm warning 等附带的 `{...}` 片段
+    }
+  }
+  throw new Error("oxlint stdout 不包含 JSON 报告对象");
+}
+
 export function classifyLintDiagnostics(diagnostics, { relativeDirectory, pristine }) {
   const accepted = [],
     errors = [],

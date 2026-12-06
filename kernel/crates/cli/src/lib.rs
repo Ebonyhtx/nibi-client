@@ -3,6 +3,10 @@
 //! 只有这里读取进程环境与 cwd，读到的值显式传给下层。这里构造平台层（Provider registry、账号）与适配器
 //! （存储、执行环境、模型），交给 runtime 组装成内核，再按命令行进入 TUI 或 `-p`。
 
+// 中文环境 MSVC link.exe 在测试编译 cdylib+rlib 时会向 stdout 输出“正在创建库 ... nibi.dll.lib”提示，
+// 触发 rustc 默认开启的 linker_messages 告警；仅在 Windows 测试构建下静默，避免遮蔽真实编译警告。
+#![cfg_attr(all(windows, test), allow(linker_messages))]
+
 mod agent_state;
 mod android_ffi;
 mod app_server;
