@@ -100,6 +100,7 @@ impl SessionConnections {
         self.managers().any(|manager| manager.has_servers())
     }
 
+    #[cfg(test)]
     pub(crate) fn tools(&self) -> Vec<Arc<dyn Tool>> {
         self.snapshot().0
     }

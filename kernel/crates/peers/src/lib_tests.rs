@@ -1,17 +1,24 @@
 //! 两个进程内的实例共用一个登记目录：发现、发送（对方会话提交后才成功）、回执、退出后删掉登记（cross-session.md
 //! §2.1、§2.2）。
 
+#[cfg(unix)]
 use std::sync::Arc;
 
+#[cfg(unix)]
 use futures_util::StreamExt;
+#[cfg(unix)]
 use nibi_kernel_base::TaskScope;
+#[cfg(unix)]
 use nibi_kernel_api::peers::{
     ModeClass, PeerMessaging, PeerOutbound, PeerSignal, ReceiptStatus, envelope,
 };
+#[cfg(unix)]
 use nibi_kernel_api::testing::{FixedClock, SequentialIds};
 
+#[cfg(unix)]
 use super::*;
 
+#[cfg(unix)]
 async fn start(scope: &TaskScope, dir: &std::path::Path, pid: u32, cwd: &str) -> LocalPeers {
     LocalPeers::start(PeerConfig {
         registry: dir.join("peers"),

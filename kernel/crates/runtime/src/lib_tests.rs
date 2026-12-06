@@ -417,7 +417,6 @@ async fn a_closed_session_leaves_the_kernel_and_reopens_with_a_new_actor() {
 /// 打开父会话时把已完成、但通知丢了的后台子代理恢复进 Live，并补发结果。
 #[tokio::test]
 async fn opening_a_session_restores_a_finished_subagent_and_delivers_its_result() {
-    use nibi_kernel_api::agents::AgentSignals;
     use nibi_kernel_api::ids::{AgentId, OwnerEpoch, SessionId, TraceId};
     use nibi_kernel_api::permission::ExecutionState;
     use nibi_kernel_api::store::{Fact, FactBatch, SessionKind, SessionMeta};

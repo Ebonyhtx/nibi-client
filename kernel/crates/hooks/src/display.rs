@@ -5,8 +5,6 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-const MASK: &str = "••••";
-
 /// 复合词：`access_token`、`client-secret`、`api_key_id` 一类都算（Node SENSITIVE_IDENTIFIER 的同一条）。
 const SENSITIVE_IDENTIFIER: &str = concat!(
     "(?:[A-Za-z0-9]+[_-])*",

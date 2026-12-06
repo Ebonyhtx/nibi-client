@@ -106,10 +106,6 @@ impl Kernel for OnlySessions {
     }
 }
 
-fn view() -> SessionView {
-    view_with_kind(SessionKind::Interactive)
-}
-
 fn view_with_kind(kind: SessionKind) -> SessionView {
     SessionView {
         meta: SessionMeta {

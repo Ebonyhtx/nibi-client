@@ -163,8 +163,8 @@ pub async fn acquire_file_lock(file: &Path, options: &LockOptions) -> io::Result
     let started = Instant::now();
     let mut observer = InstanceObserver::default();
     let mut last_removal_error: Option<io::Error> = None;
-    // Windows 上目录处于“删除挂起”时 `create_dir` 报 PermissionDenied，等它消失就好；连续几次仍然
-    // 拒绝说明是真的没有权限，按原错误报出。
+    // Windows 上目录处于“删除挂起”时 `create_dir` 报 PermissionDenied，等它消失就好；并行测试负载下这个窗口可能
+    // 超过几十毫秒（4 次不够），放宽到 100 次并在退避后重试（仍早于真实权限错误或 max_wait 上限）。
     let mut denied_creates = 0usize;
 
     for attempt in 0usize.. {
@@ -187,7 +187,7 @@ pub async fn acquire_file_lock(file: &Path, options: &LockOptions) -> io::Result
         let lost_created = lost_created(created, &error);
         let denied_create = !created
             && error.kind() == ErrorKind::PermissionDenied
-            && denied_creates < 4;
+            && denied_creates < 100;
         if denied_create {
             denied_creates += 1;
         } else {
@@ -202,8 +202,8 @@ pub async fn acquire_file_lock(file: &Path, options: &LockOptions) -> io::Result
             return Err(give_up(&lock_dir, elapsed, last_removal_error));
         }
         match remove_abandoned(&lock_dir, ownerless_grace, &mut observer).await {
-            Removal::Removed => continue,
-            Removal::Kept => {}
+            Removal::Removed if !denied_create => continue,
+            Removal::Removed | Removal::Kept => {}
             Removal::Failed(error) => last_removal_error = Some(error),
         }
         let remaining = options.max_wait.saturating_sub(elapsed);

@@ -57,18 +57,34 @@ impl ProcessSampler for LocalProcessSampler {
 mod tests {
     use super::*;
 
+    /// 并行跑全量单测时 Windows `tasklist` 偶发超过 1 秒采样硬预算；测试内重试最多 3 次以消除并发抖动。
+    async fn sample_trees_retrying(
+        sampler: &LocalProcessSampler,
+        roots: &[u32],
+    ) -> BTreeMap<u32, Vec<ProcessSample>> {
+        for attempt in 0..3 {
+            if let Some(trees) = sampler.sample_trees(roots).await {
+                return trees;
+            }
+            if attempt < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        panic!("this process is samplable across retries");
+    }
+
     /// 本机上按自己的 pid 采一棵树：至少能采到本进程（Windows 上只剩直连进程）。
     #[tokio::test]
     async fn the_local_sampler_reads_this_process() {
         let sampler = LocalProcessSampler::new();
         let pid = std::process::id();
-        let trees = sampler
-            .sample_trees(&[pid])
-            .await
-            .expect("this process is samplable");
+        let trees = sample_trees_retrying(&sampler, &[pid]).await;
         let tree = trees.get(&pid).expect("the root is in its own tree");
         assert!(!tree.is_empty());
-        assert!(tree.iter().any(|sample| sample.pid == i32::try_from(pid).unwrap()));
+        assert!(
+            tree.iter()
+                .any(|sample| sample.pid == i32::try_from(pid).unwrap())
+        );
         assert!(tree.iter().all(|sample| sample.rss_kb > 0));
         assert!(!sampler.tree_scope().is_empty());
     }
@@ -77,10 +93,7 @@ mod tests {
     #[tokio::test]
     async fn a_missing_root_is_simply_absent() {
         let sampler = LocalProcessSampler::new();
-        let trees = sampler
-            .sample_trees(&[u32::MAX - 1])
-            .await
-            .expect("a sample");
+        let trees = sample_trees_retrying(&sampler, &[u32::MAX - 1]).await;
         assert!(trees.is_empty());
     }
 }

@@ -93,9 +93,11 @@ pub enum ConfigWriteError {
 ///
 /// 缺失 `schemaVersion` 视为 0（版本化之前写的文件），按最老格式读。
 /// 版本高于当前 = 更新版本写的文件：只读我们认识的字段，不降级、不丢弃未知字段、不回写覆盖。
+#[cfg_attr(not(test), allow(dead_code))]
 pub const CONFIG_SCHEMA_VERSION: u64 = 1;
 
 /// 文件里的 `schemaVersion`；缺失或不是非负整数时为 0。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn config_schema_version(object: &Map<String, Value>) -> u64 {
     object
         .get("schemaVersion")
@@ -113,6 +115,7 @@ pub fn config_schema_version(object: &Map<String, Value>) -> u64 {
 ///    再盖章，那一刻本来就随迁移逻辑一起发，读取侧把缺失当 0 也天然兼容（见 ADR 0005）。
 ///
 /// 保留这个函数是为了那时有现成的写法，避免有人绕过规则自己拼。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn stamp_config_schema_version(object: &mut Map<String, Value>) {
     object.insert(
         "schemaVersion".to_owned(),

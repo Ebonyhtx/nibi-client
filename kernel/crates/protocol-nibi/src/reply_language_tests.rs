@@ -44,10 +44,6 @@ struct Captured {
     params: Value,
 }
 
-struct Harness {
-    scope: TaskScope,
-}
-
 /// 起一条真实连接；`reply` 是 Host 对语言请求的应答（`None` 表示 Host 挂住不回，走超时路径）。
 /// 返回 (读取结果, 捕获到的请求)。
 async fn read_with(reply: Option<Value>) -> (Result<Option<String>, String>, Captured) {
@@ -104,7 +100,7 @@ async fn read_with(reply: Option<Value>) -> (Result<Option<String>, String>, Cap
     let port = HostReplyLanguage::new(Arc::new(Context::new(peer, clock)));
     let result = port.read(&SessionId::new("sess_lang")).await;
     let captured = {
-        let mut guard = captured.lock().await;
+        let guard = captured.lock().await;
         Captured {
             method: guard.method.clone(),
             params: guard.params.clone(),

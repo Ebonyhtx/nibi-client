@@ -16,8 +16,10 @@ use serde_json::{Map, Value};
 /// 项目配置白名单（canonical JSON 的 Rust mirror）。
 pub(crate) struct ProjectConfigPolicy {
     pub(crate) allowed_top_level: &'static [&'static str],
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) ignored_top_level: &'static [&'static str],
     pub(crate) allowed_plugin: &'static [&'static str],
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) ignored_plugin: &'static [&'static str],
 }
 

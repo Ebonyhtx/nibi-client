@@ -568,6 +568,7 @@ impl Live {
     }
 
     /// 会话列表的当前行。
+    #[cfg(test)]
     pub fn summary(&self) -> Value {
         let state = self.state();
         self.summary_of(&state)
