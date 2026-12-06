@@ -20,6 +20,14 @@ const mockIpcRenderer = {
     if (!listeners.has(channel)) listeners.set(channel, new Set());
     listeners.get(channel)!.add(handler);
   }),
+  once: vi.fn((channel: string, handler: (...args: unknown[]) => void) => {
+    if (!listeners.has(channel)) listeners.set(channel, new Set());
+    const wrapped = (...args: unknown[]) => {
+      listeners.get(channel)?.delete(wrapped);
+      handler(...args);
+    };
+    listeners.get(channel)!.add(wrapped);
+  }),
   removeListener: vi.fn((channel: string, handler: (...args: unknown[]) => void) => {
     listeners.get(channel)?.delete(handler);
   }),
@@ -67,6 +75,7 @@ afterEach(() => {
 beforeEach(() => {
   listeners.clear();
   mockIpcRenderer.on.mockClear();
+  mockIpcRenderer.once.mockClear();
   mockIpcRenderer.removeListener.mockClear();
   mockIpcSend.mockClear();
   mockIpcRenderer.invoke.mockClear();
@@ -551,5 +560,32 @@ describe("preload IPC disposer", () => {
       { type: InternalChannels.DatabaseStartupState, state: { phase: "ready" } },
       "*",
     );
+
+    vi.mocked(window.postMessage).mockClear();
+    const sandboxPortsHandler = Array.from(
+      listeners.get(InternalChannels.PluginSandboxPorts) ?? [],
+    ).at(-1);
+    const sandboxPort = {} as MessagePort;
+    sandboxPortsHandler?.({ ports: [sandboxPort] }, { sandboxId: "sb-1", initId: 1 });
+    expect(window.postMessage).toHaveBeenCalledWith(
+      {
+        type: InternalChannels.PluginSandboxPorts,
+        sandboxId: "sb-1",
+        initId: 1,
+      },
+      "*",
+      [sandboxPort],
+    );
+
+    vi.mocked(window.postMessage).mockClear();
+    await import("../src/preload/browserVideoRecorder.js");
+    const recorderPort = {} as MessagePort;
+    const recorderHandler = Array.from(listeners.get("nibi-browser-video-recorder:port") ?? []).at(
+      -1,
+    );
+    recorderHandler?.({ ports: [recorderPort] });
+    expect(window.postMessage).toHaveBeenCalledWith("nibi-browser-video-recorder:port", "*", [
+      recorderPort,
+    ]);
   });
 });

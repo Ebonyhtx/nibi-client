@@ -1474,3 +1474,21 @@ export interface PlatformChannelMap {
     response: void;
   };
 }
+
+/**
+ * 解析 preload → 同窗口 `window.postMessage` 的 targetOrigin：
+ * 仅 HTTP(S) dev/remote 渲染页拥有明确源；打包态 `file://` 文档的 origin 为不透明 `"null"`，
+ * 传 `"/"` 会导致 Chromium 丢弃同窗口 MessagePort 与启动状态投递，需回退 `"*"`。
+ */
+export function resolveSelfPostMessageTargetOrigin(
+  locationLike: { protocol?: string; origin?: string } | null | undefined = (
+    globalThis as { window?: { location?: { protocol?: string; origin?: string } } }
+  ).window?.location,
+): string {
+  const protocol = locationLike?.protocol;
+  const origin = locationLike?.origin;
+  if ((protocol === "http:" || protocol === "https:") && origin && origin !== "null") {
+    return origin;
+  }
+  return "*";
+}

@@ -104,7 +104,11 @@ import type {
   PreinstalledToolsViewState,
 } from "@nibi/shared";
 import { unwrapRemoteWorkspaceBindResult } from "./remoteWorkspaceBindBridge.js";
-import { InternalChannels, PlatformChannels } from "@nibi/shared/channels";
+import {
+  InternalChannels,
+  PlatformChannels,
+  resolveSelfPostMessageTargetOrigin,
+} from "@nibi/shared/channels";
 import { formatNibiRendererProcessName } from "@nibi/shared/process-names";
 import { shouldEnableE2ETestBridge } from "@nibi/shared/e2e-test-bridge";
 import { createOAuthCallbackHandler } from "./oauthCallbackBridge.js";
@@ -1119,17 +1123,6 @@ window.addEventListener("message", (event) => {
   if (isRecord(control) && typeof control.action === "string")
     ipcRenderer.send(InternalChannels.DatabaseStartupControl, control);
 });
-
-function resolveSelfPostMessageTargetOrigin(): string {
-  const protocol = typeof window !== "undefined" ? window.location?.protocol : undefined;
-  const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
-  // 仅 HTTP(S) dev/remote 渲染页拥有明确源；打包后的 file:// 渲染页 origin 为不透明 "null"，
-  // 传 "/" 会导致 Chromium 丢弃同窗口 MessagePort 与启动状态投递，需回落到 "*"。
-  if ((protocol === "http:" || protocol === "https:") && origin && origin !== "null") {
-    return origin;
-  }
-  return "*";
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
