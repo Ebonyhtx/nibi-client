@@ -225,8 +225,8 @@ export function WorkspaceHeaderTitleSection({
         <h1
           data-testid={TID_WORKSPACE_TITLE}
           className={cn(
-            "flex min-w-12 max-w-100 shrink items-center gap-2 truncate @max-[560px]/workspace-header:max-w-[30vw] @max-[420px]/workspace-header:max-w-[22vw]",
-            simplifyForNarrowRemote && "max-md:max-w-[42vw]",
+            "flex min-w-12 max-w-100 shrink items-center gap-2 truncate @max-[660px]/workspace-header:max-w-[48cqw] @max-[560px]/workspace-header:max-w-[40cqw] @max-[420px]/workspace-header:max-w-[26cqw] @max-[340px]/workspace-header:min-w-0",
+            simplifyForNarrowRemote && "max-md:max-w-[42cqw]",
             folioBar
               ? "font-display text-[14.5px] font-semibold leading-[1.45] tracking-[-0.005em] text-foreground translate-y-[0.5px]"
               : cn("font-semibold text-foreground", compact ? "text-[0.92rem]" : "text-ui-base"),

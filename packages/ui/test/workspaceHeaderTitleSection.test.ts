@@ -499,3 +499,40 @@ it("远控 Header 从身份索引读取连接并从同一 Host 读取名称，�
     headerDirectory.current = null;
   }
 });
+
+it("uses container-relative max-width rules so narrow split headers truncate long titles cleanly", async () => {
+  const { WorkspaceHeaderTitleSection } = await import("@/WorkspaceHeaderSections.js");
+
+  const html = renderToStaticMarkup(
+    createElement(WorkspaceHeaderTitleSection, {
+      workspaceAbsPath: "/workspace/nibi-cli",
+      projectName: "nibi-cli",
+      activeTaskTitle:
+        "A very long conversation title that should truncate cleanly in narrow panes",
+      activeTaskId: "task-1",
+      activeTraceId: null,
+      activeSessionId: null,
+      activeTaskProvider: null,
+      gitSummary: { isRepository: false },
+      gitDirtyFileCount: 0,
+      sessionLogPath: null,
+      nativeSessionLogProvider: null,
+      nativeSessionLogPath: null,
+      nativeSessionLogExists: false,
+      nativeSessionLogLoading: false,
+      providerWorkspaceConfigPath: null,
+      providerWorkspaceConfigExists: false,
+      providerWorkspaceConfigLoading: false,
+      workspaceHeaderState: { selectedProvider: "glm" },
+      selectedEditor: null,
+      simplifyForNarrowRemote: true,
+      onRefreshGit: vi.fn(),
+    }),
+  );
+
+  expect(html).toContain("@max-[560px]/workspace-header:max-w-[40cqw]");
+  expect(html).toContain("@max-[420px]/workspace-header:max-w-[26cqw]");
+  expect(html).not.toContain("30vw");
+  expect(html).not.toContain("22vw");
+  expect(html).not.toContain("42vw");
+});

@@ -136,6 +136,7 @@ export { AUTOMATIONS_TOAST_ANCHOR_ID };
 
 function toast(message: string, options?: ToastOptions): number {
   return showToast(message, {
+    position: "bottom-center",
     ...options,
     anchorId: AUTOMATIONS_TOAST_ANCHOR_ID,
   });
