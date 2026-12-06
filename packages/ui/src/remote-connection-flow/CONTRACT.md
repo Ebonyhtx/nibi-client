@@ -20,7 +20,7 @@ device-management 无指定 Profile/Source/Target 的新建入口直接进入默
 
 Source 管理器仍拥有连接与身份；onConnectionReady 接管项目创建时不准备会话。临时 attachment 取消和设备连接生命周期保持独立。最小化保留请求，真正关闭释放意图；force-update 的待确认 Promise 在卸载时完成为 false。
 
-index 保留完整 hook，调用和副作用顺序与原实现一致；不为行数限制拆散流程。桌面 continuous、手机 replayable 均复用原服务，不在此模块重写传输或持久化。
+index 保留单一 hook owner（`useState`/`useRef`/`useEffect` 声明顺序与副作用闭合保持原样），纯辅助逻辑、action 与 step props 构建拆入同模块子文件以受 `max-lines` 约束。桌面 continuous、手机 replayable 均复用原服务，不在此模块重写传输或持久化。
 
 ## 后台操作与显式继续
 
