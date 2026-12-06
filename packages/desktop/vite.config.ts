@@ -232,7 +232,7 @@ export default defineConfig(({ mode }) => {
       // 生产包若直接暴露 sourceMappingURL，攻击者可在客户端侧还原业务源码。
       // 生产使用 hidden sourcemap：本地/发布流程保留 .map，不在产物里暴露映射入口。
       sourcemap: mode === "production" ? "hidden" : true,
-      rollupOptions: {
+      rolldownOptions: {
         // 多入口：主窗口 + 进程监控 + CUA 权限拖拽浮窗
         input: {
           index: resolve(import.meta.dirname, "src/renderer/index.html"),
@@ -250,54 +250,84 @@ export default defineConfig(({ mode }) => {
           "plugin-sandbox": resolve(import.meta.dirname, "src/renderer/plugin-sandbox.html"),
         },
         output: {
-          manualChunks(id) {
-            const normalized = id.replaceAll("\\", "/");
-            if (normalized.endsWith("/ui/src/i18n/locales/zh-CN.ts")) {
-              return "i18n-zh-CN";
-            }
-            if (normalized.endsWith("/ui/src/i18n/locales/en-US.ts")) {
-              return "i18n-en-US";
-            }
-            if (!normalized.includes("/node_modules/")) return undefined;
-            if (normalized.includes("/katex/") || normalized.includes("/@streamdown/math/")) {
-              return "vendor-math";
-            }
-            if (normalized.includes("/@xterm/")) {
-              return "vendor-xterm";
-            }
-            if (normalized.includes("/pdfjs-dist/") || normalized.includes("/react-pdf/")) {
-              return "vendor-pdf";
-            }
-            if (
-              normalized.includes("/docx-preview/") ||
-              normalized.includes("/@extend-ai/react-docx/") ||
-              normalized.includes("/@extend-ai/react-xlsx/") ||
-              normalized.includes("/@aiden0z/pptx-renderer/")
-            ) {
-              return "vendor-office";
-            }
-            if (normalized.includes("/recharts/") || normalized.includes("/d3-")) {
-              return "vendor-charts";
-            }
-            if (normalized.includes("/@xyflow/")) {
-              return "vendor-xyflow";
-            }
-            if (normalized.includes("/mermaid/")) {
-              return "vendor-mermaid";
-            }
-            if (normalized.includes("/@pierre/diffs/")) {
-              return "vendor-diffs";
-            }
-            if (normalized.includes("/pinyin-pro/")) {
-              return "vendor-pinyin";
-            }
-            if (normalized.includes("/qrcode/")) {
-              return "vendor-qrcode";
-            }
-            if (normalized.includes("/lexical/") || normalized.includes("/@lexical/")) {
-              return "vendor-lexical";
-            }
-            return undefined;
+          codeSplitting: {
+            minSize: 20_000,
+            groups: [
+              // 首屏静态入口依赖必须优先单独成组；否则 Rolldown 会将 react / react/jsx-runtime 等公共模块
+              // 合并进按需分块（如 vendor-charts、vendor-diffs），导致冷启动拉取近 1MB 非首屏库。
+              {
+                name: "initial-vendor",
+                priority: 100,
+                tags: ["$initial"],
+                // 包含 Vite 虚拟 preload-helper（\0vite/preload-helper.js），防止它落入按需分块并把整个 Office 拖进首屏。
+                test: /(?:[\\/]node_modules[\\/]|preload-helper|\0vite[\\/])/,
+              },
+              {
+                name: "i18n-zh-CN",
+                priority: 40,
+                test: /[\\/]ui[\\/]src[\\/]i18n[\\/]locales[\\/]zh-CN\.ts$/,
+              },
+              {
+                name: "i18n-en-US",
+                priority: 40,
+                test: /[\\/]ui[\\/]src[\\/]i18n[\\/]locales[\\/]en-US\.ts$/,
+              },
+              {
+                name: "vendor-math",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:katex|@streamdown[\\/]math)[\\/]/,
+              },
+              {
+                name: "vendor-xterm",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@xterm[\\/]/,
+              },
+              {
+                name: "vendor-pdf",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:pdfjs-dist|react-pdf)[\\/]/,
+              },
+              {
+                name: "vendor-office",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:docx-preview|@extend-ai[\\/]react-docx|@extend-ai[\\/]react-xlsx|@aiden0z[\\/]pptx-renderer)[\\/]/,
+              },
+              {
+                name: "vendor-charts",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:recharts|d3-[^\\/]+)[\\/]/,
+              },
+              {
+                name: "vendor-xyflow",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@xyflow[\\/]/,
+              },
+              {
+                name: "vendor-mermaid",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]mermaid[\\/]/,
+              },
+              {
+                name: "vendor-diffs",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@pierre[\\/]diffs[\\/]/,
+              },
+              {
+                name: "vendor-pinyin",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]pinyin-pro[\\/]/,
+              },
+              {
+                name: "vendor-qrcode",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]qrcode[\\/]/,
+              },
+              {
+                name: "vendor-lexical",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:lexical|@lexical)[\\/]/,
+              },
+            ],
           },
         },
       },
