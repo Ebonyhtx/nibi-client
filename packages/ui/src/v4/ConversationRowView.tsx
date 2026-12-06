@@ -12,7 +12,9 @@ import { ConnectedBotGroupDeliveryAction } from "@/v4/BotGroupDeliveryAction.js"
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import {
   type ComponentProps,
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -82,10 +84,12 @@ import {
   ImagePreviewDialog,
   type ImagePreviewEditSource,
 } from "@/components/ai-elements/image-preview-dialog.js";
-import {
-  ChatMediaAttachmentPreviewDialog,
-  type ChatMediaAttachmentPreviewTarget,
-} from "@/ChatMediaAttachmentPreviewDialog.js";
+import type { ChatMediaAttachmentPreviewTarget } from "@/ChatMediaAttachmentPreviewDialog.js";
+const LazyChatMediaAttachmentPreviewDialog = lazy(() =>
+  import("@/ChatMediaAttachmentPreviewDialog.js").then((module) => ({
+    default: module.ChatMediaAttachmentPreviewDialog,
+  })),
+);
 import type { PdfViewerRangeSource } from "@/components/ui/pdf-viewer.js";
 import { MessageAction, MessageActions } from "@/components/ai-elements/message.js";
 import {
@@ -995,15 +999,19 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
           {items}
         </Attachments>
       )}
-      <ChatMediaAttachmentPreviewDialog
-        attachment={textPreview}
-        open={textPreview !== null}
-        onOpenChange={(open) => {
-          if (!open) closeTextPreview();
-        }}
-        loading={textLoading}
-        error={textError}
-      />
+      {textPreview !== null ? (
+        <Suspense fallback={null}>
+          <LazyChatMediaAttachmentPreviewDialog
+            attachment={textPreview}
+            open
+            onOpenChange={(open) => {
+              if (!open) closeTextPreview();
+            }}
+            loading={textLoading}
+            error={textError}
+          />
+        </Suspense>
+      ) : null}
       <ImagePreviewDialog
         composerScope={composerScope}
         initialIndex={previewIndex}
@@ -1019,15 +1027,19 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         }}
         open={previewOpen}
       />
-      <ChatMediaAttachmentPreviewDialog
-        attachment={pdfPreview}
-        open={pdfPreviewRef !== null}
-        loading={pdfPreviewLoading}
-        error={pdfPreviewError}
-        onOpenChange={(open) => {
-          if (!open) closePdfPreview();
-        }}
-      />
+      {pdfPreviewRef !== null ? (
+        <Suspense fallback={null}>
+          <LazyChatMediaAttachmentPreviewDialog
+            attachment={pdfPreview}
+            open
+            loading={pdfPreviewLoading}
+            error={pdfPreviewError}
+            onOpenChange={(open) => {
+              if (!open) closePdfPreview();
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 });

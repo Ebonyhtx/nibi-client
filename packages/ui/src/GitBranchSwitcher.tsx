@@ -20,10 +20,16 @@ import {
 } from "@/components/ui/command.js";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import { cn } from "@/components/lib/utils.js";
-import {
-  GitBranchCreateDialog,
-  GitBranchSwitchAssistDialog,
-} from "@/git-branch-switcher/GitBranchDialogs.js";
+const LazyGitBranchCreateDialog = lazy(() =>
+  import("@/git-branch-switcher/GitBranchDialogs.js").then((module) => ({
+    default: module.GitBranchCreateDialog,
+  })),
+);
+const LazyGitBranchSwitchAssistDialog = lazy(() =>
+  import("@/git-branch-switcher/GitBranchDialogs.js").then((module) => ({
+    default: module.GitBranchSwitchAssistDialog,
+  })),
+);
 const GitGraphDialog = lazy(() =>
   import("@/git-graph/GitGraphDialog.js").then((module) => ({
     default: module.GitGraphDialog,
@@ -363,25 +369,29 @@ export function GitBranchSwitcher({
         </Popover>
       </div>
 
-      <GitBranchCreateDialog
-        open={createDialogOpen}
-        branchName={createBranchName}
-        mutationPending={mutationPending}
-        onOpenChange={(nextOpen) => {
-          setCreateDialogOpen(nextOpen);
-          if (!nextOpen) {
-            setCreateBranchName("");
-          }
-        }}
-        onBranchNameChange={setCreateBranchName}
-        onCancel={() => {
-          setCreateDialogOpen(false);
-          setCreateBranchName("");
-        }}
-        onSubmit={() => {
-          void createBranchAndSwitch();
-        }}
-      />
+      {createDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyGitBranchCreateDialog
+            open={createDialogOpen}
+            branchName={createBranchName}
+            mutationPending={mutationPending}
+            onOpenChange={(nextOpen) => {
+              setCreateDialogOpen(nextOpen);
+              if (!nextOpen) {
+                setCreateBranchName("");
+              }
+            }}
+            onBranchNameChange={setCreateBranchName}
+            onCancel={() => {
+              setCreateDialogOpen(false);
+              setCreateBranchName("");
+            }}
+            onSubmit={() => {
+              void createBranchAndSwitch();
+            }}
+          />
+        </Suspense>
+      ) : null}
 
       {gitGraphDialogOpen ? (
         <Suspense fallback={null}>
@@ -394,20 +404,24 @@ export function GitBranchSwitcher({
         </Suspense>
       ) : null}
 
-      <GitBranchSwitchAssistDialog
-        step={switchAssistStep}
-        state={switchAssistState}
-        currentBranchLabel={switchAssistCurrentBranchLabel}
-        commitMessage={commitMessage}
-        commitError={commitError}
-        mutationPending={mutationPending}
-        onClose={closeSwitchAssistDialog}
-        onOpenCommit={openSwitchCommitDialog}
-        onCommitMessageChange={setCommitMessage}
-        onSubmit={() => {
-          void commitAndSwitchBranch();
-        }}
-      />
+      {switchAssistStep && switchAssistState ? (
+        <Suspense fallback={null}>
+          <LazyGitBranchSwitchAssistDialog
+            step={switchAssistStep}
+            state={switchAssistState}
+            currentBranchLabel={switchAssistCurrentBranchLabel}
+            commitMessage={commitMessage}
+            commitError={commitError}
+            mutationPending={mutationPending}
+            onClose={closeSwitchAssistDialog}
+            onOpenCommit={openSwitchCommitDialog}
+            onCommitMessageChange={setCommitMessage}
+            onSubmit={() => {
+              void commitAndSwitchBranch();
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

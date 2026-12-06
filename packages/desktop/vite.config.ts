@@ -298,6 +298,16 @@ export default defineConfig(({ mode }) => {
                 test: /[\\/]ui[\\/]src[\\/]i18n[\\/]locales[\\/]en-US\.ts$/,
               },
               {
+                name: "vendor-react",
+                priority: 30,
+                test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-intl|@formatjs|zustand)[\\/]/,
+              },
+              {
+                name: "vendor-ui",
+                priority: 25,
+                test: /[\\/]node_modules[\\/](?:@radix-ui|radix-ui|cmdk|sonner|vaul|react-resizable-panels)[\\/]/,
+              },
+              {
                 name: "vendor-math",
                 priority: 20,
                 test: /[\\/]node_modules[\\/](?:katex|@streamdown[\\/]math)[\\/]/,
@@ -356,6 +366,11 @@ export default defineConfig(({ mode }) => {
                 name: "vendor-lexical",
                 priority: 20,
                 test: /[\\/]node_modules[\\/](?:lexical|@lexical)[\\/]/,
+              },
+              {
+                name: "vendor-shiki-core",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@shikijs[\\/](?:core|engine-javascript|engine-oniguruma|types|transformers|vscode-textmate)[\\/]/,
               },
             ],
           },
