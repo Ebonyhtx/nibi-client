@@ -43,6 +43,7 @@ import {
   isPluginUpdatePending,
   resolveItemDisplayName,
   resolvePluginDisplayName,
+  resolvePluginEnableScope,
   resolvePluginOriginLabelId,
   type StorePluginItem,
 } from "@/settings/pluginStoreListing.js";
@@ -51,7 +52,10 @@ import {
   NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
 } from "@nibi/shared";
 import type { NibiPluginScope } from "@nibi/shared";
-import { PluginConsentDialog, PluginUninstallConfirmDialog } from "@/settings/PluginUninstallConfirmDialog.js";
+import {
+  PluginConsentDialog,
+  PluginUninstallConfirmDialog,
+} from "@/settings/PluginUninstallConfirmDialog.js";
 import { usePluginUninstall } from "@/settings/usePluginUninstall.js";
 import { NibiMembershipDialog } from "@/settings/NibiMembershipDialog.js";
 import { resolvePluginErrorMessage } from "@/settings/pluginErrorMessage.js";
@@ -104,12 +108,14 @@ export function PluginStorePage({
   const { intl, locale } = useNibiIntl();
   const { order: storeOrder, refresh: refreshStoreOrder } = usePluginStoreOrder();
   const { pluginManagementService, skillsService } = useServices();
-  // 市场固定 User 层配置视图：建店 seed 与 initialize 用同一 configScope，
-  // 快照/在途查询按该层隔离，不与插件管理的 Workspace 视图互相复用。
+  // 主导航市场（!embedded）固定 User 层配置视图，避免工作区覆盖让全局开关回弹；
+  // 会话右侧市场（embedded）绑定当前会话工作区，必须读生效视图，否则项目暂停的 UI
+  // 插件仍会显示「打开」并在 listSurfaces 时静默不可用（与 useRecommendedUiPlugins 一致）。
+  const marketConfigScope: NibiPluginScope | undefined = embedded ? undefined : "user";
   const usePluginManagementStore = useScopedPluginManagementStore(pluginManagementService, {
     workspacePath,
     workspaceIdentity,
-    configScope: "user",
+    configScope: marketConfigScope,
   });
   const pluginUi = useMarketPluginUi({
     workspacePath,
@@ -143,10 +149,16 @@ export function PluginStorePage({
   const updatePlugin = usePluginManagementStore((state) => state.updatePlugin);
   const restoreBuiltin = usePluginManagementStore((state) => state.restoreBuiltin);
   const setEnabled = usePluginManagementStore((state) => state.setEnabled);
-  // 卡片启停写哪一层跟随市场视图的 configScope（固定 user）：不再按 enabledSource 回写
-  // workspace——那条旧路会把启停写进一次性草稿目录，用户失去跨项目一致的开关语义。
+  // 主导航市场固定写 User 层；会话右侧市场默认写 User 层（避免草稿目录一次性的覆盖），
+  // 只有当前禁用来自项目级 override（enabledSource === "workspace"）时写 Workspace 层以解除覆盖。
   const storeConfigScope = usePluginManagementStore((state) => state.configScope);
-  const enableScope: NibiPluginScope = storeConfigScope ?? "user";
+  const resolveMarketEnableScope = useCallback(
+    (item?: StorePluginItem): NibiPluginScope =>
+      marketConfigScope === "user" || storeConfigScope === "user"
+        ? "user"
+        : resolvePluginEnableScope(item),
+    [marketConfigScope, storeConfigScope],
+  );
   const togglingPluginId = usePluginManagementStore((state) => state.togglingPluginId);
   const consentPrompt = usePluginManagementStore((state) => state.consentPrompt);
   const grantConsent = usePluginManagementStore((state) => state.grantConsent);
@@ -190,19 +202,26 @@ export function PluginStorePage({
     if (!workspacePath || view === "manage") {
       return;
     }
-    // Bug 根因：市场启停曾按生效视图读写，卡片启停落在当前工作区覆盖，而「不指定项目」
-    // 的对话每次都用新的草稿目录——启停只作用于当前草稿，新对话仍继承全局状态。
-    // 市场改为读写同一层 User 配置（读取也按 User 层，不读生效视图：项目已有覆盖时
-    // 开关会被刷新弹回）；项目覆盖只在插件管理的 Workspace 视图中维护。
+    // Bug 根因：主导航市场启停曾按生效视图读写，项目已有覆盖时开关会被刷新弹回；
+    // 主导航改为读写同一层 User 配置，项目覆盖只在插件管理的 Workspace 视图中维护。
+    // 会话右侧市场（embedded）必须读当前会话工作区的生效视图，以正确识别项目暂停的 UI
+    // 插件并允许从「启用」恢复；启停仍由 resolveMarketEnableScope 默认落回 User 层。
     // 管理视图由 PluginsSection 自己的 store 负责，页面 store 不重复发起 discovery；
     // 返回商店视图时再 initialize，模块级快照会在 TTL 内直接命中。
     void initialize({
       workspacePath,
       workspaceIdentity,
-      configScope: "user",
+      configScope: marketConfigScope,
       pluginService: pluginManagementService,
     });
-  }, [initialize, pluginManagementService, view, workspaceIdentity, workspacePath]);
+  }, [
+    initialize,
+    marketConfigScope,
+    pluginManagementService,
+    view,
+    workspaceIdentity,
+    workspacePath,
+  ]);
 
   // 目录自动刷新（Catalog Auto-Refresh）：针对 NIBI 官方市场与插件目录。每次进入商店页都刷新
   // 目录，否则新上架/新收录的插件要等用户手动点刷新才可见；以 10 分钟窗口节流，并在发起时
@@ -578,7 +597,12 @@ export function PluginStorePage({
         install: () => handleInstall(item),
         requireMembership: () => requireMembership(item),
         enable: async () => {
-          const enabled = await setEnabled(item.id, true, operationService, enableScope);
+          const enabled = await setEnabled(
+            item.id,
+            true,
+            operationService,
+            resolveMarketEnableScope(item),
+          );
           if (enabled) return true;
           const state = usePluginManagementStore.getState();
           // 同意弹窗已给出下一步；不要再叠一条失败 toast。
@@ -617,7 +641,7 @@ export function PluginStorePage({
       });
     },
     [
-      enableScope,
+      resolveMarketEnableScope,
       handleInstall,
       intl,
       locale,
@@ -644,8 +668,14 @@ export function PluginStorePage({
                   ? undefined
                   : async () => {
                       if (await requireMembership(item)) return false;
-                      // 草稿任务的工作区是一次性目录：市场启停固定写 User 层，下一次新建任务也生效。
-                      const enabled = await setEnabled(item.id, true, operationService, enableScope);
+                      // 草稿任务的工作区是一次性目录：未被工作区覆盖禁用时写 User 层（下一次新建任务也生效）；
+                      // 若当前工作区显式禁用了该插件，必须写 Workspace 层以清除禁用覆盖并打开面板。
+                      const enabled = await setEnabled(
+                        item.id,
+                        true,
+                        operationService,
+                        resolveMarketEnableScope(item),
+                      );
                       const error = usePluginManagementStore.getState().error;
                       if (!enabled && error && /会员|membership/i.test(error)) {
                         setMembershipOpen(true);
@@ -659,12 +689,17 @@ export function PluginStorePage({
       onSetEnabled: (pluginId, enabled) => {
         // 已安装的会员插件在到期后“启用/使用”同样先弹开通页。
         void (async () => {
-          if (enabled && (await requireMembership(itemById.get(pluginId)))) return;
-          const succeeded = await setEnabled(pluginId, enabled, operationService, enableScope);
+          const targetItem = itemById.get(pluginId);
+          if (enabled && (await requireMembership(targetItem))) return;
+          const succeeded = await setEnabled(
+            pluginId,
+            enabled,
+            operationService,
+            resolveMarketEnableScope(targetItem),
+          );
           // 生效边界要讲清楚：插件的技能已随下一次模型请求热更新，但 MCP 工具与命令仍只在
           // 新会话装配（内核的会话级 MCP/命令快照不热更新），所以沿用「新会话生效」的提示。
-          // 当前项目覆盖禁用导致打不开时，到插件管理的 Workspace 视图处理该覆盖；
-          // 市场卡片始终读写 User 层，不在这里回写 workspace。
+          // 主导航市场始终读写 User 层；会话右侧市场仅在项目覆盖禁用时写 Workspace 解除覆盖。
           if (succeeded) {
             toast(intl.formatMessage({ id: "settings.plugins.effect.newSession" }));
           }
@@ -677,7 +712,7 @@ export function PluginStorePage({
       togglingPluginId,
     }),
     [
-      enableScope,
+      resolveMarketEnableScope,
       handleInstall,
       handleUpdatePlugin,
       openDetail,
@@ -958,7 +993,9 @@ export function PluginStorePage({
                   ) : null}
                   {detailPluginInfo?.codeBlockedReason ? (
                     <PluginDetailRow
-                      label={intl.formatMessage({ id: "settings.plugins.detail.codeBlockedReason" })}
+                      label={intl.formatMessage({
+                        id: "settings.plugins.detail.codeBlockedReason",
+                      })}
                       value={detailPluginInfo.codeBlockedReason.message}
                     />
                   ) : null}

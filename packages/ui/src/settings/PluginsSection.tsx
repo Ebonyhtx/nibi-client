@@ -24,7 +24,10 @@ import { CommandsSection } from "@/settings/CommandsSection.js";
 import { SettingsSearchInput } from "@/settings/SettingsSearchInput.js";
 import { SettingsResourceHeaderActions } from "@/settings/SettingsResourceHeaderActions.js";
 import { PluginStoreAvatar } from "@/settings/PluginStoreAvatar.js";
-import { PluginConsentDialog, PluginUninstallConfirmDialog } from "@/settings/PluginUninstallConfirmDialog.js";
+import {
+  PluginConsentDialog,
+  PluginUninstallConfirmDialog,
+} from "@/settings/PluginUninstallConfirmDialog.js";
 import { PluginInstallEmptyState, PluginLoadingState } from "@/settings/PluginInstallEmptyState.js";
 import {
   PluginDetailRow,
@@ -410,9 +413,9 @@ function PluginList({
             ? "settings.plugins.toggle.enabled"
             : "settings.plugins.toggle.disabled";
       toast(
-        `${intl.formatMessage({ id: messageId }, { plugin: pluginLabel })} · ${intl.formatMessage(
-          { id: "settings.plugins.effect.newSession" },
-        )}`,
+        `${intl.formatMessage({ id: messageId }, { plugin: pluginLabel })} · ${intl.formatMessage({
+          id: "settings.plugins.effect.newSession",
+        })}`,
       );
       return true;
     },
@@ -454,11 +457,7 @@ function PluginList({
       const pluginLabel = plugin
         ? resolveManagedPluginDisplay(plugin, storeItemById.get(plugin.id), locale).name
         : pluginId;
-      const accepted = await trustWorkspacePlugin(
-        pluginId,
-        trusted,
-        pluginManagementService,
-      );
+      const accepted = await trustWorkspacePlugin(pluginId, trusted, pluginManagementService);
       const state = usePluginManagementStore.getState();
       if (!accepted) {
         toast(
@@ -484,14 +483,7 @@ function PluginList({
           : intl.formatMessage({ id: "settings.plugins.workspaceTrust.revoked" }),
       );
     },
-    [
-      intl,
-      locale,
-      pluginManagementService,
-      plugins,
-      storeItemById,
-      trustWorkspacePlugin,
-    ],
+    [intl, locale, pluginManagementService, plugins, storeItemById, trustWorkspacePlugin],
   );
   const uninstall = usePluginUninstall({
     store: usePluginManagementStore,
@@ -728,18 +720,18 @@ function PluginList({
   ]);
 
   const renderPluginRows = (items: NibiPluginInfo[]) => (
-    <div className="overflow-hidden rounded-xl bg-surface">
+    <div className="@container/plugin-rows overflow-hidden rounded-xl bg-surface">
       {items.map((plugin, index) => (
         <Fragment key={plugin.id}>
           {index > 0 ? <div className="h-px bg-border/50" aria-hidden="true" /> : null}
           <div
-            className="group/plugin-row flex min-w-0 items-center gap-3 px-4 py-3 transition-colors hover:bg-hover"
+            className="group/plugin-row flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-hover @min-[28rem]/plugin-rows:flex-nowrap"
             data-testid="plugin-settings-plugin-row"
             data-plugin-id={plugin.id}
           >
             <button
               type="button"
-              className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
+              className="flex min-w-0 basis-full items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused @min-[28rem]/plugin-rows:basis-0 @min-[28rem]/plugin-rows:flex-1"
               onClick={() => actions.onOpenDetail(plugin.id)}
             >
               <PluginStoreAvatar
@@ -794,38 +786,66 @@ function PluginList({
                 </div>
               </div>
             </button>
-            <PluginStoreUpdateButton item={storeItemById.get(plugin.id)} actions={actions} />
-            {storeItemById.get(plugin.id) && plugin.packageStatus !== "missing" ? (
-              <PluginStoreItemMenu item={storeItemById.get(plugin.id)!} actions={actions} />
-            ) : null}
-            {storeItemById.get(plugin.id) ? (
-              <PluginStoreOpenUiButton item={storeItemById.get(plugin.id)!} actions={actions} />
-            ) : null}
-            <div className="flex shrink-0 items-center gap-2">
-              {/* 待信任：行内「信任」胶囊；已信任：行内「撤销信任」ghost 按钮（新会话生效）。 */}
-              {plugin.workspaceTrust?.state === "pending" ? (
-                <PluginStoreTrustButton item={storeItemById.get(plugin.id) ?? { id: plugin.id, info: plugin }} actions={actions} />
-              ) : plugin.workspaceTrust?.state === "trusted" ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  data-testid="plugin-settings-revoke-trust"
-                  data-plugin-id={plugin.id}
-                  disabled={activeOperations.some(
-                    (operation) => operation.id === `plugin:workspace-trust:${plugin.id}`,
-                  )}
-                  onClick={() => void handleTrustWorkspacePlugin(plugin.id, false)}
-                >
-                  {intl.formatMessage({ id: "settings.plugins.workspaceTrust.revoke" })}
-                </Button>
+            <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 @min-[28rem]/plugin-rows:ml-0 @min-[28rem]/plugin-rows:flex-nowrap @min-[28rem]/plugin-rows:gap-3">
+              <PluginStoreUpdateButton item={storeItemById.get(plugin.id)} actions={actions} />
+              {storeItemById.get(plugin.id) && plugin.packageStatus !== "missing" ? (
+                <PluginStoreItemMenu item={storeItemById.get(plugin.id)!} actions={actions} />
               ) : null}
-              {togglingPluginId === plugin.id ? (
-                <Loader2
-                  className="size-4 animate-spin text-foreground-subtle"
-                  data-testid="plugin-settings-enabled-pending"
+              {storeItemById.get(plugin.id) ? (
+                <PluginStoreOpenUiButton item={storeItemById.get(plugin.id)!} actions={actions} />
+              ) : null}
+              <div className="flex shrink-0 items-center gap-2">
+                {/* 待信任：行内「信任」胶囊；已信任：行内「撤销信任」ghost 按钮（新会话生效）。 */}
+                {plugin.workspaceTrust?.state === "pending" ? (
+                  <PluginStoreTrustButton
+                    item={storeItemById.get(plugin.id) ?? { id: plugin.id, info: plugin }}
+                    actions={actions}
+                  />
+                ) : plugin.workspaceTrust?.state === "trusted" ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="plugin-settings-revoke-trust"
+                    data-plugin-id={plugin.id}
+                    disabled={activeOperations.some(
+                      (operation) => operation.id === `plugin:workspace-trust:${plugin.id}`,
+                    )}
+                    onClick={() => void handleTrustWorkspacePlugin(plugin.id, false)}
+                  >
+                    {intl.formatMessage({ id: "settings.plugins.workspaceTrust.revoke" })}
+                  </Button>
+                ) : null}
+                {togglingPluginId === plugin.id ? (
+                  <Loader2
+                    className="size-4 animate-spin text-foreground-subtle"
+                    data-testid="plugin-settings-enabled-pending"
+                    aria-label={intl.formatMessage(
+                      { id: "settings.plugins.toggle.pending" },
+                      {
+                        plugin: resolveManagedPluginDisplay(
+                          plugin,
+                          storeItemById.get(plugin.id),
+                          locale,
+                        ).name,
+                      },
+                    )}
+                  />
+                ) : null}
+                <Switch
+                  data-testid="plugin-settings-enabled-switch"
+                  data-plugin-id={plugin.id}
+                  checked={plugin.enabled}
+                  disabled={
+                    plugin.workspaceTrust?.state === "pending" || togglingPluginId === plugin.id
+                  }
+                  aria-busy={togglingPluginId === plugin.id}
                   aria-label={intl.formatMessage(
-                    { id: "settings.plugins.toggle.pending" },
+                    {
+                      id: plugin.enabled
+                        ? "settings.plugins.toggle.disable"
+                        : "settings.plugins.toggle.enable",
+                    },
                     {
                       plugin: resolveManagedPluginDisplay(
                         plugin,
@@ -834,34 +854,11 @@ function PluginList({
                       ).name,
                     },
                   )}
+                  onCheckedChange={(enabled) => {
+                    actions.onSetEnabled?.(plugin.id, enabled);
+                  }}
                 />
-              ) : null}
-              <Switch
-                data-testid="plugin-settings-enabled-switch"
-                data-plugin-id={plugin.id}
-                checked={plugin.enabled}
-                disabled={
-                  plugin.workspaceTrust?.state === "pending" || togglingPluginId === plugin.id
-                }
-                aria-busy={togglingPluginId === plugin.id}
-                aria-label={intl.formatMessage(
-                  {
-                    id: plugin.enabled
-                      ? "settings.plugins.toggle.disable"
-                      : "settings.plugins.toggle.enable",
-                  },
-                  {
-                    plugin: resolveManagedPluginDisplay(
-                      plugin,
-                      storeItemById.get(plugin.id),
-                      locale,
-                    ).name,
-                  },
-                )}
-                onCheckedChange={(enabled) => {
-                  actions.onSetEnabled?.(plugin.id, enabled);
-                }}
-              />
+              </div>
             </div>
           </div>
         </Fragment>
@@ -985,9 +982,7 @@ function PluginList({
                     requested={selectedPlugin.permissions?.requested ?? []}
                     required={selectedPlugin.permissions?.required ?? []}
                     capabilities={selectedPlugin.capabilities?.requested ?? []}
-                    onRevoke={() =>
-                      void revokeConsent(selectedPlugin.id, pluginManagementService)
-                    }
+                    onRevoke={() => void revokeConsent(selectedPlugin.id, pluginManagementService)}
                   />
                 ) : null}
                 <PluginConfigControls
