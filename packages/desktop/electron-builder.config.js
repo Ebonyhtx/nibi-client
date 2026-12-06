@@ -162,9 +162,8 @@ const REQUIRED_ASAR_RUNTIME_MODULES = [
   // 将 sdk-metrics 作为闭包根注入，同时递归带齐它的 OpenTelemetry 运行时依赖。
   "@opentelemetry/sdk-metrics",
   // Bugfix：主进程的本地 TTFT / renderer 动作追踪导出器使用 OTLP proto 导出链。pnpm hoisted 布局下
-  // electron-builder 会把 otlp-transformer 打进 app.asar，却漏拷其传递依赖 protobufjs，已安装应用启动即报
-  // Cannot find module protobufjs/minimal（开源侧 3.14.0 arm64 DMG 实测复现）。以两个 proto exporter
-  // 作为闭包根注入，递归带齐 otlp-transformer、protobufjs 与 @protobufjs/* 全链。
+  // electron-builder 会把 exporter 打进 app.asar，但可能漏拷 otlp-transformer 等传递依赖；
+  // 0.223.2+ 已移除 protobufjs 依赖，以两个 proto exporter 作为闭包根注入，递归带齐 OTLP 运行时依赖链。
   "@opentelemetry/exporter-trace-otlp-proto",
   "@opentelemetry/exporter-metrics-otlp-proto",
   "pngjs",

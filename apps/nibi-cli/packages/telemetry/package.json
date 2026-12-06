@@ -32,7 +32,6 @@
     "@opentelemetry/sdk-trace-base": "2.12.1"
   },
   "devDependencies": {
-    "@opentelemetry/otlp-transformer": "^0.223.2",
     "@types/node": "^24.0.0",
     "vitest": "^4.1.12"
   }

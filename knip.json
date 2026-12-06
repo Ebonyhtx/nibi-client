@@ -52,7 +52,6 @@
         "ansi-to-react",
         "embla-carousel-react",
         "media-chrome",
-        "playwright-core",
         "react-jsx-parser",
         "use-stick-to-bottom"
       ]
@@ -151,8 +150,7 @@
         "scripts/*.mjs",
         "ui/main.tsx",
         "ui/host.ts"
-      ],
-      "ignoreDependencies": ["@modelcontextprotocol/core"]
+      ]
     }
   }
 }
