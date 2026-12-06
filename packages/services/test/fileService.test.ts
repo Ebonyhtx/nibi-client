@@ -435,17 +435,31 @@ describe("fileService", () => {
       expect(result.isBinary).toBe(false);
     });
 
-    it("clamps length to MAX_TEXT_READ_BYTES (256KB)", async () => {
-      const rootPath = makeTempDir("nibi-readtext-clamp-");
-      const filePath = join(rootPath, "huge.txt");
-      const content = "y".repeat(512 * 1024);
+    it("reads files up to the 512KB limit without truncation", async () => {
+      const rootPath = makeTempDir("nibi-readtext-512k-");
+      const filePath = join(rootPath, "medium.txt");
+      const content = "m".repeat(300 * 1024);
       writeFileSync(filePath, content);
 
       const service = createFileService();
-      // 请求读取 512KB，应被截断到 256KB
       const result = await service.readTextFile({ path: filePath, length: 512 * 1024 });
 
-      expect(result.bytesRead).toBe(256 * 1024);
+      expect(result.bytesRead).toBe(300 * 1024);
+      expect(result.totalBytes).toBe(300 * 1024);
+      expect(result.truncated).toBe(false);
+    });
+
+    it("clamps length to MAX_TEXT_READ_BYTES (512KB)", async () => {
+      const rootPath = makeTempDir("nibi-readtext-clamp-");
+      const filePath = join(rootPath, "huge.txt");
+      const content = "y".repeat(640 * 1024);
+      writeFileSync(filePath, content);
+
+      const service = createFileService();
+      // 请求读取 768KB，应被截断到 512KB
+      const result = await service.readTextFile({ path: filePath, length: 768 * 1024 });
+
+      expect(result.bytesRead).toBe(512 * 1024);
       expect(result.truncated).toBe(true);
     });
 

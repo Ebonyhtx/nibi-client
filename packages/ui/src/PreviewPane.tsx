@@ -1670,6 +1670,21 @@ export function PreviewPane({
             source={pptxSource ?? imageSource ?? pdfSource ?? mediaSource ?? source}
             filePreview={filePreview}
             fileTooLarge={fileTooLarge}
+            largeFileOpenAction={
+              fileTooLarge && source.type === "file" && source.path ? (
+                <OpenSplitButton
+                  openDefaultOnPrimary
+                  target={{
+                    type: "file",
+                    path: source.path,
+                    title: source.title,
+                    label: getPathLeaf(source.path),
+                    previewSource: { ...source, workspacePath: sourceWorkspacePath },
+                  }}
+                  onOpenCodeViewer={onOpenCodeViewer}
+                />
+              ) : undefined
+            }
             loadingInitial={loadingInitial}
             loadingImagePreview={loadingImagePreview}
             imagePreview={imagePreview}

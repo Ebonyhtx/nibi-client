@@ -2447,7 +2447,8 @@ const ruRU: Record<string, string> = {
   "codeViewer.excel.sheetTabs": "Листы книги",
   "codeViewer.fileMissing": "Файл не существует или путь недоступен в этом окружении.",
   "codeViewer.fileTooLarge":
-    "Файл превышает лимит предпросмотра 256 KB. Откройте его в другом редакторе, чтобы увидеть полностью.",
+    "Файл превышает лимит предпросмотра 512 KB. Откройте его в другом редакторе, чтобы увидеть полностью.",
+  "codeViewer.openFile": "Открыть файл",
   "codeViewer.imageUnavailable": "Предпросмотр изображения сейчас недоступен.",
   "codeViewer.loadingFile": "Загрузка файла...",
   "codeViewer.loadingImage": "Загрузка предпросмотра изображения...",

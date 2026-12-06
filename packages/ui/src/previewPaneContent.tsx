@@ -1,7 +1,15 @@
 import type { MarkdownSelectionTarget } from "@/lib/conversationSelectionReference.js";
 /* eslint-disable max-lines -- PreviewPane 内容路由同时承载文本、图片、媒体、Office、PDF 和 PPTX 渲染。 */
 import type { BundledTheme } from "shiki";
-import { lazy, Suspense, useMemo, type Ref, type SyntheticEvent, type UIEventHandler } from "react";
+import {
+  lazy,
+  Suspense,
+  useMemo,
+  type ReactNode,
+  type Ref,
+  type SyntheticEvent,
+  type UIEventHandler,
+} from "react";
 import type { FileBinaryPreview, FileMediaPreview, FileTextSlice } from "@nibi/shared";
 import { inferCodeLanguage } from "@/lib/codeViewer.js";
 import type { CodeViewerSource } from "@/lib/codeViewer.js";
@@ -43,6 +51,7 @@ interface PreviewPaneContentProps {
   source: CodeViewerSource;
   filePreview: FileTextSlice | null;
   fileTooLarge: boolean;
+  largeFileOpenAction?: ReactNode;
   loadingInitial: boolean;
   loadingImagePreview: boolean;
   imagePreview: FileMediaPreview | null;
@@ -130,6 +139,7 @@ export function PreviewPaneContent({
   source,
   filePreview,
   fileTooLarge,
+  largeFileOpenAction,
   loadingInitial,
   loadingImagePreview,
   imagePreview,
@@ -469,8 +479,9 @@ export function PreviewPaneContent({
 
   if (fileTooLarge) {
     return (
-      <div className="p-3 text-ui-base text-foreground-subtle">
-        {intl.formatMessage({ id: "codeViewer.fileTooLarge" })}
+      <div className="flex flex-col items-start gap-3 p-3 text-ui-base text-foreground-subtle">
+        <span>{intl.formatMessage({ id: "codeViewer.fileTooLarge" })}</span>
+        {largeFileOpenAction}
       </div>
     );
   }

@@ -2458,7 +2458,8 @@ const jaJP: Record<string, string> = {
   "codeViewer.excel.sheetTabs": "ブックのシート",
   "codeViewer.fileMissing": "ファイルが存在しないか、この環境からそのパスにアクセスできません。",
   "codeViewer.fileTooLarge":
-    "このファイルはプレビューの上限 256 KB を超えています。内容をすべて表示するには別のエディターで開いてください。",
+    "このファイルはプレビューの上限 512 KB を超えています。内容をすべて表示するには別のエディターで開いてください。",
+  "codeViewer.openFile": "ファイルを開く",
   "codeViewer.imageUnavailable": "この画像のプレビューは現在利用できません。",
   "codeViewer.loadingFile": "ファイルを読み込み中...",
   "codeViewer.loadingImage": "画像プレビューを読み込み中...",

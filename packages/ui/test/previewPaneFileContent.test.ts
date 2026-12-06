@@ -140,7 +140,7 @@ describe("PreviewPaneContent text files", () => {
     });
 
     expect(html).toContain(
-      "This file exceeds the 256 KB preview limit. Open it in another editor to view the full contents.",
+      "This file exceeds the 512 KB preview limit. Open it in another editor to view the full contents.",
     );
     expect(html).not.toContain("<diffs-container");
   });
@@ -407,5 +407,21 @@ describe("resolveFileLinkFocusedRanges", () => {
     expect(resolveFileLinkFocusedRanges([{ startLine: 35, endLine: 30 }], content)).toEqual([
       { startLine: 35, endLine: 30 },
     ]);
+  });
+
+  it("renders the open-file action when an oversized file exceeds the 512 KB preview cap", () => {
+    const html = renderFileContent({
+      source: {
+        type: "file",
+        title: "large.log",
+        path: "/workspace/large.log",
+      },
+      filePreview: null,
+      fileTooLarge: true,
+      largeFileOpenAction: createElement("button", { type: "button" }, "Open large file"),
+    });
+
+    expect(html).toContain("512 KB");
+    expect(html).toContain("Open large file");
   });
 });

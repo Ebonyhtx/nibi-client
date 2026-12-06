@@ -2403,7 +2403,8 @@ const koKR: Record<string, string> = {
   "codeViewer.excel.sheetTabs": "통합 문서 시트",
   "codeViewer.fileMissing": "파일이 존재하지 않거나 이 환경에서 해당 경로에 액세스할 수 없습니다.",
   "codeViewer.fileTooLarge":
-    "이 파일은 미리 보기 한도인 256 KB를 초과합니다. 전체 내용을 보려면 다른 편집기에서 여세요.",
+    "이 파일은 미리 보기 한도인 512 KB를 초과합니다. 전체 내용을 보려면 다른 편집기에서 여세요.",
+  "codeViewer.openFile": "파일 열기",
   "codeViewer.imageUnavailable": "현재 이 이미지 미리 보기를 사용할 수 없습니다.",
   "codeViewer.loadingFile": "파일 로드 중...",
   "codeViewer.loadingImage": "이미지 미리 보기 로드 중...",
