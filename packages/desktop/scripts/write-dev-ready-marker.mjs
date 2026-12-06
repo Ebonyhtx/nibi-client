@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { copyPlaywrightInjectedScriptSource } from "./playwright-injected-source-assets.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const target = process.argv[2];
@@ -17,6 +18,10 @@ if (!Object.hasOwn(readyMarkerNames, target)) {
 }
 
 const readyMarkerPath = resolve(root, "out", readyMarkerNames[target]);
+
+if (target === "main") {
+  await copyPlaywrightInjectedScriptSource(resolve(root, "out", "main"));
+}
 
 mkdirSync(dirname(readyMarkerPath), { recursive: true });
 

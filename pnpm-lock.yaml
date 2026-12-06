@@ -1067,9 +1067,6 @@ importers:
       node-pty:
         specifier: ^1.0.0
         version: 1.1.0
-      playwright-core:
-        specifier: 1.59.1
-        version: 1.59.1
       react:
         specifier: 19.2.7
         version: 19.2.7
@@ -1200,6 +1197,9 @@ importers:
       jsdom:
         specifier: ^29.1.1
         version: 29.1.1(@noble/hashes@1.8.0)
+      playwright-core:
+        specifier: 1.59.1
+        version: 1.59.1
       tailwindcss:
         specifier: ^4.2.2
         version: 4.2.2
@@ -1607,6 +1607,9 @@ importers:
       '@streamdown/mermaid':
         specifier: ^1.0.2
         version: 1.0.2(react@19.2.7)
+      '@tanstack/react-virtual':
+        specifier: ^3.13.23
+        version: 3.13.23(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@xterm/addon-clipboard':
         specifier: ^0.2.0
         version: 0.2.0
@@ -1955,9 +1958,6 @@ importers:
       remark-cjk-friendly-gfm-strikethrough:
         specifier: ^2.0.1
         version: 2.0.1(@types/mdast@4.0.4)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5)
-      shadcn:
-        specifier: 4.1.1
-        version: 4.1.1(@types/node@25.6.0)(typescript@6.0.2)
       shiki:
         specifier: ^3.23.0
         version: 3.23.0
@@ -2031,6 +2031,9 @@ importers:
       remark-parse:
         specifier: ^11.0.0
         version: 11.0.0
+      shadcn:
+        specifier: 4.1.1
+        version: 4.1.1(@types/node@25.6.0)(typescript@6.0.2)
       tailwindcss:
         specifier: ^4.2.2
         version: 4.2.2

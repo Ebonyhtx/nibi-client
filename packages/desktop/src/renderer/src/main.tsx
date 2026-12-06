@@ -166,7 +166,7 @@ const databaseStartupAdmission = new DatabaseStartupAdmission();
 const appRoot =
   windowKind === "update-status" ? null : createRoot(document.getElementById("root")!);
 const sendStartupControl = (control: DatabaseStartupControl) =>
-  window.postMessage({ type: InternalChannels.DatabaseStartupControl, control }, "*");
+  window.postMessage({ type: InternalChannels.DatabaseStartupControl, control }, "/");
 function renderDatabaseStartup(): void {
   appRoot?.render(
     <AppErrorBoundary
@@ -288,7 +288,7 @@ function handleServicePortMessage(event: MessageEvent): void {
     return;
   }
 
-  if (event.data?.type === InternalChannels.TaskNotificationSound) {
+  if (event.source === window && event.data?.type === InternalChannels.TaskNotificationSound) {
     void playTaskNotificationSound(event.data.status);
     return;
   }
@@ -324,8 +324,11 @@ function initializeBusinessRoot(port: MessagePort): void {
   appInitialized = true;
   const services = connectViaMessagePort(port, {
     sourceServerManagementService: true,
-    // 受管 worktree 只属于本机桌面 Host；remote scoped port 不传此能力。
+    // 受管 worktree 与营销/插件 UI/应用控制导流只属于本机桌面 Host；remote scoped port 不传此能力。
     managedWorktreeService: true,
+    appControlNavigationService: true,
+    marketingTouchService: true,
+    pluginUiBridgeService: true,
   });
   baseServicesForRemoteSessions = services;
   registerBaseWorkspaceServices(services);

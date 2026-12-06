@@ -2058,6 +2058,11 @@ async function bootstrapWebApp() {
   try {
     const services = await connectViaWebSocket(bootstrap.wsUrl, {
       onClose: () => {},
+      serviceAccess: {
+        appControlNavigationService: true,
+        marketingTouchService: true,
+        pluginUiBridgeService: true,
+      },
     });
     const platform = createWebPlatform();
     document.title = "NIBI - Web + Server";

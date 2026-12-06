@@ -140,6 +140,106 @@ export default defineConfig(({ command, mode }) => {
       emptyOutDir: true,
       sourcemap:
         env.NIBI_WEB_SOURCEMAP === "off" ? false : mode === "production" ? "hidden" : true,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            minSize: 20_000,
+            groups: [
+              {
+                name: "initial-vendor",
+                priority: 100,
+                tags: ["$initial"],
+                test: /[\\/]node_modules[\\/]/,
+              },
+              {
+                name: "i18n-zh-CN",
+                priority: 40,
+                test: /[\\/]ui[\\/]src[\\/]i18n[\\/]locales[\\/]zh-CN\.ts$/,
+              },
+              {
+                name: "i18n-en-US",
+                priority: 40,
+                test: /[\\/]ui[\\/]src[\\/]i18n[\\/]locales[\\/]en-US\.ts$/,
+              },
+              {
+                name: "vendor-react",
+                priority: 30,
+                test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-intl|@formatjs|zustand)[\\/]/,
+              },
+              {
+                name: "vendor-ui",
+                priority: 25,
+                test: /[\\/]node_modules[\\/](?:@radix-ui|radix-ui|cmdk|sonner|vaul|react-resizable-panels)[\\/]/,
+              },
+              {
+                name: "vendor-lexical",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:lexical|@lexical)[\\/]/,
+              },
+              {
+                name: "vendor-math",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:katex|@streamdown[\\/]math)[\\/]/,
+              },
+              {
+                name: "vendor-xterm",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@xterm[\\/]/,
+              },
+              {
+                name: "vendor-pdf",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:pdfjs-dist|react-pdf)[\\/]/,
+              },
+              {
+                name: "vendor-office",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:docx-preview|@extend-ai[\\/]react-docx|@extend-ai[\\/]react-xlsx|@aiden0z[\\/]pptx-renderer)[\\/]/,
+              },
+              {
+                name: "vendor-d3",
+                priority: 22,
+                test: /[\\/]node_modules[\\/]d3-[^\\/]+[\\/]/,
+              },
+              {
+                name: "vendor-charts",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]recharts[\\/]/,
+              },
+              {
+                name: "vendor-xyflow",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@xyflow[\\/]/,
+              },
+              {
+                name: "vendor-mermaid",
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:mermaid|cytoscape|dagre|elkjs|khroma)[\\/]/,
+              },
+              {
+                name: "vendor-diffs",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@pierre[\\/]diffs[\\/]/,
+              },
+              {
+                name: "vendor-pinyin",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]pinyin-pro[\\/]/,
+              },
+              {
+                name: "vendor-qrcode",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]qrcode[\\/]/,
+              },
+              {
+                name: "vendor-shiki-core",
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@shikijs[\\/](?:core|engine-javascript|engine-oniguruma|types|transformers|vscode-textmate)[\\/]/,
+              },
+            ],
+          },
+        },
+      },
     },
   };
 });

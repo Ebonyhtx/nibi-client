@@ -14,6 +14,7 @@ describe("desktop native package policy", () => {
     expect(patterns).toContain("!node_modules/@lydell/node-pty-*/**");
     expect(patterns).toContain("!node_modules/node-pty/build/**");
     expect(patterns).toContain("!node_modules/node-pty/bin/**");
+    expect(patterns).toContain("!node_modules/node-pty/third_party/**");
     expect(patterns).toContain("!node_modules/node-pty/prebuilds/darwin-x64/**");
     expect(patterns).toContain("!node_modules/node-pty/prebuilds/win32-arm64/**");
     expect(patterns).not.toContain("!node_modules/node-pty/prebuilds/darwin-arm64/**");

@@ -83,9 +83,10 @@ export async function cleanupPackagedSourcemaps({
   runTimedSync,
   runTimedAsync,
   replaceAppAsarFromStaging,
+  skipAsar = false,
   logger = console,
 }) {
-  if (existsSync(appAsarPath)) {
+  if (!skipAsar && existsSync(appAsarPath)) {
     mkdirSync(tmpdir(), { recursive: true });
     const stagingDir = mkdtempSync(resolve(tmpdir(), "nibi-app-asar-sourcemap-"));
     try {

@@ -201,9 +201,14 @@ export default defineConfig(({ mode }) => {
                 test: /[\\/]node_modules[\\/](?:docx-preview|@extend-ai[\\/]react-docx|@extend-ai[\\/]react-xlsx|@aiden0z[\\/]pptx-renderer)[\\/]/,
               },
               {
+                name: "vendor-d3",
+                priority: 22,
+                test: /[\\/]node_modules[\\/]d3-[^\\/]+[\\/]/,
+              },
+              {
                 name: "vendor-charts",
                 priority: 20,
-                test: /[\\/]node_modules[\\/](?:recharts|d3-[^\\/]+)[\\/]/,
+                test: /[\\/]node_modules[\\/]recharts[\\/]/,
               },
               {
                 name: "vendor-xyflow",

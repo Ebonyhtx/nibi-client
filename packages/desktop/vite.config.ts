@@ -145,6 +145,28 @@ function stripViteRequestQuery(id: string) {
   return id.split("?")[0] ?? id;
 }
 
+function stripDevCspSourcesPlugin(mode: string) {
+  return {
+    name: "nibi:strip-dev-csp-sources",
+    transformIndexHtml(html: string) {
+      if (mode !== "production") return html;
+      return html.replace(
+        /(<meta[^>]+http-equiv="Content-Security-Policy"[^>]+content=")([^"]+)("[^>]*>)/i,
+        (_full, prefix: string, csp: string, suffix: string) => {
+          const tightened = csp.replace(
+            /\b(default-src|script-src|style-src)\s+([^;"]+)/giu,
+            (directive: string) =>
+              directive
+                .replace(/\s+http:\/\/127\.0\.0\.1:\*/gu, "")
+                .replace(/\s+http:\/\/localhost:\*/gu, ""),
+          );
+          return `${prefix}${tightened}${suffix}`;
+        },
+      );
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // `.env*` 只提供链接常量；当前产品环境由启动脚本或 CI 注入 NIBI_ENV。
   const env = loadEnv(mode, "../..", "");
@@ -170,6 +192,7 @@ export default defineConfig(({ mode }) => {
     env.VITE_CODING_PLAN_WEBVIEW_ORIGIN ?? process.env.VITE_CODING_PLAN_WEBVIEW_ORIGIN ?? "";
   const plugins = [
     ...(e2eCoverageEnabled ? [createE2EUIRendererCoveragePlugin(repoRoot)] : []),
+    stripDevCspSourcesPlugin(mode),
     pdfJsCMapsPlugin(),
     react(),
     tailwindcss(),
@@ -260,7 +283,9 @@ export default defineConfig(({ mode }) => {
                 priority: 100,
                 tags: ["$initial"],
                 // 包含 Vite 虚拟 preload-helper（\0vite/preload-helper.js），防止它落入按需分块并把整个 Office 拖进首屏。
-                test: /(?:[\\/]node_modules[\\/]|preload-helper|\0vite[\\/])/,
+                test: new RegExp(
+                  `(?:[\\\\/]node_modules[\\\\/]|preload-helper|${String.fromCharCode(0)}vite[\\\\/])`,
+                ),
               },
               {
                 name: "i18n-zh-CN",
@@ -293,9 +318,14 @@ export default defineConfig(({ mode }) => {
                 test: /[\\/]node_modules[\\/](?:docx-preview|@extend-ai[\\/]react-docx|@extend-ai[\\/]react-xlsx|@aiden0z[\\/]pptx-renderer)[\\/]/,
               },
               {
+                name: "vendor-d3",
+                priority: 22,
+                test: /[\\/]node_modules[\\/]d3-[^\\/]+[\\/]/,
+              },
+              {
                 name: "vendor-charts",
                 priority: 20,
-                test: /[\\/]node_modules[\\/](?:recharts|d3-[^\\/]+)[\\/]/,
+                test: /[\\/]node_modules[\\/]recharts[\\/]/,
               },
               {
                 name: "vendor-xyflow",

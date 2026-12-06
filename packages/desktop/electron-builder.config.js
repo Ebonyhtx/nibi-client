@@ -15,7 +15,11 @@ import {
   resolvePackagedNodePtyPrebuildPath,
   restoreTargetNodePtyPrebuild,
 } from "./scripts/node-pty-package-assets.mjs";
-import { cleanupPackagedSourcemaps } from "./scripts/packaged-sourcemap-cleanup.mjs";
+import {
+  cleanupPackagedSourcemaps,
+  removeSourceMapFilesInDirectory,
+  stripSourceMappingUrlCommentsInDirectory,
+} from "./scripts/packaged-sourcemap-cleanup.mjs";
 import { getTargetPlatform } from "./scripts/target-platform.mjs";
 import {
   resolveDesktopArtifactSuffix,
@@ -116,6 +120,40 @@ const asarCliPath = resolve(
   "bin",
   "asar.js",
 );
+const RENDERER_AND_EXTRA_RESOURCE_PRUNE_PATTERNS = [
+  // 纯渲染端 UI 库已由 Vite 打包进 out/renderer，禁止随 @nibi/ui 依赖树重复进入 app.asar。
+  "!node_modules/mermaid/**",
+  "!node_modules/@mermaid-js/**",
+  "!node_modules/cytoscape/**",
+  "!node_modules/cytoscape-fcose/**",
+  "!node_modules/echarts/**",
+  "!node_modules/world-atlas/**",
+  "!node_modules/pdfjs-dist/**",
+  "!node_modules/react-pdf/**",
+  "!node_modules/lottie-web/**",
+  "!node_modules/@extend-ai/**",
+  "!node_modules/@dukelib/**",
+  "!node_modules/@aiden0z/**",
+  "!node_modules/docx-preview/**",
+  "!node_modules/shiki/**",
+  "!node_modules/@shikijs/**",
+  "!node_modules/lucide-react/**",
+  "!node_modules/@fontsource-variable/**",
+  "!node_modules/katex/**",
+  "!node_modules/recharts/**",
+  "!node_modules/media-chrome/**",
+  "!node_modules/rrweb/**",
+  "!node_modules/lexical/**",
+  "!node_modules/@lexical/**",
+  "!node_modules/@xyflow/**",
+  "!node_modules/@pierre/**",
+  "!node_modules/pinyin-pro/**",
+  "!node_modules/qrcode/**",
+  "!node_modules/@streamdown/**",
+  // 已由 extraResources 独立分发给 tools/cua-helper 与 bundled-agents 插件，主进程与 Host 不在 app.asar 内加载。
+  "!node_modules/@trycua/**",
+  "!node_modules/koffi/**",
+];
 const REQUIRED_ASAR_RUNTIME_MODULES = [
   "module-details-from-path",
   "@opentelemetry/api-logs",
@@ -394,7 +432,7 @@ async function injectHoistedRuntimeModulesIntoAsar(context) {
     // 之前 afterPack 每次都完整 extract/pack app.asar，即使运行时依赖已经齐全也会重复重写。
     // 这会把每次打包固定拉长十几秒到几十秒。先做缺失扫描，只有真的缺包才执行重写流程。
     console.log("[afterPack] runtime modules already complete, skip app.asar rewrite");
-    return;
+    return false;
   }
   console.log(`[afterPack] missing runtime modules count=${missingRuntimeModules.length}`);
 
@@ -436,6 +474,11 @@ async function injectHoistedRuntimeModulesIntoAsar(context) {
       }
     });
 
+    runTimedSync("afterPack:sourcemap-cleanup:during-inject", () => {
+      stripSourceMappingUrlCommentsInDirectory(stagingDir);
+      removeSourceMapFilesInDirectory(stagingDir);
+    });
+
     await runTimedAsync("afterPack:asar-pack", () =>
       replaceAppAsarFromStaging({
         sourceDir: stagingDir,
@@ -444,21 +487,23 @@ async function injectHoistedRuntimeModulesIntoAsar(context) {
         runAsarCommand,
       }),
     );
+    return true;
   } finally {
     rmSync(stagingDir, { force: true, recursive: true });
   }
 }
 
-async function stripPackagedSourcemapReferences(context) {
+async function stripPackagedSourcemapReferences(context, { skipAsar = false } = {}) {
   // electron-builder 的 files 规则能排除 .map 文件，但无法删除 JS/CSS 末尾
   // 指向 sourcemap 的注释；afterPack 注入运行时依赖后也可能重新带入第三方 sourceMappingURL。
-  // 这里统一清理 app.asar 与 unpacked/extraResources，保证最终发布包不暴露 sourcemap 路径入口。
+  // 如果刚刚在 inject 阶段已原地清理并重打包过 app.asar，这里跳过二次解压/重打包。
   await cleanupPackagedSourcemaps({
     appAsarPath: resolveAppAsarPath(context),
     resourcesDir: resolvePackagedResourcesDir(context),
     runAsarCommand,
     runTimedSync,
     runTimedAsync,
+    skipAsar,
     replaceAppAsarFromStaging: ({ sourceDir, appAsarPath }) =>
       replaceAppAsarFromStaging({
         sourceDir,
@@ -637,6 +682,7 @@ export default {
     // app.asar 会把桌面端运行时 node_modules 一并打进去，依赖包自带的 .map / README
     // 默认也会原样进入安装包。这里统一在主包层做一次裁剪，只移除非运行时文件，LICENSE 继续保留。
     ...PACKAGING_PRUNE_PATTERNS,
+    ...RENDERER_AND_EXTRA_RESOURCE_PRUNE_PATTERNS,
     ...createDesktopNativePackagePrunePatterns(targetPlatform.key),
     "!node_modules/@nibi/**",
     "!node_modules/react/**",
@@ -695,11 +741,12 @@ export default {
             configuredTargetPlatform: targetPlatform,
           })
         : null;
-    await runTimedAsync("afterPack:injectHoistedRuntimeModulesIntoAsar", () =>
-      injectHoistedRuntimeModulesIntoAsar(context),
+    const asarCleanedDuringInject = await runTimedAsync(
+      "afterPack:injectHoistedRuntimeModulesIntoAsar",
+      () => injectHoistedRuntimeModulesIntoAsar(context),
     );
     await runTimedAsync("afterPack:stripPackagedSourcemapReferences", () =>
-      stripPackagedSourcemapReferences(context),
+      stripPackagedSourcemapReferences(context, { skipAsar: asarCleanedDuringInject }),
     );
     runTimedSync("afterPack:assertPackagedNativeResourcePolicy", () =>
       assertPackagedNativeResourcePolicy(context),
