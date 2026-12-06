@@ -97,16 +97,34 @@ const PREVIEW_FILE_TYPES: readonly PreviewFileTypeDefinition[] = [
 export const CONVERSATION_PREVIEW_CARD_CANDIDATE_LIMIT = 15;
 export const CONVERSATION_PREVIEW_CARD_VISIBLE_LIMIT = 10;
 
-const FILE_URL_RE = /\bfile:\/\/[^\s<>()\]`"'*，。！？；：、]+/giu;
+const FILE_URL_RE = /\bfile:\/\/[^\s<>()\]`"'*“”‘’，。！？；：、（）【】《》「」『』]+/giu;
 const FILE_CITATION_RE = /:{1,2}nibi-file-citation\{([^}]*)\}/giu;
 const DELIMITED_FILE_PATH_RE =
   /([`"'])([^`"'\r\n]+?\.(?:md|html?|docx|xlsx|pptx|pdf|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|opus|flac|weba)(?::\d+(?::\d+)?)?)\1/giu;
 // 有界量词：长消息里成串的 `(`/`/ ` 曾让 lazy 量词退化到二次方（CodeQL js/polynomial-redos）。
 // 路径段上限 256、段数上限 32，正常文件路径远小于此。
 const FILE_PATH_RE =
-  /(?:^|[\s("'`,.;:!?，。！？；：、])((?:(?:\.{1,2}[\\/]|[a-zA-Z]:[\\/]|\/|[\p{L}\p{N}\p{M}\p{S}_.@()-]+[\\/])[\p{L}\p{N}\p{M}\p{S}_.@() -]{1,256}?(?:[\\/][\p{L}\p{N}\p{M}\p{S}_.@() -]{1,256}?){0,32}|[\p{L}\p{N}\p{M}\p{S}_.@()-]+)\.(?:md|html?|docx|xlsx|pptx|pdf|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|opus|flac|weba)(?::\d+(?::\d+)?)?)(?=$|[\s)"'`,.;:!?，。！？；：、])/giu;
+  /(?:^|[\s("'`,.;:!?“”‘’，。！？；：、（【《「『])((?:(?:\.{1,2}[\\/]|[a-zA-Z]:[\\/]|\/|[\p{L}\p{N}\p{M}\p{S}_.@()-]+[\\/])[\p{L}\p{N}\p{M}\p{S}_.@() -]{1,256}?(?:[\\/][\p{L}\p{N}\p{M}\p{S}_.@() -]{1,256}?){0,32}|[\p{L}\p{N}\p{M}\p{S}_.@()-]+)\.(?:md|html?|docx|xlsx|pptx|pdf|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|opus|flac|weba)(?::\d+(?::\d+)?)?)(?=$|[\s)"'`,.;:!?“”‘’，。！？；：、）】》」』])/giu;
 
-const TRAILING_PROSE_PUNCTUATION = new Set([".", ",", ";", "!", "?", "，", "。", "！", "？", "；", "：", "、"]);
+const TRAILING_PROSE_PUNCTUATION = new Set([
+  ".",
+  ",",
+  ";",
+  "!",
+  "?",
+  "，",
+  "。",
+  "！",
+  "？",
+  "；",
+  "：",
+  "、",
+  "）",
+  "】",
+  "》",
+  "」",
+  "』",
+]);
 
 /** 去掉结尾的标点。用反向扫描而不是 `+$` 正则：后者在长标点串上是二次方。 */
 function stripTrailingProsePunctuation(value: string): string {

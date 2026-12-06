@@ -315,15 +315,29 @@ describe("conversation annotation store", () => {
     expect(conservative).toBe(items);
   });
 
-  it("条数超限原子拒绝；已满时撤销不会挤掉别的注释", () => {
-    const existing = Array.from({ length: 8 }, (_, index) =>
-      scopedReference(`full-${index}`, { sourceRowId: index + 1, comment: `note ${index}` }),
+  it("允许添加超过 8 条批注，仅受总字数上限约束", () => {
+    const existing = Array.from({ length: 11 }, (_, index) =>
+      scopedReference(`note-${index}`, { sourceRowId: index + 1, comment: `note ${index}` }),
     );
-    const rejected = appendConversationSelectionReference(
+    const added = appendConversationSelectionReference(
       existing,
-      scopedReference("overflow", { sourceRowId: 99 }),
+      scopedReference("note-12", { sourceRowId: 12 }),
     );
-    expect(rejected).toEqual({ ok: false, reason: "count" });
-    expect(existing).toHaveLength(8);
+    expect(added).toMatchObject({ ok: true, duplicate: false });
+    if (added.ok) {
+      expect(added.references).toHaveLength(12);
+    }
+
+    const tooLong = appendConversationSelectionReference(
+      [scopedReference("big-1", { sourceRowId: 1, text: "a".repeat(8_000) })],
+      scopedReference("big-2", { sourceRowId: 2, text: "b".repeat(8_000) }),
+    );
+    expect(tooLong.ok).toBe(true);
+    if (!tooLong.ok) return;
+    const overflow = appendConversationSelectionReference(
+      tooLong.references,
+      scopedReference("big-3", { sourceRowId: 3, text: "c" }),
+    );
+    expect(overflow).toEqual({ ok: false, reason: "total" });
   });
 });

@@ -82,12 +82,39 @@ export interface CodeViewerProps extends HTMLAttributes<HTMLDivElement> {
   scrollContainerRef?: Ref<HTMLDivElement>;
 }
 
-export function resolveCodeViewerColorScheme(theme?: BundledTheme): "light" | "dark" {
-  if (!theme) {
-    if (typeof document !== "undefined" && document.documentElement.classList.contains("dark")) {
-      return "dark";
+function isDocumentDarkClassActive(): boolean {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+}
+
+function useDocumentDarkMode(enabled: boolean): boolean {
+  const [isDark, setIsDark] = useState(isDocumentDarkClassActive);
+
+  useEffect(() => {
+    setIsDark(isDocumentDarkClassActive());
+    if (!enabled || typeof document === "undefined" || typeof MutationObserver === "undefined") {
+      return;
     }
-    return "light";
+
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      setIsDark(root.classList.contains("dark"));
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, [enabled]);
+
+  return enabled ? isDark : false;
+}
+
+export function resolveCodeViewerColorScheme(
+  theme?: BundledTheme,
+  documentDarkMode?: boolean,
+): "light" | "dark" {
+  if (!theme) {
+    if (documentDarkMode !== undefined) {
+      return documentDarkMode ? "dark" : "light";
+    }
+    return isDocumentDarkClassActive() ? "dark" : "light";
   }
 
   return isDarkCodePreviewTheme(theme) ? "dark" : "light";
@@ -296,6 +323,7 @@ export function findCodeViewerCommentElement(
 
 function createCodeViewerFile(params: {
   code: string;
+  documentDarkMode?: boolean;
   enableSyntaxHighlighting: boolean;
   language: string;
   theme?: BundledTheme;
@@ -304,7 +332,9 @@ function createCodeViewerFile(params: {
     ? (params.language as SupportedLanguages)
     : ("text" as SupportedLanguages);
   const name = params.language ? `preview.${params.language}` : "preview.txt";
-  const themeCacheKey = params.theme ?? "auto";
+  const themeCacheKey =
+    params.theme ??
+    ((params.documentDarkMode ?? isDocumentDarkClassActive()) ? "auto-dark" : "auto-light");
 
   return {
     name,
@@ -533,15 +563,17 @@ export function CodeViewer({
     () => ({ ...DEFAULT_CODE_COMMENT_LABELS, ...labelOverrides }),
     [labelOverrides],
   );
+  const documentDarkMode = useDocumentDarkMode(!theme);
   const file = useMemo(
     () =>
       createCodeViewerFile({
         code,
+        documentDarkMode,
         enableSyntaxHighlighting,
         language,
         theme,
       }),
-    [code, enableSyntaxHighlighting, language, theme],
+    [code, documentDarkMode, enableSyntaxHighlighting, language, theme],
   );
   const lineAnnotations = useMemo<LineAnnotation<CodeViewerAnnotationMetadata>[]>(() => {
     const annotations: LineAnnotation<CodeViewerAnnotationMetadata>[] = [];
@@ -842,7 +874,7 @@ export function CodeViewer({
       // 手机远控页面可能是深色主题，但浏览器系统偏好仍是浅色。
       // @pierre/diffs 的 token 颜色依赖 color-scheme/light-dark()，必须跟随代码主题显式指定，
       // 否则 text 代码块会在深色卡片上渲染成浅色主题的深色文字，看起来像正文丢失。
-      colorScheme: resolveCodeViewerColorScheme(theme),
+      colorScheme: resolveCodeViewerColorScheme(theme, documentDarkMode),
       "--diffs-bg": "var(--color-background)",
       "--diffs-light-bg": "var(--color-background)",
       "--diffs-dark-bg": "var(--color-background)",
@@ -855,7 +887,14 @@ export function CodeViewer({
       ),
       ...style,
     }),
-    [canUseCommentGutterUtility, fontSizePx, labels.addCommentTooltip, style, theme],
+    [
+      canUseCommentGutterUtility,
+      documentDarkMode,
+      fontSizePx,
+      labels.addCommentTooltip,
+      style,
+      theme,
+    ],
   );
   const assignCodeViewerScrollContainerRef = useCallback(
     (node: HTMLDivElement | null) => {

@@ -60,10 +60,26 @@ export interface ChatComposerAttachment {
 }
 
 const PDF_MIME_TYPE = "application/pdf";
+const TYPESCRIPT_EXTENSION_PATTERN = /\.(?:c)?ts$/iu;
+const TRANSPORT_STREAM_MIME_TYPES = new Set([
+  "video/mp2t",
+  "video/vnd.dlna.mpeg-tts",
+  "video/mp2p",
+]);
 
-function normalizeComposerMimeType(mimeType: string): string {
+function normalizeComposerMimeType(mimeType: string, filename = ""): string {
   const normalized = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  return normalized === PDF_MIME_TYPE ? PDF_MIME_TYPE : mimeType;
+  if (normalized === PDF_MIME_TYPE) {
+    return PDF_MIME_TYPE;
+  }
+  // OS/Chromium MIME 表常把 `.ts` TypeScript 文件判成 MPEG-TS 视频 (`video/mp2t`)。
+  if (
+    TYPESCRIPT_EXTENSION_PATTERN.test(filename.trim()) &&
+    TRANSPORT_STREAM_MIME_TYPES.has(normalized)
+  ) {
+    return "text/typescript";
+  }
+  return mimeType;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -87,7 +103,10 @@ export function createChatComposerAttachment(
   file: File,
   localPath?: string,
 ): ChatComposerAttachment {
-  const mimeType = normalizeComposerMimeType(file.type || inferAttachmentMimeType(file.name));
+  const mimeType = normalizeComposerMimeType(
+    file.type || inferAttachmentMimeType(file.name),
+    file.name,
+  );
   return {
     id: nanoid(),
     file,
@@ -167,6 +186,7 @@ export function restoreChatComposerAttachment(
 ): ChatComposerAttachment {
   const mimeType = normalizeComposerMimeType(
     attachment.mimeType || inferAttachmentMimeType(attachment.filename),
+    attachment.filename,
   );
   const sizeBytes = "sizeBytes" in attachment ? (attachment.sizeBytes ?? 0) : 0;
 
@@ -312,6 +332,7 @@ export async function serializeChatComposerAttachment(
 ): Promise<NibiPromptAttachment> {
   const mimeType = normalizeComposerMimeType(
     attachment.mimeType || inferAttachmentMimeType(attachment.filename),
+    attachment.filename,
   );
   if (mimeType.startsWith("image/")) {
     if (!attachment.localPath && attachment.sizeBytes > INLINE_IMAGE_ATTACHMENT_MAX_BYTES) {

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   CONVERSATION_SELECTION_MAX_COMMENT_LENGTH,
   CONVERSATION_SELECTION_MAX_AGENT_LENGTH,
-  CONVERSATION_SELECTION_MAX_COUNT,
   CONVERSATION_SELECTION_MAX_TOTAL_LENGTH,
   buildPromptWithConversationSelections,
   conversationQuotesSchema,
@@ -54,17 +53,12 @@ describe("conversation selection quote contract", () => {
     ).toBe(false);
   });
 
-  it("keeps the existing count and total text limits", () => {
+  it("allows more than 8 quotes while still enforcing the total text limit", () => {
     expect(
       conversationQuotesSchema.safeParse(
-        Array.from({ length: CONVERSATION_SELECTION_MAX_COUNT }, () => ({ text: "x" })),
+        Array.from({ length: 12 }, (_, index) => ({ text: `quote-${index}` })),
       ).success,
     ).toBe(true);
-    expect(
-      conversationQuotesSchema.safeParse(
-        Array.from({ length: CONVERSATION_SELECTION_MAX_COUNT + 1 }, () => ({ text: "x" })),
-      ).success,
-    ).toBe(false);
     expect(
       conversationQuotesSchema.safeParse([
         { text: "x".repeat(CONVERSATION_SELECTION_MAX_TOTAL_LENGTH + 1) },

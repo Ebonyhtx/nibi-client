@@ -22,7 +22,9 @@ import { formatConversationWorkDuration } from "@/v4/conversationWorkDuration.js
  * - 工具条（模型/思考深度/模式/context usage）见 V4ComposerToolbar。
  */
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -91,10 +93,12 @@ import {
   createImageEditorAttachmentFile,
   registerImageComposerTarget,
 } from "@/image-preview-editor/index.js";
-import {
-  ChatMediaAttachmentPreviewDialog,
-  type ChatMediaAttachmentPreviewTarget,
-} from "@/ChatMediaAttachmentPreviewDialog.js";
+import type { ChatMediaAttachmentPreviewTarget } from "@/ChatMediaAttachmentPreviewDialog.js";
+const LazyChatMediaAttachmentPreviewDialog = lazy(() =>
+  import("@/ChatMediaAttachmentPreviewDialog.js").then((module) => ({
+    default: module.ChatMediaAttachmentPreviewDialog,
+  })),
+);
 import type { LexicalChatInputHandle } from "@/LexicalChatInput.js";
 import { ChatPromptEditor } from "@/prompt-editor/ChatPromptEditor.js";
 import { ComposerStatusRow } from "@/v4/ConversationStatusPanel.js";
@@ -940,6 +944,7 @@ function ConversationComposerImpl({
   });
   const draftPersistTimerRef = useRef<number | null>(null);
   const suppressDraftPersistRef = useRef(false);
+  const hasRestoredInitialDraftRef = useRef(false);
 
   const snapshotDraftOfEditor = useCallback((): {
     text: string;
@@ -1143,6 +1148,13 @@ function ConversationComposerImpl({
       previousTarget.scopeId !== draftScopeId ||
       previousTarget.workspacePath !== workspacePath ||
       previousTarget.workspaceIdentity !== workspaceIdentity;
+    const isInitialRestore = !hasRestoredInitialDraftRef.current;
+    // 回调 prop 变化（如 onTextChange 引用抖动）若不加此门禁，会在同 scope 内重新调度
+    // applyDraft，导致恢复或清空正在输入的内容。
+    if (!targetChanged && !isInitialRestore) {
+      return;
+    }
+    hasRestoredInitialDraftRef.current = true;
     let transferredDraft: ReturnType<typeof snapshotDraftOfEditor> | null = null;
     if (targetChanged && !suppressDraftPersistRef.current) {
       if (draftPersistTimerRef.current !== null) {
@@ -1173,7 +1185,12 @@ function ConversationComposerImpl({
     };
 
     const draft = transferredDraft ?? composerDraft;
+    const scheduledRevision = contentRevisionRef.current;
     const restoreDraftInto = (api: LexicalChatInputHandle) => {
+      // 用户在下一帧 restore 落地前已开始输入时，保留当前编辑器正文，不能覆盖或清空。
+      if (contentRevisionRef.current !== scheduledRevision) {
+        return;
+      }
       if (!draft) {
         if (textRef.current) {
           api.clear();
@@ -2854,14 +2871,18 @@ function ConversationComposerImpl({
         onOpenChange={setAttachmentPreviewOpen}
         open={attachmentPreviewOpen}
       />
-      <ChatMediaAttachmentPreviewDialog
-        attachment={pdfAttachmentPreview}
-        open={pdfAttachmentPreviewOpen}
-        onOpenChange={(open) => {
-          setPdfAttachmentPreviewOpen(open);
-          if (!open) setPdfAttachmentPreview(null);
-        }}
-      />
+      {pdfAttachmentPreviewOpen ? (
+        <Suspense fallback={null}>
+          <LazyChatMediaAttachmentPreviewDialog
+            attachment={pdfAttachmentPreview}
+            open
+            onOpenChange={(open) => {
+              setPdfAttachmentPreviewOpen(open);
+              if (!open) setPdfAttachmentPreview(null);
+            }}
+          />
+        </Suspense>
+      ) : null}
       <Dialog
         open={heldQueueConfirmation !== null}
         onOpenChange={(open) => {

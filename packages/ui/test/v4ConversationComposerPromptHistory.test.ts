@@ -396,6 +396,63 @@ describe("ConversationComposer prompt history", () => {
     await act(async () => root.unmount());
   });
 
+  it("同一 scope 下回调引用变化或用户在恢复帧前输入时，不会清空已输入文本", async () => {
+    const container = installMinimalDom();
+    const pendingFrames: Array<() => void> = [];
+    const originalRaf = (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+    const originalCancelRaf = (globalThis as { cancelAnimationFrame?: unknown })
+      .cancelAnimationFrame;
+    (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = (
+      callback: () => void,
+    ) => {
+      pendingFrames.push(callback);
+      return pendingFrames.length;
+    };
+    (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = () => {};
+    const root: Root = createRoot(container);
+    try {
+      act(() => {
+        root.render(
+          renderComposerElement(
+            vi.fn(async () => {}),
+            null,
+          ),
+        );
+      });
+
+      const onChange = chatPromptEditorProps.at(-1)?.onChange as (value: string) => void;
+      act(() => {
+        onChange("typed before raf");
+      });
+      inputClear.mockClear();
+
+      // 模拟 rAF 晚到达以及外层重渲染传入新回调引用
+      act(() => {
+        for (const callback of pendingFrames.splice(0)) callback();
+        root.render(
+          renderComposerElement(
+            vi.fn(async () => {}),
+            null,
+          ),
+        );
+      });
+
+      expect(inputClear).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      if (originalRaf === undefined) {
+        delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+      } else {
+        (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = originalRaf;
+      }
+      if (originalCancelRaf === undefined) {
+        delete (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
+      } else {
+        (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = originalCancelRaf;
+      }
+    }
+  });
+
   it("草稿预热 Session 只作为 Skill catalog authority 传给输入区", async () => {
     const container = installMinimalDom();
     const root: Root = createRoot(container);

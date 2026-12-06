@@ -72,11 +72,11 @@ export interface AssistantPreviewCardFileStatService {
 }
 
 const LOCALHOST_URL_RE =
-  /\bhttps?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:[/?#][^\s<>()\]`"'*，。！？；：、]*)?/gi;
+  /\bhttps?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:[/?#][^\s<>()\]`"'*“”‘’，。！？；：、（）【】《》「」『』]*)?/gi;
 const STRICT_LOCALHOST_URL_RE =
-  /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:[/?#][^\s<>()\]`"'*，。！？；：、]*)?$/i;
+  /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:[/?#][^\s<>()\]`"'*“”‘’，。！？；：、（）【】《》「」『』]*)?$/i;
 const STRICT_FILE_HTML_URL_RE =
-  /^file:\/\/(?:localhost\/|\/|[^/\s<>()\]`"'*，。！？；：、]+\/)[^\s<>()\]`"'*，。！？；：、]+\.html?(?:[?#][^\s<>()\]`"'*，。！？；：、]*)?$/i;
+  /^file:\/\/(?:localhost\/|\/|[^/\s<>()\]`"'*“”‘’，。！？；：、（）【】《》「」『』]+\/)[^\s<>()\]`"'*“”‘’，。！？；：、（）【】《》「」『』]+\.html?(?:[?#][^\s<>()\]`"'*“”‘’，。！？；：、（）【】《》「」『』]*)?$/i;
 const MARKDOWN_LINK_RE = /\[([^\]\n]*)\]\(([^)\n]+)\)/g;
 
 interface AssistantPreviewCardOptions {
@@ -91,7 +91,7 @@ interface PositionedCard {
 }
 
 function normalizeTrailingUrlText(url: string): string {
-  return url.trim().replace(/[*_`.,;:!?，。！？；：、]+$/g, "");
+  return url.trim().replace(/[*_`.,;:!?“”‘’，。！？；：、）】》」』]+$/g, "");
 }
 
 export function isValidAssistantPreviewWebsiteUrl(url: string): boolean {

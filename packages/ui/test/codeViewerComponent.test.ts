@@ -426,4 +426,30 @@ describe("CodeViewer", () => {
     expect(html).toContain('data-enable-gutter-utility="false"');
     expect(html).toContain('data-has-gutter-utility-click="false"');
   });
+
+  it("refreshes the auto highlight cache key when the root dark class toggles", async () => {
+    document.documentElement.classList.remove("dark");
+    const { container, unmount } = render(
+      createElement(CodeViewer, {
+        code: "const value = 1;",
+        language: "typescript",
+      }),
+    );
+
+    try {
+      expect(
+        container.querySelector("diffs-container")?.getAttribute("data-file-cache-key"),
+      ).toContain("auto-light:");
+
+      document.documentElement.classList.add("dark");
+      await waitFor(() => {
+        expect(
+          container.querySelector("diffs-container")?.getAttribute("data-file-cache-key"),
+        ).toContain("auto-dark:");
+      });
+    } finally {
+      document.documentElement.classList.remove("dark");
+      unmount();
+    }
+  });
 });

@@ -147,4 +147,17 @@ describe("conversation preview artifact candidates", () => {
 
     expect(candidates.map((candidate) => candidate.displayName)).toEqual(["report.pdf"]);
   });
+
+  it("extracts multiple files cleanly when followed closely by CJK brackets and punctuation", () => {
+    const candidates = buildConversationPreviewArtifactCandidates({
+      productTurnId: "turn-cjk",
+      assistantText: "请看（file:///workspace/first.pdf）以及【./second.pdf】，后文不丢失。",
+      workspacePath,
+    });
+
+    expect(candidates.map((candidate) => candidate.sourceRef)).toEqual([
+      "/workspace/second.pdf",
+      "/workspace/first.pdf",
+    ]);
+  });
 });

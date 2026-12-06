@@ -481,4 +481,18 @@ describe("video attachments", () => {
     );
     expect(attachment.mimeType).toBe("video/quicktime");
   });
+
+  it("OS 把 .ts TypeScript 文件标成 video/mp2t 时归一化为文本附件，不误判为视频", async () => {
+    for (const mime of ["video/mp2t", "video/vnd.dlna.mpeg-tts"]) {
+      const file = new File(["export const answer = 42;\n"], "index.ts", { type: mime });
+      const attachment = createChatComposerAttachment(file);
+      expect(attachment.mimeType).toBe("text/typescript");
+      await expect(serializeChatComposerAttachment(attachment)).resolves.toMatchObject({
+        kind: "file",
+        filename: "index.ts",
+        mimeType: "text/typescript",
+        textContent: "export const answer = 42;\n",
+      });
+    }
+  });
 });

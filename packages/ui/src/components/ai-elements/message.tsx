@@ -946,14 +946,21 @@ const messageDefaultRemarkPlugins: PluggableList = Object.entries(defaultRemarkP
   },
 );
 
+function isSystemPrefersDark(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+}
+
 function resolveMessageCodeTheme(
   theme: Theme,
   codePreviewSettings: { lightTheme: BundledTheme; darkTheme: BundledTheme },
+  systemDark = isSystemPrefersDark(),
 ): BundledTheme {
-  if (theme === "system" && typeof window !== "undefined") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? codePreviewSettings.darkTheme
-      : codePreviewSettings.lightTheme;
+  if (theme === "system") {
+    return systemDark ? codePreviewSettings.darkTheme : codePreviewSettings.lightTheme;
   }
 
   return theme === "dark" || theme === "nibi-dark" || theme === "nibi-obsidian"
@@ -1585,9 +1592,20 @@ export const MessageResponse = memo(
       }),
       [renderStreaming, streamdownMode, targetMarkdown.length],
     );
+    const [systemPrefersDark, setSystemPrefersDark] = useState(isSystemPrefersDark);
+    useEffect(() => {
+      if (theme !== "system" || typeof window === "undefined" || typeof window.matchMedia !== "function") {
+        return;
+      }
+      const media = window.matchMedia("(prefers-color-scheme: dark)");
+      setSystemPrefersDark(media.matches);
+      const handleChange = () => setSystemPrefersDark(media.matches);
+      media.addEventListener?.("change", handleChange);
+      return () => media.removeEventListener?.("change", handleChange);
+    }, [theme]);
     const codeBlockTheme = useMemo(
-      () => resolveMessageCodeTheme(theme, codePreviewSettings),
-      [codePreviewSettings, theme],
+      () => resolveMessageCodeTheme(theme, codePreviewSettings, systemPrefersDark),
+      [codePreviewSettings, systemPrefersDark, theme],
     );
     const shikiTheme = useMemo(
       () =>

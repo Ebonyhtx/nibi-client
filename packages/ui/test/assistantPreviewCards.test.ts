@@ -404,6 +404,25 @@ describe("buildAssistantPreviewCards", () => {
     expect(resolveAssistantPreviewCardsWithoutFileStat(cards)).toEqual([cards[0]]);
   });
 
+  it("does not let CJK enclosing punctuation after file:// or bare paths swallow following cards", () => {
+    const cards = buildAssistantPreviewCards(
+      [
+        "详情见（file:///workspace/first.pdf）然后看（./second.pdf）。",
+        "还有【[summary](./docs/summary.md)】继续说明。",
+      ].join("\n"),
+      "/workspace",
+      {
+        changedFilePaths: ["/workspace/docs/summary.md"],
+      },
+    );
+
+    expect(cards.map((card) => ("path" in card ? card.path : card.url))).toEqual([
+      "/workspace/docs/summary.md",
+      "/workspace/second.pdf",
+      "/workspace/first.pdf",
+    ]);
+  });
+
   it("waits for all file-backed preview checks before returning renderable cards", async () => {
     const cards: AssistantPreviewCard[] = [
       {

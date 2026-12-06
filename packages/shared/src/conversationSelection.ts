@@ -1,6 +1,5 @@
 import { z } from "zod";
 export const CONVERSATION_SELECTION_MAX_TEXT_LENGTH = 8_000;
-export const CONVERSATION_SELECTION_MAX_COUNT = 8;
 export const CONVERSATION_SELECTION_MAX_TOTAL_LENGTH = 16_000;
 export const CONVERSATION_SELECTION_MAX_COMMENT_LENGTH = 2_000;
 export const CONVERSATION_SELECTION_MAX_AGENT_LENGTH = 200;
@@ -19,7 +18,6 @@ export const conversationQuoteSchema = z.object({
 });
 export const conversationQuotesSchema = z
   .array(conversationQuoteSchema)
-  .max(CONVERSATION_SELECTION_MAX_COUNT)
   .refine(
     (quotes) =>
       quotes.reduce((sum, quote) => sum + quote.text.length, 0) <=
