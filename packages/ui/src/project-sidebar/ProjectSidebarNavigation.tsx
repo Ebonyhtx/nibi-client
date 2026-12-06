@@ -109,7 +109,7 @@ export function ProjectSidebarNavigation({
       testId: "plugin-store-sidebar-open",
       onClick: () => props.onOpenPluginStore?.(),
       Icon: Blocks,
-      label: intl.formatMessage({ id: "workspace.openPluginsSettings" }),
+      label: intl.formatMessage({ id: "workspace.sidebarPlugins" }),
       badge:
         updatesAvailable > 0 ? (
           // 商店外发现：不点进商店也能知道有插件可更新（数字来自宿主算的 updateStatus）。

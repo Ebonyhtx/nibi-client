@@ -25,7 +25,7 @@ describe("active task recommendations", () => {
     }
   });
 
-  it("replaces all three visible office recommendations when refreshing", () => {
+  it("replaces all four visible office recommendations when refreshing", () => {
     registerRecommendedPromptPane(paneIds[0]!, "office");
 
     for (let refresh = 0; refresh < 6; refresh += 1) {
@@ -33,9 +33,9 @@ describe("active task recommendations", () => {
       advanceRecommendedPromptPane(paneIds[0]!);
       const next = getRecommendedPromptsForPane(paneIds[0]!, "office");
 
-      expect(next).toHaveLength(3);
+      expect(next).toHaveLength(4);
       expect(next.every((item) => !previous.some((shown) => shown.id === item.id))).toBe(true);
-      expect(new Set(next.map((item) => item.iconUrl)).size).toBe(3);
+      expect(new Set(next.map((item) => item.iconUrl)).size).toBe(4);
     }
   });
 

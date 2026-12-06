@@ -202,7 +202,7 @@ describe("virtual-project sidebar on desktop and mobile", () => {
       ),
     );
     const scheduled = screen.getByText("workspace.openScheduledSettings");
-    const plugins = screen.getByText("workspace.openPluginsSettings");
+    const plugins = screen.getByText("workspace.sidebarPlugins");
     expect(
       scheduled.compareDocumentPosition(plugins) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

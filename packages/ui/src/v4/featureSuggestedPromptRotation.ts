@@ -32,6 +32,7 @@ export function registerRecommendedPromptPane(id: string, mode: Mode) {
   const pane: Pane = { mode, cursor, items: [] };
   panes.set(id, pane);
   pane.items = selectForPane(
+    mode,
     getRecommendedPromptPool(mode === "office"),
     cursor,
     ...usedByOtherPanes(id, mode),
@@ -46,9 +47,10 @@ export function unregisterRecommendedPromptPane(id: string) {
 export function advanceRecommendedPromptPane(id: string) {
   const pane = panes.get(id);
   if (!pane) return;
-  // 每个候选都要有机会成为本批首项；固定跳三格会让避重时跳过的候选永远不可达。
+  // 每个候选都要有机会成为本批首项；固定跳步会让避重时跳过的候选永远不可达。
   pane.cursor += 1;
   pane.items = selectForPane(
+    pane.mode,
     getRecommendedPromptPool(pane.mode === "office"),
     pane.cursor,
     ...usedByOtherPanes(id, pane.mode),
@@ -77,6 +79,7 @@ function iconKey(item: DraftSuggestedPromptItem): string {
 }
 
 function selectForPane(
+  mode: Mode,
   pool: DraftSuggestedPromptItem[],
   cursor: number,
   globalIds: Set<string>,
@@ -85,6 +88,8 @@ function selectForPane(
   previousIds: Set<string> = new Set(),
 ): DraftSuggestedPromptItem[] {
   if (pool.length === 0) return [];
+  // 办公模式推荐区排成对称 2×2 四卡，避免 3 卡落成 2+1 缺角；编码模式保留 3 卡。
+  const targetCount = Math.min(mode === "office" ? 4 : 3, pool.length);
   const selected: DraftSuggestedPromptItem[] = [];
   const localPlugins = new Set<string>();
   const localIcons = new Set<string>();
@@ -94,7 +99,7 @@ function selectForPane(
   for (const avoidPrevious of [true, false]) {
     for (const avoidGlobal of [true, false]) {
       for (const item of candidates) {
-        if (selected.length >= Math.min(3, pool.length)) break;
+        if (selected.length >= targetCount) break;
         if (
           selected.some((chosen) => chosen.id === item.id) ||
           ((avoidGlobal || previousIds.size === 0) && globalIds.has(item.id)) ||
@@ -115,7 +120,7 @@ function selectForPane(
   }
   for (const avoidPrevious of [true, false]) {
     for (const item of candidates) {
-      if (selected.length >= Math.min(3, pool.length)) break;
+      if (selected.length >= targetCount) break;
       if (avoidPrevious && previousIds.has(item.id)) continue;
       if (!selected.some((chosen) => chosen.id === item.id)) selected.push(item);
     }
@@ -132,6 +137,7 @@ export function getRecommendedPromptsForPane(id: string, mode: Mode): DraftSugge
   const pane = panes.get(id);
   if (pane?.mode === mode) return pane.items;
   return selectForPane(
+    mode,
     getRecommendedPromptPool(mode === "office"),
     0,
     ...usedByOtherPanes(id, mode),

@@ -319,6 +319,33 @@ describe("ConversationDraftSuggestedPrompts", () => {
     expect(group?.className).not.toContain("grid-cols-4");
   });
 
+  it("renders four default proactive cards in a balanced 2x2 equal-height grid", () => {
+    const fourItems: DraftSuggestedPromptItem[] = Array.from({ length: 4 }, (_, index) => ({
+      id: `office-${index}`,
+      label: { cn: `办公任务${index}`, en: `Office Task ${index}` },
+      description: { cn: `说明${index}`, en: `Summary ${index}` },
+      prompt: { cn: `提示${index}`, en: `Prompt ${index}` },
+    }));
+    const view = render(
+      createElement(ConversationDraftSuggestedPrompts, { items: fourItems, variant: "default" }),
+    );
+
+    const group = view.container.querySelector<HTMLElement>(
+      '[data-v4-draft-suggested-prompts-group="true"]',
+    );
+    expect(group?.className).toContain("grid-cols-1");
+    expect(group?.className).toContain("@min-[480px]/suggestions:grid-cols-2");
+    expect(group?.className).not.toContain("grid-cols-3");
+
+    const listItems = Array.from(group?.querySelectorAll("li") ?? []);
+    expect(listItems).toHaveLength(4);
+    expect(listItems.every((li) => li.className.includes("flex"))).toBe(true);
+
+    const cards = screen.getAllByRole("button");
+    expect(cards).toHaveLength(4);
+    expect(cards.every((card) => card.className.includes("h-full"))).toBe(true);
+  });
+
   it("renders nothing when the recommendation list is empty", () => {
     const view = render(createElement(ConversationDraftSuggestedPrompts, { items: [] }));
 

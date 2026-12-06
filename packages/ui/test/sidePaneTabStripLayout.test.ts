@@ -3,9 +3,9 @@ import { resolveSidePaneTabsOverflow } from "../src/app-shell/sidePaneLayout.js"
 
 describe("side pane tab strip layout", () => {
   it.each([
-    { tabCount: 3, insideViewportWidth: 220, outsideViewportWidth: 188 },
-    { tabCount: 4, insideViewportWidth: 284, outsideViewportWidth: 252 },
-    { tabCount: 5, insideViewportWidth: 348, outsideViewportWidth: 316 },
+    { tabCount: 3, insideViewportWidth: 352, outsideViewportWidth: 320 },
+    { tabCount: 4, insideViewportWidth: 460, outsideViewportWidth: 428 },
+    { tabCount: 5, insideViewportWidth: 568, outsideViewportWidth: 536 },
   ])(
     "keeps the overflow decision stable when the add button moves for $tabCount tabs",
     ({ tabCount, insideViewportWidth, outsideViewportWidth }) => {

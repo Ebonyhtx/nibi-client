@@ -6,10 +6,10 @@ import {
 } from "@/settings-scope/index.js";
 /* eslint-disable max-lines -- 共享能力外壳聚合 Scope，并承载 Plugin tabs 与独立 Commands 入口。 */
 import { PluginAddMenu } from "@/conversation-workspace-target/PluginAddMenu.js";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Loader2, Monitor, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
-import { toast } from "@/components/ui/toast.js";
+import { toast, type ToastOptions } from "@/components/ui/toast.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.js";
 import { Switch } from "@/components/ui/switch.js";
 import { TID_PLUGIN_STORE_BROWSE } from "@nibi/shared/test-ids";
@@ -136,6 +136,7 @@ interface PluginsSectionProps {
   onCreateTask?: (request?: CreateTaskRequest) => void;
   onOpenPluginStore: (returnScopeKey?: string, intent?: "add-marketplace") => void;
   showMarketplaceBreadcrumb?: boolean;
+  toastAnchorId?: string;
 }
 
 function workspaceKey(tab: ConfigWorkspaceTarget): string {
@@ -161,6 +162,7 @@ function PluginList({
   onVisibleCountChange,
   unscopedServices,
   cacheAuthorityKey,
+  toastAnchorId,
 }: {
   inMarketplace?: boolean;
   onOpenUi?: PluginsSectionProps["onOpenUi"];
@@ -180,8 +182,19 @@ function PluginList({
   onVisibleCountChange?: (count: number) => void;
   unscopedServices?: IServiceAccessor;
   cacheAuthorityKey?: string;
+  toastAnchorId?: string;
 }) {
   const { intl, locale } = useNibiIntl();
+  const showPluginsToast = useCallback(
+    (message: string, options?: ToastOptions) =>
+      toast(message, {
+        position: "bottom-center",
+        anchorId: toastAnchorId,
+        dedupeKey: "settings-plugins-feedback",
+        ...options,
+      }),
+    [toastAnchorId],
+  );
   const targetServiceResolution = useWorkspaceServicesResolution(
     target?.workspacePath,
     target?.remoteSessionId,
@@ -397,7 +410,7 @@ function PluginList({
         if (enabled && error && /会员|membership/i.test(error)) {
           setMembershipOpen(true);
         }
-        toast(
+        showPluginsToast(
           resolvePluginErrorMessage(intl, error, state.errorCode) ??
             intl.formatMessage({ id: "settings.plugins.toggle.failed" }, { plugin: pluginLabel }),
           { variant: "warning" },
@@ -412,7 +425,7 @@ function PluginList({
           : enabled
             ? "settings.plugins.toggle.enabled"
             : "settings.plugins.toggle.disabled";
-      toast(
+      showPluginsToast(
         `${intl.formatMessage({ id: messageId }, { plugin: pluginLabel })} · ${intl.formatMessage({
           id: "settings.plugins.effect.newSession",
         })}`,
@@ -427,6 +440,7 @@ function PluginList({
       plugins,
       requireMembership,
       setEnabled,
+      showPluginsToast,
       storeItemById,
     ],
   );
@@ -438,16 +452,26 @@ function PluginList({
         : pluginId;
       const restored = await resetPluginConfig(pluginId, pluginManagementService, "workspace");
       if (!restored) {
-        toast(
+        showPluginsToast(
           usePluginManagementStore.getState().error ??
             intl.formatMessage({ id: "settings.plugins.toggle.failed" }, { plugin: pluginLabel }),
           { variant: "warning" },
         );
         return;
       }
-      toast(intl.formatMessage({ id: "settings.plugins.scope.restored" }, { plugin: pluginLabel }));
+      showPluginsToast(
+        intl.formatMessage({ id: "settings.plugins.scope.restored" }, { plugin: pluginLabel }),
+      );
     },
-    [intl, locale, pluginManagementService, plugins, resetPluginConfig, storeItemById],
+    [
+      intl,
+      locale,
+      pluginManagementService,
+      plugins,
+      resetPluginConfig,
+      showPluginsToast,
+      storeItemById,
+    ],
   );
   // 工作区目录插件的信任/撤销：拒绝时按机器码映射 changed/failed 文案（声明在审核后
   // 又被改动要引导重新确认，而不是笼统的「失败」）。
@@ -460,7 +484,7 @@ function PluginList({
       const accepted = await trustWorkspacePlugin(pluginId, trusted, pluginManagementService);
       const state = usePluginManagementStore.getState();
       if (!accepted) {
-        toast(
+        showPluginsToast(
           state.errorCode === "workspace_plugin_declaration_changed"
             ? intl.formatMessage(
                 { id: "settings.plugins.workspaceTrust.changed" },
@@ -474,7 +498,7 @@ function PluginList({
         );
         return;
       }
-      toast(
+      showPluginsToast(
         trusted
           ? intl.formatMessage(
               { id: "settings.plugins.workspaceTrust.trusted" },
@@ -483,7 +507,15 @@ function PluginList({
           : intl.formatMessage({ id: "settings.plugins.workspaceTrust.revoked" }),
       );
     },
-    [intl, locale, pluginManagementService, plugins, storeItemById, trustWorkspacePlugin],
+    [
+      intl,
+      locale,
+      pluginManagementService,
+      plugins,
+      showPluginsToast,
+      storeItemById,
+      trustWorkspacePlugin,
+    ],
   );
   const uninstall = usePluginUninstall({
     store: usePluginManagementStore,
@@ -545,7 +577,7 @@ function PluginList({
           },
         );
         if (aborted) {
-          toast(
+          showPluginsToast(
             intl.formatMessage(
               { id: "settings.plugins.updateAll.aborted" },
               { count: String(succeeded.length) },
@@ -553,7 +585,7 @@ function PluginList({
           );
           return;
         }
-        toast(
+        showPluginsToast(
           failed.length === 0
             ? intl.formatMessage(
                 { id: "settings.plugins.updateAll.done" },
@@ -580,7 +612,7 @@ function PluginList({
         setUpdatingAll(false);
       }
     },
-    [handleUpdatePlugin, intl, locale, storeItemById, usePluginManagementStore],
+    [handleUpdatePlugin, intl, locale, showPluginsToast, storeItemById, usePluginManagementStore],
   );
   const selectedPlugin = plugins.find((plugin) => plugin.id === selectedPluginId) ?? null;
   // 来源行只对已发现插件展示；旧 Host 不下发 origin 时整行不渲染。
@@ -1223,8 +1255,11 @@ export function PluginsSection({
   onCreateTask,
   onOpenPluginStore,
   showMarketplaceBreadcrumb = false,
+  toastAnchorId,
 }: PluginsSectionProps) {
   const { intl } = useNibiIntl();
+  const fallbackToastAnchorId = useId();
+  const resolvedToastAnchorId = toastAnchorId ?? fallbackToastAnchorId;
   const storeActiveWorkspacePath = useTabStore((state) => state.activeWorkspacePath);
   const storeActiveWorkspaceIdentity = useTabStore((state) => state.activeWorkspaceIdentity);
   const activeWorkspacePath = workspacePath ?? storeActiveWorkspacePath;
@@ -1232,8 +1267,12 @@ export function PluginsSection({
   const handleScopeFallback = useCallback(() => {
     // 市场返回记录的是具体 workspace identity；目标已关闭或断连时，
     // 静默选中 User 会让用户误以为 Workspace 配置仍在展示，因此提示并显式切换。
-    toast(intl.formatMessage({ id: "settings.plugin.scopeUnavailableFallback" }));
-  }, [intl]);
+    toast(intl.formatMessage({ id: "settings.plugin.scopeUnavailableFallback" }), {
+      position: "bottom-center",
+      anchorId: resolvedToastAnchorId,
+      dedupeKey: "settings-plugins-feedback",
+    });
+  }, [intl, resolvedToastAnchorId]);
   // Scope 状态唯一 owner：按设备分组、默认选中当前 workspace 所在设备的「用户」，
   // 远端「用户」经该设备的 source-settings attachment 读写，离线时 fail-closed。
   const scope = useSettingsScope({
@@ -1393,7 +1432,7 @@ export function PluginsSection({
       device={scope.device}
       userAvailable={scope.user.status !== "unavailable"}
     >
-      <div className="space-y-6">
+      <div id={toastAnchorId ? undefined : resolvedToastAnchorId} className="space-y-6">
         {mode === "plugin" &&
         showMarketplaceBreadcrumb &&
         !pluginDetailOpen &&
@@ -1419,7 +1458,7 @@ export function PluginsSection({
           }}
         >
           {!mcpEditorOpen && !pluginDetailOpen && !commandEditorOpen ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <div className="@container/plugin-controls flex min-w-0 flex-wrap items-center gap-3">
               <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <PluginScopeMenu
                   align="start"
@@ -1431,7 +1470,10 @@ export function PluginsSection({
                   workspaceOptionTestIdPrefix="plugin-settings-scope-option"
                   onScopeKeyChange={scope.setSelectedScopeKey}
                 />
-                <div className="hidden h-4 w-px bg-border sm:block" aria-hidden="true" />
+                <div
+                  className="hidden h-4 w-px bg-border @min-[30rem]/plugin-controls:block"
+                  aria-hidden="true"
+                />
                 {mode === "plugin" ? (
                   <TabsList variant="line" className="h-7 max-w-full gap-1 overflow-x-auto p-0">
                     <TabsTrigger
@@ -1499,7 +1541,7 @@ export function PluginsSection({
               </div>
               <SettingsSearchInput
                 data-testid="plugin-settings-search"
-                containerClassName="w-full sm:ml-auto sm:w-64"
+                containerClassName="w-full @min-[38rem]/plugin-controls:ml-auto @min-[38rem]/plugin-controls:w-64"
                 clearLabel={intl.formatMessage({ id: "settings.search.clear" })}
                 value={activeSearchQuery}
                 onClear={() => {
@@ -1560,6 +1602,7 @@ export function PluginsSection({
                   cacheAuthorityKey={
                     selectedScope.kind === "user" ? userScopeAuthorityKey : undefined
                   }
+                  toastAnchorId={resolvedToastAnchorId}
                 />
               )}
             </TabsContent>

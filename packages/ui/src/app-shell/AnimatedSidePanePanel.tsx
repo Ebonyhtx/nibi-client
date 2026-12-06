@@ -1440,7 +1440,10 @@ export function AnimatedSidePanePanel({
                           openTabLauncher
                         ) : tab.type === "plugin-market" ? (
                           <ServiceProvider services={services}>
-                            <div className="h-full min-w-0 overflow-y-auto p-4">
+                            <div
+                              data-plugin-store-scroll-container="true"
+                              className="h-full min-w-0 overflow-y-auto p-4"
+                            >
                               <Suspense fallback={null}>
                                 <PluginStorePage
                                   onBack={

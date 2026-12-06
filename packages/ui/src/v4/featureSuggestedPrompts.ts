@@ -7,7 +7,6 @@ import presentationsIcon from "@/assets/plugin-icons/presentations.png";
 import spreadsheetsIcon from "@/assets/plugin-icons/spreadsheets.png";
 import browserUseIcon from "@/assets/plugin-icons/browser-use.png";
 import gitlabIcon from "@/assets/plugin-icons/gitlab.png";
-import computerUseIcon from "@/assets/plugin-icons/computer-use.png";
 import type { DraftSuggestedPromptItem } from "@/v4/draftSuggestedPromptItems.js";
 
 type FeatureRecommendedPrompt = DraftSuggestedPromptItem & {
@@ -17,177 +16,21 @@ type FeatureRecommendedPrompt = DraftSuggestedPromptItem & {
 // 本期推荐按模式硬分池；展示文案和填入正文分别维护。
 export const featureSuggestedPrompts: FeatureRecommendedPrompt[] = [
   {
-    id: "feature-recvvsPdvcWQzF",
-    mode: "office",
-    iconUrl: terminalIcon,
-    label: {
-      cn: "帮我看看电脑空间主要被什么占满了",
-      en: "Show what is using up space on my computer",
-    },
-    prompt: {
-      cn: "帮我分析这台电脑的磁盘占用情况，找出占空间最多的目录和大文件，区分系统文件、应用数据与个人文件。告诉我哪些可以考虑清理、预计能释放多少空间；先不要删除任何文件。",
-      en: "Analyze disk usage on this computer. Identify the largest directories and files, distinguish system files, application data, and personal files, and estimate what I could safely clean up. Do not delete any files.",
-    },
-  },
-  {
-    id: "feature-recvvsQoVaqVGC",
-    mode: "office",
-    iconUrl: browserUseIcon,
-    iconStyle: "plugin",
-    label: {
-      cn: "每天推送我关注方向的最新新闻并生成简报",
-      en: "Send me a daily briefing on news I care about",
-    },
-    prompt: {
-      cn: "帮我设置一个每天上午 9 点运行的定时任务：使用 [@浏览器操作](plugin://browser-use@nibi-official) 浏览可访问的公开新闻网站，收集过去 24 小时内与 [关注方向] 相关的重要新闻，去重后生成一份简短简报并推送给我。每条写清事件发生时间、新闻发布时间、来源链接和为什么值得关注；没有可信的新消息就如实说明，不要重复昨天的内容。",
-      en: "Set up a scheduled task for 9 a.m. every day. Use [@Browser Use](plugin://browser-use@nibi-official) to check accessible public news sites for important news about [topic of interest] from the past 24 hours, remove duplicates, and send me a brief digest. Include event and publication times, source links, and why each item matters. Say when there is no credible new item and do not repeat yesterday’s news.",
-    },
-    plugin: {
-      stableId: "browser-use@nibi-official",
-      label: { cn: "浏览器操作", en: "Browser Use" },
-    },
-  },
-  {
-    id: "feature-office-browser-business-reading",
-    mode: "office",
-    iconUrl: browserUseIcon,
-    iconStyle: "plugin",
-    label: {
-      cn: "帮我挑出今天值得读的三篇商业文章",
-      en: "Find three business stories worth reading today",
-    },
-    prompt: {
-      cn: "请使用 [@浏览器操作](plugin://browser-use@nibi-official) 浏览界面新闻等国内公开商业资讯网站，打开文章正文，选出今天最值得职场人阅读的三篇商业文章。每篇告诉我核心信息、推荐理由、发布时间和原文链接。跳过重复报道、付费文章和需要登录的页面；如果合适的不足三篇，就按实际数量推荐。",
-      en: "Use [@Browser Use](plugin://browser-use@nibi-official) to browse publicly accessible business coverage from The Guardian and other international news sites. Open the full articles and pick three worth reading today. For each, give me the key information, why it is worth my time, the publication time, and the original link. Skip duplicate coverage, paywalled articles, and pages requiring sign-in. Recommend fewer than three if necessary.",
-    },
-    plugin: {
-      stableId: "browser-use@nibi-official",
-      label: { cn: "浏览器操作", en: "Browser Use" },
-    },
-  },
-  {
-    id: "feature-office-browser-work-reading",
-    mode: "office",
-    iconUrl: browserUseIcon,
-    iconStyle: "plugin",
-    label: {
-      cn: "帮我找几篇能用在工作中的好文章",
-      en: "Find practical articles I can use at work",
-    },
-    prompt: {
-      cn: "请使用 [@浏览器操作](plugin://browser-use@nibi-official) 查看人人都是产品经理的公开文章，从最近发布的内容中挑三篇对日常办公、沟通协作或提升工作效率有具体帮助的文章。打开正文后，分别说明适合谁读、有什么可借鉴的做法、应用时要注意什么，并附原文链接。不要只根据标题推荐，也不要选择需要登录或付费才能读的内容。",
-      en: "Use [@Browser Use](plugin://browser-use@nibi-official) to read recent, publicly accessible articles from Microsoft WorkLab and Atlassian Team Playbook. Pick three with concrete ideas for everyday work or collaboration. Read each page before explaining who it helps, what I could try, what to watch out for, and where to read the original. Do not recommend from titles alone or include pages that require sign-in or payment.",
-    },
-    plugin: {
-      stableId: "browser-use@nibi-official",
-      label: { cn: "浏览器操作", en: "Browser Use" },
-    },
-  },
-  {
-    id: "feature-office-browser-economic-data",
-    mode: "office",
-    iconUrl: browserUseIcon,
-    iconStyle: "plugin",
-    label: {
-      cn: "帮我看懂最近公布的重要经济数据",
-      en: "Explain the latest economic data in plain language",
-    },
-    prompt: {
-      cn: "请使用 [@浏览器操作](plugin://browser-use@nibi-official) 查看国家统计局公开数据中最近一次发布的主要经济信息。选出与消费、就业或企业经营相关的三项，说明统计时间、数据变化和普通办公人员为什么可能需要关注，附官方原文链接。把数据事实与自己的解读分开；如果本周没有新数据，就明确写出实际发布日期。",
-      en: "Use [@Browser Use](plugin://browser-use@nibi-official) to review the latest publicly released OECD economic data. Choose three indicators relevant to consumers, employment, or business activity. Explain the reporting period, what changed, and why someone working in an office might care, with links to the original OECD releases. Separate reported facts from your interpretation and state the actual release dates if there is nothing new this week.",
-    },
-    plugin: {
-      stableId: "browser-use@nibi-official",
-      label: { cn: "浏览器操作", en: "Browser Use" },
-    },
-  },
-  {
-    id: "feature-recvvsPdvcUwzl",
-    mode: "office",
-    iconUrl: presentationsIcon,
-    iconStyle: "plugin",
-    label: {
-      cn: "生成一份可以直接分享的演示文稿",
-      en: "Create a presentation I can share",
-    },
-    prompt: {
-      cn: "请使用 [@演示文档](plugin://presentations@nibi-official) 帮我围绕 [主题] 做一份可以直接分享的演示文稿。先用公开资料补齐背景，形成清晰的核心观点和叙事结构，再生成带标题、关键结论和来源的幻灯片。不要编造事实，未确定的内容请标注。",
-      en: "Use [@Presentations](plugin://presentations@nibi-official) to create a shareable presentation about [topic]. Research public background, develop a clear argument and narrative, and produce slides with titles, conclusions, and sources. Label uncertain claims instead of inventing facts.",
-    },
-    plugin: {
-      stableId: "presentations@nibi-official",
-      label: { cn: "演示文档", en: "Presentations" },
-    },
-  },
-  {
-    id: "feature-recvvsPdvcA0k8",
-    mode: "office",
-    iconUrl: terminalIcon,
-    label: {
-      cn: "每天自动回顾昨天的工作并整理今天要做的事",
-      en: "Review yesterday’s work and plan today automatically",
-    },
-    prompt: {
-      cn: "帮我设置一个每个工作日上午 9 点运行的定时任务：提醒我回顾昨天完成和未完成的工作，并整理今天最值得先做的三件事。运行前先问我有没有可参考的笔记、待办或工作记录；没有依据的内容不要补写，也不要把猜测写成已经发生的事实。",
-      en: "Set up a scheduled task for 9 a.m. every workday. Remind me to review what I finished and left open yesterday, then help me choose the three most important things to do today. Ask me for any notes, to-dos, or work records to use as evidence first; do not invent progress or present guesses as facts.",
-    },
-  },
-  {
-    id: "feature-recvvsPdvcPqQQ",
-    mode: "office",
-    iconUrl: finderIcon,
-    label: {
-      cn: "帮我看看这台电脑的下载文件夹应该如何整理一下？",
-      en: "Find what I should clean up in Downloads",
-    },
-    prompt: {
-      cn: "帮我看看这台电脑下载文件夹里有哪些大量重复文件、旧安装包和明显的临时文件，按预计可释放空间排序，并给出整理建议。先不要移动或删除文件。",
-      en: "Inspect this computer’s Downloads folder for duplicates, old installers, and obvious temporary files. Rank the opportunities by space they could free and suggest an organization plan. Do not move or delete anything yet.",
-    },
-  },
-  {
-    id: "feature-recvvsPdvcgq6k",
-    mode: "office",
-    iconUrl: pdfIcon,
-    iconStyle: "plugin",
-    label: {
-      cn: "生成一份有来源的主题研究 PDF 报告",
-      en: "Create a sourced PDF research report on a topic",
-    },
-    prompt: {
-      cn: "请使用 [@PDF](plugin://pdf@nibi-official)，围绕 [调研主题] 生成一份可以分享的 PDF 研究报告。先查找近期公开可信的资料，再整理背景、关键事实、不同观点和仍待验证的问题；重要数字标明时间与来源，文末附参考链接。缺少可靠依据的内容请明确标注，不要编造。",
-      en: "Use [@PDF](plugin://pdf@nibi-official) to create a shareable PDF research report on [research topic]. Find recent credible public sources, then cover the background, key facts, differing views, and open questions. Date and source important figures and include references. Mark claims without reliable evidence instead of inventing them.",
-    },
-    plugin: {
-      stableId: "pdf@nibi-official",
-      label: { cn: "PDF", en: "PDF" },
-    },
-  },
-  {
-    id: "feature-recvvsPdvciNsr",
-    mode: "office",
-    iconUrl: terminalIcon,
-    label: {
-      cn: "每周自动汇总进展并准备下周的重点工作",
-      en: "Summarize this week and prepare next week’s priorities",
-    },
-    prompt: {
-      cn: "帮我设置一个每周五下午 5 点运行的定时任务：提醒我用几分钟回顾本周完成、仍在推进和需要我决定的事项，并整理下周建议优先处理的三件事。运行前先问我有没有可参考的笔记、待办或工作记录；没有依据的内容不要补写，也不要把未完成的工作写成已完成。",
-      en: "Set up a scheduled task for 5 p.m. every Friday. Remind me to review what I completed, what is still in progress, and what needs my decision this week, then help me choose three priorities for next week. Ask me for notes, to-dos, or work records to use as evidence first; do not invent progress or mark unfinished work as complete.",
-    },
-  },
-  {
-    id: "feature-recvvsPdvcsDgI",
+    id: "feature-office-meeting-action-items",
     mode: "office",
     iconUrl: documentsIcon,
     iconStyle: "plugin",
     label: {
-      cn: "生成一份可编辑的项目方案文档",
-      en: "Create an editable project proposal",
+      cn: "会议纪要转行动清单",
+      en: "Turn meeting notes into action items",
+    },
+    description: {
+      cn: "提取待办事项、负责人与截止日期",
+      en: "Extract owners, deliverables, and due dates",
     },
     prompt: {
-      cn: "请使用 [@Word文档](plugin://documents@nibi-official)，围绕 [项目主题] 生成一份可编辑的 Word 项目方案。写清目标用户与问题、方案选择、主要工作、里程碑、风险和待确认事项。缺少业务背景时先采用明确标注的合理假设，并在文末列出最需要我补充的三项信息；不要编造内部数据。",
-      en: "Use [@Documents](plugin://documents@nibi-official) to create an editable Word proposal for [project topic]. Cover users and their problem, options, work plan, milestones, risks, and open decisions. When business context is missing, label reasonable assumptions and list the three most useful details for me to add. Do not invent internal data.",
+      cn: "请使用 [@Word文档](plugin://documents@nibi-official) 帮我整理下面这段会议记录或录音转写：按主题归纳结论，提取每项待办的负责人、时间节点和依赖项，并标出仍待拍板的问题，最后输出一份可直接发送团队同步的纪要文档。请先让我粘贴会议内容或选择本地文件。",
+      en: "Use [@Documents](plugin://documents@nibi-official) to organize my meeting notes or transcript into decisions, action items with owners and due dates, and open questions ready to share with the team. Ask me to paste the notes or select a local file first.",
     },
     plugin: {
       stableId: "documents@nibi-official",
@@ -195,17 +38,21 @@ export const featureSuggestedPrompts: FeatureRecommendedPrompt[] = [
     },
   },
   {
-    id: "feature-recvvsPdvcSvEZ",
+    id: "feature-office-spreadsheet-reconcile",
     mode: "office",
     iconUrl: spreadsheetsIcon,
     iconStyle: "plugin",
     label: {
-      cn: "生成一份可以直接使用的月度收支表",
-      en: "Create a ready-to-use monthly income and expense tracker",
+      cn: "多表对账与差异核查",
+      en: "Reconcile spreadsheets and flag mismatches",
+    },
+    description: {
+      cn: "对比多份明细并标出异常差异行",
+      en: "Compare sheets, isolate diffs, and highlight outliers",
     },
     prompt: {
-      cn: "请使用 [@电子表格](plugin://spreadsheets@nibi-official) 生成一份可以直接开始记账的 Excel 月度收支表。每条记录能填写日期、收支类型、分类、金额和备注；提供常用分类、按月和分类自动汇总，以及收入、支出和结余。放几条明确标为示例的数据让我看懂怎么填，正式汇总不要把示例计入真实收支。无需先问我收入或消费明细。",
-      en: "Use [@Spreadsheets](plugin://spreadsheets@nibi-official) to create an editable Excel monthly income and expense tracker I can start using right away. Let each entry capture its date, income or expense type, category, amount, and note. Include common categories and automatic monthly and category totals, including income, expenses, and balance. Add a few clearly marked example entries to show how it works, but exclude them from real totals. Do not ask for my financial details before creating the template.",
+      cn: "请使用 [@电子表格](plugin://spreadsheets@nibi-official) 帮我核对当前工作区或我提供的多份 Excel / CSV 明细表：按关键字段对齐记录，统计金额与数量差异、漏项和重复项，并生成带差异汇总页与条件高亮的新表格；未找到数据源时先让我选择文件。",
+      en: "Use [@Spreadsheets](plugin://spreadsheets@nibi-official) to compare Excel or CSV tables I select, match records by key columns, summarize missing, duplicate, or mismatched amounts, and output a reconciled workbook with highlighted discrepancies.",
     },
     plugin: {
       stableId: "spreadsheets@nibi-official",
@@ -213,34 +60,208 @@ export const featureSuggestedPrompts: FeatureRecommendedPrompt[] = [
     },
   },
   {
-    id: "feature-recvvsPdvcK0EZ",
+    id: "feature-office-weekly-deck",
     mode: "office",
-    iconUrl: terminalIcon,
+    iconUrl: presentationsIcon,
+    iconStyle: "plugin",
     label: {
-      cn: "看看我的电脑最近为什么变慢了",
-      en: "Find out why my computer feels slow",
+      cn: "周报一键转汇报 PPT",
+      en: "Turn weekly notes into a status deck",
+    },
+    description: {
+      cn: "提炼进展、风险与下周计划成幻灯片",
+      en: "Distill progress, blockers, and next steps into slides",
     },
     prompt: {
-      cn: "帮我检查这台电脑当前的资源占用，找出可能让它变慢的进程和磁盘、内存压力。区分眼下可观察到的事实和可能原因，并告诉我可以先做哪几件安全的事。不要结束进程或改系统设置。",
-      en: "Check current resource use on this computer and identify processes, disk pressure, or memory pressure that may explain why it feels slow. Separate what you can observe from possible causes, and suggest safe first steps. Do not terminate processes or change system settings.",
+      cn: "请使用 [@演示文档](plugin://presentations@nibi-official) 结合我提供的文本、纪要或本地文档，制作一套结构清晰的周会汇报 PPT：涵盖核心成果、量化进度、风险与需要协调的资源、下周计划，每页保持重点突出、图表数据标明来源，不编造未提供的数据。",
+      en: "Use [@Presentations](plugin://presentations@nibi-official) to turn my notes or local files into a concise status deck covering key outcomes, metrics, blockers needing support, and next steps, citing sources for all numbers.",
+    },
+    plugin: {
+      stableId: "presentations@nibi-official",
+      label: { cn: "演示文档", en: "Presentations" },
     },
   },
   {
-    id: "feature-recvvsPdvclWR1",
+    id: "feature-office-workspace-audit",
     mode: "office",
-    iconUrl: computerUseIcon,
-    iconStyle: "plugin",
+    iconUrl: finderIcon,
     label: {
-      cn: "帮我把下载文件夹里的截图按月份批量归档",
-      en: "File my downloaded screenshots by month",
+      cn: "梳理目录占用与大文件",
+      en: "Audit folder storage and large files",
+    },
+    description: {
+      cn: "按类型统计体积，只给清理建议不删改",
+      en: "Rank space hogs safely before deleting anything",
     },
     prompt: {
-      cn: "请使用 [@电脑控制](plugin://computer-use@nibi-official) 打开这台电脑的文件管理软件，把下载文件夹里的截图按月份分类，先给我看会移动哪些文件、分别放到哪里；我确认后再批量归档。不要处理其他图片或删除文件。",
-      en: "Use [@Computer Use](plugin://computer-use@nibi-official) to open this computer’s file manager and sort screenshots in Downloads by month. Show me which files would move and where; after I approve, file them in batches. Leave other images alone and do not delete files.",
+      cn: "帮我检查当前工作区或我指定目录的磁盘占用，按目录与文件类型统计体积最大的文件、重复副本和临时缓存，标明哪些属于可安全清理项、哪些不要动；只生成清理评估报告，先不要删除或移动任何文件。",
+      en: "Inspect storage usage in this workspace or a folder I choose, group large files, duplicates, and temporary caches by safety level, and present a cleanup report without deleting or moving any files.",
+    },
+  },
+  {
+    id: "feature-office-contract-pdf-review",
+    mode: "office",
+    iconUrl: pdfIcon,
+    iconStyle: "plugin",
+    label: {
+      cn: "PDF 合同条款与风险审阅",
+      en: "Review a PDF contract for key risks",
+    },
+    description: {
+      cn: "标出付款、违约、续约与权责约束",
+      en: "Flag payment, liability, and auto-renewal clauses",
+    },
+    prompt: {
+      cn: "请使用 [@PDF](plugin://pdf@nibi-official) 审阅我提供的 PDF 合同或协议：逐项提取付款周期、验收标准、违约责任、自动续约与知识产权归属条款，列出潜在不对等或模糊表述并附修改建议。先请我提供文档或确认文件路径。",
+      en: "Use [@PDF](plugin://pdf@nibi-official) to review a contract I provide: extract payment terms, acceptance criteria, liability caps, auto-renewal traps, and IP clauses, then summarize ambiguous or one-sided risks with suggested revisions.",
     },
     plugin: {
-      stableId: "computer-use@nibi-official",
-      label: { cn: "电脑控制", en: "Computer Use" },
+      stableId: "pdf@nibi-official",
+      label: { cn: "PDF", en: "PDF" },
+    },
+  },
+  {
+    id: "feature-office-web-digest",
+    mode: "office",
+    iconUrl: browserUseIcon,
+    iconStyle: "plugin",
+    label: {
+      cn: "网页长文与公告速读提炼",
+      en: "Summarize long articles or public notices",
+    },
+    description: {
+      cn: "读取指定页面，汇总要点并附原文链接",
+      en: "Read pages I share and extract key facts with links",
+    },
+    prompt: {
+      cn: "请使用 [@浏览器操作](plugin://browser-use@nibi-official) 打开我给出的网页链接或行业主题页面，阅读正文后提炼核心结论、关键时间与数字、对实际工作的影响以及原文出处链接；遇到需要登录或付费墙的页面直接说明，不要猜测未读取的内容。",
+      en: "Use [@Browser Use](plugin://browser-use@nibi-official) to read a public link or topic page I share, summarize key takeaways, dates, figures, and practical implications with source URLs, and note any paywalled or gated content.",
+    },
+    plugin: {
+      stableId: "browser-use@nibi-official",
+      label: { cn: "浏览器操作", en: "Browser Use" },
+    },
+  },
+  {
+    id: "feature-office-data-chart-workbook",
+    mode: "office",
+    iconUrl: spreadsheetsIcon,
+    iconStyle: "plugin",
+    label: {
+      cn: "汇总业务数据并生成图表",
+      en: "Aggregate metrics and build visual charts",
+    },
+    description: {
+      cn: "整理原始明细、算透视对比并配趋势图",
+      en: "Turn raw rows into pivot summaries and charts",
+    },
+    prompt: {
+      cn: "请使用 [@电子表格](plugin://spreadsheets@nibi-official) 处理我提供的数据表或统计结果，清洗空值与格式差异，按维度完成同比/环比及占比汇总，并生成清晰可直接放入汇报的图表与关键结论摘要。请先让我指定表格文件或粘贴数据。",
+      en: "Use [@Spreadsheets](plugin://spreadsheets@nibi-official) to clean raw tabular data I provide, compute period-over-period comparisons and breakdowns, and build clean presentation-ready charts alongside a short takeaway summary.",
+    },
+    plugin: {
+      stableId: "spreadsheets@nibi-official",
+      label: { cn: "电子表格", en: "Spreadsheets" },
+    },
+  },
+  {
+    id: "feature-office-weekly-schedule",
+    mode: "office",
+    iconUrl: terminalIcon,
+    label: {
+      cn: "定期工作复盘与日程梳理",
+      en: "Schedule recurring work recaps and plans",
+    },
+    description: {
+      cn: "按周/日整理待办优先级，仅基于真实记录",
+      en: "Build daily or weekly recaps grounded in notes",
+    },
+    prompt: {
+      cn: "帮我配置一个定时任务（可选工作日早晨或每周五下午），协助梳理阶段产出、卡点与下一步三项高优事项。设置前先确认运行频率及可参考的工作目录/笔记路径；所有总结只基于可查证文件，不虚构未完成的进度。",
+      en: "Help me set up a recurring recap schedule (workday mornings or Friday afternoons) that summarizes recent outputs, open blockers, and top three next priorities based strictly on verifiable notes or workspace files.",
+    },
+  },
+  {
+    id: "feature-office-exec-brief",
+    mode: "office",
+    iconUrl: documentsIcon,
+    iconStyle: "plugin",
+    label: {
+      cn: "长文档提炼一页执行摘要",
+      en: "Distill a long doc into a one-page brief",
+    },
+    description: {
+      cn: "压缩背景、结论、成本与待确认决策",
+      en: "Condense goals, evidence, trade-offs, and asks",
+    },
+    prompt: {
+      cn: "请使用 [@Word文档](plugin://documents@nibi-official) 读取我提供的长文档、方案或报告，撰写一页纸管理层执行摘要：写清背景目标、核心结论与数据依据、可选方案与成本取舍，以及需要决策的具体事项，保持语言精炼可转发。",
+      en: "Use [@Documents](plugin://documents@nibi-official) to condense a long proposal or report into a crisp one-page executive brief covering context, key evidence, trade-offs across options, and clear decisions needed.",
+    },
+    plugin: {
+      stableId: "documents@nibi-official",
+      label: { cn: "Word文档", en: "Documents" },
+    },
+  },
+  {
+    id: "feature-office-pdf-invoice-ledger",
+    mode: "office",
+    iconUrl: pdfIcon,
+    iconStyle: "plugin",
+    label: {
+      cn: "批量 PDF 单据明细台账化",
+      en: "Extract PDF receipts into a structured table",
+    },
+    description: {
+      cn: "识别发票日期、金额与商户，汇总成清单",
+      en: "Parse dates, vendors, and totals for quick review",
+    },
+    prompt: {
+      cn: "请使用 [@PDF](plugin://pdf@nibi-official) 批量读取指定文件夹内的 PDF 发票、报销单或收据，提取开票日期、销售方、金额、税额与项目摘要，合并生成便于核对和导出报销的明细台账；无法识别或字段缺失的文件逐一列出提示人工复核。",
+      en: "Use [@PDF](plugin://pdf@nibi-official) to extract dates, vendors, subtotals, tax, and descriptions from PDF invoices or receipts in a folder I pick, compile them into a reconciliation table, and flag unreadable items.",
+    },
+    plugin: {
+      stableId: "pdf@nibi-official",
+      label: { cn: "PDF", en: "PDF" },
+    },
+  },
+  {
+    id: "feature-office-proposal-to-slides",
+    mode: "office",
+    iconUrl: presentationsIcon,
+    iconStyle: "plugin",
+    label: {
+      cn: "文档大纲转演示与演讲稿",
+      en: "Convert a proposal into slides and notes",
+    },
+    description: {
+      cn: "拆解章节结构并配齐逐页发言要点",
+      en: "Structure slides cleanly with speaker talking points",
+    },
+    prompt: {
+      cn: "请使用 [@演示文档](plugin://presentations@nibi-official) 把我现有的方案文档或大纲拆成逻辑连贯的演示文稿：控制每页信息密度，突出一页一观点，并为关键页补充简明的演讲备注与提问应对准备。",
+      en: "Use [@Presentations](plugin://presentations@nibi-official) to convert a written proposal or outline into focused slides with one clear takeaway per slide plus speaker notes and likely Q&A points.",
+    },
+    plugin: {
+      stableId: "presentations@nibi-official",
+      label: { cn: "演示文档", en: "Presentations" },
+    },
+  },
+  {
+    id: "feature-office-downloads-cleanup-plan",
+    mode: "office",
+    iconUrl: finderIcon,
+    label: {
+      cn: "下载目录分类归档方案",
+      en: "Plan a clean Downloads folder layout",
+    },
+    description: {
+      cn: "按文档、压缩包、安装包先列清单再整理",
+      en: "Group docs, archives, and installers for review first",
+    },
+    prompt: {
+      cn: "帮我扫描下载文件夹，把散落文件按文档/表格、安装包、压缩包、图片截屏和过期临时文件分类归组，先给出可预览的移动清单及预计节省空间，等我确认哪些要移走或归档后再执行任何变更。",
+      en: "Scan my Downloads folder, group files into documents, archives, installers, screenshots, and stale downloads, and show a preview plan with estimated space savings before moving or archiving anything.",
     },
   },
   {

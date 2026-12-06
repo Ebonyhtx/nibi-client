@@ -146,7 +146,7 @@ export function SortableSidePaneTabTrigger({
         }}
         className={cn(
           "group relative inline-flex items-center gap-1",
-          "flex-[1_1_9.75rem] !h-7 min-w-15 max-w-39 justify-start overflow-hidden rounded-md border px-1.5 pr-2 text-ui-base font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
+          "flex-[1_1_9.75rem] !h-7 min-w-26 max-w-39 justify-start overflow-hidden rounded-md border px-1.5 pr-2.5 text-ui-base font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
           "!border-transparent !bg-transparent text-foreground-subtle !rounded-lg",
           "hover:text-foreground",
           !isActive && "hover:!bg-card/60",
@@ -218,7 +218,7 @@ export function SidePaneTabDragOverlay({
   return (
     <div
       className={cn(
-        "inline-flex !h-7 w-39 min-w-15 max-w-39 items-center justify-start gap-1.5 whitespace-nowrap rounded-lg border border-border/80 bg-card px-1.5 pr-1 text-ui-base font-medium text-foreground shadow-[var(--nibi-shadow-popover)]",
+        "inline-flex !h-7 w-39 min-w-26 max-w-39 items-center justify-start gap-1.5 whitespace-nowrap rounded-lg border border-border/80 bg-card px-1.5 pr-1 text-ui-base font-medium text-foreground shadow-[var(--nibi-shadow-popover)]",
         "cursor-grabbing",
       )}
     >
@@ -247,9 +247,9 @@ function SidePaneTabItemContent({
       data-side-pane-tab-content=""
       className={cn(
         "flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-var(--tab-fade-offset)-0.5rem),transparent_calc(100%-var(--tab-fade-offset)))]",
-        closeVisible ? "[--tab-fade-offset:1.25rem]" : "[--tab-fade-offset:0px]",
+        closeVisible ? "[--tab-fade-offset:1.375rem]" : "[--tab-fade-offset:0px]",
         revealCloseOnHover &&
-          "group-hover:[--tab-fade-offset:1.25rem] group-focus-within:[--tab-fade-offset:1.25rem]",
+          "group-hover:[--tab-fade-offset:1.375rem] group-focus-within:[--tab-fade-offset:1.375rem]",
       )}
     >
       <span

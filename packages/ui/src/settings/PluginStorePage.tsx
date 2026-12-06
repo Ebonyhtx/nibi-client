@@ -3,7 +3,7 @@ import { usePlatform } from "@/hooks/usePlatform.js";
 import { reportAppTelemetryEvent } from "@/lib/appTelemetry.js";
 /* eslint-disable max-lines -- 插件商店容器统一编排列表/详情、市场源对话框、卸载确认、试用跳转与技能刷新收尾，集中维护保证交互一致。 */
 import { PluginAddMenu } from "@/conversation-workspace-target/PluginAddMenu.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useOptionalTabStore } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
@@ -11,7 +11,7 @@ import { marketingNavigation, finishMarketingNavigation } from "@/lib/marketingN
 import { ArrowLeft, RefreshCw, Store } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
-import { toast } from "@/components/ui/toast.js";
+import { toast, type ToastOptions } from "@/components/ui/toast.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { useServices } from "@/hooks/useServices.js";
 import { usePluginStoreOrder } from "@/hooks/usePluginStoreOrder.js";
@@ -419,16 +419,27 @@ export function PluginStorePage({
     }
   }, [detailPluginId, itemById, view]);
 
-  const scrollContainer = (): HTMLElement | null => rootRef.current?.closest("main") ?? null;
+  const scrollContainer = (): HTMLElement | null =>
+    rootRef.current?.closest('[data-plugin-store-scroll-container="true"], main') ?? null;
+  const toastAnchorId = useId();
+  const showStoreToast = useCallback(
+    (message: string, options?: ToastOptions) =>
+      toast(message, {
+        position: "bottom-center",
+        anchorId: toastAnchorId,
+        dedupeKey: "settings-plugins-feedback",
+        ...options,
+      }),
+    [toastAnchorId],
+  );
 
   const openDetail = useCallback((pluginId: string) => {
-    storeScrollTopRef.current =
-      (rootRef.current?.closest("main") as HTMLElement | null)?.scrollTop ?? 0;
+    storeScrollTopRef.current = scrollContainer()?.scrollTop ?? 0;
     setDetailPluginId(pluginId);
     setView("detail");
     requestAnimationFrame(() => {
-      const main = rootRef.current?.closest("main");
-      if (main) main.scrollTop = 0;
+      const container = scrollContainer();
+      if (container) container.scrollTop = 0;
     });
   }, []);
 
@@ -499,8 +510,8 @@ export function PluginStorePage({
     // 生效边界：插件的技能根在内核随每次模型请求失效刷新（P3 技能实时目录），已打开会话在
     // 下一条消息就能看到新插件的技能；但插件的 MCP 工具与自定义命令仍在会话创建时装配，
     // 不会热更新。不提示的话，用户装完插件回到旧会话敲 `/命令` 会得到「没有匹配」。
-    toast(intl.formatMessage({ id: "settings.plugins.effect.newSession" }));
-  }, [intl, normalizedWorkspaceIdentity, skillsService, workspacePath]);
+    showStoreToast(intl.formatMessage({ id: "settings.plugins.effect.newSession" }));
+  }, [intl, normalizedWorkspaceIdentity, showStoreToast, skillsService, workspacePath]);
 
   const uninstall = usePluginUninstall({
     store: usePluginManagementStore,
@@ -553,7 +564,7 @@ export function PluginStorePage({
       const state = usePluginManagementStore.getState();
       const message = resolvePluginErrorMessage(intl, state.error, state.errorCode);
       if (message) {
-        toast(message);
+        showStoreToast(message);
       }
       return;
     }
@@ -561,7 +572,7 @@ export function PluginStorePage({
       .getState()
       .installedPlugins.filter((item) => isPluginUpdatePending(item.updateStatus)).length;
     if (pendingCount > 0) {
-      toast(
+      showStoreToast(
         intl.formatMessage(
           { id: "settings.plugins.checkForUpdates.found" },
           { count: String(pendingCount) },
@@ -569,8 +580,8 @@ export function PluginStorePage({
       );
       return;
     }
-    toast(intl.formatMessage({ id: "settings.plugins.checkForUpdates.none" }));
-  }, [intl, operationService, updateMarketplace]);
+    showStoreToast(intl.formatMessage({ id: "settings.plugins.checkForUpdates.none" }));
+  }, [intl, operationService, showStoreToast, updateMarketplace]);
 
   const handleAddMarketplace = useCallback(
     async (source: string) => {
@@ -612,7 +623,7 @@ export function PluginStorePage({
             setMembershipOpen(true);
             return false;
           }
-          toast(
+          showStoreToast(
             resolvePluginErrorMessage(intl, state.error, state.errorCode) ??
               intl.formatMessage(
                 { id: "settings.plugins.toggle.failed" },
@@ -701,7 +712,7 @@ export function PluginStorePage({
           // 新会话装配（内核的会话级 MCP/命令快照不热更新），所以沿用「新会话生效」的提示。
           // 主导航市场始终读写 User 层；会话右侧市场仅在项目覆盖禁用时写 Workspace 解除覆盖。
           if (succeeded) {
-            toast(intl.formatMessage({ id: "settings.plugins.effect.newSession" }));
+            showStoreToast(intl.formatMessage({ id: "settings.plugins.effect.newSession" }));
           }
         })();
       },
@@ -726,6 +737,7 @@ export function PluginStorePage({
       intl,
       itemById,
       requireMembership,
+      showStoreToast,
     ],
   );
 
@@ -747,6 +759,7 @@ export function PluginStorePage({
 
   return (
     <div
+      id={toastAnchorId}
       ref={rootRef}
       className="@container/plugin-store space-y-5"
       data-testid="plugin-store-root"
@@ -848,7 +861,14 @@ export function PluginStorePage({
               size="lg"
               className="font-medium"
               data-testid="plugin-store-manage-open"
-              onClick={() => setView("manage")}
+              onClick={() => {
+                storeScrollTopRef.current = scrollContainer()?.scrollTop ?? 0;
+                setView("manage");
+                requestAnimationFrame(() => {
+                  const container = scrollContainer();
+                  if (container) container.scrollTop = 0;
+                });
+              }}
             >
               {intl.formatMessage({ id: "settings.plugins.store.manageInstalled" })}
             </Button>
@@ -884,6 +904,7 @@ export function PluginStorePage({
             workspaceIdentity={workspaceIdentity}
             isWebRemoteControl={isWebRemoteControl}
             initialScopeKey={managementScope}
+            toastAnchorId={toastAnchorId}
             onScopeChange={setManagementScope}
             onCreateTask={onCreateTask}
             onOpenPluginStore={(_scope, intent) => {
@@ -897,7 +918,9 @@ export function PluginStorePage({
                       (target?.workspaceIdentity?.trim() || target?.workspacePath) !==
                       (workspaceIdentity?.trim() || workspacePath)
                     ) {
-                      toast(intl.formatMessage({ id: "settings.plugins.store.ui.needsSession" }));
+                      showStoreToast(
+                        intl.formatMessage({ id: "settings.plugins.store.ui.needsSession" }),
+                      );
                       return;
                     }
                     void pluginUi.open(item.id, enable);

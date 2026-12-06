@@ -3,10 +3,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  AnchoredToastStack,
-  type ToastItem,
-} from "@/components/ui/toast.js";
+import { AnchoredToastStack, type ToastItem } from "@/components/ui/toast.js";
 
 function createItem(id: number, message: string): ToastItem {
   return {
@@ -59,8 +56,7 @@ describe("AnchoredToastStack", () => {
   it("falls back to viewport center when the anchor unmounts", async () => {
     const anchor = document.createElement("main");
     anchor.id = "automations-main-toast-anchor";
-    anchor.getBoundingClientRect = () =>
-      ({ left: 240, width: 960 }) as DOMRect;
+    anchor.getBoundingClientRect = () => ({ left: 240, width: 960 }) as DOMRect;
     document.body.appendChild(anchor);
 
     const { container } = render(
@@ -81,5 +77,34 @@ describe("AnchoredToastStack", () => {
       expect(container.firstElementChild?.className).toContain("left-1/2");
     });
     expect(screen.getByText("moving toast")).toBeTruthy();
+  });
+
+  it("supports bottom-center anchoring and clamps maxWidth to narrow container bounds", async () => {
+    const anchor = document.createElement("div");
+    anchor.id = "plugin-store-pane-anchor";
+    anchor.getBoundingClientRect = () => ({ left: 600, width: 320 }) as DOMRect;
+    document.body.appendChild(anchor);
+
+    const { container } = render(
+      createElement(AnchoredToastStack, {
+        anchorId: "plugin-store-pane-anchor",
+        position: "bottom-center",
+        items: [
+          {
+            ...createItem(4, "bottom toast"),
+            anchorId: "plugin-store-pane-anchor",
+            position: "bottom-center",
+          },
+        ],
+        onDone: vi.fn(),
+      }),
+    );
+
+    await waitFor(() => {
+      const stack = container.firstElementChild as HTMLElement;
+      expect(stack.style.left).toBe("760px");
+      expect(stack.style.maxWidth).toBe("296px");
+      expect(stack.className).toContain("bottom-");
+    });
   });
 });

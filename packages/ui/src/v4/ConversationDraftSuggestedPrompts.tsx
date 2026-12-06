@@ -93,7 +93,7 @@ const SuggestedPromptCard = forwardRef<HTMLButtonElement, SuggestedPromptCardPro
         title={label}
         className={cn(
           // 统一成「纸墨工坊」立体纸卡语言，保留紧凑四卡与默认描述卡各自的长度约束。
-          "nibi-draft-prompt-waterfall group/prompt flex w-full min-w-0 text-left text-foreground",
+          "nibi-draft-prompt-waterfall group/prompt flex h-full w-full min-w-0 text-left text-foreground",
           "border border-card-border bg-card/88 shadow-[var(--nibi-shadow-card)]",
           "transition-[border-color,background-color,box-shadow,translate,scale] duration-150 ease-out hover:-translate-y-0.5 hover:border-border-hover hover:bg-card hover:shadow-[var(--nibi-shadow-card-hover)] active:translate-y-0 active:scale-[0.985] motion-reduce:transition-none motion-reduce:hover:translate-y-0",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused",
@@ -373,10 +373,12 @@ export function ConversationDraftSuggestedPrompts({
         data-v4-draft-suggested-prompts-group="true"
         className={cn(
           "m-0 grid w-full list-none gap-2 p-0",
-          // 紧凑形态固定 2/4 列：宽度够时四张等宽卡同一行，窄容器退成 2×2，永不出现第五张。
+          // 紧凑形态固定 2/4 列；4 张主动推荐卡在草稿主宽（max-w-2xl）下排成对称 2×2，避免 3 列留空或回落 2+1 缺口。
           isCompact
             ? "grid-cols-2 @min-[520px]/suggestions:grid-cols-4"
-            : "grid-cols-1 @min-[480px]/suggestions:grid-cols-2 @min-[840px]/suggestions:grid-cols-3",
+            : visibleItems.length === 4
+              ? "grid-cols-1 @min-[480px]/suggestions:grid-cols-2"
+              : "grid-cols-1 @min-[480px]/suggestions:grid-cols-2 @min-[840px]/suggestions:grid-cols-3",
         )}
       >
         {visibleItems.map((item, index) => {
@@ -387,7 +389,7 @@ export function ConversationDraftSuggestedPrompts({
           const isPopoverAnchor = pluginActionPopover?.anchorItemId === item.id;
           return (
             <Popover key={item.id} open={isPopoverAnchor} modal={false}>
-              <li className="min-w-0">
+              <li className="flex min-w-0">
                 {/* 只在 Popover 打开时才包 Root/Anchor 会重挂按钮并重播 waterfall，
                     Radix 因而连续测量到带 translateY 的锚点。所有推荐项从首次渲染起保持同一结构。 */}
                 <PopoverAnchor

@@ -49,11 +49,11 @@ export function resolveToastStackClassName(position: ToastPosition): string {
   const bottomInset = "bottom-[calc(1rem+env(safe-area-inset-bottom))]";
   switch (position) {
     case "top-center":
-      return "fixed top-16 left-1/2 z-[9999] flex -translate-x-1/2 flex-col items-center gap-2";
+      return "fixed top-16 left-1/2 z-[9999] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col items-center gap-2";
     case "top-right":
       return "fixed right-4 top-16 z-[9999] flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2";
     case "bottom-center":
-      return `fixed ${bottomInset} left-1/2 z-[9999] flex -translate-x-1/2 flex-col items-center gap-2`;
+      return `fixed ${bottomInset} left-1/2 z-[9999] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col items-center gap-2`;
     case "bottom-left":
       return `fixed ${bottomInset} left-4 z-[9999] flex flex-col items-start gap-2`;
   }
@@ -121,13 +121,25 @@ function ToastContainer() {
   const topCenterItems = items.filter((item) => item.position === "top-center" && !item.anchorId);
   const topRightItems = items.filter((item) => item.position === "top-right");
   const bottomLeftItems = items.filter((item) => item.position === "bottom-left");
-  const bottomCenterItems = items.filter((item) => item.position === "bottom-center");
-  const anchoredTopCenterItems = new Map<string, ToastItem[]>();
+  const bottomCenterItems = items.filter(
+    (item) => item.position === "bottom-center" && !item.anchorId,
+  );
+  const anchoredStacks = new Map<
+    string,
+    { position: "top-center" | "bottom-center"; anchorId: string; items: ToastItem[] }
+  >();
   for (const item of items) {
-    if (item.position !== "top-center" || !item.anchorId) continue;
-    const anchorItems = anchoredTopCenterItems.get(item.anchorId) ?? [];
-    anchorItems.push(item);
-    anchoredTopCenterItems.set(item.anchorId, anchorItems);
+    if ((item.position !== "top-center" && item.position !== "bottom-center") || !item.anchorId) {
+      continue;
+    }
+    const key = `${item.position}:${item.anchorId}`;
+    const entry = anchoredStacks.get(key) ?? {
+      position: item.position,
+      anchorId: item.anchorId,
+      items: [],
+    };
+    entry.items.push(item);
+    anchoredStacks.set(key, entry);
   }
 
   return (
@@ -156,11 +168,12 @@ function ToastContainer() {
           <ToastMessage key={item.id} item={item} onDone={handleRemove} isBottom />
         ))}
       </div>
-      {[...anchoredTopCenterItems].map(([anchorId, anchorItems]) => (
+      {[...anchoredStacks].map(([key, stack]) => (
         <AnchoredToastStack
-          key={anchorId}
-          anchorId={anchorId}
-          items={anchorItems}
+          key={key}
+          anchorId={stack.anchorId}
+          position={stack.position}
+          items={stack.items}
           onDone={handleRemove}
         />
       ))}
@@ -172,16 +185,28 @@ export function resolveToastAnchorLeft(rect: Pick<DOMRect, "left" | "width">): n
   return rect.left + rect.width / 2;
 }
 
+export function resolveToastAnchorBounds(rect: Pick<DOMRect, "left" | "width">): {
+  left: number;
+  maxWidth?: number;
+} {
+  const left = resolveToastAnchorLeft(rect);
+  return rect.width > 0 ? { left, maxWidth: Math.max(200, Math.floor(rect.width - 24)) } : { left };
+}
+
 export function AnchoredToastStack({
   anchorId,
+  position = "top-center",
   items,
   onDone,
 }: {
   anchorId: string;
+  position?: "top-center" | "bottom-center";
   items: ToastItem[];
   onDone: (id: number) => void;
 }) {
-  const [left, setLeft] = useState<number | null>(null);
+  const [anchorBounds, setAnchorBounds] = useState<{ left: number; maxWidth?: number } | null>(
+    null,
+  );
 
   useEffect(() => {
     let observedAnchor: HTMLElement | null = null;
@@ -195,10 +220,14 @@ export function AnchoredToastStack({
         observedAnchor = anchor;
         if (observedAnchor) resizeObserver?.observe(observedAnchor);
       }
-      const nextLeft = observedAnchor
-        ? resolveToastAnchorLeft(observedAnchor.getBoundingClientRect())
+      const nextBounds = observedAnchor
+        ? resolveToastAnchorBounds(observedAnchor.getBoundingClientRect())
         : null;
-      setLeft((prev) => (prev === nextLeft ? prev : nextLeft));
+      setAnchorBounds((prev) =>
+        prev?.left === nextBounds?.left && prev?.maxWidth === nextBounds?.maxWidth
+          ? prev
+          : nextBounds,
+      );
     };
     const scheduleSync = () => {
       if (rafId !== null || typeof requestAnimationFrame !== "function") return;
@@ -237,13 +266,22 @@ export function AnchoredToastStack({
     };
   }, [anchorId]);
 
+  const isBottom = position === "bottom-center";
+
   return (
     <div
-      className={cn(resolveToastStackClassName("top-center"))}
-      style={left === null ? undefined : { left }}
+      className={cn(resolveToastStackClassName(position))}
+      style={
+        anchorBounds === null
+          ? undefined
+          : {
+              left: anchorBounds.left,
+              ...(anchorBounds.maxWidth !== undefined ? { maxWidth: anchorBounds.maxWidth } : {}),
+            }
+      }
     >
       {items.map((item) => (
-        <ToastMessage key={item.id} item={item} onDone={onDone} />
+        <ToastMessage key={item.id} item={item} onDone={onDone} isBottom={isBottom} />
       ))}
     </div>
   );
@@ -361,7 +399,7 @@ export function ToastMessageView({
             ? "origin-bottom-left w-[min(300px,calc(100vw-1rem))] max-w-[min(300px,calc(100vw-1rem))] border-popover-border text-foreground"
             : isNotice
               ? "w-[min(536px,calc(100vw-2rem))] border-popover-border/90 text-foreground"
-              : "border-popover-border/90 px-4 py-3 text-foreground whitespace-pre-line",
+              : "w-max max-w-[min(460px,100%)] border-popover-border/90 px-4 py-3 text-foreground whitespace-pre-line break-words",
         // Bug 原因：右上角 Toast 曾复用顶部居中的纵向缩放动画，无法表达其从右侧进入的空间关系。
         isTopRight
           ? visible

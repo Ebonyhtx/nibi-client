@@ -208,11 +208,11 @@ export const SETTINGS_PAGE_LAYOUT_CLASSNAME =
 
 /** 设置导航滚动容器；compact-web 下横向滚动，桌面保持纵向滚动。 */
 export const SETTINGS_NAV_CLASSNAME =
-  "flex-1 overflow-y-auto px-2 pb-3 compact-web:min-w-0 compact-web:overflow-x-auto compact-web:overflow-y-hidden compact-web:py-1.5";
+  "flex-1 min-h-0 overflow-y-auto px-2 pb-3 compact-web:min-w-0 compact-web:overflow-x-auto compact-web:overflow-y-hidden compact-web:py-1.5";
 
 /** 设置导航分组列表；compact-web 下改为单行横向排列。 */
 export const SETTINGS_NAV_LIST_CLASSNAME =
-  "space-y-4 compact-web:flex compact-web:items-center compact-web:gap-2 compact-web:space-y-0";
+  "space-y-3 compact-web:flex compact-web:items-center compact-web:gap-2 compact-web:space-y-0";
 
 const EMPTY_SETTINGS_SERVERS: readonly never[] = [];
 
@@ -1740,8 +1740,8 @@ export function SettingsPage({
           ) : null}
           {/* 手机窄屏 Web 下 68px 图标栏会挤占内容宽度，compact-web 下改成顶部横向滚动导航条。
               spec：docs/settings-narrow-layout.md */}
-          <aside className="min-w-0">
-            <div className="flex h-full flex-col compact-web:flex-row compact-web:items-center">
+          <aside className="h-full min-h-0 min-w-0 overflow-hidden">
+            <div className="flex h-full min-h-0 flex-col compact-web:flex-row compact-web:items-center">
               <div className="h-12 [app-region:drag] compact-web:hidden"></div>
               <div className="px-2 pb-3 pt-3 compact-web:shrink-0 compact-web:py-1.5 compact-web:pr-0">
                 {onBack ? (
@@ -1821,7 +1821,7 @@ export function SettingsPage({
                         className={cn(
                           "space-y-1 compact-web:flex compact-web:shrink-0 compact-web:items-center compact-web:gap-1 compact-web:space-y-0",
                           groupIndex > 0 &&
-                            "border-t border-border/45 pt-3 max-lg:border-t max-lg:border-border max-lg:pt-3 compact-web:border-t-0 compact-web:border-l compact-web:pt-0 compact-web:pl-2",
+                            "border-t border-border/45 pt-2.5 max-lg:border-t max-lg:border-border max-lg:pt-2.5 compact-web:border-t-0 compact-web:border-l compact-web:pt-0 compact-web:pl-2",
                         )}
                       >
                         <div
@@ -1888,7 +1888,7 @@ export function SettingsPage({
                 </div>
               </nav>
 
-              <div className="max-lg:hidden">
+              <div className="shrink-0 border-t border-border/40 max-lg:hidden">
                 <WorkspaceSidebarFooter
                   theme={theme}
                   localeMenuValue={localePreference}

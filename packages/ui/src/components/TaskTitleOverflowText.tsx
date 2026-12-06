@@ -9,7 +9,7 @@ import { cn } from "@/components/lib/utils.js";
 import { isMotionDisabled, subscribeToMotionPreference } from "@/lib/motionPreference.js";
 
 const overflowFadeClassName =
-  "[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]";
+  "[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent_calc(100%_-_0.25rem))] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent_calc(100%_-_0.25rem))]";
 const marqueeGapPx = 24;
 const marqueePixelsPerSecond = 40;
 const minimumMarqueeDurationSeconds = 6;

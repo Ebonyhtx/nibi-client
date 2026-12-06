@@ -32,15 +32,19 @@ export function PluginIcon({
 }) {
   const primarySrc = resolvePluginIconSource(pluginId, src);
   const [stage, setStage] = useState<PluginIconStage>("primary");
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
 
   // 换图标（切换插件/商店刷新）时重新从主源开始，不能沿用上一个地址的失败状态。
   useEffect(() => {
     setStage("primary");
+    setLoadedSrc(null);
   }, [primarySrc]);
 
   const resolvedSrc = stage === "failed" ? undefined : primarySrc;
   const showImage = Boolean(resolvedSrc);
-  const showInitial = !showImage && !fallbackIcon && Boolean(fallbackName?.trim());
+  const imageReady = showImage && loadedSrc === resolvedSrc;
+  const showInitial = (!showImage || !imageReady) && !fallbackIcon && Boolean(fallbackName?.trim());
+  const showFallbackGlyph = (!showImage || !imageReady) && !showInitial;
   const tone = showInitial
     ? pluginAvatarTone(pluginAvatarSeed({ id: pluginId, name: fallbackName }))
     : undefined;
@@ -49,8 +53,8 @@ export function PluginIcon({
     <span
       aria-hidden="true"
       className={cn(
-        "flex shrink-0 select-none items-center justify-center overflow-hidden rounded-xl bg-surface",
-        !showImage && "text-foreground-subtle",
+        "relative flex shrink-0 select-none items-center justify-center overflow-hidden rounded-xl bg-surface",
+        !imageReady && "text-foreground-subtle",
         className,
       )}
       // 字母头像用容器宽度决定字号（42cqw），任何尺寸（size-5…size-16）都不会溢出或跳变。
@@ -72,20 +76,40 @@ export function PluginIcon({
           draggable={false}
           loading="lazy"
           decoding="async"
-          className="size-full object-contain"
-          onError={() =>
-            setStage((current) => (current === "primary" ? "retry" : "failed"))
-          }
+          className={cn(
+            "size-full object-contain transition-opacity duration-150",
+            imageReady ? "opacity-100" : "opacity-0",
+          )}
+          onLoad={() => setLoadedSrc(resolvedSrc ?? null)}
+          onError={() => {
+            setLoadedSrc(null);
+            setStage((current) => (current === "primary" ? "retry" : "failed"));
+          }}
         />
-      ) : showInitial ? (
-        <span className="font-semibold leading-none" style={{ fontSize: "42cqw" }}>
+      ) : null}
+      {showInitial ? (
+        <span
+          className={cn(
+            "font-semibold leading-none",
+            showImage && "pointer-events-none absolute inset-0 flex items-center justify-center",
+          )}
+          style={{ fontSize: "42cqw" }}
+        >
           {pluginAvatarInitial(fallbackName ?? "")}
         </span>
-      ) : fallbackIcon ? (
-        fallbackIcon
-      ) : (
-        <Blocks className={cn("size-4", iconClassName)} />
-      )}
+      ) : showFallbackGlyph ? (
+        fallbackIcon ? (
+          fallbackIcon
+        ) : (
+          <Blocks
+            className={cn(
+              "size-4",
+              showImage && "pointer-events-none absolute inset-0 m-auto",
+              iconClassName,
+            )}
+          />
+        )
+      ) : null}
     </span>
   );
 }
