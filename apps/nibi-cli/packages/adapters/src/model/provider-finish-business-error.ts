@@ -1,5 +1,5 @@
 import type { AiSdkProviderKind, ProviderBusinessErrorOptions } from "./model-execution.js";
-import { ProviderBusinessError } from "./model-execution.js";
+import { isProviderCodeShaped, ProviderBusinessError } from "./model-execution.js";
 import { getHttpResponseStatus, getResponseHeaders } from "./failure-inspection.js";
 import { asRecord, stringProperty } from "./runner-record.js";
 
@@ -149,9 +149,13 @@ function collectCandidateRecords(record: Record<string, unknown>): Record<string
       currentRecord.choices,
     );
 
-    // zcode-plan 等业务错误可能只出现在 AI SDK finish chunk 的深层 JSON（如 response.body），
+    // nibi-plan 等业务错误可能只出现在 AI SDK finish chunk 的深层 JSON（如 response.body），
     // 仅沿固定字段链扫描会漏掉 3007，最终让 core 误判为 suspicious empty。
-    for (const nested of Object.values(currentRecord)) {
+    // 跳过 APICallError 携带的 requestBodyValues（出站请求回显），避免把工具入参里的 code 等字段误认作供应商错误码。
+    for (const [key, nested] of Object.entries(currentRecord)) {
+      if (key === "requestBodyValues") {
+        continue;
+      }
       if (nested && typeof nested === "object") {
         queue.push(nested);
       }
@@ -240,6 +244,10 @@ function normalizeStringish(value: unknown): string | undefined {
 
 function normalizeProviderCode(value: unknown): string | undefined {
   const normalized = normalizeStringish(value);
+  // 不像码值的字符串（如整段脚本）不能当 providerCode，原因见 model-execution.ts 的 isProviderCodeShaped。
+  if (normalized !== undefined && !isProviderCodeShaped(normalized)) {
+    return undefined;
+  }
   return normalized?.toUpperCase() === PROVIDER_BUSINESS_ERROR_WRAPPER_CODE
     ? undefined
     : normalized;

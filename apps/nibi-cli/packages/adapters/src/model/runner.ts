@@ -18,6 +18,7 @@ import type {
   ModelStatusSink,
   ModelStreamEvent,
   ModelTextResult,
+  ModelToolContract,
 } from "@nibi/contracts";
 import type { RegistryModelConfig, RegistryProviderConfig } from "@nibi/provider";
 import {
@@ -308,7 +309,7 @@ export class AiSdkModelAdapter {
     resolved: ResolvedAiSdkModel,
     resolveModel: () => ResolvedAiSdkModel,
   ): Promise<ModelTextResult> {
-    const projectedRequest = projectRequestHistory(request, resolved);
+    const projectedRequest = this.projectLogicalRequest(request, resolved);
     return runGenerateText({
       debugDir: this.debugDir,
       env: this.env,
@@ -328,7 +329,7 @@ export class AiSdkModelAdapter {
     resolved: ResolvedAiSdkModel,
     resolveModel: () => ResolvedAiSdkModel,
   ): AsyncGenerator<ModelStreamEvent> {
-    const projectedRequest = projectRequestHistory(request, resolved);
+    const projectedRequest = this.projectLogicalRequest(request, resolved);
     yield* runStreamText({
       debugDir: this.debugDir,
       env: this.env,
@@ -343,6 +344,14 @@ export class AiSdkModelAdapter {
       streamIdleTimeoutMs: this.streamIdleTimeoutMs,
       modelIoFullRetentionEnabled: this.modelIoFullRetentionEnabled,
     });
+  }
+
+  /** 逻辑请求入口：每次逻辑请求只投影一次，adapter 内的物理重试复用这份结果。 */
+  private projectLogicalRequest(
+    request: AiSdkModelTextRequest,
+    resolved: ResolvedAiSdkModel,
+  ): AiSdkModelTextRequest {
+    return projectRequestHistory(toWellFormedModelRequest(request, this.logger), resolved);
   }
 }
 
@@ -389,4 +398,139 @@ function projectRequestHistory(
   // 后续 attempt 只能复用或从这份 request-local history 派生。
   const messages = normalizeReasoningHistory(request.messages, targetModel);
   return messages === request.messages ? request : { ...request, messages };
+}
+
+const LONE_SURROGATE_SANITIZED_EVENT = "model.request.lone_surrogate_sanitized";
+
+interface WellFormedCounter {
+  replacedStrings: number;
+}
+
+type WellFormedContainer = Record<string | number, unknown>;
+
+interface WellFormedFrame {
+  readonly source: WellFormedContainer;
+  readonly keys: readonly string[] | undefined;
+  readonly size: number;
+  readonly keyInParent: string | number | undefined;
+  next: number;
+  copy: WellFormedContainer | undefined;
+}
+
+/**
+ * 把出站请求里的孤立 UTF-16 代理项替换为 U+FFFD。
+ * 只生成发送用的副本：没有变化的分支复用原对象，不写回 history；替换结果确定，不破坏缓存前缀。
+ */
+export function toWellFormedModelRequest(
+  request: AiSdkModelTextRequest,
+  logger?: Logger,
+): AiSdkModelTextRequest {
+  const counter: WellFormedCounter = { replacedStrings: 0 };
+  const messages = toWellFormedValue(request.messages, counter);
+  const tools = toWellFormedTools(request.tools, counter);
+  const responseJsonSchema = toWellFormedValue(request.responseJsonSchema, counter);
+  if (counter.replacedStrings === 0) return request;
+
+  const querySource = request.metadata?.querySource;
+  logger?.warn("Model request contained unpaired UTF-16 surrogates; replaced with U+FFFD", {
+    event: LONE_SURROGATE_SANITIZED_EVENT,
+    ...(typeof querySource === "string" ? { querySource } : {}),
+    replacedStrings: counter.replacedStrings,
+  });
+  return {
+    ...request,
+    messages,
+    ...(tools === undefined ? {} : { tools }),
+    ...(responseJsonSchema === undefined ? {} : { responseJsonSchema }),
+  };
+}
+
+function toWellFormedTools(
+  tools: ModelToolContract[] | undefined,
+  counter: WellFormedCounter,
+): ModelToolContract[] | undefined {
+  if (!tools) return tools;
+  let copy: ModelToolContract[] | undefined;
+  for (const [index, tool] of tools.entries()) {
+    const next = toWellFormedTool(tool, counter);
+    if (next !== tool) (copy ??= [...tools])[index] = next;
+  }
+  return copy ?? tools;
+}
+
+/** 只检查发给 provider 的字段，与 tool-transform.ts 一致；outputSchema 等字段原样保留。 */
+function toWellFormedTool(tool: ModelToolContract, counter: WellFormedCounter): ModelToolContract {
+  const name = toWellFormedValue(tool.name, counter);
+  const description = toWellFormedValue(tool.description, counter);
+  const inputSchema = toWellFormedValue(tool.inputSchema, counter);
+  if (name === tool.name && description === tool.description && inputSchema === tool.inputSchema) {
+    return tool;
+  }
+  return { ...tool, name, inputSchema, ...(description === undefined ? {} : { description }) };
+}
+
+/** 用显式栈做后序遍历 + 写时复制，避免深层嵌套栈溢出与循环引用死循环。 */
+function toWellFormedValue<T>(root: T, counter: WellFormedCounter): T {
+  if (typeof root === "string") return toWellFormedString(root, counter) as T;
+  if (!isWellFormedContainer(root)) return root;
+  const stack: WellFormedFrame[] = [createWellFormedFrame(root, undefined)];
+  const onPath = new Set<WellFormedContainer>([root]);
+  let result: WellFormedContainer = root;
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1]!;
+    if (frame.next < frame.size) {
+      const key = frame.keys ? frame.keys[frame.next]! : frame.next;
+      frame.next += 1;
+      const value = frame.source[key];
+      if (typeof value === "string") {
+        const next = toWellFormedString(value, counter);
+        if (next !== value) ensureWellFormedCopy(frame)[key] = next;
+      } else if (isWellFormedContainer(value) && !onPath.has(value)) {
+        stack.push(createWellFormedFrame(value, key));
+        onPath.add(value);
+      }
+      continue;
+    }
+    stack.pop();
+    onPath.delete(frame.source);
+    if (frame.copy === undefined) continue;
+    const parent = stack.at(-1);
+    if (parent) ensureWellFormedCopy(parent)[frame.keyInParent!] = frame.copy;
+    else result = frame.copy;
+  }
+  return result as T;
+}
+
+function toWellFormedString(value: string, counter: WellFormedCounter): string {
+  if (value.isWellFormed()) return value;
+  counter.replacedStrings += 1;
+  return value.toWellFormed();
+}
+
+function createWellFormedFrame(
+  source: WellFormedContainer,
+  keyInParent: string | number | undefined,
+): WellFormedFrame {
+  if (Array.isArray(source)) {
+    return { source, keys: undefined, size: source.length, keyInParent, next: 0, copy: undefined };
+  }
+  const keys = Object.keys(source);
+  return { source, keys, size: keys.length, keyInParent, next: 0, copy: undefined };
+}
+
+function ensureWellFormedCopy(frame: WellFormedFrame): WellFormedContainer {
+  if (frame.copy === undefined) {
+    frame.copy = Array.isArray(frame.source)
+      ? (frame.source.slice() as unknown as WellFormedContainer)
+      : { ...frame.source };
+  }
+  return frame.copy;
+}
+
+/** 只进入数组和普通对象；Uint8Array 等二进制和其他类实例原样保留，即使实例字段里有孤立代理项。 */
+function isWellFormedContainer(value: unknown): value is WellFormedContainer {
+  if (Array.isArray(value)) return true;
+  if (value === null || typeof value !== "object") return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
