@@ -1,8 +1,12 @@
 import {
+  CODE_COMMENT_DIRECTIVE_NAME,
   extractAssistantDirectives,
   findAssistantDirectivePrefixStart,
   findMarkdownCodeRanges,
   findUnclosedAssistantDirectiveStart,
+  MODEL_TOLERANT_DIRECTIVE_NAMES,
+  MODEL_TOLERANT_DIRECTIVE_PREFIX_OPTIONS,
+  MODEL_TOLERANT_DIRECTIVE_SYNTAX,
   overlapsAssistantTextRanges,
 } from "@/lib/assistantDirectiveParser.js";
 import {
@@ -34,8 +38,6 @@ export interface AssistantCodeCommentProjection {
   visibleText: string;
 }
 
-const CODE_COMMENT_DIRECTIVE_NAME = "code-comment";
-
 function parsePositiveInteger(value: string | undefined): number | undefined {
   if (!value || !/^\d+$/.test(value)) return undefined;
   const parsed = Number.parseInt(value, 10);
@@ -49,7 +51,11 @@ function parsePriority(value: string | undefined): AssistantCodeCommentPriority 
 
 export function extractAssistantCodeComments(content: string): AssistantCodeComment[] {
   const protectedRanges = findMarkdownCodeRanges(content);
-  return extractAssistantDirectives(content, CODE_COMMENT_DIRECTIVE_NAME).flatMap((directive) => {
+  return extractAssistantDirectives(
+    content,
+    CODE_COMMENT_DIRECTIVE_NAME,
+    MODEL_TOLERANT_DIRECTIVE_SYNTAX,
+  ).flatMap((directive) => {
     if (
       !directive.parameters ||
       overlapsAssistantTextRanges(directive.start, directive.start + 1, protectedRanges)
@@ -123,6 +129,7 @@ export function projectAssistantCodeComments(
       content,
       CODE_COMMENT_DIRECTIVE_NAME,
       protectedRanges,
+      MODEL_TOLERANT_DIRECTIVE_SYNTAX,
     );
     if (unclosedStart !== null) {
       // 流式尾部如果直接交给 Markdown，会在闭合前把内部协议原文闪给用户。
@@ -130,13 +137,9 @@ export function projectAssistantCodeComments(
     } else {
       const prefixStart = findAssistantDirectivePrefixStart(
         content,
-        [CODE_COMMENT_DIRECTIVE_NAME, "nibi-file-citation"],
+        MODEL_TOLERANT_DIRECTIVE_NAMES,
         protectedRanges,
-        {
-          minimumSingleColonPrefixLength: ":nibi".length,
-          singleColonDirectiveNames: ["nibi-file-citation"],
-          tripleColonDirectiveNames: ["nibi-file-citation"],
-        },
+        MODEL_TOLERANT_DIRECTIVE_PREFIX_OPTIONS,
       );
       if (prefixStart !== null) {
         replacements.push({ start: prefixStart, end: content.length, replacement: "" });

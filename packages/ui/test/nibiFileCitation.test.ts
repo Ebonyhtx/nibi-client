@@ -168,11 +168,17 @@ describe("nibi-file-citation parser", () => {
     ).toContain(":nibi-file-citationX");
   });
 
-  it("智能引号未闭合时仍隐藏流式 citation 尾部", () => {
+  it("智能引号未闭合时仍隐藏流式 citation 尾部，遇换行错配时放行后续正文", () => {
     const result = projectNibiFileCitations("正文\n::nibi-file-citation{path=“docs/report.pdf”", {
       streaming: true,
     });
     expect(result.visibleText).toBe("正文\n");
+
+    const brokenSmartQuote = projectNibiFileCitations(
+      '正文\n::nibi-file-citation{path=“docs/report.pdf"\n后续说明仍然可见',
+      { streaming: true },
+    );
+    expect(brokenSmartQuote.visibleText).toContain("后续说明仍然可见");
   });
 
   it("artifact_kind 优先映射且必须与后缀兼容，未设置时按后缀推断", () => {

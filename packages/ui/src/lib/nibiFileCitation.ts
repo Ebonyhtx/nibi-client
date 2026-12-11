@@ -3,6 +3,10 @@ import {
   findAssistantDirectivePrefixStart,
   findMarkdownCodeRanges,
   findUnclosedAssistantDirectiveStart,
+  MODEL_TOLERANT_DIRECTIVE_NAMES,
+  MODEL_TOLERANT_DIRECTIVE_PREFIX_OPTIONS,
+  MODEL_TOLERANT_DIRECTIVE_SYNTAX,
+  NIBI_FILE_CITATION_DIRECTIVE_NAME,
 } from "@/lib/assistantDirectiveParser.js";
 
 export type NibiFileCitationPreviewKind = "docx" | "xlsx" | "pptx" | "pdf" | "video" | "audio";
@@ -55,19 +59,12 @@ const PREVIEW_EXTENSION_TO_KIND: Readonly<Record<string, NibiFileCitationPreview
   ".webm": "video",
   ".weba": "audio",
 };
-const NIBI_FILE_CITATION_DIRECTIVE_NAME = "nibi-file-citation";
-const NIBI_FILE_CITATION_SINGLE_COLON_PREFIX_LENGTH = ":nibi".length;
-const NIBI_FILE_CITATION_SYNTAX = {
-  allowSingleColon: true,
-  allowSmartQuotes: true,
-  allowTripleColon: true,
-} as const;
 
 export function extractNibiFileCitationDirectives(content: string): NibiFileCitationDirective[] {
   const directives = extractAssistantDirectives(
     content,
     NIBI_FILE_CITATION_DIRECTIVE_NAME,
-    NIBI_FILE_CITATION_SYNTAX,
+    MODEL_TOLERANT_DIRECTIVE_SYNTAX,
   );
   return directives.map((directive) => ({
     start: directive.start,
@@ -112,19 +109,14 @@ export function projectNibiFileCitations(
     content,
     NIBI_FILE_CITATION_DIRECTIVE_NAME,
     protectedRanges,
-    NIBI_FILE_CITATION_SYNTAX,
+    MODEL_TOLERANT_DIRECTIVE_SYNTAX,
   );
   if (unclosedStart === null) {
-    const names = [NIBI_FILE_CITATION_DIRECTIVE_NAME];
     const prefixStart = findAssistantDirectivePrefixStart(
       content,
-      ["code-comment", ...names],
+      MODEL_TOLERANT_DIRECTIVE_NAMES,
       protectedRanges,
-      {
-        minimumSingleColonPrefixLength: NIBI_FILE_CITATION_SINGLE_COLON_PREFIX_LENGTH,
-        singleColonDirectiveNames: names,
-        tripleColonDirectiveNames: names,
-      },
+      MODEL_TOLERANT_DIRECTIVE_PREFIX_OPTIONS,
     );
     return prefixStart === null
       ? { visibleText: content }

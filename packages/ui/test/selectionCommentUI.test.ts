@@ -143,6 +143,34 @@ describe("selection comment editor", () => {
     fireEvent.click(document.querySelector("[data-conversation-selection-comment-delete]")!);
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps the editor open on outside pointerdown while text is entered, and closes when empty", () => {
+    const onCancel = vi.fn();
+    render(
+      withIntl(
+        createElement(SelectionCommentEditor, {
+          mode: "add",
+          number: 1,
+          center: 100,
+          top: 100,
+          bottom: 120,
+          quote: "hello",
+          onSave: () => true,
+          onCancel,
+        }),
+      ),
+    );
+    const input = document.querySelector<HTMLTextAreaElement>(
+      "[data-conversation-selection-comment-input]",
+    )!;
+    fireEvent.change(input, { target: { value: "work in progress" } });
+    fireEvent.pointerDown(document.body);
+    expect(onCancel).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.pointerDown(document.body);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("conversation selection reference chip", () => {

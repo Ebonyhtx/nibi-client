@@ -31,16 +31,26 @@ describe("assistant code-comment parser", () => {
     ]);
   });
 
-  it("默认不为 code-comment 放宽智能引号语法", () => {
+  it("支持智能引号与单/三冒号容错，并在跨行错配弯引号时避免吞掉后续正文或卡片", () => {
     expect(
-      extractAssistantCodeComments("::code-comment{title=“标题” body=“正文” file=“src/main.ts”}"),
+      extractAssistantCodeComments("::code-comment{title=“标题” body=‘正文’ file=“src/main.ts”}"),
     ).toMatchObject([
       {
-        title: "“标题”",
-        body: "“正文”",
-        file: "“src/main.ts”",
+        title: "标题",
+        body: "正文",
+        file: "src/main.ts",
       },
     ]);
+
+    const mixedWithNextCard = [
+      '::code-comment{title=“修复" body="未闭合弯引号" file="src/first.ts"}',
+      "中间说明文字不应被吞掉。",
+      '::code-comment{title="Second" body="Still extracted" file="src/second.ts"}',
+    ].join("\n");
+    const projection = projectAssistantCodeComments(mixedWithNextCard, { streaming: true });
+    expect(projection.comments).toHaveLength(1);
+    expect(projection.comments[0]?.title).toBe("Second");
+    expect(projection.visibleText).toContain("中间说明文字不应被吞掉。");
   });
 
   it("允许 body 中包含 Markdown 反引号和 directive 样例文本，不产生嵌套伪卡片", () => {
@@ -125,10 +135,16 @@ describe("assistant code-comment parser", () => {
     ).toContain("::code-comment");
     expect(
       projectAssistantCodeComments(
-        ':code-comment{title="Legacy" body="must stay strict" file="src/a.ts"}',
+        ':code-comment{title="Legacy" body="compatible single colon" file="src/a.ts"}',
         { streaming: false },
       ).comments,
-    ).toEqual([]);
+    ).toMatchObject([{ title: "Legacy", body: "compatible single colon", file: "src/a.ts" }]);
+    expect(
+      projectAssistantCodeComments(
+        ':::code-comment{title="Triple" body="compatible triple colon" file="src/b.ts"}',
+        { streaming: false },
+      ).comments,
+    ).toMatchObject([{ title: "Triple", body: "compatible triple colon", file: "src/b.ts" }]);
   });
 
   it("构建 workspace 内卡片并拒绝相对越界和 workspace 外绝对路径", () => {
