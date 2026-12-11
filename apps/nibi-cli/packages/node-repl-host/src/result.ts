@@ -8,6 +8,7 @@ import { isOfficialCuaImageRefText } from "@nibi/cua/frame-contract";
 import { CUA_APP_ASSOCIATIONS_META_KEY } from "@nibi/cua/host-display-contract";
 import { matchBrowserScreenshotImageIndices, type NodeReplRunResult } from "@nibi/core/repl";
 import type { NodeReplCallFacts } from "./call-ledger/contract.js";
+import { BARE_REFERENCE_REMINDER } from "./tool-contract.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 
 type EmbeddedContentBlock = CallToolResult["content"][number];
@@ -82,6 +83,16 @@ const NO_CALL_FACTS: NodeReplCallFacts = {
   computerUse: false,
 };
 
+// 裸引用提醒的触发名单：agent/tab/browser/app 分别对应两个官方 skill 的根/页/应用句柄。
+// 只认 `<handle> is not defined` 的 ReferenceError，不认 TypeError，避免误伤正常的空分支。
+const BARE_HANDLE_NAMES = new Set(["agent", "tab", "browser", "app"]);
+
+function isBareHandleReference(error: { name: string; message: string }): boolean {
+  if (error.name !== "ReferenceError") return false;
+  const identifier = /^(.*) is not defined$/.exec(error.message)?.[1]?.trim();
+  return identifier !== undefined && BARE_HANDLE_NAMES.has(identifier);
+}
+
 /**
  * 组装 MCP 工具结果。run 来自 Worker 的结果消息，cell 能冒充它，所以只当作内容；
  * 可信 key 只取主线程账本记下的 facts（20-node-repl-call-ledger.md「结果组装」）。
@@ -145,6 +156,7 @@ export function toMcpRunResult(
     // 模型结果文本的分析链路无法区分成功与失败。继续只返回结构化 error.message，
     // 不混入错误类型、堆栈或失败前日志，并让通用 bridge 根据 isError 投影稳定标记。
     textParts.push(run.error.message);
+    if (isBareHandleReference(run.error)) textParts.push(BARE_REFERENCE_REMINDER);
   } else {
     if (run.logs) textParts.push(run.logs);
     if (structuredResults.length === 0 && run.result !== undefined && !embedded) {

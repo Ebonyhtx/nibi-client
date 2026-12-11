@@ -28,6 +28,7 @@ function ledgerFacts(facts: Partial<NodeReplCallFacts> = {}): NodeReplCallFacts 
   return { cuaApps: [], browserScreenshots: [], browserUse: false, computerUse: false, ...facts };
 }
 import {
+  BARE_REFERENCE_REMINDER,
   NODE_REPL_DEFAULT_TIMEOUT_MS,
   NODE_REPL_SERVER_INSTRUCTIONS,
   JS_TOOL_DESCRIPTION,
@@ -216,7 +217,17 @@ describe("node_repl MCP server", () => {
     expect(JS_TOOL_DESCRIPTION).toContain(
       "Bootstrap the requested official capability in every call.",
     );
-    for (const text of [NODE_REPL_SERVER_INSTRUCTIONS, JS_TOOL_DESCRIPTION]) {
+    expect(JS_TOOL_DESCRIPTION).toContain("Bindings do not carry over between `js` calls");
+    expect(NODE_REPL_SERVER_INSTRUCTIONS).toContain("Every `js` call starts fresh.");
+    expect(BARE_REFERENCE_REMINDER).toContain("Nothing carries over between `js` calls");
+    expect(BARE_REFERENCE_REMINDER).toContain(
+      "Start the next call with the official skill's bootstrap",
+    );
+    for (const text of [
+      NODE_REPL_SERVER_INSTRUCTIONS,
+      JS_TOOL_DESCRIPTION,
+      BARE_REFERENCE_REMINDER,
+    ]) {
       for (const skillRule of [
         "get_app_state",
         "state_id",
@@ -231,9 +242,77 @@ describe("node_repl MCP server", () => {
         "nodeRepl.cwd",
         "setResponseMeta",
         "open_application",
+        "setupBrowserRuntime",
+        "setupComputerUseRuntime",
+        "getForUrl",
+        "agent.browsers",
+        "tabs.list",
       ]) {
         expect(text).not.toContain(skillRule);
       }
+    }
+  });
+
+  it("appends the bare-handle reminder when a js call references a handle it never created", async () => {
+    const textOf = (result: Awaited<ReturnType<Client["callTool"]>>) =>
+      result.content
+        .filter((block) => block.type === "text")
+        .map((block) => (block as { text: string }).text)
+        .join("\n");
+    const runJs = (code: string) =>
+      client.callTool({
+        name: "js",
+        arguments: { code, title: "验证裸引用提醒" },
+        _meta: requestMeta("session-1"),
+      });
+
+    for (const [code, errorLine] of [
+      [
+        'const browser = await agent.browsers.getForUrl("https://example.com/");',
+        "agent is not defined",
+      ],
+      ["const tabs = await browser.tabs.list();", "browser is not defined"],
+      ["await tab.screenshot();", "tab is not defined"],
+      ["await app.getAXState();", "app is not defined"],
+    ] as const) {
+      const result = await runJs(code);
+      const text = textOf(result);
+
+      expect(result.isError).toBe(true);
+      expect(text).toBe(`${errorLine}\n${BARE_REFERENCE_REMINDER}`);
+    }
+  });
+
+  it("does not append the bare-handle reminder for undefined locals or unrelated errors", async () => {
+    const textOf = (result: Awaited<ReturnType<Client["callTool"]>>) =>
+      result.content
+        .filter((block) => block.type === "text")
+        .map((block) => (block as { text: string }).text)
+        .join("\n");
+    const runJs = (code: string) =>
+      client.callTool({
+        name: "js",
+        arguments: { code, title: "验证无关错误不追加提醒" },
+        _meta: requestMeta("session-1"),
+      });
+
+    for (const [code, expectedError] of [
+      [
+        "const tabs = []; const tab = tabs.find(() => false); await tab.screenshot();",
+        "Cannot read properties of undefined (reading 'screenshot')",
+      ],
+      [
+        'const agent = undefined; await agent.browsers.getForUrl("https://example.com/");',
+        "Cannot read properties of undefined (reading 'browsers')",
+      ],
+      ["await myHelper();", "myHelper is not defined"],
+    ] as const) {
+      const result = await runJs(code);
+      const text = textOf(result);
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain(expectedError);
+      expect(text).not.toContain("REMINDER");
     }
   });
 
