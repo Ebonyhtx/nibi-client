@@ -806,6 +806,8 @@ export type ModelNetworkStatusPayload = ModelNetworkStatusEvent;
 export type ModelAnomalyWarningCategory =
   | "tool_call_budget"
   | "repeated_tool_call"
+  | "repeated_tool_result"
+  | "repetition_loop"
   | "provider_finish_mismatch"
   | "malformed_tool_call";
 

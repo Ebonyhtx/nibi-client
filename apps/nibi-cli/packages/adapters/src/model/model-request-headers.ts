@@ -1,16 +1,26 @@
 const MODEL_AUTH_HEADER_NAMES = new Set(["authorization", "x-api-key"]);
 export const MODEL_QUERY_SOURCE_HEADER = "x-nibi-query-source";
+/** 模型异常兜底触发的请求标记 header。 */
+export const MODEL_ANOMALY_GUARD_HEADER = "x-nibi-anomaly-guard";
+/** 只能由调用上下文生成的归因头：provider 静态值和 SDK 默认值一律剔除，缺失时也不回退。 */
+const MODEL_CONTEXT_OWNED_HEADER_NAMES = new Set([
+  MODEL_QUERY_SOURCE_HEADER,
+  MODEL_ANOMALY_GUARD_HEADER,
+]);
 
-/** 请求用途由调用上下文拥有，不能从 Provider 静态配置或 SDK 默认 header 继承。 */
-export function withoutModelQuerySourceHeader(
+/** 请求用途与异常兜底标记由调用上下文拥有，不能从 Provider 静态配置或 SDK 默认 header 继承。 */
+export function withoutContextOwnedModelHeaders(
   headers: Readonly<Record<string, string>> | undefined,
 ): Record<string, string> {
   return Object.fromEntries(
     Object.entries(headers ?? {}).filter(
-      ([name]) => name.toLowerCase() !== MODEL_QUERY_SOURCE_HEADER,
+      ([name]) => !MODEL_CONTEXT_OWNED_HEADER_NAMES.has(name.toLowerCase()),
     ),
   );
 }
+
+/** 兼容既有导出名称。 */
+export const withoutModelQuerySourceHeader = withoutContextOwnedModelHeaders;
 
 /** 账号认证由请求期 owner 决定，静态默认值和 Personal 配置不能覆盖新凭据。 */
 export function withoutModelAuthHeaders(

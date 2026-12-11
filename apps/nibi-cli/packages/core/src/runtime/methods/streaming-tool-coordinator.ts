@@ -54,6 +54,7 @@ export function createStreamingToolCoordinator(
   const acceptedToolCalls = new Map<string, { call: ToolCall; error?: Error }>();
   let discardedReasoningBytes = 0;
   let discardedTextBytes = 0;
+  let discardedToolInputBytes = 0;
 
   const abortOnTurnCancel = () => abortController.abort();
   state.turnAbortSignal.addEventListener("abort", abortOnTurnCancel, { once: true });
@@ -190,6 +191,10 @@ export function createStreamingToolCoordinator(
       discardedTextBytes += new TextEncoder().encode(text).byteLength;
     },
 
+    recordToolInputDelta(text: string) {
+      discardedToolInputBytes += new TextEncoder().encode(text).byteLength;
+    },
+
     async recoverFromModelFailure(
       error: unknown,
       assistantCreatedAt: number,
@@ -208,6 +213,7 @@ export function createStreamingToolCoordinator(
           assistantCreatedAt,
           discardedReasoningBytes,
           discardedTextBytes,
+          discardedToolInputBytes,
           error,
           options: recoveryEventOptions,
           runtime,

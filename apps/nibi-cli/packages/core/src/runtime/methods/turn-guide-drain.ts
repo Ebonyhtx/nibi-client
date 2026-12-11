@@ -62,5 +62,7 @@ export async function drainInlineGuideForNextRequest(
   }
   state.repeatedToolCallSignature = undefined;
   state.repeatedToolCallStreakCount = 0;
+  state.repeatedToolResultHistory = undefined;
+  state.repeatedToolResultWarnedKeys = undefined;
   return true;
 }

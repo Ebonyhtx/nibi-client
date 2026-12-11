@@ -46,6 +46,7 @@ import type {
   FilePartSource,
   ModelRequestAdmission,
   Model,
+  ModelAnomalyGuardMarker,
   ModelNetworkStatusEvent,
   ModelMessageContentBlock,
   ModelReasoningContentBlock,
@@ -909,8 +910,10 @@ export interface RunModelTextRequestOptions {
   onStreamReasoningDelta?: (text: string) => void;
   onStreamTextDelta?: (text: string) => void;
   onStreamToolCall?: (toolCall: ModelToolCall) => void;
+  onStreamToolInputDelta?: (toolCallId: string, delta: string) => void;
   onModelNetworkStatus?: (event: ModelNetworkStatusEvent) => void;
   streamRecovery?: ModelStreamRecoveryStatus;
+  anomalyGuardMarkers?: readonly ModelAnomalyGuardMarker[];
   tools: ModelToolContract[];
   traceContext: TraceContext;
 }

@@ -81,6 +81,7 @@ function invocationContext(request: ModelTextRequest): ModelInvocationContext {
     statusSink: request.statusSink,
     streamIdleTimeoutRetryNumber: request.streamIdleTimeoutRetryNumber,
     streamRecovery: request.streamRecovery,
+    anomalyGuardMarkers: request.anomalyGuardMarkers,
     traceContext: request.traceContext,
   };
 }

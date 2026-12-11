@@ -238,7 +238,7 @@ describe("AgentRuntime model anomaly guards", () => {
       },
       handler: async () => {
         executedToolCount += 1;
-        return "ok";
+        return `ok-${executedToolCount}`;
       },
     });
 
@@ -327,7 +327,7 @@ describe("AgentRuntime model anomaly guards", () => {
       },
       handler: async () => {
         executedToolCount += 1;
-        return "ok";
+        return `ok-${executedToolCount}`;
       },
     });
 

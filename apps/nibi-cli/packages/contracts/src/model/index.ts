@@ -190,6 +190,9 @@ interface ModelNetworkStatusBase {
   modelCall?: ResolvedModelApiCallObservation;
 }
 
+/** 模型异常兜底触发的请求标记，写入 `x-nibi-anomaly-guard` header 供线上统计识别。 */
+export type ModelAnomalyGuardMarker = "repetition_loop_resend" | "repeated_tool_result_reminder";
+
 export interface ModelStreamRecoveryStatus {
   attemptId: string;
   retryNumber: number;

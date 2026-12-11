@@ -11,7 +11,10 @@ import type {
 } from "@nibi/contracts";
 import { ModelApiActorKind, ModelApiOperation, ModelRequestSessionType } from "@nibi/contracts";
 import { isOpenCodeGoBaseUrl } from "./opencode-session.js";
-import { MODEL_QUERY_SOURCE_HEADER } from "./model-request-headers.js";
+import {
+  MODEL_ANOMALY_GUARD_HEADER,
+  MODEL_QUERY_SOURCE_HEADER,
+} from "./model-request-headers.js";
 import type { ModelStatusContext } from "./runner-status.js";
 
 const MODEL_TRACE_HEADER = "x-nibi-trace-id";
@@ -25,6 +28,11 @@ const SESSION_ID_INTERNAL_PREFIX = "sess_";
 const SESSION_ID_SUBAGENT_PREFIX = "subagent_agent_";
 const QUERY_ID_INTERNAL_PREFIX = "query_";
 const QUERY_SOURCE_HEADER_VALUE_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/u;
+const ANOMALY_GUARD_SEPARATOR = ",";
+const ANOMALY_GUARD_MARKER_VALUES = new Set([
+  "repetition_loop_resend",
+  "repeated_tool_result_reminder",
+]);
 
 export function createModelRequestAttributionHeaders(
   statusContext: ModelStatusContext,
@@ -35,6 +43,7 @@ export function createModelRequestAttributionHeaders(
   // querySource 是观测标识；非法字符或过长值只省略，避免 HTTP 头校验阻断模型请求。
   const querySourceHeaderValue =
     querySource && QUERY_SOURCE_HEADER_VALUE_PATTERN.test(querySource) ? querySource : undefined;
+  const anomalyGuardHeaderValue = anomalyGuardHeaderValueOf(statusContext.anomalyGuardMarkers);
   const openCodeSessionHeaderValue = isOpenCodeGoBaseUrl(statusContext.baseURL)
     ? sessionHeaderValue
     : undefined;
@@ -47,9 +56,17 @@ export function createModelRequestAttributionHeaders(
     [MODEL_TRACE_HEADER]: statusContext.traceId,
     ...(queryHeaderValue ? { [MODEL_QUERY_HEADER]: queryHeaderValue } : {}),
     ...(querySourceHeaderValue ? { [MODEL_QUERY_SOURCE_HEADER]: querySourceHeaderValue } : {}),
+    ...(anomalyGuardHeaderValue ? { [MODEL_ANOMALY_GUARD_HEADER]: anomalyGuardHeaderValue } : {}),
     ...(sessionHeaderValue ? { [MODEL_SESSION_HEADER]: sessionHeaderValue } : {}),
     ...(openCodeSessionHeaderValue ? { "x-opencode-session": openCodeSessionHeaderValue } : {}),
   };
+}
+
+/** 已知标记去重、字典序拼接；出现未知值时整头省略，避免影响正常请求。 */
+function anomalyGuardHeaderValueOf(markers: readonly string[] | undefined): string | undefined {
+  if (markers === undefined || markers.length === 0) return undefined;
+  if (!markers.every((marker) => ANOMALY_GUARD_MARKER_VALUES.has(marker))) return undefined;
+  return [...new Set(markers)].sort().join(ANOMALY_GUARD_SEPARATOR);
 }
 
 export function resolveModelRequestSessionType(

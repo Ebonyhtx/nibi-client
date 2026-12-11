@@ -168,7 +168,7 @@ modules:
     publicEntrypoints:
       - packages/shared/src/feedback-privacy/index.ts
       - packages/shared/src/feedback-privacy/contract.ts
-    layers: {app: "."}
+    layers: { app: "." }
     owner: desktop
   - id: stream-animate
     roots: [packages/stream-animate/src]
@@ -2116,3 +2116,11 @@ exceptions:
       - packages/desktop/src/host/cuaActivitySnapshot.ts
     reason: >-
       CUA 原生光标旁的展示层新增两个文件：标签透明窗口（跟随 Helper 活动落点、无焦点、 鼠标穿透）与「Helper 快照 → 展示事件」的纯映射（曾漏转 nativeCursor 导致双光标）。 两者只服务桌面展示，不新增跨模块依赖（仅用已有 shared 契约与 Electron）， desktop 主进程仍是 managed:false 的遗留模块，按路径准入这两个文件， 接管整个 desktop/src 不在本次范围。
+
+  - id: model-anomaly-fallbacks-repetition-guard
+    rule: unmanaged-new-file
+    paths:
+      - apps/nibi-cli/packages/core/src/runtime/helpers/repetition-loop.ts
+      - apps/nibi-cli/packages/core/src/runtime/methods/turn-repetition-guard.ts
+    reason: >-
+      单轮重复循环检测与流式拦截（§5）移植自上游 v4.2.0，按既有 runtime/helpers 与 runtime/methods 目录组织，不新增跨层依赖；nibi-cli core 整体仍是 managed:false 的遗留运行时，按路径准入这两个新文件。

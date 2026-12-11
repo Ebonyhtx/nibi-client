@@ -2,6 +2,7 @@ import type {
   CompactPhase,
   CompactReason,
   MessageId,
+  ModelAnomalyGuardMarker,
   ModelStreamRecoveryStatus,
   Model,
   OutputStylePromptConfig,
@@ -94,6 +95,10 @@ export interface RegularTurnLoopState {
   reactiveCompactAttemptedInCurrentModelStep: boolean;
   repeatedToolCallSignature?: string;
   repeatedToolCallStreakCount: number;
+  repeatedToolResultHistory?: string[][];
+  repeatedToolResultWarnedKeys?: string[];
+  repetitionLoopResendCount?: number;
+  pendingAnomalyGuardMarkers?: ModelAnomalyGuardMarker[];
   pendingStreamRecoveryRequest?: PendingStreamRecoveryRequest;
   stopHookContinuationCount: number;
   /** 最终成功 product turn 的 raw transcript 起点；只有确认不再 continue 时才赋值。 */

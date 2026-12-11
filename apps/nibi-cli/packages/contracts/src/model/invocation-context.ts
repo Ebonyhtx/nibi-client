@@ -8,6 +8,7 @@ import type {
   ModelRequestSessionType,
   ModelRetryBudget,
   ModelStatusSink,
+  ModelAnomalyGuardMarker,
   ModelStreamRecoveryStatus,
 } from "./index.js";
 
@@ -29,6 +30,8 @@ export interface ModelInvocationContext {
   traceContext?: TraceContext;
   streamIdleTimeoutRetryNumber?: number;
   streamRecovery?: ModelStreamRecoveryStatus;
+  /** 模型异常兜底触发的请求标记；adapter 写入 `x-nibi-anomaly-guard`，不进 provider 请求体。 */
+  anomalyGuardMarkers?: readonly ModelAnomalyGuardMarker[];
   preserveProviderStreamBoundaries?: boolean;
   refreshRuntimeHeadersBeforeAttempt?: (input: {
     accountAccess?: NibiProviderAccountAccess;

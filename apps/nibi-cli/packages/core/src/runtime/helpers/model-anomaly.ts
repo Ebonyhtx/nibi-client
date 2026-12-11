@@ -1,4 +1,20 @@
+import { createHash } from "node:crypto";
+import { TASK_OUTPUT_ALIASES, TASK_OUTPUT_TOOL_NAME, TASK_STOP_TOOL_NAME } from "@nibi/contracts";
 import type { ModelAnomalyGuardConfig, ModelToolCall, ToolCallId } from "../deps.js";
+
+const DEFAULT_REPEATED_TOOL_RESULT_WARNING_THRESHOLD = 2;
+const REPEATED_TOOL_RESULT_WINDOW_BATCHES = 10;
+const REPEATED_TOOL_RESULT_EXEMPT_TOOL_NAMES: ReadonlySet<string> = new Set([
+  TASK_OUTPUT_TOOL_NAME,
+  ...TASK_OUTPUT_ALIASES,
+  TASK_STOP_TOOL_NAME,
+  "TodoRead",
+  "TodoWrite",
+  "CronList",
+  "GetWorkflowRun",
+  "ListWorkflowRuns",
+  "WaitForMcpServers",
+]);
 
 interface RepeatedToolCallWarningState {
   anomalyWarningsInjected: number;
@@ -7,6 +23,27 @@ interface RepeatedToolCallWarningState {
 }
 
 interface RepeatedToolCallWarningObservation {
+  observedCount: number;
+  threshold: number;
+  toolCallId: ToolCallId;
+  toolName: string;
+  warningInjected: boolean;
+}
+
+interface RepeatedToolResultWarningState {
+  anomalyWarningsInjected: number;
+  repeatedToolResultHistory?: string[][];
+  repeatedToolResultWarnedKeys?: string[];
+}
+
+export interface SettledToolCallForAnomaly {
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+  resultContent: unknown;
+}
+
+interface RepeatedToolResultWarningObservation {
   observedCount: number;
   threshold: number;
   toolCallId: ToolCallId;
@@ -61,6 +98,53 @@ export function detectRepeatedToolCallWarnings(
   return observations;
 }
 
+export function detectRepeatedToolResultWarnings(
+  settled: readonly SettledToolCallForAnomaly[],
+  state: RepeatedToolResultWarningState,
+  config: Partial<ModelAnomalyGuardConfig> | undefined,
+): RepeatedToolResultWarningObservation[] {
+  const threshold =
+    config?.repeatedToolResultWarningThreshold ?? DEFAULT_REPEATED_TOOL_RESULT_WARNING_THRESHOLD;
+  const maxBudgetWarningsPerTurn = config?.maxBudgetWarningsPerTurn ?? 3;
+  if (threshold <= 0 || settled.length === 0) return [];
+
+  const batchKeys: string[] = [];
+  const keyedCalls: { key: string; call: SettledToolCallForAnomaly }[] = [];
+  for (const call of settled) {
+    if (REPEATED_TOOL_RESULT_EXEMPT_TOOL_NAMES.has(call.toolName)) continue;
+    const key = `${buildRepeatedToolCallSignature(call.toolName, call.input)}#${digest(stableJson(call.resultContent))}`;
+    if (batchKeys.includes(key)) continue;
+    batchKeys.push(key);
+    keyedCalls.push({ key, call });
+  }
+  const history = [...(state.repeatedToolResultHistory ?? []), batchKeys].slice(
+    -REPEATED_TOOL_RESULT_WINDOW_BATCHES,
+  );
+  state.repeatedToolResultHistory = history;
+  const warnedKeys = state.repeatedToolResultWarnedKeys ?? [];
+
+  const observations: RepeatedToolResultWarningObservation[] = [];
+  for (const { key, call } of keyedCalls) {
+    if (warnedKeys.includes(key)) continue;
+    const observedCount = history.filter((keys) => keys.includes(key)).length;
+    if (observedCount < threshold) continue;
+    warnedKeys.push(key);
+    const warningInjected = state.anomalyWarningsInjected < maxBudgetWarningsPerTurn;
+    if (warningInjected) {
+      state.anomalyWarningsInjected += 1;
+    }
+    observations.push({
+      observedCount,
+      threshold,
+      toolCallId: call.toolCallId as ToolCallId,
+      toolName: call.toolName,
+      warningInjected,
+    });
+  }
+  state.repeatedToolResultWarnedKeys = warnedKeys;
+  return observations;
+}
+
 export function detectToolCallBudgetWarning(
   currentToolCallCount: number,
   newToolCallCount: number,
@@ -101,6 +185,13 @@ export function buildRepeatedToolCallReminderBody(
   ].join("\n");
 }
 
+export function buildRepeatedToolResultReminderBody(toolName: string): string {
+  return [
+    `You just called ${toolName} with exactly the same input as an earlier call in this turn, and got exactly the same result.`,
+    "Repeating it will not change the outcome. If you are deliberately waiting for something to change, that is fine; otherwise, use the existing result and take a different next step.",
+  ].join("\n");
+}
+
 export function buildToolCallBudgetReminderBody(observedCount: number): string {
   return [
     `This turn has already made ${observedCount} tool calls.`,
@@ -108,11 +199,15 @@ export function buildToolCallBudgetReminderBody(observedCount: number): string {
   ].join("\n");
 }
 
-function buildRepeatedToolCallSignature(toolName: string, input: unknown): string {
+export function buildRepeatedToolCallSignature(toolName: string, input: unknown): string {
   return `${JSON.stringify(toolName)}:${stableJson(input)}`;
 }
 
-function stableJson(value: unknown): string {
+function digest(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export function stableJson(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((item) => stableJson(item)).join(",")}]`;
   }

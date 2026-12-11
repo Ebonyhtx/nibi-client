@@ -280,6 +280,7 @@ export async function executeToolCallsForModelStep(
   await handleToolCallAnomalyWarnings(this, state, {
     modelTraceContext: options.modelTraceContext,
     toolCalls: options.toolCalls,
+    results,
   });
   await persistToolModelStepFinish(this, state, options);
   if (coreToolCalls.length > 0 && results.length === coreToolCalls.length) {
