@@ -426,7 +426,12 @@ export * from "./clientConfig.js";
 export * from "./pluginStoreOrdering.js";
 export * from "./marketingTouch.js";
 export * from "./session-debug.js";
-export { redactFeedbackText } from "./feedbackPrivacy.js";
+export {
+  isTokenCountKeyName,
+  redactDiagnosticLogText,
+  redactFeedbackText,
+  sanitizeSensitiveLogChunk,
+} from "./feedback-privacy/index.js";
 
 export * from "./conversationSelection.js";
 export * from "./attachment-source.js";

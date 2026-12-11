@@ -350,7 +350,7 @@ describe("反馈归档隐私边界", () => {
         JSON.stringify({ error: 'failed config: {"apiKey":"embedded-canary"}' }),
         '[info] {"apiKey":"prefix-canary"} {"status":401}',
         '[info] details {\n "input": {"value":"multiline-canary"}\n}',
-        '[info] {"privateKey": {\n "value":"truncated-canary"',
+        '[info] {"privateKey": {"value":"truncated-canary"',
       ].join("\n"),
     );
     await writeFile(
@@ -374,31 +374,77 @@ describe("反馈归档隐私边界", () => {
       const all = [...entries.values()].join("\n");
       for (const secret of [
         "database-canary",
-        "opaque-path-canary",
-        "webhook-path-canary",
-        "reset-path-canary",
-        "object-path-canary",
-        "sig-canary",
         "config-canary",
         "rollout-canary",
         "nested-canary",
         "jsonl-canary",
         "embedded-canary",
         "prefix-canary",
-        "multiline-canary",
         "truncated-canary",
+        "sig-canary",
         "utf16-canary",
-        "prompt-canary",
         "old-canary",
         "outside-canary",
       ])
         expect(all).not.toContain(secret);
       expect(all).toContain("failed");
       expect(all).not.toContain("hostname:");
+      // diagnostic 日志保留排障所需 URL 路径、message 与非敏感字段
+      expect(entries.get("logs/main.log")).toContain("https://example.com/opaque-path-canary");
+      expect(entries.get("logs/mixed.log")).toContain("https://example.com/reset/");
+      expect(entries.get("logs/mixed.log")).toContain(
+        "https://files.example.com/object-path-canary?X-Amz-Signature=***REDACTED***",
+      );
     } finally {
       await cleanupLogArchive(archive.path);
     }
   }
+
+  it("model-io rollout 源严格脱敏正文，diagnostic 日志保留消息与路径且缺 END 私钥不吞后文", async () => {
+    await withTempDir(async (root) => {
+      const logsDir = join(root, "logs");
+      const rolloutDir = join(root, "rollout");
+      await mkdir(logsDir, { recursive: true });
+      await mkdir(rolloutDir, { recursive: true });
+      const secret = "sk-upload-secret-canary";
+      const keptLine = "[2026-12-01 19:40:00.000] [info] after truncated key";
+      await writeFile(
+        join(logsDir, "app.log"),
+        [
+          `[2026-12-01 19:38:36.000] [debug] cert -----BEGIN RSA PRIVATE KEY----- FAKE_SECRET ${secret}`,
+          keptLine,
+          JSON.stringify({ message: "request failed", inputTokens: 4200, token: secret }),
+        ].join("\n"),
+      );
+      await writeFile(
+        join(rolloutDir, "trace.jsonl"),
+        JSON.stringify({
+          type: "request",
+          messages: [{ role: "user", content: "private-rollout-body" }],
+          apiKey: secret,
+        }),
+      );
+      const archive = await createFeedbackDiagnosticArchive({
+        sources: [
+          { directory: logsDir, archivePrefix: "logs" },
+          { directory: rolloutDir, archivePrefix: ".nibi/cli/rollout", contentPolicy: "model-io" },
+        ],
+        outputRootDir: join(root, "archives"),
+      });
+      try {
+        const entries = await readZipEntries(archive.path);
+        const appLog = entries.get("logs/app.log") ?? "";
+        expect(appLog).toContain(keptLine);
+        expect(appLog).toContain('"inputTokens":4200');
+        expect(appLog).not.toContain(secret);
+        const rollout = entries.get(".nibi/cli/rollout/trace.jsonl") ?? "";
+        expect(rollout).not.toContain("private-rollout-body");
+        expect(rollout).not.toContain(secret);
+      } finally {
+        await cleanupLogArchive(archive.path);
+      }
+    });
+  });
 
   it.each([false, true])("full=%s 只收集近期文本诊断并对整个 ZIP 检查敏感值", async (full) => {
     await withTempDir(async (dataBaseDir) => {

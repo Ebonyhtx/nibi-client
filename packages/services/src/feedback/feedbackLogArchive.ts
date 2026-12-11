@@ -4,7 +4,16 @@ import { arch, platform, release } from "node:os";
 import { join, posix } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { ZipFile } from "yazl";
-import { redactFeedbackText, NIBI_VERSION, NIBI_COMMIT } from "@nibi/shared";
+import {
+  redactDiagnosticLogText,
+  redactFeedbackText,
+  NIBI_VERSION,
+  NIBI_COMMIT,
+  CLI_MEMORY_FILE_PATTERN,
+  CLI_MEMORY_MAX_FILE_BYTES,
+  CLI_MEMORY_MAX_FILES,
+  sanitizeCliMemoryDiagnostic,
+} from "@nibi/shared";
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 32 * 1024 * 1024;
@@ -17,18 +26,23 @@ export interface FeedbackLogSource {
   includeFileNames?: readonly string[];
   /** 默认只收集本地当天修改的文件；配置文件可关闭该限制。 */
   onlyCurrentDay?: boolean;
-  /** 配置文件使用结构化安全投影，避免把插件自定义敏感项上传。 */
-  contentPolicy?: "diagnostic" | "cli-config";
+  /**
+   * 配置文件使用结构化安全投影，避免把插件自定义敏感项上传。
+   * diagnostic（默认）与手动导出共用日志脱敏；model-io 是 CLI rollout 的模型请求/回复原文，仍按严格规则删除正文。
+   */
+  contentPolicy?: "diagnostic" | "model-io" | "cli-config" | "cli-memory";
 }
 
-function decodeDiagnosticLog(buffer: Buffer): string | null {
+function diagnosticEncoding(buffer: Buffer): "utf-8" | "utf-16le" | "utf-16be" {
+  return buffer[0] === 0xff && buffer[1] === 0xfe
+    ? "utf-16le"
+    : buffer[0] === 0xfe && buffer[1] === 0xff
+      ? "utf-16be"
+      : "utf-8";
+}
+
+function decodeDiagnosticLog(buffer: Buffer, encoding = diagnosticEncoding(buffer)): string | null {
   try {
-    const encoding =
-      buffer[0] === 0xff && buffer[1] === 0xfe
-        ? "utf-16le"
-        : buffer[0] === 0xfe && buffer[1] === 0xff
-          ? "utf-16be"
-          : "utf-8";
     const text = new TextDecoder(encoding, { fatal: true }).decode(buffer);
     for (const character of text) {
       const code = character.charCodeAt(0);
@@ -38,6 +52,46 @@ function decodeDiagnosticLog(buffer: Buffer): string | null {
   } catch {
     return null;
   }
+}
+
+function decodeDiagnosticTail(
+  buffer: Buffer,
+  encoding: ReturnType<typeof diagnosticEncoding>,
+  jsonLines: boolean,
+): string | null {
+  const newline =
+    encoding === "utf-8"
+      ? Buffer.from([10])
+      : Buffer.from(encoding === "utf-16le" ? [10, 0] : [0, 10]);
+  const width = newline.length;
+  let first = -1;
+  let last = -1;
+  for (
+    let index = buffer.indexOf(newline);
+    index >= 0;
+    index = buffer.indexOf(newline, index + width)
+  ) {
+    if (index % width === 0) {
+      if (first < 0) first = index;
+      last = index;
+    }
+  }
+  if (first < 0 || last <= first) return "";
+  const text = decodeDiagnosticLog(buffer.subarray(first + width, last + width), encoding);
+  if (text === null) return null;
+  return text
+    .split(/\r?\n/)
+    .filter((line) => {
+      if (/^\[\d{4}-\d{2}-\d{2}[ T][^\]]+\] \[(?:debug|info|warn|error)\]/i.test(line)) return true;
+      if (!jsonLines || !line.startsWith("{")) return false;
+      try {
+        return typeof JSON.parse(line) === "object";
+      } catch {
+        return false;
+      }
+    })
+    .map((line) => `${line}\n`)
+    .join("");
 }
 
 type SafeScalarType = "boolean" | "number" | "string";
@@ -151,7 +205,16 @@ function sanitizeCliConfig(text: string): string | null {
     );
     if (section) projection[sectionDefinition.key] = section;
   }
-  return redactFeedbackText(JSON.stringify(projection, null, 2), { diagnostic: true });
+  return redactDiagnosticLogText(JSON.stringify(projection, null, 2));
+}
+
+function sanitizeCliMemory(text: string): string | null {
+  try {
+    const record = sanitizeCliMemoryDiagnostic(JSON.parse(text));
+    return record ? `${JSON.stringify(record)}\n` : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 反馈上传唯一归档入口：白名单来源、有界读取、无法安全解码时禁止原文兜底。 */
@@ -175,25 +238,51 @@ export async function createFeedbackDiagnosticArchive(options: {
   const skipLogFile = (reason: string) => {
     skippedLogFilesByReason[reason] = (skippedLogFilesByReason[reason] ?? 0) + 1;
   };
+  let truncatedLogFiles = 0;
   let totalBytes = 0;
   let visited = 0;
   const budget = Math.min(options.maxTotalBytes ?? MAX_TOTAL_BYTES, MAX_TOTAL_BYTES);
   try {
     options.onProgress?.({ processedBytes: 0, totalBytes: 0 });
-    for (const source of options.sources) {
-      // 不跟随诊断根目录本身的链接；规范化系统目录别名（如 macOS /var）。
-      const root = await realpath(source.directory).catch(() => null);
-      if (!root || !(await lstat(source.directory).catch(() => null))?.isDirectory()) continue;
+    const availableSources = await Promise.all(
+      options.sources.map(async (source) => {
+        // 不跟随诊断根目录本身的链接；规范化系统目录别名（如 macOS /var）。
+        const root = await realpath(source.directory).catch(() => null);
+        return root && (await lstat(source.directory).catch(() => null))?.isDirectory()
+          ? { ...source, root }
+          : undefined;
+      }),
+    );
+    const sources = availableSources
+      .filter((source) => source !== undefined)
+      .sort(
+        (a, b) =>
+          Number(b.contentPolicy === "cli-memory") - Number(a.contentPolicy === "cli-memory") ||
+          Number(Boolean(b.includeFileNames || b.exitLogsOnly)) -
+            Number(Boolean(a.includeFileNames || a.exitLogsOnly)),
+      );
+    for (const [sourceIndex, source] of sources.entries()) {
+      const { root } = source;
+      const remainingSources = sources.length - sourceIndex;
+      const sourceByteLimit = totalBytes + Math.floor((budget - totalBytes) / remainingSources);
+      const sourceVisitLimit = visited + Math.floor((2000 - visited) / remainingSources);
+      let memoryFiles = 0;
       const walk = async (directory: string, prefix: string, depth: number): Promise<void> => {
-        if (depth > 4 || visited >= 2000) return;
+        if (depth > 4 || visited >= sourceVisitLimit) return;
         const names = await readdir(directory, { withFileTypes: true }).catch(() => []);
         for (const entry of names.sort((a, b) => a.name.localeCompare(b.name))) {
-          if (++visited > 2000) return;
+          if (visited >= sourceVisitLimit) return;
+          visited += 1;
           if (entry.isSymbolicLink()) continue;
           const absolutePath = join(directory, entry.name);
           const name = posix.join(prefix, entry.name);
           const isExplicitFileSource = source.includeFileNames !== undefined;
-          if (entry.isDirectory() && !source.exitLogsOnly && !isExplicitFileSource) {
+          if (
+            entry.isDirectory() &&
+            !source.exitLogsOnly &&
+            !isExplicitFileSource &&
+            source.contentPolicy !== "cli-memory"
+          ) {
             await walk(absolutePath, name, depth + 1);
             continue;
           }
@@ -206,19 +295,25 @@ export async function createFeedbackDiagnosticArchive(options: {
                   : /(?:\.log(?:\.\d+)?|\.jsonl|\.ndjson)$/i.test(entry.name)))
           )
             continue;
+          if (
+            source.contentPolicy === "cli-memory" &&
+            (!CLI_MEMORY_FILE_PATTERN.test(entry.name) || memoryFiles >= CLI_MEMORY_MAX_FILES)
+          )
+            continue;
           if ((await realpath(absolutePath).catch(() => null)) !== absolutePath) {
             skipLogFile("unsafe-path");
             continue;
           }
           const info = await lstat(absolutePath).catch(() => null);
-          if (
-            !info?.isFile() ||
-            info.nlink !== 1 ||
-            info.size > MAX_FILE_BYTES ||
-            totalBytes + info.size > budget ||
-            (source.onlyCurrentDay !== false && !isToday(info.mtimeMs))
-          ) {
-            skipLogFile("metadata-policy");
+          const metadataFailure = !info?.isFile()
+            ? "not-regular-file"
+            : info.nlink !== 1
+              ? "hard-link"
+              : source.onlyCurrentDay !== false && !isToday(info.mtimeMs)
+                ? "not-current-day"
+                : null;
+          if (metadataFailure || !info) {
+            skipLogFile(metadataFailure ?? "not-regular-file");
             continue;
           }
           // O_NOFOLLOW 防止检查后把文件替换为链接；按打开后的 inode 再校验。
@@ -237,45 +332,91 @@ export async function createFeedbackDiagnosticArchive(options: {
               opened.nlink !== 1 ||
               opened.ino !== info.ino ||
               opened.dev !== info.dev ||
-              (source.onlyCurrentDay !== false && !isToday(opened.mtimeMs)) ||
-              opened.size > MAX_FILE_BYTES ||
-              totalBytes + opened.size > budget
+              (source.onlyCurrentDay !== false && !isToday(opened.mtimeMs))
             ) {
               skipLogFile("opened-file-policy");
               continue;
             }
-            // 日志追加是正常场景：只读打开时确认的长度，后续追加留待下次归档。
-            // 不能用 size+1 探测增长并丢弃整份 active 日志；短读则仍保守跳过。
-            const bytes = Buffer.alloc(opened.size);
+            const fileLimit =
+              source.contentPolicy === "cli-memory" ? CLI_MEMORY_MAX_FILE_BYTES : MAX_FILE_BYTES;
+            const limit = Math.min(fileLimit, sourceByteLimit - totalBytes);
+            if (
+              limit <= 0 ||
+              ((source.contentPolicy === "cli-config" || source.contentPolicy === "cli-memory") &&
+                opened.size > limit)
+            ) {
+              skipLogFile(
+                limit >= fileLimit
+                  ? "file-size-limit"
+                  : sourceByteLimit < budget
+                    ? "source-size-limit"
+                    : "total-size-limit",
+              );
+              continue;
+            }
+            let offset = Math.max(0, opened.size - limit);
+            let encoding: ReturnType<typeof diagnosticEncoding> = "utf-8";
+            if (offset > 0) {
+              const header = Buffer.alloc(2);
+              await handle.read(header, 0, 2, 0);
+              encoding = diagnosticEncoding(header);
+              if (encoding !== "utf-8" && offset % 2 !== 0) offset += 1;
+            }
+            const bytes = Buffer.alloc(opened.size - offset);
             let length = 0;
             while (length < bytes.length) {
-              const read = await handle.read(bytes, length, bytes.length - length, length);
+              const read = await handle.read(bytes, length, bytes.length - length, offset + length);
               if (!read.bytesRead) break;
               length += read.bytesRead;
             }
-            if (length !== opened.size) {
+            if (length !== opened.size - offset) {
               skipLogFile("short-read");
               continue;
             }
-            const text = decodeDiagnosticLog(bytes.subarray(0, length));
+            const text =
+              offset > 0
+                ? decodeDiagnosticTail(bytes, encoding, /\.(?:jsonl|ndjson)$/i.test(name))
+                : decodeDiagnosticLog(bytes);
             if (text === null) {
               skipLogFile("unsupported-text");
               continue;
             }
-            const sanitizedText =
-              source.contentPolicy === "cli-config"
-                ? sanitizeCliConfig(text)
-                : redactFeedbackText(text, { diagnostic: true });
-            if (sanitizedText === null) {
-              skipLogFile("invalid-config");
+            if (offset > 0 && !text) {
+              skipLogFile("no-complete-record");
               continue;
             }
-            const data = Buffer.from(sanitizedText);
-            if (data.length > MAX_FILE_BYTES || totalBytes + data.length > budget) {
+            const sanitizedText =
+              source.contentPolicy === "cli-memory"
+                ? sanitizeCliMemory(text)
+                : source.contentPolicy === "cli-config"
+                  ? sanitizeCliConfig(text)
+                  : source.contentPolicy === "model-io"
+                    ? redactFeedbackText(text, { diagnostic: true })
+                    : redactDiagnosticLogText(text);
+            if (sanitizedText === null) {
+              skipLogFile(
+                source.contentPolicy === "cli-memory"
+                  ? "invalid-memory-diagnostic"
+                  : "invalid-config",
+              );
+              continue;
+            }
+            let data = Buffer.from(sanitizedText);
+            const outputTruncated =
+              data.length > limit &&
+              source.contentPolicy !== "cli-config" &&
+              source.contentPolicy !== "cli-memory";
+            if (outputTruncated) {
+              const boundary = data.indexOf(10, data.length - limit - 1);
+              if (boundary >= 0) data = data.subarray(boundary + 1);
+            }
+            if (!data.length || data.length > limit) {
               skipLogFile("redacted-size-limit");
               continue;
             }
+            if (source.contentPolicy === "cli-memory") memoryFiles += 1;
             entries.push({ name, data });
+            if (offset > 0 || outputTruncated) truncatedLogFiles += 1;
             totalBytes += Math.max(length, data.length);
           } finally {
             await handle.close();
@@ -299,9 +440,10 @@ export async function createFeedbackDiagnosticArchive(options: {
           `node: ${process.version}`,
           `os: ${platform()} ${release()} (${arch()})`,
           `includedLogFiles: ${entries.length}`,
+          `truncatedLogFiles: ${truncatedLogFiles}`,
           `skippedLogFiles: ${Object.values(skippedLogFilesByReason).reduce((sum, count) => sum + count, 0)}`,
           `skippedLogFilesByReason: ${JSON.stringify(skippedLogFilesByReason)}`,
-          "Scope: diagnostic text log files modified today (local time), plus an explicit non-sensitive CLI config projection; credentials and structured payloads redacted.",
+          "Scope: diagnostic text logs modified today (oversized logs retain complete tail records), bounded CLI memory evidence and a non-sensitive CLI config projection; credentials redacted, model I/O payloads removed.",
         ].join("\n"),
       ),
       "about.txt",

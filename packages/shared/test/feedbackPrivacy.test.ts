@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { redactFeedbackText } from "../src/feedbackPrivacy.js";
+import {
+  isTokenCountKeyName,
+  redactDiagnosticLogText,
+  redactFeedbackText,
+  sanitizeSensitiveLogChunk,
+} from "../src/index.js";
 
 describe("反馈文本脱敏", () => {
   it.each([false, true])("diagnostic=%s 隐藏路径型凭据，包括嵌套 JSON 和编码路径", (diagnostic) => {
@@ -142,5 +147,44 @@ describe("反馈文本脱敏", () => {
     expect(
       redactFeedbackText("input: first [canary] last-canary", { diagnostic: true }),
     ).not.toContain("canary");
+  });
+
+  it("白名单放行模型用量计数键但拦截凭证复数键，且缺 END 的私钥只截到行尾", () => {
+    expect(isTokenCountKeyName("inputTokens")).toBe(true);
+    expect(isTokenCountKeyName("cache_read_input_tokens")).toBe(true);
+    expect(isTokenCountKeyName("maxOutputTokens")).toBe(true);
+    expect(isTokenCountKeyName("usageInputTokens")).toBe(true);
+    expect(isTokenCountKeyName("refreshTokens")).toBe(false);
+    expect(isTokenCountKeyName("access_tokens")).toBe(false);
+
+    const log = [
+      "[2026-12-01 19:38:36.348] [debug] cert -----BEGIN RSA PRIVATE KEY----- FAKE_SECRET canary-pem",
+      "[2026-12-01 19:38:36.400] [info] next line preserved",
+      JSON.stringify({
+        message: "GET https://api.example.com/v1/chat?access_token=canary-query&page=2",
+        inputTokens: 1234,
+        hasAccessToken: false,
+        token: "canary-tok",
+      }),
+      "db postgres://user:canary-pwd@db.example.com/app",
+    ].join("\n");
+
+    const sanitizedUpload = redactDiagnosticLogText(log);
+    expect(sanitizedUpload).toContain("next line preserved");
+    expect(sanitizedUpload).toContain(
+      "https://api.example.com/v1/chat?access_token=***REDACTED***&page=2",
+    );
+    expect(sanitizedUpload).toContain('"inputTokens":1234');
+    expect(sanitizedUpload).toContain('"hasAccessToken":false');
+    expect(sanitizedUpload).not.toContain("canary-pem");
+    expect(sanitizedUpload).not.toContain("canary-query");
+    expect(sanitizedUpload).not.toContain("canary-tok");
+    expect(sanitizedUpload).not.toContain("canary-pwd");
+
+    const sanitizedExport = sanitizeSensitiveLogChunk(log);
+    expect(sanitizedExport).toContain("next line preserved");
+    expect(sanitizedExport).not.toContain("canary-pem");
+    expect(sanitizedExport).not.toContain("canary-tok");
+    expect(sanitizedExport).not.toContain("canary-pwd");
   });
 });

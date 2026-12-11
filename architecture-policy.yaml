@@ -161,6 +161,15 @@ modules:
   - id: formal-proof
     roots: [packages/formal-proof/src]
     managed: false
+  - id: feedback-privacy
+    roots: [packages/shared/src/feedback-privacy]
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/shared/src/feedback-privacy/index.ts
+      - packages/shared/src/feedback-privacy/contract.ts
+    layers: {app: "."}
+    owner: desktop
   - id: stream-animate
     roots: [packages/stream-animate/src]
     managed: true

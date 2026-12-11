@@ -607,13 +607,16 @@ describe("export logs archive", () => {
         expect(entries.has("certs/app-ca.pem")).toBe(false);
         expect(entries.get(".nibi/cli/log/agent.log")).toBe("agent-log");
         const configEntry = entries.get(".nibi/cli/config.json");
-        expect(configEntry).toContain('"model":"glm"');
-        expect(configEntry).toContain('"enabledPlugins"');
-        expect(configEntry).toContain('"example-plugin@example":true');
+        expect(configEntry).toBeDefined();
+        const configJson = JSON.parse(configEntry!);
+        expect(configJson).toMatchObject({
+          model: "glm",
+          plugins: { enabledPlugins: { "example-plugin@example": true } },
+          ui: { locale: "zh-CN", theme: "dark" },
+        });
         expect(configEntry).not.toContain("config-secret");
         expect(configEntry).not.toContain("plugin-secret");
         expect(configEntry).not.toContain('"options"');
-        expect(configEntry).toContain('"locale":"zh-CN"');
         expect(entries.get(".nibi/cli/rollout/trace.jsonl")).toBe("rollout-today");
         expect(entries.has(".nibi/cli/rollout/old-trace.jsonl")).toBe(false);
         expect(entries.has(".nibi/cli/debug/trace.jsonl")).toBe(false);
@@ -929,9 +932,7 @@ describe("export logs archive", () => {
         list: ["Bearer ***REDACTED***"],
       });
       const urlLine = JSON.parse(exportedLines[3]!) as { url: string; database: string };
-      expect(urlLine.url).toBe(
-        "https://example.com/callback?access_token=***REDACTED***&page=2",
-      );
+      expect(urlLine.url).toBe("https://example.com/callback?access_token=***REDACTED***&page=2");
       expect(urlLine.database).toBe(
         "postgres://***REDACTED***:***REDACTED***@db.internal:5432/app",
       );
@@ -968,7 +969,7 @@ describe("export logs archive", () => {
       const sourceFile = join(sourceDir, "logs", "too-deep.log");
       await mkdir(join(sourceDir, "logs"), { recursive: true });
       let deepValue: Record<string, unknown> = { token: "deep-secret" };
-      for (let depth = 0; depth < 80; depth += 1) {
+      for (let depth = 0; depth < 265; depth += 1) {
         deepValue = { nested: deepValue };
       }
       await writeFile(sourceFile, JSON.stringify(deepValue), "utf-8");
@@ -980,7 +981,8 @@ describe("export logs archive", () => {
       });
 
       const exported = await readFile(join(outputDir, "logs", "too-deep.log"), "utf-8");
-      expect(exported.trim()).toBe("***REDACTED***");
+      const parsed = JSON.parse(exported.trim()) as { exportRedaction?: string };
+      expect(parsed.exportRedaction).toContain("nested deeper than 256 levels");
       expect(exported).not.toContain("deep-secret");
     });
   });

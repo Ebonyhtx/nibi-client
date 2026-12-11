@@ -66,6 +66,56 @@ describe("Node logging adapter", () => {
     }
   });
 
+  it("keeps allowlisted token counts and flags while redacting numeric secrets", async () => {
+    const logDir = await mkdtemp(join(tmpdir(), "nibi-log-usage-"));
+    const usage = {
+      inputTokens: 812345,
+      cacheReadTokens: 798000,
+      usageInputTokens: 812345,
+      providerBaseTokenCount: 230001,
+      providerCacheReadTokens: 798000,
+      estimatedTokenCount: 24000,
+      inputBudgetTokens: 990000,
+      maxOutputTokens: 32000,
+      cache_read_input_tokens: 798000,
+      inputTokenDetails: { noCacheTokens: 14345, cacheReadTokens: 798000 },
+    };
+    const flags = { hasAccessToken: false, totalTokensReminderEnabled: true, refreshToken: null };
+
+    try {
+      createNodeLoggerFactory({ logDir, minLevel: LogLevel.Debug })
+        .createLogger("test")
+        .info("usage", {
+          usage,
+          ...flags,
+          reasoningTokens: undefined,
+          password: 135792468,
+          token: 246813579,
+          accessToken: 975318642,
+          refreshTokens: 123456789012,
+          access_tokens: 864209753,
+        });
+
+      const [file] = await readdir(logDir);
+      const entry = JSON.parse((await readFile(join(logDir, file!), "utf8")).trim()) as {
+        context: Record<string, unknown>;
+      };
+
+      expect(entry.context).toEqual({
+        usage,
+        ...flags,
+        password: "[Redacted]",
+        token: "[Redacted]",
+        accessToken: "[Redacted]",
+        refreshTokens: "[Redacted]",
+        access_tokens: "[Redacted]",
+      });
+      expect(Object.hasOwn(entry.context, "reasoningTokens")).toBe(false);
+    } finally {
+      await rm(logDir, { recursive: true, force: true });
+    }
+  });
+
   it("does not throw when the log sink cannot be written", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "nibi-log-fail-"));
     const fileAsDirectory = join(tempRoot, "not-a-directory");

@@ -1,3 +1,6 @@
+import { redactPrivateKeyBlocks } from "./logRedaction.js";
+import { isTokenCountKeyName } from "./tokenCountKey.js";
+
 /** 仅用于用户反馈的排障材料；不得应用到模型请求或认证载荷。 */
 const REDACTED = "[REDACTED]";
 const sensitiveKey =
@@ -10,11 +13,16 @@ function normalizeKey(key: string): string {
 }
 
 function shouldRedactKey(key: string, diagnostic: boolean): boolean {
+  if (isTokenCountKeyName(key)) return false;
   const normalized = normalizeKey(key);
   return sensitiveKey.test(normalized) || (diagnostic && diagnosticBodyKey.test(normalized));
 }
 
-// 与 JSON 对象共用键名判定；带引号、转义和分隔符的字段不能走另一份精简名单。
+function shouldRedactField(key: string, value: unknown, diagnostic: boolean): boolean {
+  if (typeof value === "boolean" || value === null) return false;
+  return shouldRedactKey(key, diagnostic);
+}
+
 function fieldKeys(text: string): Array<{ key: string; quoted: boolean; end: number }> {
   const fields = [];
   const pattern = /(?:"((?:\\.|[^"\\])*)"|'([^']*)'|([\w.-]+))\s*[:=]\s*/g;
@@ -34,13 +42,13 @@ function fieldKeys(text: string): Array<{ key: string; quoted: boolean; end: num
 
 function shouldRedactUrlPath(url: URL, diagnostic: boolean): boolean {
   if (diagnostic || url.username || url.password || url.hostname === "hooks.slack.com") return true;
-  // 签名下载的对象路径也可能是凭据；必须在删除 query 前判定。
   if (
     [...url.searchParams.keys()].some(
       (key) => shouldRedactKey(key, false) || /^(?:.*signature|sig|code)$/i.test(normalizeKey(key)),
     )
-  )
+  ) {
     return true;
+  }
   try {
     return decodeURIComponent(url.pathname)
       .split("/")
@@ -54,18 +62,18 @@ function shouldRedactUrlPath(url: URL, diagnostic: boolean): boolean {
         );
       });
   } catch {
-    // 无法解码的路径不能证明安全，避免编码形式绕过识别。
     return true;
   }
 }
 
 function redactValues(text: string, diagnostic: boolean): string {
-  let result = text
-    .replace(/\b((?:Proxy-)?Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n]+/gi, `$1: ${REDACTED}`)
-    .replace(
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
-      REDACTED,
-    )
+  let result = redactPrivateKeyBlocks(
+    text.replace(
+      /\b((?:Proxy-)?Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n]+/gi,
+      `$1: ${REDACTED}`,
+    ),
+    REDACTED,
+  )
     .replace(/\bBearer\s+[^\s"'\\,;]+/gi, `Bearer ${REDACTED}`)
     .replace(
       /([\w.-]+)(\s*[=:]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;"'<>]+)/g,
@@ -75,7 +83,6 @@ function redactValues(text: string, diagnostic: boolean): string {
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>\\]+/gi, (raw) => {
       try {
         const url = new URL(raw);
-        // URL 凭据并不只在 userinfo/query 中，webhook 和重置链接常将秘密放在路径里。
         if (shouldRedactUrlPath(url, diagnostic) && url.pathname && url.pathname !== "/") {
           url.pathname = `/${REDACTED}`;
         }
@@ -98,7 +105,6 @@ function redactValues(text: string, diagnostic: boolean): string {
 function scrubValue(value: unknown, diagnostic: boolean, depth = 0): unknown {
   if (depth > 32) return REDACTED;
   if (typeof value === "string") {
-    // 字符串也可能包含日志前缀或多个 JSON 片段，必须走同一条完整脱敏路径。
     return redactText(value, diagnostic, depth + 1);
   }
   if (Array.isArray(value)) return value.map((item) => scrubValue(item, diagnostic, depth + 1));
@@ -106,7 +112,9 @@ function scrubValue(value: unknown, diagnostic: boolean, depth = 0): unknown {
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         key,
-        shouldRedactKey(key, diagnostic) ? REDACTED : scrubValue(item, diagnostic, depth + 1),
+        shouldRedactField(key, item, diagnostic)
+          ? REDACTED
+          : scrubValue(item, diagnostic, depth + 1),
       ]),
     );
   }
@@ -117,7 +125,6 @@ function redactPlainText(text: string, diagnostic: boolean): string {
   return redactValues(text, diagnostic)
     .split(/\r?\n/)
     .map((line) => {
-      // 非结构化正文的长度和换行边界不可靠；已知敏感字段无法安全解析时舍弃该行。
       const unsafe = fieldKeys(line).some(
         ({ key, quoted, end }) =>
           shouldRedactKey(key, diagnostic) &&
@@ -155,7 +162,6 @@ function redactText(text: string, diagnostic: boolean, depth: number): string {
   } catch {
     // 混合日志继续逐片段处理，不能只清洗可解析的最后一个 JSON。
   }
-  // 私钥和普通凭据可能跨行或含括号，先按整体清洗，避免片段切分后残留值的后半段。
   const source = redactValues(text, diagnostic);
   const chunks: string[] = [];
   let cursor = 0;
@@ -172,7 +178,6 @@ function redactText(text: string, diagnostic: boolean, depth: number): string {
       shouldRedactKey(key, diagnostic),
     );
     if (sensitiveValue) {
-      // 普通字段值可能由文本和对象混合组成；不能只删对象而留下同行尾部。
       const lineEnd = source.indexOf("\n", end);
       end = lineEnd < 0 ? source.length : lineEnd;
     }
@@ -185,7 +190,6 @@ function redactText(text: string, diagnostic: boolean, depth: number): string {
           : JSON.stringify(scrubValue(JSON.parse(fragment), diagnostic, depth + 1)),
       );
     } catch {
-      // 多行或截断对象不能只丢弃键名所在行，否则下一行的值仍会泄露。
       chunks.push(
         sensitiveValue || fieldKeys(fragment).some(({ key }) => shouldRedactKey(key, diagnostic))
           ? REDACTED

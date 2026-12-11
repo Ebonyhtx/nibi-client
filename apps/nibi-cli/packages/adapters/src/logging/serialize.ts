@@ -1,4 +1,5 @@
 import type { LogContext, LogEntry, LogRedactor } from "@nibi/contracts";
+import { isTokenCountKeyName } from "@nibi/shared";
 
 export interface SerializedLogError {
   name: string;
@@ -20,6 +21,11 @@ export class DefaultLogRedactor implements LogRedactor {
     return this.redactValue(value, new WeakSet(), 0);
   }
 
+  private shouldRedact(key: string, value: unknown): boolean {
+    if (!this.sensitiveKeyPattern.test(key) || isTokenCountKeyName(key)) return false;
+    return !(typeof value === "boolean" || value === null || value === undefined);
+  }
+
   private redactValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
     if (depth > 8) {
       return "[Redacted:DepthLimit]";
@@ -39,7 +45,7 @@ export class DefaultLogRedactor implements LogRedactor {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, entryValue]) => [
         key,
-        this.sensitiveKeyPattern.test(key)
+        this.shouldRedact(key, entryValue)
           ? "[Redacted]"
           : this.redactValue(entryValue, seen, depth + 1),
       ]),
