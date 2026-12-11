@@ -1,6 +1,7 @@
 import type { AiSdkProviderKind, ProviderBusinessErrorOptions } from "./model-execution.js";
 import { isProviderCodeShaped, ProviderBusinessError } from "./model-execution.js";
 import { getHttpResponseStatus, getResponseHeaders } from "./failure-inspection.js";
+import { isLocalProviderConfigurationError } from "./errors.js";
 import { asRecord, stringProperty } from "./runner-record.js";
 
 const BIGMODEL_BRACKETED_BUSINESS_CODE_PATTERN = /^\[(\d{4})\](?=\[)/;
@@ -17,6 +18,11 @@ export function detectProviderBusinessFinishError(
 ): ProviderBusinessError | undefined {
   const record = asRecord(options.source);
   if (!isFinishLikeRecord(record)) {
+    return undefined;
+  }
+
+  // fetch 在发请求前抛出的本地配置错误可能进入 stream error chunk；不能重建为供应商业务错误。
+  if (isLocalProviderConfigurationError(record.error)) {
     return undefined;
   }
 
