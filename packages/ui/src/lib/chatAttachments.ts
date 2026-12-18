@@ -60,23 +60,15 @@ export interface ChatComposerAttachment {
 }
 
 const PDF_MIME_TYPE = "application/pdf";
-const TYPESCRIPT_EXTENSION_PATTERN = /\.(?:c)?ts$/iu;
-const TRANSPORT_STREAM_MIME_TYPES = new Set([
-  "video/mp2t",
-  "video/vnd.dlna.mpeg-tts",
-  "video/mp2p",
-]);
+const TYPESCRIPT_EXTENSION_PATTERN = /\.[cm]?ts$/iu;
 
 function normalizeComposerMimeType(mimeType: string, filename = ""): string {
   const normalized = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (normalized === PDF_MIME_TYPE) {
     return PDF_MIME_TYPE;
   }
-  // OS/Chromium MIME 表常把 `.ts` TypeScript 文件判成 MPEG-TS 视频 (`video/mp2t`)。
-  if (
-    TYPESCRIPT_EXTENSION_PATTERN.test(filename.trim()) &&
-    TRANSPORT_STREAM_MIME_TYPES.has(normalized)
-  ) {
+  // OS/Chromium MIME 表常把 TypeScript 源文件（.ts/.mts/.cts）判成 MPEG-TS 视频 (`video/mp2t` 等)。
+  if (TYPESCRIPT_EXTENSION_PATTERN.test(filename.trim()) && normalized.startsWith("video/")) {
     return "text/typescript";
   }
   return mimeType;
