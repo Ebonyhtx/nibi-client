@@ -13,6 +13,7 @@ import { constants as fsConstants, lstatSync } from "node:fs";
 import { cp, copyFile, lstat, mkdir, readFile, readdir, rename, rm, rmdir } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { DATA_ROOT_RELOCATION_ERROR_CODES, type DataRootRelocationErrorCode } from "@nibi/shared";
 import { resolveInstallKeyPathForCredentialsFile } from "@nibi/shared/node";
 import { createCredentialCipherProvider } from "../credential/providers/credentialCipherProvider.js";
 import { maybeThrowInjectedFsFault } from "../fs/fsFaultInjection.js";
@@ -29,19 +30,7 @@ import {
   getRelocationStagingDir,
 } from "./manifest.js";
 
-export const DATA_ROOT_RELOCATION_ERROR_CODES = {
-  /** 目标已有 machine/credential-v2.key 且内容与源不同。 */
-  keyConflict: "DATA_ROOT_RELOCATION_KEY_CONFLICT",
-  /** 目标已有数据（v2 非空或结构冲突），拒绝覆盖。 */
-  targetNotEmpty: "DATA_ROOT_RELOCATION_TARGET_NOT_EMPTY",
-  /** 目标路径落在源数据目录内部（会递归复制）等非法目标。 */
-  invalidTarget: "DATA_ROOT_RELOCATION_INVALID_TARGET",
-  /** 暂存区凭据无法解密，迁移会让目标根变成不可用凭据。 */
-  credentialVerificationFailed: "DATA_ROOT_RELOCATION_CREDENTIAL_VERIFY_FAILED",
-} as const;
-
-export type DataRootRelocationErrorCode =
-  (typeof DATA_ROOT_RELOCATION_ERROR_CODES)[keyof typeof DATA_ROOT_RELOCATION_ERROR_CODES];
+export { DATA_ROOT_RELOCATION_ERROR_CODES, type DataRootRelocationErrorCode };
 
 export class DataRootRelocationError extends Error {
   readonly code: DataRootRelocationErrorCode;

@@ -3684,6 +3684,12 @@ const zhCN: Record<string, string> = {
   "settings.dataBaseDirCopyFailed": "数据复制失败，路径未更改。",
   "settings.dataBaseDirForbiddenInstallDir":
     "不能选择 NIBI 安装目录作为数据存储路径。请选择安装目录之外的文件夹。",
+  "settings.dataBaseDirKeyConflict":
+    "目标文件夹已有其他 NIBI 安装的数据（密钥不一致），无法迁移。请选择空文件夹或当前安装创建过的目录。",
+  "settings.dataBaseDirTargetNotEmpty": "目标文件夹已有无法安全合并的 NIBI 数据。请选择空文件夹。",
+  "settings.dataBaseDirInvalidTarget":
+    "目标路径无效（例如位于当前数据目录内部）。请选择其他文件夹。",
+  "settings.dataBaseDirCredentialVerifyFailed": "复制后的凭据校验失败，路径未更改。",
   "settings.dataBaseDirRestartRequired": "数据已保存，重启应用后生效。",
   "settings.locale.system": "系统默认",
   "settings.locale.zh-CN": "中文简体",

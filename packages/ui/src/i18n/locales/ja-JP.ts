@@ -4804,6 +4804,14 @@ const jaJP: Record<string, string> = {
     "アプリデータのルートディレクトリ（デフォルトはユーザーのホームディレクトリ）。既存のデータは新しい場所にコピーされます。.nibi/v2 のサフィックスは変更できません。",
   "settings.dataBaseDirForbiddenInstallDir":
     "Windows では、データディレクトリを NIBI のインストールフォルダにすることはできません。アプリのインストール先以外のフォルダを選択してください。",
+  "settings.dataBaseDirKeyConflict":
+    "対象フォルダには別の NIBI インストールのデータが含まれています（暗号化キーが一致しません）。空のフォルダ、またはこのインストールで作成したフォルダを選択してください。",
+  "settings.dataBaseDirTargetNotEmpty":
+    "対象フォルダには安全に統合できない NIBI データが含まれています。空のフォルダを選択してください。",
+  "settings.dataBaseDirInvalidTarget":
+    "対象パスが無効です（現在のデータ フォルダの内側など）。別のフォルダを選択してください。",
+  "settings.dataBaseDirCredentialVerifyFailed":
+    "コピーしたデータの認証情報を検証できなかったため、パスは変更されていません。",
   "settings.dataBaseDirPlaceholder": "デフォルト: ユーザーのホームディレクトリ",
   "settings.dataBaseDirRestartRequired":
     "データを保存しました。反映するにはアプリを再起動してください。",

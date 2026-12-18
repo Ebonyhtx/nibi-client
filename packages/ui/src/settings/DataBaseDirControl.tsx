@@ -1,6 +1,10 @@
 import { FolderOpen, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { isDataBaseDirForbiddenWindowsInstallDirError } from "@nibi/shared";
+import {
+  DATA_ROOT_RELOCATION_ERROR_CODES,
+  getDataRootRelocationErrorCode,
+  isDataBaseDirForbiddenWindowsInstallDirError,
+} from "@nibi/shared";
 import {
   TID_SETTINGS_DATA_BASE_DIR_BROWSE,
   TID_SETTINGS_DATA_BASE_DIR_INPUT,
@@ -11,6 +15,14 @@ import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
+
+const relocationErrorMessages = {
+  [DATA_ROOT_RELOCATION_ERROR_CODES.keyConflict]: "settings.dataBaseDirKeyConflict",
+  [DATA_ROOT_RELOCATION_ERROR_CODES.targetNotEmpty]: "settings.dataBaseDirTargetNotEmpty",
+  [DATA_ROOT_RELOCATION_ERROR_CODES.invalidTarget]: "settings.dataBaseDirInvalidTarget",
+  [DATA_ROOT_RELOCATION_ERROR_CODES.credentialVerificationFailed]:
+    "settings.dataBaseDirCredentialVerifyFailed",
+};
 
 export function DataBaseDirControl({
   dataBaseDir,
@@ -32,10 +44,9 @@ export function DataBaseDirControl({
   const [errorMessageId, setErrorMessageId] = useState("settings.dataBaseDirCopyFailed");
 
   useEffect(() => {
-    if (saveState !== "saved") {
-      setLocalDataBaseDir(effectiveDir);
-    }
-  }, [effectiveDir, saveState]);
+    // 保存失败后重选会把状态切回 idle；不能在这个状态变化时把刚选好的草稿覆盖成生效路径。
+    setLocalDataBaseDir(effectiveDir);
+  }, [effectiveDir]);
 
   const isDirty = localDataBaseDir.trim() !== effectiveDir;
   const isSaving = saveState === "saving";
@@ -52,13 +63,11 @@ export function DataBaseDirControl({
       // 这里改成只接受系统目录弹窗返回的真实文件夹路径，先更新草稿值，再由“保存”统一触发迁移，
       // 避免把“浏览目录”和“执行数据迁移”这两个风险不同的动作混在一起。
       setLocalDataBaseDir(selectedDir);
-      if (saveState !== "idle") {
-        setSaveState("idle");
-      }
+      setSaveState("idle");
     } finally {
       setIsPickingDataBaseDir(false);
     }
-  }, [onSelectDataBaseDir, saveState]);
+  }, [onSelectDataBaseDir]);
 
   const handleSave = useCallback(async () => {
     const trimmed = localDataBaseDir.trim();
@@ -79,10 +88,13 @@ export function DataBaseDirControl({
       await onDataBaseDirChange(newValue);
       setSaveState("saved");
     } catch (error) {
+      const relocationCode = getDataRootRelocationErrorCode(error);
       setErrorMessageId(
-        isDataBaseDirForbiddenWindowsInstallDirError(error)
-          ? "settings.dataBaseDirForbiddenInstallDir"
-          : "settings.dataBaseDirCopyFailed",
+        relocationCode
+          ? relocationErrorMessages[relocationCode]
+          : isDataBaseDirForbiddenWindowsInstallDirError(error)
+            ? "settings.dataBaseDirForbiddenInstallDir"
+            : "settings.dataBaseDirCopyFailed",
       );
       setSaveState("error");
     }

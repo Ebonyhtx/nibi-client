@@ -3941,6 +3941,14 @@ const enUS: Record<string, string> = {
   "settings.dataBaseDirCopyFailed": "Data copy failed. Path was not changed.",
   "settings.dataBaseDirForbiddenInstallDir":
     "The data directory cannot be the NIBI installation folder on Windows. Choose a folder outside the app install location.",
+  "settings.dataBaseDirKeyConflict":
+    "The target folder already contains data from a different NIBI installation (encryption key mismatch). Choose an empty folder or one created by this installation.",
+  "settings.dataBaseDirTargetNotEmpty":
+    "The target folder already contains NIBI data that cannot be merged safely. Choose an empty folder.",
+  "settings.dataBaseDirInvalidTarget":
+    "The target folder is not valid (for example, it is inside the current data folder). Choose a different folder.",
+  "settings.dataBaseDirCredentialVerifyFailed":
+    "Saved credentials could not be verified in the copied data, so the path was not changed.",
   "settings.dataBaseDirRestartRequired": "Data saved. Please restart the app to take effect.",
   "settings.locale.system": "System default",
   "settings.locale.zh-CN": "中文简体",

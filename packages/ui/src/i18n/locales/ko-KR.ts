@@ -4709,6 +4709,14 @@ const koKR: Record<string, string> = {
     "앱 데이터의 루트 디렉터리입니다(기본값: 사용자 홈 디렉터리). 기존 데이터가 새 위치로 복사됩니다. .nibi/v2 접미사는 변경할 수 없습니다.",
   "settings.dataBaseDirForbiddenInstallDir":
     "Windows에서는 데이터 디렉터리를 NIBI 설치 폴더로 지정할 수 없습니다. 앱 설치 위치 밖의 폴더를 선택하세요.",
+  "settings.dataBaseDirKeyConflict":
+    "대상 폴더에 다른 NIBI 설치의 데이터가 있습니다(암호화 키가 일치하지 않음). 빈 폴더 또는 이 설치에서 만든 폴더를 선택하세요.",
+  "settings.dataBaseDirTargetNotEmpty":
+    "대상 폴더에 안전하게 병합할 수 없는 NIBI 데이터가 있습니다. 빈 폴더를 선택하세요.",
+  "settings.dataBaseDirInvalidTarget":
+    "대상 경로가 올바르지 않습니다(예: 현재 데이터 폴더 내부). 다른 폴더를 선택하세요.",
+  "settings.dataBaseDirCredentialVerifyFailed":
+    "복사된 데이터의 자격 증명을 확인하지 못해 경로가 변경되지 않았습니다.",
   "settings.dataBaseDirPlaceholder": "기본값: 사용자 홈 디렉터리",
   "settings.dataBaseDirRestartRequired":
     "데이터가 저장되었습니다. 적용하려면 앱을 다시 시작하세요.",
