@@ -8529,6 +8529,9 @@ const enUS: Record<string, string> = {
   "git.managedWorktree.dialog.error.tasks": "Tasks still use this worktree.",
   "git.managedWorktree.dialog.error.removing": "The worktree is being removed.",
   "git.managedWorktree.dialog.error.generic": "Could not delete the worktree. It was kept.",
+  "remote.error.platformUnsupported": "This device's system is not supported",
+  "remote.error.platformUnsupported.reason":
+    "Remote connections support Linux and macOS on x64 and arm64. On Windows, connect through WSL or use a Linux device.",
 };
 
 export default enUS;

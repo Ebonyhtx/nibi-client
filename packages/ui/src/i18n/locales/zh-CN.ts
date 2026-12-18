@@ -8071,6 +8071,9 @@ const zhCN: Record<string, string> = {
   "git.managedWorktree.dialog.error.tasks": "仍有任务使用此 worktree。",
   "git.managedWorktree.dialog.error.removing": "worktree 正在删除中。",
   "git.managedWorktree.dialog.error.generic": "无法删除 worktree，目录已保留。",
+  "remote.error.platformUnsupported": "不支持该设备的系统",
+  "remote.error.platformUnsupported.reason":
+    "远程连接只支持 Linux 和 macOS 的 x64、arm64 设备。Windows 请在 WSL 中连接，或改用 Linux 设备。",
 };
 
 export default zhCN;

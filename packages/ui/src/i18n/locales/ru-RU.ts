@@ -8541,6 +8541,9 @@ const ruRU: Record<string, string> = {
   "workspaceHeader.help.copyDeviceIdFailed":
     "Не удалось скопировать ID устройства. Проверьте права буфера обмена и повторите попытку.",
   "workspaceHeader.help.copyDeviceIdSucceeded": "ID устройства скопирован",
+  "remote.error.platformUnsupported": "Система этого устройства не поддерживается",
+  "remote.error.platformUnsupported.reason":
+    "Удалённые подключения поддерживают Linux и macOS на x64 и arm64. В Windows подключайтесь через WSL или используйте устройство с Linux.",
 };
 
 export default ruRU;

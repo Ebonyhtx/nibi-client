@@ -8659,6 +8659,9 @@ const esES: Record<string, string> = {
   "nibi.error.modelSuspiciousEmpty":
     "The model returned no content (often caused by an expired token or plan issues). Please send again.",
   "nibi.error.providerBusiness.3007": "请求被网关安全校验拒绝，请稍后重试或联系支持。",
+  "remote.error.platformUnsupported": "El sistema de este dispositivo no es compatible",
+  "remote.error.platformUnsupported.reason":
+    "Las conexiones remotas son compatibles con Linux y macOS en x64 y arm64. En Windows, conéctate a través de WSL o usa un dispositivo Linux.",
 };
 
 export default esES;

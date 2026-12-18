@@ -8399,6 +8399,9 @@ const koKR: Record<string, string> = {
   "workspaceHeader.help.copyDeviceIdFailed":
     "기기 ID를 복사하지 못했습니다. 클립보드 권한을 확인하고 다시 시도하세요.",
   "workspaceHeader.help.copyDeviceIdSucceeded": "기기 ID 복사됨",
+  "remote.error.platformUnsupported": "이 기기의 시스템은 지원되지 않습니다",
+  "remote.error.platformUnsupported.reason":
+    "원격 연결은 x64 및 arm64의 Linux와 macOS를 지원합니다. Windows에서는 WSL을 통해 연결하거나 Linux 기기를 사용하세요.",
 };
 
 export default koKR;

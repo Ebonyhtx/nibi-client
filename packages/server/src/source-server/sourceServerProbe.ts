@@ -104,11 +104,28 @@ export async function probeSourceServer(
     await backend.exec(buildSourceServerProbeCommand(options.includeReleaseIdentity === true)),
   );
   if (result.exitCode !== 0) {
+    // Bug 原因：Windows OpenSSH 默认 shell 是 cmd/PowerShell，找不到 `/bin/sh` 时 probe 非零退出。
+    // 旧逻辑按英文 stderr 判定 Windows；中文 cmd 的 GBK 报错解码成乱码后漏判，用户只看到笼统的
+    // “远端环境检查失败”。让 backend 用默认 shell 探测 OS 环境变量，结果与语言和编码无关。
+    await backend.diagnoseExecFailure?.();
     throw new SourceServerProbeEnvironmentError(
       result.stderr.trim() || "Source Server environment probe failed",
     );
   }
   const sections = readSourceServerProbeSections(result.stdout);
+  // Bug 原因：退出 0 不保证脚本执行完整；缺失字段被默认为空，不仅误报系统不支持，
+  // 还会把缺失的 INSTALLED 当作未安装并覆盖已有 Source 的安装状态。
+  // 在唯一的探测边界拒绝不完整结果，不让上层依据未知值选包或修改安装状态。
+  const invalidFields = ["PLATFORM", "ARCH", "ROOT"].filter((field) => !sections.get(field));
+  if (!["0", "1"].includes(sections.get("INSTALLED") ?? "")) invalidFields.push("INSTALLED");
+  if (!sections.has("END")) invalidFields.push("END");
+  if (invalidFields.length) {
+    const stderr = result.stderr.trim().slice(0, 2_048);
+    throw new SourceServerProbeEnvironmentError(
+      `Source Server environment probe returned incomplete or invalid output: ${invalidFields.join(", ")}` +
+        (stderr ? `; ${stderr}` : ""),
+    );
+  }
   const reportedPlatform = sections.get("PLATFORM") ?? "";
   const kernelOstype = sections.get("KERNEL") ?? "";
   const environment = {
@@ -116,13 +133,8 @@ export async function probeSourceServer(
     arch: normalizeRemoteArch(sections.get("ARCH") ?? ""),
     ...(sections.get("ROOT") ? { installPath: sections.get("ROOT") } : {}),
   };
-  try {
-    assertSupportedRemoteEnvironment(environment);
-  } catch (error) {
-    throw new SourceServerProbeEnvironmentError(
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+  // 不支持的平台带公开码 remote-platform-unsupported，直接上抛，不包装成笼统的预检失败。
+  assertSupportedRemoteEnvironment(environment);
   assertSupportedGlibc(environment.platform, sections.get("LIBC") ?? "");
   const installed = sections.get("INSTALLED") === "1";
   if (!installed) return { ...environment, installed: false };

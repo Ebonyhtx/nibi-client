@@ -58,7 +58,9 @@ class FakeBackend implements IRemoteBackend {
       return completedStream(
         `__NIBI_PROBE_PLATFORM__\nLinux\n` +
           `__NIBI_PROBE_ARCH__\nx86_64\n` +
+          `__NIBI_PROBE_ROOT__\n/home/alice/.nibi/server\n` +
           `__NIBI_PROBE_KERNEL__\nLinux\n` +
+          `__NIBI_PROBE_LIBC__\nglibc 2.39\n` +
           `__NIBI_PROBE_INSTALLED__\n1\n` +
           releaseSection +
           `__NIBI_PROBE_VERSION__\n${this.versionOutput}` +
@@ -213,19 +215,21 @@ describe("probe failure classification", () => {
     ).rejects.toMatchObject({ code: "remote-permission-denied" });
   });
 
-  it("reports an unsupported remote platform as a preflight failure", async () => {
+  it("reports an unsupported remote platform with its public error code", async () => {
     await expect(
       probeWith(async () =>
         completedStream(
           "__NIBI_PROBE_PLATFORM__\nMINGW64_NT-10.0\n__NIBI_PROBE_ARCH__\nx86_64\n" +
+            "__NIBI_PROBE_ROOT__\n/home/alice/.nibi/server\n" +
             "__NIBI_PROBE_INSTALLED__\n0\n__NIBI_PROBE_END__\n",
         ),
       ),
-    ).rejects.toMatchObject({ code: "remote-preflight-failed" });
+    ).rejects.toMatchObject({ code: "remote-platform-unsupported" });
   });
 
   const linuxProbeOutput = (libc: string) =>
-    "__NIBI_PROBE_PLATFORM__\nLinux\n__NIBI_PROBE_ARCH__\nx86_64\n__NIBI_PROBE_KERNEL__\nLinux\n" +
+    "__NIBI_PROBE_PLATFORM__\nLinux\n__NIBI_PROBE_ARCH__\nx86_64\n" +
+    "__NIBI_PROBE_ROOT__\n/home/alice/.nibi/server\n__NIBI_PROBE_KERNEL__\nLinux\n" +
     `__NIBI_PROBE_LIBC__\n${libc}\n__NIBI_PROBE_INSTALLED__\n0\n__NIBI_PROBE_END__\n`;
 
   it.each(["2.17", "2.27"])(

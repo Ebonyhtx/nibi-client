@@ -8573,6 +8573,9 @@ const jaJP: Record<string, string> = {
   "workspaceHeader.help.copyDeviceIdFailed":
     "デバイス ID をコピーできませんでした。クリップボードの権限を確認して再試行してください。",
   "workspaceHeader.help.copyDeviceIdSucceeded": "デバイス ID をコピーしました",
+  "remote.error.platformUnsupported": "このデバイスのシステムには対応していません",
+  "remote.error.platformUnsupported.reason":
+    "リモート接続は x64 および arm64 の Linux と macOS に対応しています。Windows の場合は WSL 経由で接続するか、Linux デバイスを使用してください。",
 };
 
 export default jaJP;

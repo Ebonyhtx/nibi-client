@@ -45,6 +45,7 @@ const messageIdByCode: Record<PublicNibiErrorCode, string> = {
   "remote-install-failed": "remote.error.installFailed",
   "remote-space-insufficient": "remote.error.spaceInsufficient",
   "remote-permission-denied": "remote.error.permissionDenied",
+  "remote-platform-unsupported": "remote.error.platformUnsupported",
   "remote-connection-canceled": "remote.error.connectionCanceled",
   "remote-connection-unknown": "remote.error.unknown",
 
@@ -111,6 +112,7 @@ export function classifyRemoteConnectionError(input: {
       break;
     case "remote-space-insufficient":
     case "remote-permission-denied":
+    case "remote-platform-unsupported":
       primaryAction = "details";
       break;
     case "remote-bind-canceled":

@@ -8591,6 +8591,9 @@ const trTR: Record<string, string> = {
   "nibi.error.modelSuspiciousEmpty":
     "The model returned no content (often caused by an expired token or plan issues). Please send again.",
   "nibi.error.providerBusiness.3007": "请求被网关安全校验拒绝，请稍后重试或联系支持。",
+  "remote.error.platformUnsupported": "Bu cihazın işletim sistemi desteklenmiyor",
+  "remote.error.platformUnsupported.reason":
+    "Uzak bağlantılar x64 ve arm64 mimarilerinde Linux ve macOS'u destekler. Windows'ta WSL üzerinden bağlanın veya bir Linux cihazı kullanın.",
 };
 
 export default trTR;

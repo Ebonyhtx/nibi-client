@@ -53,6 +53,16 @@ class FailingSftpWriteStream extends Writable {
   }
 }
 
+class PendingSftpWriteStream extends Writable {
+  override _write(
+    _chunk: Buffer,
+    _encoding: BufferEncoding,
+    _callback: (error?: Error | null) => void,
+  ): void {
+    // 保持写入挂起，模拟 SSH 断连后 ssh2 不再派发 close/error 的 WriteStream。
+  }
+}
+
 class SuccessfulSftpWriteStream extends Writable {
   override _write(
     _chunk: Buffer,
@@ -608,13 +618,16 @@ describe("SSHBackend", () => {
           },
         ) => void,
       ) => {
-        callback(null, {
-          createWriteStream: (remotePath) => {
-            attemptedSftpPaths.push(remotePath);
-            return new FailingSftpWriteStream(failingSftpError);
-          },
-          end: () => {},
-        });
+        callback(
+          null,
+          Object.assign(new EventEmitter(), {
+            createWriteStream: (remotePath: string) => {
+              attemptedSftpPaths.push(remotePath);
+              return new FailingSftpWriteStream(failingSftpError);
+            },
+            end: () => {},
+          }),
+        );
       },
     };
 
@@ -625,9 +638,7 @@ describe("SSHBackend", () => {
     mutableBackend.client = fakeClient;
     mutableBackend.connected = true;
 
-    await expect(
-      backend.upload(localFilePath, "~/.nibi/server/node.new"),
-    ).resolves.toBeUndefined();
+    await expect(backend.upload(localFilePath, "~/.nibi/server/node.new")).resolves.toBeUndefined();
     await expect(
       backend.upload(localFilePath, "~/.nibi/server/node.new", {
         onProgress: (event) => secondUploadProgress.push(event),
@@ -777,10 +788,13 @@ describe("SSHBackend", () => {
         if (sftpAttempts === 1) {
           rmSync(localFilePath);
         }
-        callback(null, {
-          createWriteStream: () => new SuccessfulSftpWriteStream(),
-          end: () => {},
-        });
+        callback(
+          null,
+          Object.assign(new EventEmitter(), {
+            createWriteStream: () => new SuccessfulSftpWriteStream(),
+            end: () => {},
+          }),
+        );
       },
     };
     const mutableBackend = backend as unknown as {
@@ -850,13 +864,16 @@ describe("SSHBackend", () => {
           },
         ) => void,
       ) => {
-        callback(null, {
-          createWriteStream: (remotePath) => {
-            expect(remotePath).toBe("/root/.nibi/server/node.new");
-            return new SuccessfulSftpWriteStream();
-          },
-          end: () => {},
-        });
+        callback(
+          null,
+          Object.assign(new EventEmitter(), {
+            createWriteStream: (remotePath: string) => {
+              expect(remotePath).toBe("/root/.nibi/server/node.new");
+              return new SuccessfulSftpWriteStream();
+            },
+            end: () => {},
+          }),
+        );
       },
     };
 
@@ -950,10 +967,14 @@ describe("SSHBackend", () => {
           },
         ) => void,
       ) => {
-        callback(null, {
-          createWriteStream: (_remotePath) => new FailingSftpWriteStream(failingSftpError),
-          end: () => {},
-        });
+        callback(
+          null,
+          Object.assign(new EventEmitter(), {
+            createWriteStream: (_remotePath: string) =>
+              new FailingSftpWriteStream(failingSftpError),
+            end: () => {},
+          }),
+        );
       },
     };
 
@@ -1000,6 +1021,139 @@ describe("SSHBackend", () => {
       consoleLogSpy.mockRestore();
       consoleWarnSpy.mockRestore();
       consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("diagnoseExecFailure 通过远端默认 shell 探测 Windows_NT，不经过 /bin/sh", async () => {
+    const backend = new SSHBackend({
+      host: "example.com",
+      username: "root",
+      password: "secret",
+    });
+    const commands: string[] = [];
+    const fakeClient = {
+      exec: (
+        command: string,
+        callback: (error: Error | null, channel: FakeExecChannel) => void,
+      ) => {
+        commands.push(command);
+        const channel = new FakeExecChannel();
+        callback(null, channel);
+        emitExecResult(channel, { stdout: "Windows_NT \r\n", exitCode: 0 });
+      },
+    };
+    const mutableBackend = backend as unknown as {
+      client: typeof fakeClient;
+      connected: boolean;
+    };
+    mutableBackend.client = fakeClient;
+    mutableBackend.connected = true;
+
+    await expect(backend.diagnoseExecFailure()).rejects.toMatchObject({
+      code: "remote-platform-unsupported",
+    });
+    expect(commands).toEqual(["echo %OS% $env:OS"]);
+  });
+
+  it("diagnoseExecFailure 在 POSIX 默认 shell 下不误报 Windows", async () => {
+    const backend = new SSHBackend({
+      host: "example.com",
+      username: "root",
+      password: "secret",
+    });
+    const fakeClient = {
+      exec: (
+        _command: string,
+        callback: (error: Error | null, channel: FakeExecChannel) => void,
+      ) => {
+        const channel = new FakeExecChannel();
+        callback(null, channel);
+        emitExecResult(channel, { stdout: "%OS% :OS\r\n", exitCode: 0 });
+      },
+    };
+    const mutableBackend = backend as unknown as {
+      client: typeof fakeClient;
+      connected: boolean;
+    };
+    mutableBackend.client = fakeClient;
+    mutableBackend.connected = true;
+
+    await expect(backend.diagnoseExecFailure()).resolves.toBeUndefined();
+  });
+
+  it("SFTP 通道在上传结束前关闭时立即失败且不回退 exec", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "ssh-backend-sftp-close-"));
+    const localFilePath = join(tempDir, "node");
+    await writeFile(localFilePath, "hello ssh close", "utf8");
+
+    try {
+      const backend = new SSHBackend({
+        host: "example.com",
+        username: "root",
+        password: "secret",
+      });
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const executedCommands: string[] = [];
+      const fakeClient = {
+        exec: (
+          command: string,
+          callback: (error: Error | null, channel: FakeExecChannel) => void,
+        ) => {
+          executedCommands.push(command);
+          const channel = new FakeExecChannel();
+          callback(null, channel);
+          if (command === `/bin/sh -c ${quotePosixShellArgForTest('printf %s "$HOME"')}`) {
+            emitExecResult(channel, { stdout: "/root", exitCode: 0 });
+            return;
+          }
+          if (
+            command === `/bin/sh -c ${quotePosixShellArgForTest("mkdir -p '/root/.nibi/server'")}`
+          ) {
+            emitExecResult(channel, { exitCode: 0 });
+            return;
+          }
+          throw new Error(`Unexpected command: ${command}`);
+        },
+        sftp: (
+          callback: (
+            error: Error | null,
+            sftp: EventEmitter & {
+              createWriteStream: (remotePath: string) => Writable;
+              end: () => void;
+            },
+          ) => void,
+        ) => {
+          const sftp = Object.assign(new EventEmitter(), {
+            createWriteStream: () => new PendingSftpWriteStream(),
+            end: () => {},
+          });
+          callback(null, sftp);
+          queueMicrotask(() => sftp.emit("close"));
+        },
+      };
+      const mutableBackend = backend as unknown as {
+        client: typeof fakeClient;
+        connected: boolean;
+      };
+      mutableBackend.client = fakeClient;
+      mutableBackend.connected = true;
+
+      try {
+        await expect(
+          backend.upload(localFilePath, "~/.nibi/server/node.new"),
+        ).rejects.toMatchObject({
+          message: "SFTP channel closed before node.new finished uploading",
+          uploadFailureKind: "sftp-channel-closed",
+        });
+        expect(executedCommands).toEqual([
+          `/bin/sh -c ${quotePosixShellArgForTest('printf %s "$HOME"')}`,
+          `/bin/sh -c ${quotePosixShellArgForTest("mkdir -p '/root/.nibi/server'")}`,
+        ]);
+      } finally {
+        warnSpy.mockRestore();
+      }
+    } finally {
+      rmSync(tempDir, { force: true, recursive: true });
     }
   });
 });

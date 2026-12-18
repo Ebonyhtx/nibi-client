@@ -8316,6 +8316,9 @@ const hiIN: Record<string, string> = {
   "nibi.error.modelSuspiciousEmpty":
     "The model returned no content (often caused by an expired token or plan issues). Please send again.",
   "nibi.error.providerBusiness.3007": "请求被网关安全校验拒绝，请稍后重试或联系支持。",
+  "remote.error.platformUnsupported": "इस डिवाइस का सिस्टम समर्थित नहीं है",
+  "remote.error.platformUnsupported.reason":
+    "रिमोट कनेक्शन x64 और arm64 पर Linux और macOS को सपोर्ट करते हैं। Windows पर WSL के ज़रिए कनेक्ट करें या Linux डिवाइस इस्तेमाल करें।",
 };
 
 export default hiIN;

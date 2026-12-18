@@ -8572,6 +8572,9 @@ const idID: Record<string, string> = {
   "nibi.error.modelSuspiciousEmpty":
     "The model returned no content (often caused by an expired token or plan issues). Please send again.",
   "nibi.error.providerBusiness.3007": "请求被网关安全校验拒绝，请稍后重试或联系支持。",
+  "remote.error.platformUnsupported": "Sistem perangkat ini tidak didukung",
+  "remote.error.platformUnsupported.reason":
+    "Koneksi jarak jauh mendukung Linux dan macOS pada x64 dan arm64. Di Windows, hubungkan melalui WSL atau gunakan perangkat Linux.",
 };
 
 export default idID;

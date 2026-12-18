@@ -138,6 +138,7 @@ it.each([
   ["remote-install-failed", "installFailed", "retry"],
   ["remote-space-insufficient", "spaceInsufficient", "details"],
   ["remote-permission-denied", "permissionDenied", "details"],
+  ["remote-platform-unsupported", "platformUnsupported", "details"],
   ["remote-connection-canceled", "connectionCanceled", "connect"],
   ["remote-connection-unknown", "unknown", "retry"],
 ] as const)("错误 %s 给出原因与操作", (errorCode, title, primaryAction) => {

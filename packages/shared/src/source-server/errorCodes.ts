@@ -44,6 +44,8 @@ export const PUBLIC_NIBI_ERROR_CODES = [
   "remote-install-failed",
   "remote-space-insufficient",
   "remote-permission-denied",
+  // 远端系统或架构不在支持范围（Windows 原生主机、非 x64/arm64）；重试和改用直接下载都无效。
+  "remote-platform-unsupported",
   "remote-connection-canceled",
   "remote-connection-unknown",
   SOURCE_SERVER_INSTALL_REQUIRED_ERROR_CODE,
