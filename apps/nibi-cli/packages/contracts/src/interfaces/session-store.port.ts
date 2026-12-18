@@ -484,6 +484,8 @@ export type FilePartSource =
 export interface AttachmentStorageMetadata {
   sizeBytes?: number;
   sha256?: string;
+  /** PDF 的页数，解析附件时由 pdfinfo 取得；缺失表示未知，请求前不按页数省略。 */
+  pageCount?: number;
   image?: {
     maxDimension?: number;
     originalWidth?: number;

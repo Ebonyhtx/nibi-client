@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createFileSystemError, createSessionId, VIDEO_INPUT_MAX_BYTES } from "@nibi/contracts";
+import {
+  createFileSystemError,
+  createSessionId,
+  PdfDocumentPortError,
+  VIDEO_INPUT_MAX_BYTES,
+} from "@nibi/contracts";
 import { buildProviderRequestMessages } from "../src/runtime/helpers/provider-request-messages.js";
 import {
   buildRuntimeUserEntriesFromTurn,
@@ -1083,5 +1088,234 @@ describe("话题历史文本附件", () => {
     );
     expect(JSON.stringify(result)).not.toContain(text);
     expect(JSON.stringify(result)).toContain("/target/history.txt");
+  });
+});
+
+describe("PDF attachment page count", () => {
+  const path = "/tmp/project/report.pdf";
+  const pdfBytes = Buffer.from("%PDF-1.7\nbody");
+  const traceContext = { traceId: "trace_pdf_page_count" };
+
+  function createLocalPdfFileSystemPort() {
+    return {
+      stat: vi.fn(async () => ({
+        path,
+        kind: "file" as const,
+        mtimeMs: 1,
+        sizeBytes: pdfBytes.byteLength,
+      })),
+      readBinaryFile: vi.fn(async () => ({
+        path,
+        content: pdfBytes,
+        bytesRead: pdfBytes.byteLength,
+        sizeBytes: pdfBytes.byteLength,
+        revision: {
+          id: "rev-pdf-page-count",
+          mtimeMs: 1,
+          sizeBytes: pdfBytes.byteLength,
+          hash: "hash-pdf-page-count",
+        },
+      })),
+    } as unknown as FileSystemPort;
+  }
+
+  function sourceOf(resolved: ResolvedTurnAttachment) {
+    return "source" in resolved.contentBlock ? resolved.contentBlock.source : undefined;
+  }
+
+  function createWarnLogger() {
+    return { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() };
+  }
+
+  it("records a local PDF page count on the block source and the persisted metadata", async () => {
+    const getPageCount = vi.fn(async () => 23);
+
+    const [resolved] = await resolveTurnAttachments([{ type: "pdf", path: "report.pdf" }], {
+      fileSystemPort: createLocalPdfFileSystemPort(),
+      pdfDocumentPort: { getPageCount } as never,
+      traceContext,
+      workingDirectory: "/tmp/project",
+    });
+
+    // 与 Read 工具同源：同一条本地路径、同一个 trace。
+    expect(getPageCount).toHaveBeenCalledWith(
+      { filePath: path, trace: traceContext },
+      expect.anything(),
+    );
+    expect(sourceOf(resolved)?.pageCount).toBe(23);
+    expect(resolved.metadata.pageCount).toBe(23);
+  });
+
+  it("keeps a local PDF whole when its page count is unknown", async () => {
+    // pdfinfo 缺失或失败用 undefined 表达；0 和非整数同样不算已知页数。
+    for (const pageCount of [undefined, 0, Number.NaN, 4.5]) {
+      const getPageCount = vi.fn(async () => pageCount);
+      const logger = createWarnLogger();
+      const [resolved] = await resolveTurnAttachments([{ type: "pdf", path: "report.pdf" }], {
+        fileSystemPort: createLocalPdfFileSystemPort(),
+        logger: logger as never,
+        pdfDocumentPort: { getPageCount } as never,
+        traceContext,
+        workingDirectory: "/tmp/project",
+      });
+
+      expect(sourceOf(resolved)?.pageCount).toBeUndefined();
+      expect(resolved.metadata.pageCount).toBeUndefined();
+      expect(resolved.contentBlock).toMatchObject({
+        type: "file",
+        dataUrl: `data:application/pdf;base64,${pdfBytes.toString("base64")}`,
+      });
+      // 没装 Poppler 是最常见的情形，页数上限因此不生效，必须留痕。
+      expect(logger.warn).toHaveBeenCalledWith(
+        "PDF attachment page count unavailable; the PDF will be sent whole",
+        expect.objectContaining({ attachmentIndex: 0, error: undefined, stage: "pdfinfo" }),
+      );
+    }
+  });
+
+  it("does not probe the page count without a PDF document port", async () => {
+    const getPageCount = vi.fn(async () => 23);
+    const logger = createWarnLogger();
+
+    const [resolved] = await resolveTurnAttachments([{ type: "pdf", path: "report.pdf" }], {
+      fileSystemPort: createLocalPdfFileSystemPort(),
+      logger: logger as never,
+      pdfDocumentPort: undefined,
+      traceContext,
+      workingDirectory: "/tmp/project",
+    });
+
+    expect(getPageCount).not.toHaveBeenCalled();
+    expect(sourceOf(resolved)?.pageCount).toBeUndefined();
+    // 没配置端口是配置形态，不是故障，不留日志。
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("sends a local PDF whole when counting pages fails, and logs the reason", async () => {
+    const getPageCount = vi.fn(async () => {
+      throw new Error("execution port failed");
+    });
+    const logger = createWarnLogger();
+
+    const [resolved] = await resolveTurnAttachments([{ type: "pdf", path: "report.pdf" }], {
+      fileSystemPort: createLocalPdfFileSystemPort(),
+      logger: logger as never,
+      pdfDocumentPort: { getPageCount } as never,
+      traceContext,
+      workingDirectory: "/tmp/project",
+    });
+
+    // 附件入口不是工具调用，失败没有模型可重试的出口；页数未知时保持改动前的行为。
+    expect(resolved.contentBlock).toMatchObject({ type: "file" });
+    expect(resolved.metadata.pageCount).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      "PDF attachment page count unavailable; the PDF will be sent whole",
+      expect.objectContaining({
+        attachmentIndex: 0,
+        error: "execution port failed",
+        event: "turn.attachment.pdf_page_count_unavailable",
+        kind: "local_path",
+        stage: "pdfinfo",
+        traceId: "trace_pdf_page_count",
+      }),
+    );
+  });
+
+  it("logs an info line once per attachment that exceeds the whole-input page limit", async () => {
+    // 超限后 PDF 不再整份发送，是用户能感知的行为变化；页数相关的其他记录都是 debug，生产不输出。
+    const logger = createWarnLogger();
+    const [resolved] = await resolveTurnAttachments([{ type: "pdf", path: "report.pdf" }], {
+      fileSystemPort: createLocalPdfFileSystemPort(),
+      logger: logger as never,
+      pdfDocumentPort: { getPageCount: vi.fn(async () => 12) } as never,
+      traceContext,
+      workingDirectory: "/tmp/project",
+    });
+
+    expect(sourceOf(resolved)?.pageCount).toBe(12);
+    expect(logger.info).toHaveBeenCalledTimes(1);
+    expect(logger.info).toHaveBeenCalledWith(
+      "PDF attachment exceeds the whole-input page limit",
+      expect.objectContaining({
+        attachmentIndex: 0,
+        event: "turn.attachment.pdf_page_limit_exceeded",
+        kind: "local_path",
+        limit: 10,
+        pageCount: 12,
+        traceId: "trace_pdf_page_count",
+      }),
+    );
+  });
+
+  it("does not log the page limit for a PDF at or below the limit", async () => {
+    for (const pageCount of [1, 10]) {
+      const logger = createWarnLogger();
+      await resolveTurnAttachments([{ type: "pdf", path: "report.pdf" }], {
+        fileSystemPort: createLocalPdfFileSystemPort(),
+        logger: logger as never,
+        pdfDocumentPort: { getPageCount: vi.fn(async () => pageCount) } as never,
+        traceContext,
+        workingDirectory: "/tmp/project",
+      });
+      expect(logger.info).not.toHaveBeenCalled();
+    }
+  });
+
+  it("treats a port cancellation as cancellation even when the signal is not aborted", async () => {
+    // 与 Read 工具一致：按错误类型区分取消和失败。
+    const getPageCount = vi.fn(async () => {
+      throw new PdfDocumentPortError("cancelled", "PDF inspection was cancelled.");
+    });
+
+    await expect(
+      resolveTurnAttachments([{ type: "pdf", path: "report.pdf" }], {
+        fileSystemPort: createLocalPdfFileSystemPort(),
+        pdfDocumentPort: { getPageCount } as never,
+        traceContext,
+        workingDirectory: "/tmp/project",
+      }),
+    ).rejects.toMatchObject({ code: "cancelled" });
+  });
+
+  it("counts pages of an uploaded PDF on its materialized path", async () => {
+    const artifactUri = "nibi-artifact://session/pdf-1";
+    const materializedPath = "/tmp/nibi-pdf-cache/pdf-1.pdf";
+    const getPageCount = vi.fn(async () => 23);
+    const ensureMediaAttachmentPath = vi.fn(async () => ({
+      status: "ready" as const,
+      path: materializedPath,
+    }));
+    const dataUrl = `data:application/pdf;base64,${pdfBytes.toString("base64")}`;
+
+    const [resolved] = await resolveTurnAttachments(
+      [{ type: "pdf", filename: "report.pdf", content: dataUrl }],
+      {
+        artifactStore: {
+          ensureMediaAttachmentPath,
+          writeToolResultArtifact: vi.fn(async () => ({
+            uri: artifactUri,
+            bytes: dataUrl.length,
+            contentType: "text/plain",
+            createdAt: new Date(),
+            id: "pdf-1",
+          })),
+        } as never,
+        pdfDocumentPort: { getPageCount } as never,
+        sessionId: createSessionId("prompt-inline-pdf-page-count"),
+        traceContext,
+        workingDirectory: "/tmp/project",
+      },
+    );
+
+    expect(ensureMediaAttachmentPath).toHaveBeenCalledWith({
+      mediaType: "application/pdf",
+      uri: artifactUri,
+    });
+    expect(getPageCount).toHaveBeenCalledWith(
+      { filePath: materializedPath, trace: traceContext },
+      expect.anything(),
+    );
+    expect(sourceOf(resolved)).toMatchObject({ kind: "inline", pageCount: 23, uri: artifactUri });
+    expect(resolved.metadata.pageCount).toBe(23);
   });
 });
