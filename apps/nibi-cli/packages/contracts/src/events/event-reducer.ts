@@ -53,6 +53,7 @@ import {
   applyBackgroundTaskStarted,
   applyBackgroundTaskUpdated,
   applyCompactBoundary,
+  applyResumedSubagentSpawned,
   applyStreamRecoveryAnchorCreated,
   applyStreamingToolLedgerUpdate,
   initialSessionProjection,
@@ -539,6 +540,8 @@ export class EventReducer {
       const payload = e.payload as BackgroundTaskCompletedPayload;
       return applyBackgroundTaskCompleted(p, payload, e.timestamp);
     },
+
+    [EventTypes.SubagentSpawned]: (p, e) => applyResumedSubagentSpawned(p, e.payload, e.timestamp),
 
     [EventTypes.PermissionRequested]: (p, e) => {
       const payload = e.payload as PermissionRequestedPayload;

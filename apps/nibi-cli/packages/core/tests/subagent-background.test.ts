@@ -30,6 +30,10 @@ import { createExploreSubagentPort } from "../src/subagent/runner.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
 
+// 后台 agent 通知的固定 <note>；测试里写死，锁定字节。
+const LOCAL_AGENT_NOTE =
+  "A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.";
+
 describe("subagent background notifications", () => {
   it("formats local_agent task notification as user-role XML", () => {
     const notification = formatTaskNotification({
@@ -54,7 +58,8 @@ describe("subagent background notifications", () => {
         "<tool-use-id>toolu_123</tool-use-id>",
         "<output-file>/tmp/nibi-agents/sess/agent/output.txt</output-file>",
         "<status>completed</status>",
-        "<summary>Agent &quot;Audit tests&quot; completed</summary>",
+        '<summary>Agent "Audit tests" completed</summary>',
+        `<note>${LOCAL_AGENT_NOTE}</note>`,
         "<result>child result</result>",
         "<usage><subagent_tokens>9</subagent_tokens><tool_uses>2</tool_uses><duration_ms>42</duration_ms></usage>",
         "</task-notification>",
@@ -107,20 +112,23 @@ describe("subagent background notifications", () => {
     });
 
     expect(completed).toContain("<status>completed</status>");
+    expect(completed).toContain(`<note>${LOCAL_AGENT_NOTE}</note>`);
     expect(completed).toContain("<result>looks good</result>");
     expect(completed).toContain(
-      "<summary>Agent custom-reviewer task &quot;Review changes&quot; completed.</summary>",
+      '<summary>Agent custom-reviewer task "Review changes" completed.</summary>',
     );
     expect(completed).not.toContain("<error>");
     expect(completed).toContain("<subagent_tokens>7</subagent_tokens>");
     expect(failed).toContain("<status>failed</status>");
+    expect(failed).toContain(`<note>${LOCAL_AGENT_NOTE}</note>`);
     expect(failed).toContain(
-      "<summary>Agent custom-reviewer task &quot;Review changes&quot; failed. child failed</summary>",
+      '<summary>Agent custom-reviewer task "Review changes" failed. child failed</summary>',
     );
     expect(failed).toContain("<error>child failed</error>");
     expect(stopped).toContain("<status>stopped</status>");
+    expect(stopped).toContain(`<note>${LOCAL_AGENT_NOTE}</note>`);
     expect(stopped).toContain(
-      "<summary>Agent custom-reviewer task &quot;Review changes&quot; stopped.</summary>",
+      '<summary>Agent custom-reviewer task "Review changes" stopped.</summary>',
     );
     expect(stopped).not.toContain("<error>");
     expect(stopped).not.toContain("Explore");
@@ -1343,7 +1351,7 @@ describe("subagent background notifications", () => {
 
     const notification = notifications[0]!;
     expect(notification).toContain(
-      `<summary>Agent general-purpose task &quot;Auto background test&quot; failed. ${providerMessage}</summary>`,
+      `<summary>Agent general-purpose task "Auto background test" failed. ${providerMessage}</summary>`,
     );
     expect(notification).toContain(`<error>${providerMessage}</error>`);
     expect(notification).not.toContain("Turn execution failed");

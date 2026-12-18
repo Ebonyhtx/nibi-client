@@ -1039,6 +1039,8 @@ const jaJP: Record<string, string> = {
   "chat.error.remoteNoAvailableModel":
     "このリモートデバイスにはまだ利用可能なモデルがありません。まずこのコンピューターでモデルを構成してください。保存後、リモートデバイスに自動的に同期されます。",
   "chat.error.retry": "再試行",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "NIBI エージェントのランタイムが回収され、再接続に失敗しました",
   "chat.error.sendFailed": "送信に失敗しました。しばらくしてからもう一度お試しください。",
   "chat.error.setModels": "設定",
   "chat.followup.addToQueue": "キューに追加",
@@ -6901,6 +6903,7 @@ const jaJP: Record<string, string> = {
   "subagentDirectory.status.cancelled": "キャンセル済み",
   "subagentDirectory.status.failed": "失敗",
   "subagentDirectory.status.lost": "消失",
+  "subagentDirectory.status.parked": "バックグラウンド作業を待機中",
   "subagentDirectory.status.running": "実行中",
   "subagentDirectory.status.success": "完了",
   "subagentDirectory.status.waiting": "待機中",

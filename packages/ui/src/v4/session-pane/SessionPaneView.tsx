@@ -8,7 +8,10 @@ import { ForkDestinationContext } from "@/managed-worktrees/index.js";
 import { PluginUiSessionProvider } from "@/plugin-ui/index.js";
 import { BotGroupDeliveryProvider } from "@/v4/BotGroupDeliveryAction.js";
 import { ConversationHeader } from "@/v4/ConversationHeader.js";
-import { hasOlderRows } from "@/v4/conversationProjectionStore.js";
+import {
+  formatConversationSubscriptionError,
+  hasOlderRows,
+} from "@/v4/conversationProjectionStore.js";
 import { resolveConversationSelectionTooltipEnabled } from "@/v4/conversationShareModePolicy.js";
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
 import type { SessionLease } from "@/v4/sessionDataLayer.js";
@@ -202,7 +205,11 @@ export function SessionPaneView({
           ) : null}
           {erroredSessionId && remoteAvailable ? (
             <SessionSubscriptionErrorPanel
-              error={state.lastError ?? intl.formatMessage({ id: "chat.error.connectionLost" })}
+              error={
+                state.lastError
+                  ? formatConversationSubscriptionError(intl, state.lastError)
+                  : intl.formatMessage({ id: "chat.error.connectionLost" })
+              }
               sessionId={erroredSessionId}
               workspacePath={workspacePath}
               onReconnect={timelineAndFileActions.handleRetrySubscribe}

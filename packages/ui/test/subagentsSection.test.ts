@@ -2064,6 +2064,113 @@ describe("SubagentsSection", () => {
     });
   });
 
+  it("keeps Save enabled and derives validation messages from the current field values", async () => {
+    mockSubagentsService.list.mockResolvedValue({
+      agents: [],
+      userAgents: [],
+      pluginAgents: [],
+      capability: { userScopeAvailable: true },
+    });
+    const view = await renderInteractiveSubagentsSection();
+
+    const [addButton] = await screen.findAllByRole("button", { name: "New" });
+    fireEvent.click(addButton);
+
+    const nameInput = screen.getByPlaceholderText("settings.subagents.form.name.placeholder");
+    const descriptionInput = screen.getByPlaceholderText(
+      "settings.subagents.form.description.placeholder",
+    );
+    const promptInput = screen.getByPlaceholderText(
+      "settings.subagents.form.systemPrompt.placeholder",
+    );
+    const saveButton = view.container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    // 空表单：保存按钮可用且没有任何错误文案，只给命名规则提示——用户点保存才看到原因。
+    expect(saveButton.disabled).toBe(false);
+    expect(view.container.textContent).not.toContain("settings.subagents.form.validation.");
+    expect(view.container.textContent).toContain("forms.validation.agentNameHint");
+    expect(nameInput.getAttribute("aria-invalid")).toBe("false");
+
+    // 字符错误实时显示，不必先提交；改对后旧错误不残留。
+    fireEvent.change(nameInput, { target: { value: "bad reviewer" } });
+    expect(view.container.textContent).toContain(
+      "settings.subagents.form.validation.nameCharacters",
+    );
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(nameInput, { target: { value: "isolated-reviewer" } });
+    expect(view.container.textContent).not.toContain(
+      "settings.subagents.form.validation.nameCharacters",
+    );
+    expect(nameInput.getAttribute("aria-invalid")).toBe("false");
+
+    // 其余必填错误在提交过一次后才出现，且这次提交被拦截。
+    fireEvent.submit(view.container.querySelector("form")!);
+    expect(mockSubagentsService.createAgent).not.toHaveBeenCalled();
+    expect(view.container.textContent).toContain(
+      "settings.subagents.form.validation.descriptionRequired",
+    );
+    expect(view.container.textContent).toContain(
+      "settings.subagents.form.validation.promptRequired",
+    );
+    expect(descriptionInput.getAttribute("aria-invalid")).toBe("true");
+    expect(promptInput.getAttribute("aria-invalid")).toBe("true");
+
+    // 逐项改对后对应错误随之消失，保存按钮始终可点。
+    fireEvent.change(descriptionInput, {
+      target: { value: "Review without parent instructions" },
+    });
+    expect(view.container.textContent).not.toContain(
+      "settings.subagents.form.validation.descriptionRequired",
+    );
+    expect(descriptionInput.getAttribute("aria-invalid")).toBe("false");
+    fireEvent.change(promptInput, { target: { value: "Review carefully." } });
+    expect(view.container.textContent).not.toContain(
+      "settings.subagents.form.validation.promptRequired",
+    );
+    expect(promptInput.getAttribute("aria-invalid")).toBe("false");
+    expect(saveButton.disabled).toBe(false);
+
+    fireEvent.submit(view.container.querySelector("form")!);
+    await waitFor(() => {
+      expect(mockSubagentsService.createAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config: expect.objectContaining({ name: "isolated-reviewer" }),
+        }),
+      );
+    });
+  });
+
+  it("shows the name length error only after a submit attempt", async () => {
+    mockSubagentsService.list.mockResolvedValue({
+      agents: [],
+      userAgents: [],
+      pluginAgents: [],
+      capability: { userScopeAvailable: true },
+    });
+    const view = await renderInteractiveSubagentsSection();
+
+    const [addButton] = await screen.findAllByRole("button", { name: "New" });
+    fireEvent.click(addButton);
+    const nameInput = screen.getByPlaceholderText("settings.subagents.form.name.placeholder");
+
+    fireEvent.change(nameInput, { target: { value: "ab" } });
+    expect(view.container.textContent).not.toContain(
+      "settings.subagents.form.validation.nameLength",
+    );
+    expect(view.container.textContent).toContain("forms.validation.agentNameHint");
+
+    fireEvent.submit(view.container.querySelector("form")!);
+    expect(view.container.textContent).toContain("settings.subagents.form.validation.nameLength");
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+    expect(view.container.textContent).not.toContain("forms.validation.agentNameHint");
+
+    fireEvent.change(nameInput, { target: { value: "abc" } });
+    expect(view.container.textContent).not.toContain(
+      "settings.subagents.form.validation.nameLength",
+    );
+    expect(nameInput.getAttribute("aria-invalid")).toBe("false");
+  });
+
   it("preserves the unavailable selection but prompts to select a model in the edit form", async () => {
     const customModel = "custom:728858ba-605a-4be5-80f8-15cf4de51eae:mimo-v2.5-pro";
     const agent = {

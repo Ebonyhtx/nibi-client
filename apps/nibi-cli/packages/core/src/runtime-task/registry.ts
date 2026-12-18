@@ -23,7 +23,7 @@ export interface RuntimeTaskUsageSnapshot {
   totalTokens?: number;
 }
 
-export interface RuntimeTaskPendingMessage {
+export interface RuntimeTaskMessage {
   id: string;
   isMeta?: boolean;
   message: string;
@@ -31,13 +31,15 @@ export interface RuntimeTaskPendingMessage {
     kind: "coordinator";
     toolCallId?: string;
   };
-  queuedAt: Date;
+  queuedAt?: Date;
   summary?: string;
   traceContext?: TraceContext;
 }
 
+export type RuntimeTaskPendingMessage = RuntimeTaskMessage;
+
 export interface RuntimeTaskMessageSink {
-  send(message: RuntimeTaskPendingMessage): Promise<"queued" | "steered">;
+  send(message: RuntimeTaskMessage): Promise<"steered" | "new_turn">;
 }
 
 export interface SubagentRunningToolActivity {
@@ -81,6 +83,7 @@ export interface RuntimeTaskSnapshot extends SubagentTaskSnapshot {
   parentSessionId?: SessionId;
   pendingMessages?: RuntimeTaskPendingMessage[];
   prompt?: string;
+  restoredFromRunMetadata?: true;
   /**
    * workflow run 产物的序列化文本。TaskOutput 的投影只读得到 registry 条目（dwf 从不写
    * outputFile），所以产物必须在终态更新时就存到条目上。
@@ -323,7 +326,13 @@ export function isTerminalRuntimeTask(task: Pick<RuntimeTaskSnapshot, "status">)
 }
 
 export function hasRunningBackgroundRuntimeTask(registry: RuntimeTaskRegistry): boolean {
-  return Object.values(registry.all()).some(
+  return runningBackgroundRuntimeTasks(registry).length > 0;
+}
+
+export function runningBackgroundRuntimeTasks(
+  registry: RuntimeTaskRegistry,
+): RuntimeTaskSnapshot[] {
+  return Object.values(registry.all()).filter(
     (task) => task.isBackgrounded === true && task.status === "running",
   );
 }

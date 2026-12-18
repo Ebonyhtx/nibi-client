@@ -2,9 +2,10 @@
 import {
   RESPOND_TO_COORDINATOR_TOOL_NAME,
   SESSION_ENTRY_MODEL_SELECTION,
+  SessionEventType,
   parseModelSelectionValue,
 } from "@nibi/contracts";
-import type { CollaborationMode, SubagentRunOptions } from "@nibi/contracts";
+import type { CollaborationMode, SessionEvent, SubagentRunOptions } from "@nibi/contracts";
 import { inheritPermissionMode, restrictPermissionMode } from "@nibi/contracts";
 import {
   defaultScheduler,
@@ -36,6 +37,14 @@ import type { AgentRuntimeDeps } from "../types.js";
 import { toMcpToolName } from "../../mcp/index.js";
 import { createBorrowedSubagentMcpAccess } from "../../subagent/borrowed-mcp-port.js";
 import { createSubagentMessageSink } from "../../subagent/message-steering.js";
+import {
+  childRunResult,
+  errorFromTurnErrorEvent,
+  isChildRunResultEvent,
+  waitForChildRunEnd,
+  type ChildRunEnd,
+} from "../../subagent/child-run-end.js";
+import { runningBackgroundRuntimeTasks } from "../../runtime-task/registry.js";
 import {
   extractRequiredMcpServerNames,
   matchesRequiredMcpServer,
@@ -249,6 +258,10 @@ export function createDefaultSubagentPort(
             tabOwner: "parent",
           }) ?? this.browserControlPort;
         const mirroredToolNameByChildToolCallId = new Map<string, string>();
+        const startedInForeground = request.background !== true;
+        const runEvents: SessionEvent[] = [];
+        let turnError: Error | undefined;
+        let cleanup: Promise<void> | undefined;
         let sessionReadyNotified = false;
         const notifySessionReady = async () => {
           if (sessionReadyNotified) return;
@@ -365,6 +378,12 @@ export function createDefaultSubagentPort(
             eventSink: {
               onSessionEvent: async (event) => {
                 request.reportActivity?.();
+                if (!startedInForeground && event.sessionId === request.sessionId) {
+                  if (isChildRunResultEvent(event)) runEvents.push(event);
+                  if (event.type === SessionEventType.TurnError) {
+                    turnError ??= errorFromTurnErrorEvent(event);
+                  }
+                }
                 // 进展只记在父 runtime 的任务快照上（唯一 owner）；后台停滞提醒与 TaskOutput
                 // 读同一份。executionId 让 SendMessage 恢复后的旧执行迟到事件不污染新执行。
                 noteSubagentActivity(
@@ -467,9 +486,30 @@ export function createDefaultSubagentPort(
             traceContext: request.traceContext,
           });
         }
-        request.registerMessageSink?.(createSubagentMessageSink(childRuntime, request));
+        let childRunEnd: ChildRunEnd | undefined;
+        request.registerMessageSink?.(
+          createSubagentMessageSink(childRuntime, request, {
+            startTurnIfParked: (input, traceContext) =>
+              childRunEnd?.startTurnIfParked(() => {
+                void childRuntime
+                  .executeTurn(input, undefined, {
+                    abortSignal: options?.signal,
+                    inputSource: "subagent",
+                    inputPresentation: "coordinator_input",
+                    traceContext,
+                  })
+                  .catch((error: unknown) =>
+                    this.logger?.warn("Parked subagent message turn failed", {
+                      event: "subagent.parked.message_turn_failed",
+                      childSessionId: request.sessionId,
+                      error: error instanceof Error ? error.message : String(error),
+                    }),
+                  );
+              }) === true,
+          }),
+        );
         try {
-          return await childRuntime.executeTurn(request.prompt, undefined, {
+          const firstTurn = await childRuntime.executeTurn(request.prompt, undefined, {
             abortSignal: options?.signal,
             // 子 Runtime 的首轮输入来自父 Agent，而不是真实用户直接输入；保留源事实，避免
             // Subagent Turn 在 Trace 和成功率报表里被误归类为 user。
@@ -477,26 +517,62 @@ export function createDefaultSubagentPort(
             inputPresentation: "coordinator_input",
             traceContext: request.traceContext,
           });
+          if (startedInForeground) return firstTurn;
+          childRunEnd = waitForChildRunEnd({
+            runtime: {
+              runningBackgroundTasks: () =>
+                runningBackgroundRuntimeTasks(
+                  (childRuntime as unknown as AgentRuntimeInternal).runtimeTaskRegistry,
+                ),
+              hasActiveOrQueuedTurnWork: () => childRuntime.hasActiveOrQueuedTurnWork(),
+              onResidencyWorkChanged: (notify) => childRuntime.onResidencyWorkChanged(notify),
+            },
+            signal: options?.signal,
+            turnError: () => turnError,
+            onParked: (runningBackgroundTasks) =>
+              request.onParked?.({
+                result: childRunResult(firstTurn, runEvents),
+                runningBackgroundTasks,
+              }),
+            onUnparked: () => request.onUnparked?.(),
+            onCallbackError: (step, error) =>
+              this.logger?.warn("Subagent parked note failed", {
+                event: "subagent.parked.note_failed",
+                childSessionId: request.sessionId,
+                step,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+          });
+          await childRunEnd.done;
+          return { ...firstTurn, ...childRunResult(firstTurn, runEvents) };
         } finally {
           const cancelled = options?.signal?.aborted === true;
           childRuntime.sealBackgroundTaskNotifications({
             reason: cancelled ? "subagent_cancelled" : "subagent_terminal",
             traceContext: request.traceContext,
           });
-          if (cancelled) {
+          childRuntime.beginShutdown();
+          cleanup = (async () => {
             await childRuntime.cancelRunningRuntimeBackgroundTasks({
               reason: "subagent_cancelled",
               traceContext: request.traceContext,
             });
-          }
-          await childBrowserControlPort
-            ?.closeSession?.({ sessionId: request.sessionId, traceContext: request.traceContext })
-            .catch((error: unknown) => {
-              this.logger?.warn("Subagent browser session cleanup failed", {
-                error: error instanceof Error ? error.message : String(error),
-                event: "browser.session_cleanup.failed",
+            await childBrowserControlPort
+              ?.closeSession?.({ sessionId: request.sessionId, traceContext: request.traceContext })
+              .catch((error: unknown) => {
+                this.logger?.warn("Subagent browser session cleanup failed", {
+                  error: error instanceof Error ? error.message : String(error),
+                  event: "browser.session_cleanup.failed",
+                });
               });
+            await childRuntime.closeBrowserSession();
+          })().catch((error: unknown) => {
+            this.logger?.warn("Subagent child cleanup failed", {
+              error: error instanceof Error ? error.message : String(error),
+              event: "subagent.cleanup.failed",
             });
+          });
+          request.registerCleanup?.(cleanup);
         }
     },
   });

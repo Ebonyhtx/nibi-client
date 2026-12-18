@@ -374,6 +374,31 @@ describe("ConversationStatusPanel capsules", () => {
     expect(screen.getByText("chat.capsule.activity.running")).toBeTruthy();
   });
 
+  it("labels a parked running subagent as waiting on its own background work", async () => {
+    await renderPanel({
+      workspacePath: "/repo",
+      runningSubagents: [
+        runningSubagent({ childSessionId: "child-parked", parked: true }),
+        runningSubagent({ childSessionId: "child-running" }),
+      ],
+    });
+    await openCapsule("activity");
+
+    // parked 行仍在运行、仍可停止，只是这一轮已结束、在等自己的后台工作：用等待状态词区分。
+    const parkedRow = document.querySelector('[data-child-session-id="child-parked"]');
+    expect(parkedRow?.getAttribute("data-work-status")).toBe("running");
+    expect(parkedRow?.getAttribute("data-subagent-status")).toBe("parked");
+    expect(screen.getAllByTestId("v4-running-subagent-parked")).toHaveLength(1);
+    expect(screen.getByTestId("v4-running-subagent-parked").textContent).toBe(
+      "subagentDirectory.status.parked",
+    );
+    expect(
+      document
+        .querySelector('[data-child-session-id="child-running"]')
+        ?.getAttribute("data-subagent-status"),
+    ).toBe("running");
+  });
+
   it("filters ended details by the dismissed identity list", async () => {
     await renderPanel({
       workspacePath: "/repo",

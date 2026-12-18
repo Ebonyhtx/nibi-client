@@ -1012,6 +1012,8 @@ const koKR: Record<string, string> = {
   "chat.error.remoteNoAvailableModel":
     "이 원격 기기에는 아직 사용 가능한 모델이 없습니다. 먼저 이 컴퓨터에서 모델을 구성하세요. 저장하면 원격 기기에 자동으로 동기화됩니다.",
   "chat.error.retry": "다시 시도",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "NIBI 에이전트 런타임이 회수되어 다시 연결하지 못했습니다",
   "chat.error.sendFailed": "보내지 못했습니다. 잠시 후 다시 시도하세요.",
   "chat.error.setModels": "설정",
   "chat.followup.addToQueue": "대기열에 추가",
@@ -6771,6 +6773,7 @@ const koKR: Record<string, string> = {
   "subagentDirectory.status.cancelled": "취소됨",
   "subagentDirectory.status.failed": "실패",
   "subagentDirectory.status.lost": "유실됨",
+  "subagentDirectory.status.parked": "백그라운드 작업 대기 중",
   "subagentDirectory.status.running": "실행 중",
   "subagentDirectory.status.success": "완료됨",
   "subagentDirectory.status.waiting": "대기 중",

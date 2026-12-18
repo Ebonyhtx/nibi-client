@@ -4,7 +4,8 @@ import { formatTaskNotification } from "../runtime-task/notification.js";
 export type LocalAgentTaskNotificationStatus =
   | "completed"
   | "failed"
-  | "stopped";
+  | "stopped"
+  | "parked";
 
 export interface LocalAgentTaskNotificationInput {
   agentId: string;
@@ -36,12 +37,19 @@ export function formatLocalAgentTaskNotification(
     taskId: input.agentId,
     taskType: "local_agent",
     toolUseId: input.parentToolCallId,
-    usage: {
-      durationMs: input.totalDurationMs,
-      modelUsage: input.usage,
-      toolUseCount: input.totalToolUseCount,
-      totalTokens: input.totalTokens,
-    },
+    // K4：失败通知与前台失败结果同形状，带部分产出与用量；completed 与 parked（中间通知，统计到此为止）
+    // 也带 <usage>。只有 stopped 不带。
+    usage:
+      input.status === "completed" ||
+      input.status === "parked" ||
+      input.status === "failed"
+        ? {
+            durationMs: input.totalDurationMs,
+            modelUsage: input.usage,
+            toolUseCount: input.totalToolUseCount,
+            totalTokens: input.totalTokens,
+          }
+        : undefined,
   });
 }
 
@@ -51,6 +59,9 @@ function formatLocalAgentNotificationSummary(
     "agentType" | "description" | "error" | "status"
   >,
 ): string {
+  if (input.status === "parked") {
+    return `Agent "${input.description}" is waiting on its own background work`;
+  }
   const summary = `Agent ${input.agentType} task "${input.description}" ${input.status}.`;
   const error =
     input.status === "failed" && input.error?.trim() ? input.error : undefined;

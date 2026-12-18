@@ -122,6 +122,8 @@ export interface SubagentTaskSnapshot {
   output?: AgentOutput;
   outputFile?: string;
   notified?: boolean;
+  /** 后台启动的子代理这一轮已结束、还有自己的后台工作在运行；任务仍处于 running。 */
+  parked?: boolean;
 }
 
 export interface SubagentPort {

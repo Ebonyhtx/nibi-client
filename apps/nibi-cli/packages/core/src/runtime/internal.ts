@@ -119,6 +119,7 @@ export interface AgentRuntimeInternal
   mcpPort?: McpPort;
   mcpStartupPromise?: Promise<McpConnectionSnapshot>;
   residencyBlockingWorkCount: number;
+  workChanged: Set<() => void>;
   mcpInitialized: boolean;
   mcpToolsRegistered: boolean;
   /** 初始化 / 上次刷新时注册的 MCP 工具名与集合签名。 */

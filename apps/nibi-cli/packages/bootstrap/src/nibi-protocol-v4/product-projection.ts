@@ -752,7 +752,16 @@ export class ProductProjection {
           : [],
       ),
     );
-    const running = seed.running.filter((item) => allowed.has(item.childSessionId));
+    // 种子来自 strict 的旧版子代理查询，没有 parked：按 backgroundWorks 补上，与 materialize 同一个判断。
+    const parkedChildIds = this.parkedSubagentChildIds(this.snapshot.backgroundWorks);
+    const running = seed.running
+      .filter((item) => allowed.has(item.childSessionId))
+      .map((item) => {
+        const { parked: _parked, ...display } = item;
+        return display.status === "running" && parkedChildIds.has(display.childSessionId)
+          ? { ...display, parked: true }
+          : display;
+      });
     const runningIds = new Set(running.map((item) => item.childSessionId));
     // 幽灵 child 的终态事实同步出计数侧表：manifest 是权威目录，计数只认它名下的身份。
     for (const childId of Array.from(this.subagentOutcomeByChildId.keys())) {
@@ -4197,6 +4206,19 @@ export class ProductProjection {
     return false;
   }
 
+  // 后台子代理 parked：这一轮已结束，在等它自己的后台工作。
+  // subagents.running 的 parked 只从 backgroundWorks 推出；live、重新计算的判断和 cold seed 共用这一个判断，调用方
+  // 只给 status 为 running 的项加 parked（waiting、blocked 不显示 parked）。
+  private parkedSubagentChildIds(works: readonly BackgroundWorkSummary[]): Set<string> {
+    return new Set(
+      works.flatMap((work) =>
+        work.kind === "subagent" && work.status === "running" && work.parked && work.childSessionId
+          ? [work.childSessionId]
+          : [],
+      ),
+    );
+  }
+
   private materializeSubagentProjection(
     reduced: readonly ConversationDelta[],
   ): ConversationDelta[] {
@@ -4269,6 +4291,7 @@ export class ProductProjection {
           : [],
       ),
     );
+    const parkedChildIds = this.parkedSubagentChildIds(backgroundWorks);
 
     const childSessionIds = [...latestRowByChildId.keys()];
     const running: RunningSubagentSummary[] = [];
@@ -4276,17 +4299,20 @@ export class ProductProjection {
       if (row.status !== "running") continue;
       const previousItem = previousRunningById.get(childSessionId);
       const title = previousItem?.title || row.summaryText.trim() || row.subagentType;
+      const status: RunningSubagentSummary["status"] = waitingChildIds.has(childSessionId)
+        ? "waiting"
+        : blockedChildIds.has(childSessionId)
+          ? "blocked"
+          : "running";
       running.push({
         childSessionId,
         agentId: row.entityId,
         ...(row.parentToolCallId ? { toolCallId: row.parentToolCallId } : {}),
         subagentType: row.subagentType,
         title,
-        status: waitingChildIds.has(childSessionId)
-          ? "waiting"
-          : blockedChildIds.has(childSessionId)
-            ? "blocked"
-            : "running",
+        status,
+        // parked 是可选字段，不是 status 新值：旧桌面拒收不认识的 status，丢掉不认识的字段。
+        ...(status === "running" && parkedChildIds.has(childSessionId) ? { parked: true } : {}),
         ...(row.startedAt !== undefined ? { startedAt: row.startedAt } : {}),
       });
     }
@@ -4631,6 +4657,7 @@ export class ProductProjection {
       status?: string;
       cancellable?: boolean;
       blocked?: boolean;
+      parked?: boolean;
       childSessionId?: string;
     };
     const workId = payload.taskId;
@@ -4688,6 +4715,11 @@ export class ProductProjection {
         : existing?.blocked !== undefined
           ? { blocked: existing.blocked }
           : {}),
+      // 只在 running 时保留：parked 是运行中的状态，进入终态后不再有意义。
+      ...(status === "running" &&
+      (typeof payload.parked === "boolean" ? payload.parked : existing?.parked) === true
+        ? { parked: true }
+        : {}),
       anchorRowId: existing?.anchorRowId ?? null,
       ...(payload.childSessionId
         ? { childSessionId: payload.childSessionId }
@@ -4703,6 +4735,7 @@ export class ProductProjection {
       existing.kind === next.kind &&
       existing.cancellable === next.cancellable &&
       existing.blocked === next.blocked &&
+      existing.parked === next.parked &&
       existing.childSessionId === next.childSessionId
     ) {
       return [];

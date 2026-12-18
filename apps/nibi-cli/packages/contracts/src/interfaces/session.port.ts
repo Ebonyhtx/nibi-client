@@ -213,6 +213,7 @@ export interface BackgroundTaskInfo {
   childSessionId?: string;
   blocked?: boolean;
   blockedReason?: string;
+  parked?: boolean;
   cancellable?: boolean;
   cancelRequestedAt?: Date;
   command?: string;

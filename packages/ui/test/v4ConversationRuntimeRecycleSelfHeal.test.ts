@@ -27,7 +27,10 @@ import {
 } from "@nibi/services";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentConversationTransport } from "@/v4/agentConversationTransport.js";
-import { ConversationProjectionStore } from "@/v4/conversationProjectionStore.js";
+import {
+  ConversationProjectionStore,
+  SUBSCRIPTION_RUNTIME_RECYCLED,
+} from "@/v4/conversationProjectionStore.js";
 import type { ConversationTransport } from "@/v4/transport.js";
 import { ReplaceableConversationTransport } from "@/v4/replaceableConversationTransport.js";
 
@@ -287,10 +290,30 @@ describe("conversation projection 在 CUA Helper 回收 agent runtime 后自愈"
       }
 
       expect(store.getState().status).toBe("error");
-      expect(store.getState().lastError).not.toBeNull();
+      // 只存稳定的 code：显示层按 locale 翻译文案，遥测也能按 code 聚合。
+      expect(store.getState().lastError).toBe(SUBSCRIPTION_RUNTIME_RECYCLED);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("订阅错误 code 在显示层翻译，其它错误原文透传", async () => {
+    const { formatConversationSubscriptionError } =
+      await import("@/v4/conversationProjectionStore.js");
+    const intl = {
+      formatMessage: ({ id }: { id: string }) =>
+        id === "chat.error.runtimeRecycledReconnectFailed" ? "runtime 已被回收" : id,
+    };
+
+    expect(formatConversationSubscriptionError(intl, SUBSCRIPTION_RUNTIME_RECYCLED)).toBe(
+      "runtime 已被回收",
+    );
+    expect(formatConversationSubscriptionError(intl, "fault.subscribe.unknown")).toBe(
+      "fault.subscribe.unknown",
+    );
+    expect(formatConversationSubscriptionError(intl, "Nibi agent transport closed")).toBe(
+      "Nibi agent transport closed",
+    );
   });
 
   // CR-01 回归：远程 workspace 的 proxy 换代只走 onRuntimeRestart("transportReplaced")，

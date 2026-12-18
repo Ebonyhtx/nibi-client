@@ -417,6 +417,7 @@ export const backgroundWorkSummarySchema = z.object({
   endedAt: timestampSchema.optional(),
   cancellable: z.boolean().optional(),
   blocked: z.boolean().optional(),
+  parked: z.boolean().optional(),
   // 后台子代理长时间无进展（内核无进展提醒已送达、此后没有新进展）。optional：
   // 旧 CLI 不发这个键，旧桌面照常解析；未停滞时不写键（optional 纪律，不是 nullable）。
   stalled: z.boolean().optional(),
@@ -435,6 +436,7 @@ export const runningSubagentSummarySchema = z.object({
   title: z.string(),
   summary: z.string().optional(),
   status: z.enum(["running", "waiting", "blocked"]),
+  parked: z.boolean().optional(),
   startedAt: timestampSchema.optional(),
 });
 export type RunningSubagentSummary = z.infer<typeof runningSubagentSummarySchema>;

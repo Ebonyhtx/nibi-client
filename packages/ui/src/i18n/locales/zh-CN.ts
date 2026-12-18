@@ -1555,6 +1555,7 @@ const zhCN: Record<string, string> = {
   "subagentDirectory.status.running": "运行中",
   "subagentDirectory.status.waiting": "等待中",
   "subagentDirectory.status.blocked": "已阻塞",
+  "subagentDirectory.status.parked": "等待后台任务",
   "subagentDirectory.status.success": "已完成",
   "subagentDirectory.status.failed": "失败",
   "subagentDirectory.status.cancelled": "已取消",
@@ -6868,6 +6869,7 @@ const zhCN: Record<string, string> = {
   // 错误
   "chat.error.connectionLost": "与代理的连接已断开",
   "chat.error.processExited": "代理进程意外退出",
+  "chat.error.runtimeRecycledReconnectFailed": "NIBI agent runtime 已被回收，重连未成功",
   "chat.error.dismiss": "关闭错误提示",
   "chat.error.retry": "重试",
   "chat.error.reloginProvider": "重新登录 {provider}",

@@ -26,6 +26,8 @@ import {
 import { useConversationProjection } from "@/v4/useConversationProjection.js";
 
 type DirectoryItem = RunningSubagentSummary | NibiSessionEndedSubagent;
+/** parked 是 running 项的可选字段（不是 status 值），显示时当作一种状态。 */
+type DirectoryStatus = DirectoryItem["status"] | "parked";
 
 const EMPTY_RUNNING: readonly RunningSubagentSummary[] = [];
 
@@ -45,13 +47,14 @@ export function buildSubagentDirectoryOpenRequest(
   };
 }
 
-function StatusIcon({ status }: { status: DirectoryItem["status"] }) {
+function StatusIcon({ status }: { status: DirectoryStatus }) {
   const className = "size-4 shrink-0";
   switch (status) {
     case "running":
       return <LoaderCircleIcon aria-hidden className={`${className} animate-spin`} />;
     case "waiting":
     case "blocked":
+    case "parked":
       return <PauseCircleIcon aria-hidden className={className} />;
     case "success":
       return <CheckCircle2Icon aria-hidden className={className} />;
@@ -73,6 +76,8 @@ const DirectoryRow = memo(function DirectoryRow({
 }) {
   const { intl } = useNibiIntl();
   const timestamp = "endedAt" in item ? item.endedAt : item.startedAt;
+  // parked：后台子代理这一轮已结束，在等它自己的后台工作；仍在运行，用等待图标和状态文字区分。
+  const status: DirectoryStatus = "parked" in item && item.parked === true ? "parked" : item.status;
   return (
     <button
       type="button"
@@ -80,13 +85,13 @@ const DirectoryRow = memo(function DirectoryRow({
       onClick={() => onOpen(item)}
     >
       <span className="mt-0.5 text-foreground-subtle">
-        <StatusIcon status={item.status} />
+        <StatusIcon status={status} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium text-foreground">{item.title}</span>
           <span className="shrink-0 text-ui-sm text-foreground-subtlest">
-            {intl.formatMessage({ id: `subagentDirectory.status.${item.status}` })}
+            {intl.formatMessage({ id: `subagentDirectory.status.${status}` })}
           </span>
         </span>
         {item.summary ? (

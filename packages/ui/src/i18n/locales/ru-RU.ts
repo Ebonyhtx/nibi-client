@@ -1033,6 +1033,8 @@ const ruRU: Record<string, string> = {
   "chat.error.remoteNoAvailableModel":
     "На этом удалённом устройстве пока нет доступной модели. Сначала настройте модели на этом компьютере — после сохранения они автоматически синхронизируются с удалённым устройством.",
   "chat.error.retry": "Повторить",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "Среда выполнения агента NIBI была освобождена, переподключиться не удалось",
   "chat.error.sendFailed": "Не удалось отправить. Повторите попытку позже.",
   "chat.error.setModels": "Настроить",
   "chat.followup.addToQueue": "Добавить в очередь",
@@ -6865,6 +6867,7 @@ const ruRU: Record<string, string> = {
   "subagentDirectory.status.cancelled": "Отменён",
   "subagentDirectory.status.failed": "Ошибка",
   "subagentDirectory.status.lost": "Потерян",
+  "subagentDirectory.status.parked": "Ожидает фоновые задачи",
   "subagentDirectory.status.running": "Выполняется",
   "subagentDirectory.status.success": "Завершён",
   "subagentDirectory.status.waiting": "Ожидание",

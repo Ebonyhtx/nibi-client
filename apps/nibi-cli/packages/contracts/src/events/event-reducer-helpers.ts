@@ -137,6 +137,7 @@ export function applyBackgroundTaskStarted(
         childSessionId: payload.childSessionId,
         blocked: payload.blocked,
         blockedReason: payload.blockedReason,
+        parked: payload.parked,
         cancellable: payload.cancellable,
         cancelRequestedAt: payload.cancelRequestedAt,
         command: payload.command,
@@ -157,6 +158,41 @@ export function applyBackgroundTaskStarted(
         terminalId: payload.terminalId,
       },
     ],
+    updatedAt: timestamp,
+  };
+}
+
+export function applyResumedSubagentSpawned(
+  projection: SessionProjection,
+  payload: unknown,
+  timestamp: Date,
+): SessionProjection {
+  const fields = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  const text = (value: unknown): string | undefined =>
+    typeof value === "string" ? value : undefined;
+  const taskId = text(fields.taskId) ?? text(fields.agentId);
+  if (fields.background !== true || fields.resumed !== true || !taskId) {
+    return { ...projection, updatedAt: timestamp };
+  }
+  const next: SessionProjection["backgroundTasks"][number] = {
+    taskId,
+    toolCallId: text(fields.parentToolCallId),
+    toolName: "Agent",
+    taskKind: "subagent",
+    childSessionId: text(fields.childSessionId),
+    cancellable: true,
+    description: text(fields.description),
+    status: "running",
+    startedAt: timestamp,
+    outputPath: text(fields.outputFile),
+    terminalId: taskId,
+  };
+  const found = projection.backgroundTasks.some((task) => task.taskId === taskId);
+  return {
+    ...projection,
+    backgroundTasks: found
+      ? projection.backgroundTasks.map((task) => (task.taskId === taskId ? next : task))
+      : [...projection.backgroundTasks, next],
     updatedAt: timestamp,
   };
 }
@@ -188,6 +224,7 @@ export function applyBackgroundTaskCompleted(
     childSessionId: payload.childSessionId,
     blocked: payload.blocked,
     blockedReason: payload.blockedReason,
+    parked: payload.parked,
     cancellable: payload.cancellable,
     cancelRequestedAt: payload.cancelRequestedAt,
     command: payload.command,

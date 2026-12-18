@@ -358,6 +358,8 @@ export interface BackgroundResultOriginMeta {
     /** 生成提醒时的执行；同一 agentId 经 SendMessage 恢复成新执行后，旧提醒丢弃。 */
     executionId?: string;
   };
+  /** 后台 Agent 进入 parked 时发的中间通知；用于将中间通知排除在“消费后台结果”埋点之外。 */
+  subagentInterim?: true;
 }
 
 /**
@@ -989,6 +991,7 @@ export interface BackgroundTaskPayloadBase {
   childSessionId?: SessionId | string;
   blocked?: boolean;
   blockedReason?: "interactive_prompt_detected" | "no_output_progress" | string;
+  parked?: boolean;
   cancellable?: boolean;
   cancelRequestedAt?: Date;
   command?: string;

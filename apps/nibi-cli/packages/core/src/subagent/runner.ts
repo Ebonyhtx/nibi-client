@@ -53,7 +53,7 @@ import {
   type TokenUsageInfo,
   type TraceContext,
 } from "@nibi/contracts";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -86,6 +86,7 @@ import {
   type SubagentSpawnEntryData,
 } from "./restart-entries.js";
 import { filterSubagentChildToolNames } from "./tool-policy.js";
+import { runtimeTaskTypeOf } from "../runtime-task/notification-policy.js";
 import {
   ErrorPayloadRole,
   selectExecutionErrorMessage,
@@ -94,8 +95,8 @@ import {
 import {
   InMemoryRuntimeTaskRegistry,
   isTerminalRuntimeTask,
+  type RuntimeTaskMessage,
   type RuntimeTaskMessageSink,
-  type RuntimeTaskPendingMessage,
   type RuntimeTaskRegistry,
   type RuntimeTaskSnapshot,
 } from "../runtime-task/registry.js";
@@ -114,10 +115,17 @@ export interface ExploreSubagentRuntimeRequest {
   maxTurns?: number;
   /** child session 已持久化且可被 projection/query 读取后、首次模型执行前调用。 */
   onSessionReady?: () => Promise<void>;
+  onEvent?: (event: SessionEvent) => void;
+  /** 后台启动的子代理一轮结束、还有自己的后台工作时调用。 */
+  onParked?: (state: SubagentParkedState) => void;
+  /** parked 之后 child runtime 开始新的一轮时调用。 */
+  onUnparked?: () => void;
   permissionMode?: AgentProfile["permissionMode"];
   prompt: string;
   profile: AgentProfile;
   registerMessageSink?: (sink: RuntimeTaskMessageSink) => void;
+  /** child runtime 开始关闭时交出清理 promise，供 runner 防止 SendMessage 提前恢复。 */
+  registerCleanup?: (cleanup: Promise<void>) => void;
   reportActivity?: () => void;
   resumeFromStore?: boolean;
   systemPrompt?: string;
@@ -130,6 +138,11 @@ export interface ExploreSubagentRuntimeResult {
   response: string;
   traceId: TraceContext["traceId"];
   events: SessionEvent[];
+}
+
+export interface SubagentParkedState {
+  result: Pick<ExploreSubagentRuntimeResult, "events" | "response">;
+  runningBackgroundTasks: readonly RuntimeTaskSnapshot[];
 }
 
 export interface ParentTaskNotificationCommand {
@@ -169,6 +182,37 @@ export interface ExploreSubagentPortOptions {
 }
 
 export function createExploreSubagentPort(options: ExploreSubagentPortOptions): SubagentPort {
+  const pending = new Set<Promise<unknown>>();
+  const cleanupErrors: unknown[] = [];
+  const agentWork = new Map<string, Set<Promise<unknown>>>();
+  const track = <T>(work: Promise<T>, critical = false, agentId?: string): Promise<T> => {
+    pending.add(work);
+    if (agentId !== undefined) {
+      const works = agentWork.get(agentId) ?? new Set<Promise<unknown>>();
+      works.add(work);
+      agentWork.set(agentId, works);
+    }
+    const release = (): void => {
+      pending.delete(work);
+      if (agentId === undefined) return;
+      const works = agentWork.get(agentId);
+      works?.delete(work);
+      if (works?.size === 0) agentWork.delete(agentId);
+    };
+    void work.then(release, (error: unknown) => {
+      release();
+      if (critical) cleanupErrors.push(error);
+    });
+    return work;
+  };
+  const runExploreAgent = options.runExploreAgent;
+  options = {
+    ...options,
+    runExploreAgent: (request, runOptions) => {
+      request.registerCleanup = (cleanup) => void track(cleanup, false, request.agentId);
+      return track(runExploreAgent(request, runOptions), false, request.agentId);
+    },
+  };
   const registry = options.runtimeTaskRegistry ?? new InMemoryRuntimeTaskRegistry();
   const abortControllers = new Map<string, AbortController>();
   const borrowedForegroundAgentIds = new Set<string>();
@@ -345,7 +389,10 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         taskAbort.abort(error);
         taskAbort.dispose();
         borrowedForegroundAgentIds.delete(lifecycle.agentId);
-        registry.remove(lifecycle.agentId);
+        const current = registry.get(lifecycle.agentId);
+        if (current?.executionId === lifecycle.executionId && current.status !== "killed") {
+          registry.remove(lifecycle.agentId);
+        }
         throw error;
       }
 
@@ -424,14 +471,18 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
           // 失败已知时直接按这个错误收尾：等待因闲置超时等 abort 结束时，child 可能永远不返回。
           const childOutcome: typeof completionPromise =
             winner.kind === "failed" ? Promise.reject(winner.error) : completionPromise;
-          void childOutcome
-            .then((completed) =>
-              finalizeBackgroundCompletion(options, request, lifecycle, registry, completed),
-            )
-            .catch((error) =>
-              finalizeBackgroundFailure(options, request, lifecycle, registry, error),
-            )
-            .finally(taskAbort.dispose);
+          void track(
+            childOutcome
+              .then(
+                (completed) =>
+                  finalizeBackgroundCompletion(options, request, lifecycle, registry, completed),
+                (error) =>
+                  finalizeBackgroundFailure(options, request, lifecycle, registry, error),
+              )
+              .finally(taskAbort.dispose),
+            true,
+            lifecycle.agentId,
+          );
           return createAgentBackgroundedOutput(request, lifecycle);
         }
 
@@ -459,7 +510,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
           });
         }
         registry.update(lifecycle.agentId, (task) => ({
-          ...withoutRuntimeMessageState(task),
+          ...withoutRunningState(task),
           status: "completed",
           completedAt: new Date(),
           output: completed.output,
@@ -478,6 +529,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
           lifecycle.runTraceContext,
           {
             agentId: lifecycle.agentId,
+            executionId: lifecycle.executionId,
             agentType: request.agentType,
             childSessionId: lifecycle.childSessionId,
             parentToolCallId: request.parentToolCallId,
@@ -524,7 +576,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         }
         await writeFailedAgentArtifacts(lifecycle, request, errorMessage);
         registry.update(lifecycle.agentId, (task) => ({
-          ...withoutRuntimeMessageState(task),
+          ...withoutRunningState(task),
           status: "failed",
           completedAt: new Date(),
           error: errorMessage,
@@ -544,6 +596,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
           lifecycle.runTraceContext,
           {
             agentId: lifecycle.agentId,
+            executionId: lifecycle.executionId,
             agentType: request.agentType,
             childSessionId: lifecycle.childSessionId,
             parentToolCallId: request.parentToolCallId,
@@ -618,58 +671,70 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         taskAbort.abort(startOptions.signal.reason);
       }
       const readyGate = createSubagentSessionReadyGate();
-      void runBackgroundAgent(
-        options,
-        request,
-        lifecycle,
-        registry,
-        {
-          signal: taskAbort.signal,
-          ...(startOptions?.model ? { model: startOptions.model } : {}),
-          ...(startOptions?.modelOverride ? { modelOverride: startOptions.modelOverride } : {}),
-        },
-        {
-          onSessionReady: async () => {
-            await persistSubagentRunStart(
-              options,
-              request,
-              lifecycle,
-              true,
-              lifecycle.runTraceContext,
-              startOptions,
-            );
-            await emitSubagentEvent(
-              options,
-              SessionEventType.SubagentSpawned,
-              request,
-              lifecycle.runTraceContext,
-              {
-                agentId: lifecycle.agentId,
-                agentType: request.agentType,
-                background: true,
-                childSessionId: lifecycle.childSessionId,
-                description: request.description,
-                prompt: request.prompt,
-                parentToolCallId: request.parentToolCallId,
-                status: "running",
-                allowedTools: [...resolveAllowedTools(profile, options)],
-                outputFile: lifecycle.outputFile,
-                model: profile.modelSelection
-                  ? `${profile.modelSelection.providerId}/${profile.modelSelection.modelId}`
-                  : undefined,
-              },
-            );
-            readyGate.resolve();
+      void track(
+        runBackgroundAgent(
+          options,
+          request,
+          lifecycle,
+          registry,
+          {
+            signal: taskAbort.signal,
+            ...(startOptions?.model ? { model: startOptions.model } : {}),
+            ...(startOptions?.modelOverride ? { modelOverride: startOptions.modelOverride } : {}),
           },
-          onSessionStartFailed: readyGate.reject,
-        },
-        taskAbort.dispose,
+          {
+            onSessionReady: async () => {
+              const current = registry.get(lifecycle.agentId);
+              if (current?.executionId !== lifecycle.executionId || isTerminalRuntimeTask(current)) {
+                taskAbort.signal.throwIfAborted();
+                throw new Error(`Subagent stopped before its session was ready: ${lifecycle.agentId}`);
+              }
+              await persistSubagentRunStart(
+                options,
+                request,
+                lifecycle,
+                true,
+                lifecycle.runTraceContext,
+                startOptions,
+              );
+              await emitSubagentEvent(
+                options,
+                SessionEventType.SubagentSpawned,
+                request,
+                lifecycle.runTraceContext,
+                {
+                  agentId: lifecycle.agentId,
+                  agentType: request.agentType,
+                  background: true,
+                  childSessionId: lifecycle.childSessionId,
+                  description: request.description,
+                  prompt: request.prompt,
+                  parentToolCallId: request.parentToolCallId,
+                  status: "running",
+                  allowedTools: [...resolveAllowedTools(profile, options)],
+                  outputFile: lifecycle.outputFile,
+                  model: profile.modelSelection
+                    ? `${profile.modelSelection.providerId}/${profile.modelSelection.modelId}`
+                    : undefined,
+                },
+              );
+              readyGate.resolve();
+            },
+            onSessionStartFailed: readyGate.reject,
+          },
+          taskAbort.dispose,
+        ),
+        true,
+        lifecycle.agentId,
       );
       try {
         await readyGate.promise;
       } catch (error) {
         taskAbort.abort(error);
-        registry.remove(lifecycle.agentId);
+        const current = registry.get(lifecycle.agentId);
+        if (current?.executionId === lifecycle.executionId && current.status !== "killed") {
+          registry.remove(lifecycle.agentId);
+        }
         throw error;
       }
 
@@ -717,12 +782,39 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
 
       const stopped = createBackgroundStoppedTask(registry, task);
       if (!stopped) return undefined;
-      return finalizeBackgroundStopped(options, registry, stopped, () => {
-        abortControllers
-          .get(taskId)
-          ?.abort(new Error(`${BACKGROUND_AGENT_STOPPED_STATE.message}: ${taskId}`));
-        abortControllers.delete(taskId);
+      const controller = abortControllers.get(taskId);
+      let claimed = false;
+      registry.update(taskId, (current) => {
+        if (current !== stopped.previousTask || isTerminalRuntimeTask(current)) return current;
+        claimed = true;
+        return stopped.task;
       });
+      if (!claimed) return undefined;
+      const abortTask = (): void => {
+        controller?.abort(new Error(`${BACKGROUND_AGENT_STOPPED_STATE.message}: ${taskId}`));
+        if (abortControllers.get(taskId) === controller) abortControllers.delete(taskId);
+      };
+      let notificationFailed = false;
+      if (stopped.previousTask.isBackgrounded) {
+        abortTask();
+        notificationFailed = !enqueueBackgroundNotification(
+          options,
+          registry,
+          taskId,
+          createStoppedNotification(stopped),
+          stopped.traceContext,
+        );
+      }
+      const finishing = track(
+        finalizeBackgroundStopped(options, registry, stopped, notificationFailed),
+        false,
+        taskId,
+      );
+      try {
+        return await finishing;
+      } finally {
+        abortTask();
+      }
     },
 
     async sendMessage(
@@ -736,6 +828,8 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         abortControllers,
         request,
         sendOptions,
+        track,
+        (task) => agentWork.has(task.agentId),
       );
     },
 
@@ -1085,7 +1179,9 @@ async function sendMessageToLocalAgent(
   registry: RuntimeTaskRegistry,
   abortControllers: Map<string, AbortController>,
   request: SubagentSendMessageRequest,
-  sendOptions?: SubagentSendMessageOptions,
+  sendOptions: SubagentSendMessageOptions | undefined,
+  track: <T>(work: Promise<T>, critical?: boolean, agentId?: string) => Promise<T>,
+  hasUnfinishedPreviousRun: (task: RuntimeTaskSnapshot) => boolean,
 ): Promise<SubagentSendMessageResult> {
   if (sendOptions?.signal?.aborted) {
     return createSendMessageFailure(request, `SendMessage was aborted for ${request.to}.`);
@@ -1099,40 +1195,70 @@ async function sendMessageToLocalAgent(
     );
   }
 
-  const message = createRuntimeTaskPendingMessage(request);
+  const message = createRuntimeTaskMessage(request);
   if (!isTerminalRuntimeTask(task)) {
-    return deliverMessageToRunningAgent(registry, task, message);
+    return deliverMessageToRunningAgent(options, request, task, message);
   }
 
-  return resumeTerminalAgentInBackground(
-    options,
-    getProfiles(),
-    registry,
-    abortControllers,
-    task,
-    request,
-    message,
-    sendOptions,
+  if (hasUnfinishedPreviousRun(task)) {
+    options.logger?.info("Refused to resume a local agent whose previous run is still stopping", {
+      ...traceContextToLogContext(request.trace),
+      agentId: task.agentId,
+      event: "subagent.send_message.previous_run_stopping",
+      module: "core.subagent",
+      parentToolCallId: request.parentToolCallId,
+    });
+    return createSendMessageFailure(
+      request,
+      `Cannot resume local agent ${task.agentId}: its previous run is still stopping.`,
+    );
+  }
+
+  return track(
+    resumeTerminalAgentInBackground(
+      options,
+      getProfiles(),
+      registry,
+      abortControllers,
+      task,
+      request,
+      message,
+      sendOptions,
+      track,
+    ),
+    false,
+    task.agentId,
   );
 }
 
 async function deliverMessageToRunningAgent(
-  registry: RuntimeTaskRegistry,
+  options: ExploreSubagentPortOptions,
+  request: SubagentSendMessageRequest,
   task: RuntimeTaskSnapshot,
-  message: RuntimeTaskPendingMessage,
+  message: RuntimeTaskMessage,
 ): Promise<SubagentSendMessageResult> {
+  let reason = "no_message_sink";
   if (task.messageSink) {
     try {
       const delivery = await task.messageSink.send(message);
       return createSendMessageSuccess(task, message, delivery);
-    } catch {
-      registry.queueMessage(task.taskId, message);
-      return createSendMessageSuccess(task, message, "queued");
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
     }
   }
 
-  registry.queueMessage(task.taskId, message);
-  return createSendMessageSuccess(task, message, "queued");
+  options.logger?.info("Running local agent could not take a SendMessage", {
+    ...traceContextToLogContext(request.trace),
+    agentId: task.agentId,
+    event: "subagent.send_message.not_taken",
+    module: "core.subagent",
+    parentToolCallId: request.parentToolCallId,
+    reason,
+  });
+  return createSendMessageFailure(
+    request,
+    `${task.agentId} could not take the message right now. Nothing was queued; send it again in a moment. If it has finished by then, SendMessage resumes it with the message.`,
+  );
 }
 
 async function resumeTerminalAgentInBackground(
@@ -1142,8 +1268,9 @@ async function resumeTerminalAgentInBackground(
   abortControllers: Map<string, AbortController>,
   task: RuntimeTaskSnapshot,
   request: SubagentSendMessageRequest,
-  message: RuntimeTaskPendingMessage,
-  sendOptions?: SubagentSendMessageOptions,
+  message: RuntimeTaskMessage,
+  sendOptions: SubagentSendMessageOptions | undefined,
+  track: <T>(work: Promise<T>, critical?: boolean, agentId?: string) => Promise<T>,
 ): Promise<SubagentSendMessageResult> {
   const profile = profiles.find((candidate) => candidate.name === task.agentType);
   if (!profile) {
@@ -1196,57 +1323,69 @@ async function resumeTerminalAgentInBackground(
 
   const taskAbort = createSubagentTaskAbortController(abortControllers, lifecycle.agentId);
   const readyGate = createSubagentSessionReadyGate();
-  void runBackgroundAgent(
-    options,
-    resumeRequest,
-    lifecycle,
-    registry,
-    {
-      signal: taskAbort.signal,
-      model: sendOptions?.model,
-      modelOverride: sendOptions?.modelOverride,
-    },
-    {
-      resumeFromStore: true,
-      onSessionReady: async () => {
-        // 续跑是一次新的运行：覆盖 subagent_run，崩溃在续跑中时旧 result 不能当成已完成。
-        await persistSubagentRunStart(
-          options,
-          resumeRequest,
-          lifecycle,
-          true,
-          lifecycle.runTraceContext,
-          sendOptions,
-        );
-        await emitSubagentEvent(
-          options,
-          SessionEventType.SubagentSpawned,
-          resumeRequest,
-          lifecycle.runTraceContext,
-          {
-            agentId: lifecycle.agentId,
-            agentType: resumeRequest.agentType,
-            background: true,
-            childSessionId: lifecycle.childSessionId,
-            description: resumeRequest.description,
-            outputFile: lifecycle.outputFile,
-            parentToolCallId: resumeRequest.parentToolCallId,
-            prompt: resumeRequest.prompt,
-            resumed: true,
-            status: "running",
-          },
-        );
-        readyGate.resolve();
+  void track(
+    runBackgroundAgent(
+      options,
+      resumeRequest,
+      lifecycle,
+      registry,
+      {
+        signal: taskAbort.signal,
+        model: sendOptions?.model,
+        modelOverride: sendOptions?.modelOverride,
       },
-      onSessionStartFailed: readyGate.reject,
-    },
-    taskAbort.dispose,
+      {
+        resumeFromStore: true,
+        onSessionReady: async () => {
+          // 续跑是一次新的运行：覆盖 subagent_run，崩溃在续跑中时旧 result 不能当成已完成。
+          await persistSubagentRunStart(
+            options,
+            resumeRequest,
+            lifecycle,
+            true,
+            lifecycle.runTraceContext,
+            sendOptions,
+          );
+          await emitSubagentEvent(
+            options,
+            SessionEventType.SubagentSpawned,
+            resumeRequest,
+            lifecycle.runTraceContext,
+            {
+              agentId: lifecycle.agentId,
+              agentType: resumeRequest.agentType,
+              background: true,
+              childSessionId: lifecycle.childSessionId,
+              description: resumeRequest.description,
+              outputFile: lifecycle.outputFile,
+              parentToolCallId: resumeRequest.parentToolCallId,
+              prompt: resumeRequest.prompt,
+              resumed: true,
+              status: "running",
+            },
+          );
+          readyGate.resolve();
+        },
+        onSessionStartFailed: readyGate.reject,
+      },
+      taskAbort.dispose,
+    ),
+    true,
+    lifecycle.agentId,
   );
   try {
     await readyGate.promise;
   } catch (error) {
     taskAbort.abort(error);
-    registry.register(previousTask);
+    const current = registry.get(lifecycle.agentId);
+    if (current?.executionId === lifecycle.executionId && current.status !== "killed") {
+      registry.register(previousTask);
+    } else {
+      return createSendMessageFailure(
+        request,
+        `${task.agentId} was stopped before it could take the message. The message was not delivered.`,
+      );
+    }
     throw error;
   }
   // terminal 状态属于旧 snapshot，但 resume 输出路径属于新 lifecycle；
@@ -1258,38 +1397,29 @@ async function resumeTerminalAgentInBackground(
   );
 }
 
-function createRuntimeTaskPendingMessage(
-  request: SubagentSendMessageRequest,
-): RuntimeTaskPendingMessage {
+function createRuntimeTaskMessage(request: SubagentSendMessageRequest): RuntimeTaskMessage {
   return {
     id: `msg_${crypto.randomUUID()}`,
-    isMeta: true,
     message: request.message,
-    origin: {
-      kind: "coordinator",
-      toolCallId: String(request.parentToolCallId),
-    },
-    queuedAt: new Date(),
-    summary: request.summary,
     traceContext: request.trace,
   };
 }
 
 function createSendMessageSuccess(
   task: Pick<RuntimeTaskSnapshot, "agentId" | "outputFile" | "status" | "taskId">,
-  message: RuntimeTaskPendingMessage,
-  delivery: NonNullable<SubagentSendMessageResult["delivery"]>,
+  message: RuntimeTaskMessage,
+  delivery: "steered" | "new_turn" | "resumed_background",
 ): SubagentSendMessageResult {
   const providerMessage =
-    delivery === "queued"
-      ? `Message queued for delivery to ${task.agentId} at its next tool round.`
+    delivery === "new_turn"
+      ? `Message queued for delivery to ${task.agentId} at its next tool round. If it finishes first, it is resumed with the message and notifies again, so wait for that notification before resending.`
       : delivery === "resumed_background"
         ? `Agent "${task.agentId}" was stopped (${task.status}); resumed it in the background with your message. You'll be notified when it finishes. Output: ${task.outputFile}`
         : `Message ${message.id} was sent to its active turn for local agent ${task.agentId}.`;
   return {
     status: "success",
     messageId: message.id,
-    delivery,
+    delivery: delivery === "new_turn" ? "queued" : delivery,
     agentId: task.agentId,
     taskId: task.taskId,
     outputFile: task.outputFile,
@@ -1316,7 +1446,7 @@ async function runAgentToCompletion(
   lifecycle: SubagentLifecycle,
   registry: RuntimeTaskRegistry,
   runOptions?: SubagentRunOptions,
-  monitorOptions: { reportActivity?: () => void } = {},
+  monitorOptions: { reportActivity?: () => void; onEvent?: (event: SessionEvent) => void } = {},
   executionOptions: SubagentExecutionOptions = {},
 ): Promise<{ events: SessionEvent[]; output: AgentCompletedOutput }> {
   let sessionReady = false;
@@ -1331,10 +1461,6 @@ async function runAgentToCompletion(
       executionId: lifecycle.executionId,
       agentType: request.agentType,
       allowedTools: resolveAllowedTools(lifecycle.profile, options),
-      // 显式 background Agent 的 child tool 会被镜像到父会话；
-      // 过去丢失这个来源会让父 turn 把仍在运行的 child tool 误当前台孤儿收口。这里必须
-      // 保留 getter，foreground 后续转后台时，每条 mirror event 才会读取 registry 当前值，
-      // 而不是继续携带 child 启动时的 false 快照。
       get background() {
         return registry.get(lifecycle.agentId)?.isBackgrounded === true;
       },
@@ -1342,11 +1468,14 @@ async function runAgentToCompletion(
       sessionId: lifecycle.childSessionId,
       description: request.description,
       maxTurns: lifecycle.profile.maxTurns,
+      onEvent: monitorOptions.onEvent,
+      onParked: (state) => noteParked(options, request, lifecycle, registry, state),
+      onUnparked: () => noteUnparked(options, request, lifecycle, registry),
       onSessionReady: notifySessionReady,
       permissionMode: lifecycle.profile.permissionMode,
       prompt: request.prompt,
       profile: lifecycle.profile,
-      registerMessageSink: createMessageSinkRegistration(options, lifecycle, registry),
+      registerMessageSink: createMessageSinkRegistration(lifecycle, registry),
       reportActivity: monitorOptions.reportActivity,
       resumeFromStore: executionOptions.resumeFromStore,
       systemPrompt: lifecycle.profile.systemPrompt,
@@ -1384,6 +1513,137 @@ async function runAgentToCompletion(
   };
 
   return { events: childResult.events, output };
+}
+
+function noteParked(
+  options: ExploreSubagentPortOptions,
+  request: SubagentRunRequest,
+  lifecycle: SubagentLifecycle,
+  registry: RuntimeTaskRegistry,
+  state: SubagentParkedState,
+): void {
+  let parked = false;
+  registry.update(lifecycle.agentId, (task) => {
+    if (task.executionId !== lifecycle.executionId || isTerminalRuntimeTask(task)) return task;
+    parked = true;
+    return { ...task, parked: true };
+  });
+  if (!parked) return;
+  const waitsOnAgents = state.runningBackgroundTasks.some(
+    (task) => runtimeTaskTypeOf(task) === "local_agent",
+  );
+  options.logger?.info("Subagent parked", {
+    ...traceContextToLogContext(lifecycle.runTraceContext),
+    agentId: lifecycle.agentId,
+    backgroundTaskCount: state.runningBackgroundTasks.length,
+    event: "subagent.parked",
+    module: "core.subagent",
+    waitsOnAgents,
+  });
+  void rewriteAgentMetadataStatus(lifecycle, "parked").catch((error: unknown) =>
+    warnMetadataStatusFailed(options, lifecycle, "parked", error),
+  );
+  emitParkedChangedEvent(options, request, lifecycle, true);
+  if (waitsOnAgents) return;
+  const usage = aggregateModelUsage(state.result.events);
+  const notification = formatLocalAgentTaskNotification({
+    agentId: lifecycle.agentId,
+    agentType: request.agentType,
+    description: request.description,
+    outputFile: lifecycle.outputFile,
+    parentToolCallId: String(request.parentToolCallId),
+    result: resolveSubagentReport(state.result),
+    status: "parked",
+    totalDurationMs: Date.now() - lifecycle.startedAt,
+    totalTokens: usage?.totalTokens,
+    totalToolUseCount: resolveSubagentToolUseCount(state.result.events),
+    usage,
+  });
+  enqueueBackgroundNotification(
+    options,
+    registry,
+    lifecycle.agentId,
+    notification,
+    lifecycle.runTraceContext,
+    { subagentInterim: true },
+  );
+}
+
+function noteUnparked(
+  options: ExploreSubagentPortOptions,
+  request: SubagentRunRequest,
+  lifecycle: SubagentLifecycle,
+  registry: RuntimeTaskRegistry,
+): void {
+  let unparked = false;
+  registry.update(lifecycle.agentId, (task) => {
+    if (task.executionId !== lifecycle.executionId || task.parked !== true) return task;
+    unparked = true;
+    const { parked: _parked, ...rest } = task;
+    return rest.activity
+      ? { ...rest, activity: { ...rest.activity, lastProgressAt: Date.now() } }
+      : rest;
+  });
+  if (!unparked) return;
+  options.logger?.info("Subagent unparked", {
+    ...traceContextToLogContext(lifecycle.runTraceContext),
+    agentId: lifecycle.agentId,
+    event: "subagent.unparked",
+    module: "core.subagent",
+  });
+  void rewriteAgentMetadataStatus(lifecycle, "running").catch((error: unknown) =>
+    warnMetadataStatusFailed(options, lifecycle, "running", error),
+  );
+  emitParkedChangedEvent(options, request, lifecycle, false);
+}
+
+function emitParkedChangedEvent(
+  options: ExploreSubagentPortOptions,
+  request: SubagentRunRequest,
+  lifecycle: SubagentLifecycle,
+  parked: boolean,
+): void {
+  void emitSubagentEvent(
+    options,
+    SessionEventType.BackgroundTaskUpdated,
+    request,
+    lifecycle.runTraceContext,
+    {
+      taskId: lifecycle.agentId,
+      toolName: "Agent",
+      taskKind: "subagent",
+      childSessionId: lifecycle.childSessionId,
+      description: request.description,
+      status: "running",
+      parked,
+    },
+  ).catch((error: unknown) =>
+    options.logger?.warn("Failed to emit subagent parked change", {
+      ...traceContextToLogContext(lifecycle.runTraceContext),
+      agentId: lifecycle.agentId,
+      errorMessage: error instanceof Error ? error.message : String(error),
+      event: "subagent.parked.event_failed",
+      module: "core.subagent",
+      parked,
+    }),
+  );
+}
+
+function warnMetadataStatusFailed(
+  options: ExploreSubagentPortOptions,
+  lifecycle: SubagentLifecycle,
+  status: "running" | "parked",
+  error: unknown,
+): void {
+  options.logger?.warn("Failed to update subagent metadata status", {
+    ...traceContextToLogContext(lifecycle.runTraceContext),
+    agentId: lifecycle.agentId,
+    errorMessage: error instanceof Error ? error.message : String(error),
+    event: "subagent.metadata.status_update_failed",
+    metadataStatus: status,
+    module: "core.subagent",
+    status: "failed",
+  });
 }
 
 function createSubagentActivityWatchdog(options: {
@@ -1533,31 +1793,39 @@ async function runBackgroundAgent(
 ): Promise<void> {
   let sessionReady = false;
   try {
-    if (isTerminalRuntimeTask(registry.get(lifecycle.agentId) ?? { status: "lost" })) {
-      return;
-    }
-    const completed = await runAgentToCompletion(
-      options,
-      request,
-      lifecycle,
-      registry,
-      runOptions,
-      {},
-      {
-        ...executionOptions,
-        onSessionReady: async () => {
-          await executionOptions.onSessionReady?.();
-          sessionReady = true;
+    let completed: { events: SessionEvent[]; output: AgentCompletedOutput };
+    try {
+      const current = registry.get(lifecycle.agentId);
+      if (current?.executionId !== lifecycle.executionId || isTerminalRuntimeTask(current)) {
+        executionOptions.onSessionStartFailed?.(
+          new Error(`Subagent stopped before its session was ready: ${lifecycle.agentId}`),
+        );
+        return;
+      }
+      completed = await runAgentToCompletion(
+        options,
+        request,
+        lifecycle,
+        registry,
+        runOptions,
+        {},
+        {
+          ...executionOptions,
+          onSessionReady: async () => {
+            await executionOptions.onSessionReady?.();
+            sessionReady = true;
+          },
         },
-      },
-    );
-    await finalizeBackgroundCompletion(options, request, lifecycle, registry, completed);
-  } catch (error) {
-    if (!sessionReady) {
-      executionOptions.onSessionStartFailed?.(error);
+      );
+    } catch (error) {
+      if (!sessionReady) {
+        executionOptions.onSessionStartFailed?.(error);
+        return;
+      }
+      await finalizeBackgroundFailure(options, request, lifecycle, registry, error);
       return;
     }
-    await finalizeBackgroundFailure(options, request, lifecycle, registry, error);
+    await finalizeBackgroundCompletion(options, request, lifecycle, registry, completed);
   } finally {
     onSettled?.();
   }
@@ -1597,7 +1865,6 @@ function createSubagentSessionReadyGate(): {
 }
 
 function createMessageSinkRegistration(
-  options: ExploreSubagentPortOptions,
   lifecycle: SubagentLifecycle,
   registry: RuntimeTaskRegistry,
 ): (sink: RuntimeTaskMessageSink) => void {
@@ -1606,37 +1873,7 @@ function createMessageSinkRegistration(
       ...task,
       messageSink: sink,
     }));
-    void flushPendingMessages(options, lifecycle, registry, sink);
   };
-}
-
-async function flushPendingMessages(
-  options: ExploreSubagentPortOptions,
-  lifecycle: SubagentLifecycle,
-  registry: RuntimeTaskRegistry,
-  sink: RuntimeTaskMessageSink,
-): Promise<void> {
-  const pending = registry.drainMessages(lifecycle.agentId);
-  for (let index = 0; index < pending.length; index++) {
-    const message = pending[index];
-    if (!message) continue;
-    try {
-      await sink.send(message);
-    } catch (error) {
-      for (const undelivered of pending.slice(index)) {
-        registry.queueMessage(lifecycle.agentId, undelivered);
-      }
-      options.logger?.warn("Failed to flush pending subagent message", {
-        ...traceContextToLogContext(lifecycle.runTraceContext),
-        agentId: lifecycle.agentId,
-        errorMessage: error instanceof Error ? error.message : String(error),
-        event: "subagent.message.flush.failed",
-        module: "core.subagent",
-        status: "failed",
-      });
-      return;
-    }
-  }
 }
 
 function createRuntimeTaskSnapshot(input: {
@@ -1667,8 +1904,13 @@ function createRuntimeTaskSnapshot(input: {
   };
 }
 
-function withoutRuntimeMessageState(task: RuntimeTaskSnapshot): RuntimeTaskSnapshot {
-  const { messageSink: _messageSink, pendingMessages: _pendingMessages, ...snapshot } = task;
+function withoutRunningState(task: RuntimeTaskSnapshot): RuntimeTaskSnapshot {
+  const {
+    messageSink: _messageSink,
+    pendingMessages: _pendingMessages,
+    parked: _parked,
+    ...snapshot
+  } = task;
   return snapshot;
 }
 
@@ -1727,18 +1969,26 @@ async function finalizeBackgroundCompletion(
     usage: completed.output.usage,
   });
   const completedAt = new Date();
-  const task = registry.update(lifecycle.agentId, (current) => ({
-    ...withoutRuntimeMessageState(current),
-    status: "completed",
-    completedAt,
-    output: completed.output,
-    usage: {
-      durationMs: completed.output.totalDurationMs,
-      modelUsage: completed.output.usage,
-      toolUseCount: completed.output.totalToolUseCount,
-      totalTokens: completed.output.totalTokens,
-    },
-  }));
+  let claimed = false;
+  const task = registry.update(lifecycle.agentId, (current) => {
+    if (current.executionId !== lifecycle.executionId || isTerminalRuntimeTask(current)) {
+      return current;
+    }
+    claimed = true;
+    return {
+      ...withoutRunningState(current),
+      status: "completed",
+      completedAt,
+      output: completed.output,
+      usage: {
+        durationMs: completed.output.totalDurationMs,
+        modelUsage: completed.output.usage,
+        toolUseCount: completed.output.totalToolUseCount,
+        totalTokens: completed.output.totalTokens,
+      },
+    };
+  });
+  if (!claimed) return;
   enqueueBackgroundNotification(
     options,
     registry,
@@ -1757,6 +2007,7 @@ async function finalizeBackgroundCompletion(
     lifecycle.runTraceContext,
     {
       agentId: lifecycle.agentId,
+      executionId: lifecycle.executionId,
       agentType: request.agentType,
       background: true,
       childSessionId: lifecycle.childSessionId,
@@ -1824,20 +2075,28 @@ async function finalizeBackgroundFailure(
     ...(partial.totalTokens === undefined ? {} : { totalTokens: partial.totalTokens }),
     ...(partial.totalToolUseCount > 0 ? { totalToolUseCount: partial.totalToolUseCount } : {}),
   });
-  const task = registry.update(lifecycle.agentId, (current) => ({
-    ...withoutRuntimeMessageState(current),
-    status: "failed",
-    completedAt,
-    error: errorMessage,
-    usage: {
-      durationMs: totalDurationMs,
-      ...(partial.usage === undefined ? {} : { modelUsage: partial.usage }),
-      ...(partial.totalTokens === undefined ? {} : { totalTokens: partial.totalTokens }),
-      ...(partial.totalToolUseCount > 0
-        ? { toolUseCount: partial.totalToolUseCount }
-        : {}),
-    },
-  }));
+  let claimed = false;
+  const task = registry.update(lifecycle.agentId, (current) => {
+    if (current.executionId !== lifecycle.executionId || isTerminalRuntimeTask(current)) {
+      return current;
+    }
+    claimed = true;
+    return {
+      ...withoutRunningState(current),
+      status: "failed",
+      completedAt,
+      error: errorMessage,
+      usage: {
+        durationMs: totalDurationMs,
+        ...(partial.usage === undefined ? {} : { modelUsage: partial.usage }),
+        ...(partial.totalTokens === undefined ? {} : { totalTokens: partial.totalTokens }),
+        ...(partial.totalToolUseCount > 0
+          ? { toolUseCount: partial.totalToolUseCount }
+          : {}),
+      },
+    };
+  });
+  if (!claimed) return;
   enqueueBackgroundNotification(
     options,
     registry,
@@ -1856,6 +2115,7 @@ async function finalizeBackgroundFailure(
     lifecycle.runTraceContext,
     {
       agentId: lifecycle.agentId,
+      executionId: lifecycle.executionId,
       agentType: request.agentType,
       background: true,
       childSessionId: lifecycle.childSessionId,
@@ -1902,7 +2162,7 @@ function createBackgroundStoppedTask(
   const completedAt = new Date();
   const totalDurationMs = Math.max(0, completedAt.getTime() - current.startedAt.getTime());
   const stopped: RuntimeTaskSnapshot = {
-    ...withoutRuntimeMessageState(current),
+    ...withoutRunningState(current),
     status: BACKGROUND_AGENT_STOPPED_STATE.registryStatus,
     completedAt,
     error: BACKGROUND_AGENT_STOPPED_STATE.message,
@@ -1915,11 +2175,23 @@ function createBackgroundStoppedTask(
   return { previousTask: current, task: stopped, totalDurationMs, traceContext };
 }
 
+function createStoppedNotification(stopped: StoppedBackgroundAgentTask): string {
+  return formatLocalAgentTaskNotification({
+    agentId: stopped.task.agentId,
+    agentType: stopped.task.agentType,
+    description: stopped.task.description,
+    outputFile: stopped.task.outputFile ?? "",
+    parentToolCallId: String(stopped.task.parentToolCallId ?? stopped.task.taskId),
+    status: BACKGROUND_AGENT_STOPPED_STATE.notificationStatus,
+    totalDurationMs: stopped.totalDurationMs,
+  });
+}
+
 async function finalizeBackgroundStopped(
   options: ExploreSubagentPortOptions,
   registry: RuntimeTaskRegistry,
   stopped: StoppedBackgroundAgentTask,
-  onCommitted?: () => void,
+  notificationFailed: boolean,
 ): Promise<RuntimeTaskSnapshot | undefined> {
   const stoppedResult: SubagentResultEntryData = {
     durationMs: stopped.totalDurationMs,
@@ -1943,37 +2215,10 @@ async function finalizeBackgroundStopped(
       { logger: options.logger, traceContext: stopped.traceContext },
     );
   }
-  const notification = formatLocalAgentTaskNotification({
-    agentId: stopped.task.agentId,
-    agentType: stopped.task.agentType,
-    description: stopped.task.description,
-    outputFile: stopped.task.outputFile ?? "",
-    parentToolCallId: String(stopped.task.parentToolCallId ?? stopped.task.taskId),
-    status: BACKGROUND_AGENT_STOPPED_STATE.notificationStatus,
-    totalDurationMs: stopped.totalDurationMs,
-  });
   await writeStoppedAgentArtifacts(stopped.task);
-  registry.update(stopped.task.taskId, (current) => ({
-    ...stopped.task,
-    notified: current.notified,
-  }));
-  const enqueued = enqueueBackgroundNotification(
-    options,
-    registry,
-    stopped.task.taskId,
-    notification,
-    stopped.traceContext,
-  );
-  if (!enqueued) {
-    registry.register(stopped.previousTask);
-    throw new Error(
-      `Background agent task stopped notification was not enqueued: ${stopped.task.taskId}`,
-    );
-  }
 
   const committed = registry.get(stopped.task.taskId);
   if (!committed) return undefined;
-  onCommitted?.();
 
   await emitRuntimeTaskBackgroundCompletedEvent(options, committed, stopped.traceContext);
   await emitRuntimeTaskSubagentStoppedEvent(
@@ -1989,6 +2234,11 @@ async function finalizeBackgroundStopped(
     module: "core.subagent",
     status: BACKGROUND_AGENT_STOPPED_STATE.backgroundEventStatus,
   });
+  if (notificationFailed) {
+    throw new Error(
+      `Background agent task stopped notification was not enqueued: ${stopped.task.taskId}`,
+    );
+  }
   return committed;
 }
 
@@ -2011,6 +2261,7 @@ async function emitBackgroundTaskCompletedEvent(
       taskKind: "subagent",
       childSessionId: task.childSessionId,
       cancellable: false,
+      parked: false,
       description: task.description,
       status: task.status,
       startedAt: task.startedAt,
@@ -2037,6 +2288,7 @@ async function emitRuntimeTaskBackgroundCompletedEvent(
       taskKind: "subagent",
       childSessionId: task.childSessionId,
       cancellable: false,
+      parked: false,
       description: task.description,
       status: BACKGROUND_AGENT_STOPPED_STATE.backgroundEventStatus,
       startedAt: task.startedAt,
@@ -2064,6 +2316,7 @@ async function emitRuntimeTaskSubagentStoppedEvent(
     task.parentSessionId,
     {
       agentId: task.agentId,
+      executionId: task.executionId,
       agentType: task.agentType,
       background: true,
       childSessionId: task.childSessionId,
@@ -2087,6 +2340,7 @@ function enqueueBackgroundNotification(
   taskId: string,
   message: string,
   traceContext: TraceContext,
+  notifyOptions?: { subagentInterim?: true },
 ): boolean {
   if (!options.enqueueParentTaskNotification) {
     options.logger?.warn("Skipped subagent background notification without parent queue", {
@@ -2098,8 +2352,9 @@ function enqueueBackgroundNotification(
     return false;
   }
 
+  const isInterim = notifyOptions?.subagentInterim === true;
   const task = registry.get(taskId);
-  if (!task || task.notified) {
+  if (!task || (task.notified && !isInterim)) {
     options.logger?.debug("Skipped duplicate subagent background notification", {
       ...traceContextToLogContext(traceContext),
       event: "subagent.background.notification.duplicate",
@@ -2116,6 +2371,7 @@ function enqueueBackgroundNotification(
         backgroundSource: "subagent",
         title: task.description.trim() || taskId,
         workId: taskId,
+        ...(isInterim ? { subagentInterim: true as const } : {}),
       },
       taskId,
       text: message,
@@ -2132,19 +2388,22 @@ function enqueueBackgroundNotification(
     return false;
   }
 
-  registry.update(taskId, (current) =>
-    current.notified
-      ? current
-      : {
-          ...current,
-          notified: true,
-        },
-  );
+  if (!isInterim) {
+    registry.update(taskId, (current) =>
+      current.notified
+        ? current
+        : {
+            ...current,
+            notified: true,
+          },
+    );
+  }
   options.logger?.info?.("Subagent background notification enqueued", {
     ...traceContextToLogContext(traceContext),
     event: "subagent.background.notification.enqueued",
     module: "core.subagent",
     taskId,
+    ...(isInterim ? { interim: true } : {}),
   });
   return true;
 }
@@ -2209,26 +2468,29 @@ async function writeStoppedAgentArtifacts(task: RuntimeTaskSnapshot): Promise<vo
   const content = `${BACKGROUND_AGENT_STOPPED_STATE.message}\n`;
   await writeTextFile(task.outputFile, content);
   await writeTextFile(join(outputDir, "task.output"), content);
-  await writeTextFile(
-    join(outputDir, "metadata.json"),
-    `${JSON.stringify(
-      {
-        agentId: task.agentId,
-        childSessionId: task.childSessionId,
-        completedAt: new Date().toISOString(),
-        description: task.description,
-        outputFile: task.outputFile,
-        parentSessionId: task.parentSessionId,
-        parentToolUseId: task.parentToolCallId,
-        profileId: task.agentType,
-        prompt: task.prompt,
-        status: BACKGROUND_AGENT_STOPPED_STATE.subagentEventStatus,
-        taskOutputFile: join(outputDir, "task.output"),
-        updatedAt: new Date().toISOString(),
-      },
-      null,
-      2,
-    )}\n`,
+  const metadataFile = join(outputDir, "metadata.json");
+  await writeMetadataInOrder(metadataFile, () =>
+    writeTextFile(
+      metadataFile,
+      `${JSON.stringify(
+        {
+          agentId: task.agentId,
+          childSessionId: task.childSessionId,
+          completedAt: new Date().toISOString(),
+          description: task.description,
+          outputFile: task.outputFile,
+          parentSessionId: task.parentSessionId,
+          parentToolUseId: task.parentToolCallId,
+          profileId: task.agentType,
+          prompt: task.prompt,
+          status: BACKGROUND_AGENT_STOPPED_STATE.subagentEventStatus,
+          taskOutputFile: join(outputDir, "task.output"),
+          updatedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      )}\n`,
+    ),
   );
 }
 
@@ -2246,32 +2508,82 @@ async function writeAgentMetadataFile(
   status: "running" | "completed" | "failed" | "stopped",
   extra: Record<string, unknown> = {},
 ): Promise<void> {
-  await writeTextFile(
-    lifecycle.metadataFile,
-    `${JSON.stringify(
-      {
-        agentId: lifecycle.agentId,
-        childSessionId: lifecycle.childSessionId,
-        createdAt: new Date(lifecycle.startedAt).toISOString(),
-        cwd: request.workingDirectory,
-        description: request.description,
-        metadataFile: lifecycle.metadataFile,
-        outputFile: lifecycle.outputFile,
-        parentSessionId: request.sessionId,
-        parentToolUseId: request.parentToolCallId,
-        profileId: request.agentType,
-        profileSnapshot: lifecycle.profile,
-        prompt: request.prompt,
-        status,
-        taskOutputFile: lifecycle.taskOutputFile,
-        updatedAt: new Date().toISOString(),
-        workspaceRoot: request.workspaceRoot,
-        ...extra,
-      },
-      null,
-      2,
-    )}\n`,
+  await writeMetadataInOrder(lifecycle.metadataFile, () =>
+    writeTextFile(
+      lifecycle.metadataFile,
+      `${JSON.stringify(
+        {
+          agentId: lifecycle.agentId,
+          childSessionId: lifecycle.childSessionId,
+          createdAt: new Date(lifecycle.startedAt).toISOString(),
+          cwd: request.workingDirectory,
+          description: request.description,
+          metadataFile: lifecycle.metadataFile,
+          outputFile: lifecycle.outputFile,
+          parentSessionId: request.sessionId,
+          parentToolUseId: request.parentToolCallId,
+          profileId: request.agentType,
+          profileSnapshot: lifecycle.profile,
+          prompt: request.prompt,
+          status,
+          taskOutputFile: lifecycle.taskOutputFile,
+          updatedAt: new Date().toISOString(),
+          workspaceRoot: request.workspaceRoot,
+          ...extra,
+        },
+        null,
+        2,
+      )}\n`,
+    ),
   );
+}
+
+function rewriteAgentMetadataStatus(
+  lifecycle: SubagentLifecycle,
+  status: "running" | "parked",
+): Promise<void> {
+  return writeMetadataInOrder(lifecycle.metadataFile, async () => {
+    const current: unknown = JSON.parse(await readFile(lifecycle.metadataFile, "utf8"));
+    if (!isRecord(current) || (current.status !== "running" && current.status !== "parked")) return;
+    await writeTextFile(
+      lifecycle.metadataFile,
+      `${JSON.stringify({ ...current, status, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+    );
+  });
+}
+
+const metadataWrites = new Map<string, Promise<void>>();
+
+function writeMetadataInOrder(path: string, write: () => Promise<void>): Promise<void> {
+  const next = (metadataWrites.get(path) ?? Promise.resolve()).then(write, write);
+  metadataWrites.set(path, next);
+  const forget = (): void => {
+    if (metadataWrites.get(path) === next) metadataWrites.delete(path);
+  };
+  next.then(forget, forget);
+  return next;
+}
+
+function resolveSubagentReport(
+  childResult: Pick<ExploreSubagentRuntimeResult, "events" | "response">,
+): string {
+  if (childResult.response.trim().length > 0) {
+    return childResult.response;
+  }
+  for (let index = childResult.events.length - 1; index >= 0; index--) {
+    const event = childResult.events[index];
+    if (!event || event.type !== SessionEventType.ModelComplete || !isRecord(event.payload)) {
+      continue;
+    }
+    if (event.payload.querySource !== undefined && event.payload.querySource !== "subagent") {
+      continue;
+    }
+    const content = event.payload.content;
+    if (typeof content === "string" && content.trim().length > 0) {
+      return content;
+    }
+  }
+  return childResult.response;
 }
 
 /**

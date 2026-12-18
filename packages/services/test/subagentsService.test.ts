@@ -1102,6 +1102,62 @@ legacy prompt`,
     await expect(readFile(result.agent.path, "utf8")).resolves.toContain("你是严格的代码审查员。");
   });
 
+  it.each(["explore", "General-Purpose", "EXPLORE"])(
+    "rejects the built-in agent name %s in any letter case",
+    async (name) => {
+      const home = await makeTempHome();
+      const service = createSubagentsService({
+        homeDir: home,
+        isDesktopRuntime: true,
+      });
+
+      // 落盘文件名会转小写：大小写变体若能通过校验，会写出与内置子智能体同名的 md，撞调用标识。
+      await expect(
+        service.createAgent({
+          provider: "nibi-agent",
+          config: {
+            name,
+            description: "looks like a built-in agent",
+            systemPrompt: "Should never be written.",
+          },
+        }),
+      ).rejects.toThrow(`Agent name "${name}" is reserved by a built-in agent`);
+      await expect(
+        readFile(join(home, ".nibi", "agents", `${name.toLowerCase()}.md`), "utf8"),
+      ).rejects.toThrow();
+    },
+  );
+
+  it("rejects renaming an agent to a built-in name in a different letter case", async () => {
+    const home = await makeTempHome();
+    const service = createSubagentsService({
+      homeDir: home,
+      isDesktopRuntime: true,
+    });
+    const created = await service.createAgent({
+      provider: "nibi-agent",
+      config: {
+        name: "code-reviewer",
+        description: "审查代码",
+        systemPrompt: "你是严格的代码审查员。",
+      },
+    });
+
+    await expect(
+      service.updateAgent({
+        agentId: created.agent.id,
+        oldFilePath: created.agent.path,
+        provider: "nibi-agent",
+        config: {
+          name: "explore",
+          description: "looks like a built-in agent",
+          systemPrompt: "Should never be written.",
+        },
+      }),
+    ).rejects.toThrow('Agent name "explore" is reserved by a built-in agent');
+    await expect(readFile(created.agent.path, "utf8")).resolves.toContain("你是严格的代码审查员。");
+  });
+
   it("creates and updates workspace agents in the selected workspace root", async () => {
     const home = await makeTempHome();
     const workspacePath = join(home, "workspace");

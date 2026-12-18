@@ -42,6 +42,12 @@ export function hasRunningBackgroundTasks(this: AgentRuntimeInternal): boolean {
   return hasRunningBackgroundRuntimeTask(this.runtimeTaskRegistry);
 }
 
+/** 本 runtime 实例登记表里是否有该任务记录；冷恢复失败写回的占位快照不算。 */
+export function hasRuntimeTask(this: AgentRuntimeInternal, taskId: string): boolean {
+  const task = this.runtimeTaskRegistry.get(taskId);
+  return task !== undefined && task.restoredFromRunMetadata !== true;
+}
+
 export async function cancelBackgroundTask(
   this: AgentRuntimeInternal,
   taskId: string,
@@ -153,10 +159,8 @@ async function resolveBackgroundStopTarget(
 }
 
 function isTerminalBackgroundStopTarget(target: RuntimeBackgroundStopTarget): boolean {
-  return (
-    (target.registryTask ? isTerminalRuntimeTask(target.registryTask) : false) ||
-    isTerminalBackgroundTaskInfoStatus(target.existing?.status)
-  );
+  if (target.registryTask) return isTerminalRuntimeTask(target.registryTask);
+  return isTerminalBackgroundTaskInfoStatus(target.existing?.status);
 }
 
 function isTypedBackgroundStopTarget(

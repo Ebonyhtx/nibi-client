@@ -492,15 +492,14 @@ describe("background task control", () => {
       async runExploreAgent(request, options) {
         await request.onSessionReady?.();
         return await new Promise((_, reject) => {
-          options?.signal?.addEventListener(
-            "abort",
-            () => {
-              abortObserved = true;
-              aborted.resolve();
-              reject(options.signal?.reason ?? new Error("aborted"));
-            },
-            { once: true },
-          );
+          const onAbort = () => {
+            abortObserved = true;
+            aborted.resolve();
+            reject(options?.signal?.reason ?? new Error("aborted"));
+          };
+          // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+          if (options?.signal?.aborted) onAbort();
+          else options?.signal?.addEventListener("abort", onAbort, { once: true });
         });
       },
     });
@@ -536,12 +535,13 @@ describe("background task control", () => {
       });
       expect(notifications).toHaveLength(1);
       expect(notifications[0]).toContain("<status>stopped</status>");
-      expect(notificationArtifactStates).toEqual([
-        expect.objectContaining({
-          exists: true,
-          content: expect.stringContaining("Background agent task stopped."),
-        }),
-      ]);
+      // killed 通知与提交 killed 在同一段同步代码里入队，停止产物之后才写：
+      // 入队时文件还不存在，停止结束时已写好。
+      expect(notificationArtifactStates).toEqual([{ exists: false, content: "" }]);
+      const stoppedOutputFile = notifications[0]!.match(
+        /<output-file>([^<]+)<\/output-file>/u,
+      )?.[1];
+      expect(readFileSync(stoppedOutputFile!, "utf8")).toContain("Background agent task stopped.");
       expect(backgroundCompletedAbortStates).toEqual([true]);
       expect(
         emittedEvents.filter((event) => event.type === SessionEventType.BackgroundTaskCompleted),
@@ -603,7 +603,7 @@ describe("background task control", () => {
     }
   });
 
-  it("does not mark a stopped background subagent terminal until its notification is enqueued", async () => {
+  it("keeps a stopped background subagent terminal even when notification enqueue fails", async () => {
     const sessionId = createSessionId("background-control-agent-stop-finalize-failure");
     const turnId = createTurnId("turn_background_control_agent_stop_final_failure");
     const outputRootDir = await mkdtemp(
@@ -612,9 +612,12 @@ describe("background task control", () => {
     const aborted = deferred();
     let abortObserved = false;
     const registry = new InMemoryRuntimeTaskRegistry();
+    const events: SessionEvent[] = [];
     const port = createExploreSubagentPort({
       createAgentId: () => "agent_stop_finalize_fail",
-      emitParentEvent: async () => {},
+      emitParentEvent: async (event) => {
+        events.push(event);
+      },
       enqueueParentTaskNotification: () => {
         throw new Error("enqueue failed");
       },
@@ -623,15 +626,14 @@ describe("background task control", () => {
       async runExploreAgent(request, options) {
         await request.onSessionReady?.();
         return await new Promise((_, reject) => {
-          options?.signal?.addEventListener(
-            "abort",
-            () => {
-              abortObserved = true;
-              aborted.resolve();
-              reject(options.signal?.reason ?? new Error("aborted"));
-            },
-            { once: true },
-          );
+          const onAbort = () => {
+            abortObserved = true;
+            aborted.resolve();
+            reject(options?.signal?.reason ?? new Error("aborted"));
+          };
+          // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+          if (options?.signal?.aborted) onAbort();
+          else options?.signal?.addEventListener("abort", onAbort, { once: true });
         });
       },
     });
@@ -658,10 +660,21 @@ describe("background task control", () => {
         "stopped notification was not enqueued",
       );
 
-      expect(abortObserved).toBe(false);
+      expect(abortObserved).toBe(true);
       expect(registry.get("agent_stop_finalize_fail")).toMatchObject({
-        status: "running",
+        status: "killed",
       });
+      expect(
+        events.filter((event) => event.type === SessionEventType.BackgroundTaskCompleted),
+      ).toHaveLength(1);
+      expect(events.filter((event) => event.type === SessionEventType.SubagentStopped)).toEqual([
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            executionId: registry.get("agent_stop_finalize_fail")?.executionId,
+            status: "stopped",
+          }),
+        }),
+      ]);
     } finally {
       await rm(outputRootDir, { force: true, recursive: true });
     }

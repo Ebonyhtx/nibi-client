@@ -303,7 +303,7 @@ export class BackgroundSubagentStallClock {
     this.cancelTimer = undefined;
     let next: number | undefined;
     for (const [agentId, state] of this.states) {
-      if (live.get(agentId)?.activity?.waitingForPermission) continue;
+      if (isWaitingRatherThanStalled(live.get(agentId))) continue;
       const due = this.dueAt(state);
       next = next === undefined ? due : Math.min(next, due);
     }
@@ -318,7 +318,7 @@ export class BackgroundSubagentStallClock {
     const live = new Map(this.host.liveAgents().map((task) => [task.taskId, task]));
     for (const [agentId, state] of this.states) {
       const task = live.get(agentId);
-      if (!task || task.activity?.waitingForPermission || this.dueAt(state) > now) continue;
+      if (!task || isWaitingRatherThanStalled(task) || this.dueAt(state) > now) continue;
       state.reminders += 1;
       state.lastReminderAt = now;
       const lastProgressAt = progressTime(task);
@@ -342,6 +342,11 @@ export class BackgroundSubagentStallClock {
   }
 }
 
+/** 在等审批或 parked（等自己的后台工作）：无进展不是卡住，不提醒。 */
+function isWaitingRatherThanStalled(task: RuntimeTaskSnapshot | undefined): boolean {
+  return task?.activity?.waitingForPermission === true || task?.parked === true;
+}
+
 function progressTime(task: RuntimeTaskSnapshot): number {
   return task.activity?.lastProgressAt ?? task.startedAt.getTime();
 }
@@ -356,7 +361,7 @@ export function isBackgroundSubagentStallReminderCurrent(
   stall: { lastProgressAt?: number; executionId?: string },
 ): boolean {
   if (!task || task.type !== "local_agent" || task.status !== "running") return false;
-  if (task.activity?.waitingForPermission) return false;
+  if (isWaitingRatherThanStalled(task)) return false;
   if (stall.executionId !== undefined && task.executionId !== stall.executionId) return false;
   if (stall.lastProgressAt !== undefined && progressTime(task) !== stall.lastProgressAt)
     return false;
@@ -419,7 +424,7 @@ export function formatBackgroundSubagentStallNotification(
   lines.push(
     "This is a status report, not a failure. Test suites, builds, simulations and polling loops with sleep often run this long or longer.",
     `If that fits what the agent is doing, do nothing and end your turn; if it is still quiet, the next report comes in about ${minutes(reminder.nextReportInMs)}.`,
-    "Stop it with TaskStop only if you have a concrete reason to think it is stuck (for example, it waits for input that will never arrive). TaskOutput with block=false shows its current activity. Tell the user if they are waiting on it.",
+    "Stop it with TaskStop only if you have a concrete reason to think it is stuck (for example, it waits for input that will never arrive). Tell the user if they are waiting on it.",
   );
   return truncateTaskNotification(lines.join("\n"));
 }

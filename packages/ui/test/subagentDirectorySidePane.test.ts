@@ -53,6 +53,15 @@ vi.mock("@/v4/useConversationProjection.js", () => ({
             status: "blocked",
             startedAt: Date.now() - 5_000,
           },
+          {
+            // parked：这一轮已结束、在等自己的后台工作，仍留在 running 里。
+            childSessionId: "child-parked",
+            subagentType: "Explore",
+            title: "Wait for test run",
+            status: "running",
+            parked: true,
+            startedAt: Date.now() - 4_000,
+          },
         ],
         endedTotal: 21,
       },
@@ -90,10 +99,14 @@ describe("SubagentDirectorySidePane", () => {
       }),
     );
 
-    expect(html).toContain("subagentDirectory.running · 1");
+    expect(html).toContain("subagentDirectory.running · 2");
     expect(html).toContain("subagentDirectory.ended · 21");
     expect(html).toContain("Inspect source tree");
     expect(html).toContain("subagentDirectory.status.blocked");
+    // parked 行在目录里按自己的状态词显示，而不是混同于普通 running。
+    expect(html).toContain("Wait for test run");
+    expect(html).toContain("subagentDirectory.status.parked");
+    expect(html).not.toContain("subagentDirectory.status.running");
     expect(html).toContain("Provider request failed");
     expect(html).toContain("subagentDirectory.status.failed");
     expect(html).toContain("subagentDirectory.showMore");

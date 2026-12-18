@@ -116,12 +116,16 @@ export interface PersistedBackgroundTaskNotificationBatch {
 
 const MAX_BACKGROUND_RESULT_TITLES = 3;
 
+export function isBackgroundSubagentNotice(
+  originMeta: BackgroundResultOriginMeta | undefined,
+): boolean {
+  return originMeta?.subagentStall !== undefined || originMeta?.subagentInterim === true;
+}
+
 function resolveBackgroundTaskNotificationSource(
   commands: readonly [TaskNotificationRuntimeCommand, ...TaskNotificationRuntimeCommand[]],
 ): BackgroundResultOriginMeta["backgroundSource"] | undefined {
-  // 无进展提醒不是后台结果：不让它把这一轮记成「由 subagent completion 唤起」
-  // （message_source=background_subagent）。整批只有提醒时不带来源（!3563 评审 SG-01）。
-  const results = commands.filter((command) => command.originMeta?.subagentStall === undefined);
+  const results = commands.filter((command) => !isBackgroundSubagentNotice(command.originMeta));
   const source = results[0]?.originMeta?.backgroundSource;
   if (!source || results.some((command) => command.originMeta?.backgroundSource !== source)) {
     // 展示 metadata 只保留代表任务，不能把首项来源当作整批因果来源；

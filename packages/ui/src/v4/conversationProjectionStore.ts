@@ -21,6 +21,7 @@ import {
   type TopicFrameDeliveryKind,
 } from "@nibi/shared/nibi-protocol-v4";
 import { logger } from "@/logger.js";
+import type { IntlInstance } from "@/i18n/IntlProvider.js";
 import type { ConversationTurnNavigatorHydrationResult } from "@/v4/conversationTurnNavigatorHelpers.js";
 import type { ConversationTransport } from "@/v4/transport.js";
 import { ConversationRowPool } from "@/v4/conversationRowSharing.js";
@@ -51,8 +52,28 @@ export function requiresAcceptedInputProjection(type: string): boolean {
   return ACCEPTED_INPUT_COMMAND_TYPES.has(type);
 }
 
-/** 退避耗尽时展示给用户的 lastError（无底层 error 对象可引用的换代路径）。 */
-const RUNTIME_RECYCLED_ERROR = "NIBI agent runtime 已被回收，重连未成功";
+/**
+ * runtime 反复回收、退避额度耗尽时写进 lastError 的 code。
+ *
+ * Bug 原因：这里原来直接存中文句子「NIBI agent runtime 已被回收，重连未成功」，会话错误面板和
+ * 子代理输出区都原样显示，英文等界面也看到中文；遥测按 code 聚合时还只能归到
+ * `fault.subscribe.unknown`。现在 store 只存 code，文案在显示层用下面的 formatConversationSubscriptionError 按当前 locale 翻译。
+ */
+export const SUBSCRIPTION_RUNTIME_RECYCLED = "fault.subscription.runtimeRecycledReconnectFailed";
+
+/**
+ * 把订阅终态 `lastError` 转成给用户看的文字。认得的 code 翻译成当前语言；
+ * 其余（底层错误原文、其它 fault code）保持原样，便于反馈和排查时对上日志。
+ */
+export function formatConversationSubscriptionError(
+  intl: Pick<IntlInstance, "formatMessage">,
+  lastError: string,
+): string {
+  if (lastError === SUBSCRIPTION_RUNTIME_RECYCLED) {
+    return intl.formatMessage({ id: "chat.error.runtimeRecycledReconnectFailed" });
+  }
+  return lastError;
+}
 
 function monotonicNow(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -592,7 +613,8 @@ export class ConversationProjectionStore {
     if (this.scheduleRuntimeRecycleReconnect(this.generation)) return;
     // 退避额度耗尽（runtime 反复回收）：必须落 error 暴露「重新连接」入口，
     // 否则 connecting 无 timer 就是永久转圈，连手动重试都没有。
-    this.setState({ status: "error", lastError: RUNTIME_RECYCLED_ERROR });
+    // 只存 code，文案由显示层翻译（见 formatConversationSubscriptionError）。
+    this.setState({ status: "error", lastError: SUBSCRIPTION_RUNTIME_RECYCLED });
   }
 
   /** 新 runtime 就绪：与 onRuntimeRestart 同义，携原水位重订阅。 */

@@ -859,6 +859,8 @@ function RunningSubagentRow({
     subagent,
   });
   const canOpenSubagentSession = Boolean(request && onOpenSubagentSession);
+  // parked：后台子代理这一轮已结束，在等它自己的后台工作；仍在运行、可停止，用等待表情和状态文字区分。
+  const parked = subagent.parked === true;
 
   return (
     <li
@@ -872,6 +874,7 @@ function RunningSubagentRow({
       data-work-id={subagent.controlWorkId}
       data-work-status="running"
       data-work-stalled={subagent.stalled === true ? "true" : undefined}
+      data-subagent-status={parked ? "parked" : subagent.status}
       className={cn(
         "group relative flex min-w-0 items-start gap-2 rounded-lg px-2 py-2 hover:bg-[var(--color-hover)]",
         canOpenSubagentSession && "cursor-pointer",
@@ -896,7 +899,7 @@ function RunningSubagentRow({
         <WorkflowAgentFace
           avatarIndex={undefined}
           name={subagent.subagentType}
-          status="running"
+          status={parked ? undefined : "running"}
           color={configuredColor ? SUBAGENT_WORKFLOW_COLOR[configuredColor] : undefined}
           className="size-3.5 min-h-3.5! min-w-3.5!"
         />
@@ -912,6 +915,14 @@ function RunningSubagentRow({
               intl.formatMessage,
             )}
           </span>
+          {parked ? (
+            <span
+              data-testid="v4-running-subagent-parked"
+              className="text-foreground-subtle"
+            >
+              {intl.formatMessage({ id: "subagentDirectory.status.parked" })}
+            </span>
+          ) : null}
           {/* 停滞指示（内核无进展提醒已送达、此后没有新进展）：与既有通知行同一枚沙漏
               视觉语言，只描述事实不引导停止；停止走既有取消入口，不另加第二套语义。 */}
           {subagent.stalled === true ? (

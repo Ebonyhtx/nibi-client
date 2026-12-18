@@ -352,6 +352,7 @@ export function buildConversationStatusPanelModel(
       subagentType: "subagent",
       title: controlWork.title,
       status: controlWork.blocked ? "blocked" : "running",
+      ...(controlWork.parked ? { parked: true } : {}),
       startedAt: controlWork.startedAt,
       cancellable: controlWork.cancellable !== false,
       stalled: controlWork.stalled === true ? true : undefined,

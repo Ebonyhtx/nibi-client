@@ -91,6 +91,10 @@ interface PluginAgentDiscovery {
 }
 
 const BUILT_IN_AGENT_NAMES = new Set(["general-purpose", "Explore"]);
+/** 保留名比较用：落盘文件名会转小写，所以任何大小写写法都算同一个保留名。 */
+const BUILT_IN_AGENT_NAMES_LOWERCASE = new Set(
+  [...BUILT_IN_AGENT_NAMES].map((n) => n.toLowerCase()),
+);
 
 function createBuiltInAgents(
   modelSelectionOverrides: BuiltInSubagentModelSelectionOverrides = {},
@@ -876,8 +880,12 @@ function validateUserAgentConfig(config: SubAgentConfig): void {
 }
 
 function assertNotBuiltInName(name: string): void {
-  if (BUILT_IN_AGENT_NAMES.has(name.trim())) {
-    throw new Error(`Agent name "${name.trim()}" is reserved by a built-in agent`);
+  // 落盘文件名是 name.trim().toLowerCase()（见 createAgent / updateAgent 的 filePath），运行时调用标识也跟着它走。
+  // 只做大小写敏感比较时，"explore" / "General-Purpose" / "EXPLORE" 能绕过保留名校验，
+  // 写出 explore.md / general-purpose.md，与内置子智能体撞标识。比较时两边都转小写。
+  const trimmed = name.trim();
+  if (BUILT_IN_AGENT_NAMES_LOWERCASE.has(trimmed.toLowerCase())) {
+    throw new Error(`Agent name "${trimmed}" is reserved by a built-in agent`);
   }
 }
 

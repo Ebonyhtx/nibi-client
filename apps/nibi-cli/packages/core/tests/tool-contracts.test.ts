@@ -715,7 +715,7 @@ describe("tool contract declarations", () => {
     expect(notification).toContain("<output-file>/tmp/agent_done/output.txt</output-file>");
     expect(notification).toContain("<status>completed</status>");
     expect(notification).toContain(
-      "<summary>Agent code-reviewer task &quot;review diff&quot; completed.</summary>",
+      '<summary>Agent code-reviewer task "review diff" completed.</summary>',
     );
     expect(notification).toContain("<result>Done &lt;ok&gt;</result>");
     expect(notification).toContain(

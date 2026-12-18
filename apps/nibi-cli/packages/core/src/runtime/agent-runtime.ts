@@ -198,6 +198,7 @@ export class AgentRuntime {
   private mcpPort?: McpPort;
   private mcpStartupPromise?: Promise<McpConnectionSnapshot>;
   private residencyBlockingWorkCount = 0;
+  private readonly workChanged = new Set<() => void>();
   private mcpInitialized = false;
   private mcpToolsRegistered = false;
   private registeredMcpToolNames?: string[];
@@ -363,6 +364,17 @@ export class AgentRuntime {
     runtime.startMcpStartup(this.rootTraceContext);
   }
 
+  onResidencyWorkChanged(notify: () => void): () => void {
+    this.workChanged.add(notify);
+    const removeTaskListener = this.runtimeTaskRegistry.subscribe?.(notify);
+    const removeEventListener = this.subscribeEvents({ onSessionEvent: notify });
+    return () => {
+      this.workChanged.delete(notify);
+      removeTaskListener?.();
+      removeEventListener();
+    };
+  }
+
   async closeBrowserSession(): Promise<void> {
     this.beginShutdown();
     disposeNodeReplSession(this.sessionId);
@@ -453,6 +465,9 @@ export interface AgentRuntime {
   hasActiveOrQueuedTurnWork(): boolean;
   /** Session 常驻池使用的后台 Bash/Agent/Workflow running 权威事实。 */
   hasRunningBackgroundTasks(): boolean;
+  /** 本 runtime 实例的登记表里是否有该任务的记录（冷恢复失败后的占位快照不算）。 */
+  hasRuntimeTask(taskId: string): boolean;
+  onResidencyWorkChanged(notify: () => void): () => void;
   /**
    * Session 常驻池唯一消费的 runtime owned-work 聚合事实。
    * 包含前台/队列、registry background task、detached sidecar 和 memory work。

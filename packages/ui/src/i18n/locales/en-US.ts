@@ -1691,6 +1691,7 @@ const enUS: Record<string, string> = {
   "subagentDirectory.status.running": "Running",
   "subagentDirectory.status.waiting": "Waiting",
   "subagentDirectory.status.blocked": "Blocked",
+  "subagentDirectory.status.parked": "Waiting on background work",
   "subagentDirectory.status.success": "Completed",
   "subagentDirectory.status.failed": "Failed",
   "subagentDirectory.status.cancelled": "Cancelled",
@@ -7239,6 +7240,8 @@ const enUS: Record<string, string> = {
   // Errors
   "chat.error.connectionLost": "Connection to agent lost",
   "chat.error.processExited": "Agent process exited unexpectedly",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "The NIBI agent runtime was recycled and reconnecting failed",
   "chat.error.dismiss": "Dismiss error",
   "chat.error.retry": "Retry",
   "chat.error.reloginProvider": "Sign in to {provider}",

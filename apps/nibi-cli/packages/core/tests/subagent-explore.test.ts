@@ -3213,7 +3213,8 @@ describe("Explore subagent", () => {
     expect(secondChildRequestText).toContain(
       "The coordinator sent a message while you were working:",
     );
-    expect(secondChildRequestText).toContain("补充检查目标");
+    // summary 只用于 UI 预览，子 agent 只收到 message。
+    expect(secondChildRequestText).not.toContain("补充检查目标");
     expect(secondChildRequestText).toContain("Address this before completing your current task.");
     expect(secondChildRequestText).toContain("请把检查目标改成权限链路");
   });
@@ -3779,6 +3780,7 @@ describe("Explore subagent", () => {
     });
     expect((await internal.subagentPort.waitForTask(first.agentId))?.status).toBe("failed");
     expect(requests.at(-1)?.model).toBe("old");
+    await waitForPreviousRunEnd(internal, first.agentId);
     await prepare();
     const resumed = await internal.subagentPort.sendMessage({
       ...context,
@@ -3827,6 +3829,7 @@ describe("Explore subagent", () => {
       ]),
     );
 
+    await waitForPreviousRunEnd(internal, first.agentId);
     scenario.load.mockResolvedValueOnce({ activeAgents: [] });
     await prepare();
     const missing = await internal.subagentPort.sendMessage({
@@ -3948,6 +3951,7 @@ describe("Explore subagent", () => {
     expect(firstTurn.status).toBe("completed");
 
     const resumeChild = async (message: string, suffix: string) => {
+      await waitForPreviousRunEnd(runtime, firstTurn.agentId);
       const result = await subagentPort.sendMessage({
         message,
         parentToolCallId: `call_subagent_compact_${suffix}`,
@@ -4569,4 +4573,25 @@ function createMockMcpPort(overrides: Partial<McpPort> = {}): McpPort {
     },
     ...overrides,
   };
+}
+
+// 上一次执行的工作（含终态事件）写完之前，SendMessage 拒绝恢复；waitForTask 在终态提交时就返回。
+// 这里等这次执行的 SubagentStopped 写进父级事件，再让收尾剩下的微任务走完。
+async function waitForPreviousRunEnd(runtime: any, agentId: string): Promise<void> {
+  const executionId = runtime.runtimeTaskRegistry.get(agentId)?.executionId;
+  const deadline = Date.now() + 2_500;
+  while (Date.now() < deadline) {
+    const events = await runtime.getSessionEventStore().getEvents(runtime.sessionId);
+    const ended = events.some(
+      (event: { payload?: { executionId?: string }; type: string }) =>
+        event.type === SessionEventType.SubagentStopped &&
+        event.payload?.executionId === executionId,
+    );
+    if (ended) {
+      await new Promise((resolve) => setImmediate(resolve));
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for the previous run of ${agentId} to end`);
 }

@@ -127,28 +127,40 @@ export function formatTaskNotification(input: TaskNotificationInput): string {
 }
 
 function formatLocalBashTaskNotification(input: TaskNotificationInput): string {
-  const lines = ["<task-notification>", `<task-id>${escapeLocalBashXml(input.taskId)}</task-id>`];
+  const lines = ["<task-notification>", `<task-id>${escapeXmlText(input.taskId)}</task-id>`];
   if (input.toolUseId) {
-    lines.push(`<tool-use-id>${escapeLocalBashXml(input.toolUseId)}</tool-use-id>`);
+    lines.push(`<tool-use-id>${escapeXmlText(input.toolUseId)}</tool-use-id>`);
   }
   if (input.outputFile) {
-    lines.push(`<output-file>${escapeLocalBashXml(input.outputFile)}</output-file>`);
+    lines.push(`<output-file>${escapeXmlText(input.outputFile)}</output-file>`);
   }
-  lines.push(`<status>${escapeLocalBashXml(input.status)}</status>`);
-  lines.push(`<summary>${escapeLocalBashXml(input.summary)}</summary>`);
+  lines.push(`<status>${escapeXmlText(input.status)}</status>`);
+  lines.push(`<summary>${escapeXmlText(input.summary)}</summary>`);
   lines.push("</task-notification>");
 
   return lines.join("\n");
 }
 
+const LOCAL_AGENT_NOTIFICATION_NOTE =
+  "A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.";
+// 中间通知（status 为 parked）的 <note>：子代理 parked，还有自己的后台工作在运行。
+const LOCAL_AGENT_INTERIM_NOTIFICATION_NOTE =
+  "This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.";
+
+// 只转义 & < >（引号原样），summary 后固定跟 <note>。
 function formatLocalAgentTaskNotification(input: TaskNotificationInput): string {
-  const lines = ["<task-notification>", `<task-id>${escapeXml(input.taskId)}</task-id>`];
-  if (input.toolUseId) lines.push(`<tool-use-id>${escapeXml(input.toolUseId)}</tool-use-id>`);
-  if (input.outputFile) lines.push(`<output-file>${escapeXml(input.outputFile)}</output-file>`);
-  lines.push(`<status>${escapeXml(input.status)}</status>`);
-  lines.push(`<summary>${escapeXml(input.summary)}</summary>`);
-  if (input.result !== undefined) lines.push(`<result>${escapeXml(input.result)}</result>`);
-  if (input.error !== undefined) lines.push(`<error>${escapeXml(input.error)}</error>`);
+  const lines = ["<task-notification>", `<task-id>${escapeXmlText(input.taskId)}</task-id>`];
+  if (input.toolUseId) lines.push(`<tool-use-id>${escapeXmlText(input.toolUseId)}</tool-use-id>`);
+  if (input.outputFile) lines.push(`<output-file>${escapeXmlText(input.outputFile)}</output-file>`);
+  lines.push(`<status>${escapeXmlText(input.status)}</status>`);
+  lines.push(`<summary>${escapeXmlText(input.summary)}</summary>`);
+  const note =
+    input.status === "parked"
+      ? LOCAL_AGENT_INTERIM_NOTIFICATION_NOTE
+      : LOCAL_AGENT_NOTIFICATION_NOTE;
+  lines.push(`<note>${note}</note>`);
+  if (input.result !== undefined) lines.push(`<result>${escapeXmlText(input.result)}</result>`);
+  if (input.error !== undefined) lines.push(`<error>${escapeXmlText(input.error)}</error>`);
 
   const usage = formatLocalAgentUsage(input.usage);
   if (usage) lines.push(usage);
@@ -178,7 +190,7 @@ function formatLocalWorkflowTaskNotification(input: TaskNotificationInput): stri
       : formatWorkflowProviderStopError(input.failure, input.taskId);
   if (providerStopError !== undefined) {
     // 块里有要让模型照抄的 `run_id="…"`：只转义 <>&，引号原样（与 bash 通知同一策略）。
-    lines.push(`<error>\n${escapeLocalBashXml(providerStopError)}\n</error>`);
+    lines.push(`<error>\n${escapeXmlText(providerStopError)}\n</error>`);
   } else if (input.error !== undefined) {
     lines.push(`<error>${escapeXml(input.error)}</error>`);
   }
@@ -401,7 +413,8 @@ export function escapeXml(value: string): string {
   });
 }
 
-function escapeLocalBashXml(value: string): string {
+// 只转义 & < >；bash、后台 agent 通知和 workflow 的 provider 停止块共用。
+function escapeXmlText(value: string): string {
   return value.replace(/[<>&]/gu, (char) => {
     switch (char) {
       case "<":

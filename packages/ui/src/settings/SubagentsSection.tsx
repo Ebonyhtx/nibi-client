@@ -90,6 +90,9 @@ import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
 const AGENT_COLORS: AgentColor[] = [...SUBAGENT_COLORS];
 const MODEL_ITEM_NEVER_LOCKED = () => false;
 const INHERIT_MODEL_VALUE = "inherit";
+const SUBAGENT_NAME_PATTERN = /^[a-zA-Z0-9-]+$/u;
+const SUBAGENT_NAME_MIN_LENGTH = 3;
+const SUBAGENT_NAME_MAX_LENGTH = 50;
 const TOOL_OPTIONS = [
   "Read",
   "Grep",
@@ -863,10 +866,8 @@ function SubagentForm({
   const [inheritAllTools, setInheritAllTools] = useState(initialFormState.inheritAllTools);
   const [selectedTools, setSelectedTools] = useState<string[]>(initialFormState.selectedTools);
   const [systemPrompt, setSystemPrompt] = useState(initialFormState.systemPrompt);
-  const [nameError, setNameError] = useState<string | null>(null);
-  const [descriptionError, setDescriptionError] = useState<string | null>(null);
-  const [promptError, setPromptError] = useState<string | null>(null);
-  const [modelError, setModelError] = useState<string | null>(null);
+  // 只记录“是否提交过一次”；各字段错误由当前输入值派生，不另存错误状态，避免改对后旧错误残留。
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const inheritModelLabel = intl.formatMessage({
     id: "settings.subagents.model.inherit",
   });
@@ -882,7 +883,6 @@ function SubagentForm({
           ? completeNewModelSelection(modelSelectionView, parseModelPickerValue(identity))
           : undefined;
       setThoughtLevel(selected?.options?.reasoningLevel ?? "");
-      setModelError(null);
     },
     [model, modelSelectionView],
   );
@@ -921,16 +921,47 @@ function SubagentForm({
     modelAvailable &&
     !isSubagentThoughtLevelAvailable(thoughtLevelState, thoughtLevel),
   );
+  // 旧实现用 canSave 在有错时禁用保存按钮，而错误文案只在提交时产生，
+  // 用户只能看到灰掉的按钮却看不到原因。现在保存按钮只在保存中禁用，错误由当前值派生：
+  // 字符错误实时显示；长度、描述、提示词、模型错误在提交过一次后显示。
+  // 规则与服务层 validateUserAgentConfig 保持一致：先 trim，再校验 3–50 个 ASCII 字母、数字和连字符。
   const trimmedName = name.trim();
-  const canSave = Boolean(
-    trimmedName.length >= 3 &&
-    trimmedName.length <= 50 &&
-    /^[a-zA-Z0-9-]+$/u.test(trimmedName) &&
-    description.trim() &&
-    systemPrompt.trim() &&
-    modelAvailable &&
-    !thoughtLevelInvalid,
-  );
+  const nameCharactersInvalid = trimmedName.length > 0 && !SUBAGENT_NAME_PATTERN.test(trimmedName);
+  const nameLengthInvalid =
+    trimmedName.length < SUBAGENT_NAME_MIN_LENGTH || trimmedName.length > SUBAGENT_NAME_MAX_LENGTH;
+  const descriptionInvalid = !description.trim();
+  const promptInvalid = !systemPrompt.trim();
+  const formInvalid =
+    nameCharactersInvalid ||
+    nameLengthInvalid ||
+    descriptionInvalid ||
+    promptInvalid ||
+    !modelAvailable ||
+    thoughtLevelInvalid;
+  const nameError = nameCharactersInvalid
+    ? intl.formatMessage({ id: "settings.subagents.form.validation.nameCharacters" })
+    : submitAttempted && nameLengthInvalid
+      ? intl.formatMessage(
+          { id: "settings.subagents.form.validation.nameLength" },
+          {
+            min: String(SUBAGENT_NAME_MIN_LENGTH),
+            max: String(SUBAGENT_NAME_MAX_LENGTH),
+          },
+        )
+      : null;
+  const descriptionError =
+    submitAttempted && descriptionInvalid
+      ? intl.formatMessage({ id: "settings.subagents.form.validation.descriptionRequired" })
+      : null;
+  const promptError =
+    submitAttempted && promptInvalid
+      ? intl.formatMessage({ id: "settings.subagents.form.validation.promptRequired" })
+      : null;
+  // 不可用模型会展示为“选择模型”，保存时也必须阻止历史值被静默写回。
+  const modelError =
+    submitAttempted && !modelAvailable
+      ? intl.formatMessage({ id: "settings.subagents.form.validation.modelUnavailable" })
+      : null;
   const selectedColorIndex = Math.max(0, AGENT_COLORS.indexOf(color));
 
   useEffect(() => {
@@ -951,69 +982,8 @@ function SubagentForm({
     setInheritAllTools(nextInitialState.inheritAllTools);
     setSelectedTools(nextInitialState.selectedTools);
     setSystemPrompt(nextInitialState.systemPrompt);
-    setNameError(null);
-    setDescriptionError(null);
-    setPromptError(null);
-    setModelError(null);
+    setSubmitAttempted(false);
   }, [initial, initialFormStateKey]);
-
-  const validate = (): boolean => {
-    const trimmedName = name.trim();
-    let valid = true;
-    if (trimmedName.length < 3 || trimmedName.length > 50) {
-      setNameError(
-        intl.formatMessage(
-          { id: "settings.subagents.form.validation.nameLength" },
-          { min: "3", max: "50" },
-        ),
-      );
-      valid = false;
-    } else if (!/^[a-zA-Z0-9-]+$/u.test(trimmedName)) {
-      setNameError(
-        intl.formatMessage({
-          id: "settings.subagents.form.validation.nameCharacters",
-        }),
-      );
-      valid = false;
-    } else {
-      setNameError(null);
-    }
-    if (!description.trim()) {
-      setDescriptionError(
-        intl.formatMessage({
-          id: "settings.subagents.form.validation.descriptionRequired",
-        }),
-      );
-      valid = false;
-    } else {
-      setDescriptionError(null);
-    }
-    if (!systemPrompt.trim()) {
-      setPromptError(
-        intl.formatMessage({
-          id: "settings.subagents.form.validation.promptRequired",
-        }),
-      );
-      valid = false;
-    } else {
-      setPromptError(null);
-    }
-    // 不可用模型会展示为“选择模型”，保存时也必须阻止历史值被静默写回。
-    if (!isSubagentModelAvailable(modelSelectGroups, model, modelCatalogStatus)) {
-      setModelError(
-        intl.formatMessage({
-          id: "settings.subagents.form.validation.modelUnavailable",
-        }),
-      );
-      valid = false;
-    } else {
-      setModelError(null);
-    }
-    if (thoughtLevelInvalid) {
-      valid = false;
-    }
-    return valid;
-  };
 
   const toggleTool = (tool: string) => {
     setInheritAllTools(false);
@@ -1032,7 +1002,8 @@ function SubagentForm({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!validate()) {
+    setSubmitAttempted(true);
+    if (formInvalid) {
       return;
     }
     const selection = toSubagentModelSelection(persistedModel, thoughtLevel);
@@ -1080,12 +1051,19 @@ function SubagentForm({
             type="text"
             size="lg"
             value={name}
+            aria-invalid={nameError !== null}
             onChange={(event) => setName(event.target.value)}
             placeholder={intl.formatMessage({
               id: "settings.subagents.form.name.placeholder",
             })}
           />
-          {nameError ? <p className="text-ui-base text-destructive">{nameError}</p> : null}
+          {nameError ? (
+            <p className="text-ui-base text-destructive">{nameError}</p>
+          ) : (
+            <p className="text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "forms.validation.agentNameHint" })}
+            </p>
+          )}
         </div>
         <div className="space-y-1.5">
           <FormFieldLabel>
@@ -1181,6 +1159,7 @@ function SubagentForm({
           type="text"
           size="lg"
           value={description}
+          aria-invalid={descriptionError !== null}
           onChange={(event) => setDescription(event.target.value)}
           placeholder={intl.formatMessage({
             id: "settings.subagents.form.description.placeholder",
@@ -1244,6 +1223,7 @@ function SubagentForm({
         </FormFieldLabel>
         <SettingsFormTextarea
           value={systemPrompt}
+          aria-invalid={promptError !== null}
           onChange={(event) => setSystemPrompt(event.target.value)}
           rows={3}
           className="max-h-56 min-h-16 resize-y overflow-y-auto text-ui-base"
@@ -1286,7 +1266,7 @@ function SubagentForm({
           ) : undefined
         }
       >
-        <Button type="submit" variant="default" size="lg" disabled={!canSave || saving}>
+        <Button type="submit" variant="default" size="lg" disabled={saving}>
           {saving
             ? intl.formatMessage({ id: "common.saving" })
             : intl.formatMessage({ id: "common.save" })}

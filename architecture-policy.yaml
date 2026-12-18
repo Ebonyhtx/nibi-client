@@ -2124,3 +2124,10 @@ exceptions:
       - apps/nibi-cli/packages/core/src/runtime/methods/turn-repetition-guard.ts
     reason: >-
       单轮重复循环检测与流式拦截（§5）移植自上游 v4.2.0，按既有 runtime/helpers 与 runtime/methods 目录组织，不新增跨层依赖；nibi-cli core 整体仍是 managed:false 的遗留运行时，按路径准入这两个新文件。
+
+  - id: subagent-own-background-work-run-end
+    rule: unmanaged-new-file
+    paths:
+      - apps/nibi-cli/packages/core/src/subagent/child-run-end.ts
+    reason: >-
+      后台子代理挂起等待自身后台任务（parked / child-run-end）移植自上游 v4.2.0，按既有 subagent 目录组织，不新增跨层依赖；nibi-cli core 整体仍是 managed:false 的遗留运行时，按路径准入该文件。
