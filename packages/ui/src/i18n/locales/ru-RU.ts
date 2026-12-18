@@ -27,6 +27,7 @@ const ruRU: Record<string, string> = {
   "appHeader.goToProviderConfig": "К конфигурации",
   "appHeader.goToProviderConfigPrefix": "Перейти к",
   "appHeader.goToProviderConfigSuffix": "конфигурации",
+  "appHeader.editorName.explorer": "Проводник",
   "appHeader.openInEditor": "Открыть в {editor}",
   "appHeader.openInFileExplorer": "Открыть в Проводнике",
   "appHeader.openInFileManager": "Открыть в файловом менеджере",

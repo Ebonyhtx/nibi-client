@@ -2084,6 +2084,7 @@ const zhCN: Record<string, string> = {
   "appHeader.openInFileExplorer": "在资源管理器中打开",
   "appHeader.openInFileManager": "在文件管理器中打开",
   "appHeader.openInFileManagerFailed": "无法在系统文件管理器中打开",
+  "appHeader.editorName.explorer": "资源管理器",
   "appHeader.openInEditor": "在 {editor} 中打开",
   "appHeader.selectOpenApp": "选择打开方式",
   "appHeader.copyPath": "复制路径",

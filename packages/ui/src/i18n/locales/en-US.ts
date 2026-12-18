@@ -2252,6 +2252,7 @@ const enUS: Record<string, string> = {
   "appHeader.openInFileExplorer": "Open in File Explorer",
   "appHeader.openInFileManager": "Open in File Manager",
   "appHeader.openInFileManagerFailed": "Could not open in the system file manager",
+  "appHeader.editorName.explorer": "File Explorer",
   "appHeader.openInEditor": "Open in {editor}",
   "appHeader.selectOpenApp": "Choose app",
   "appHeader.copyPath": "Copy path",

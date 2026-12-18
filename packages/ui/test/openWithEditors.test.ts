@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { EditorInfo } from "@nibi/shared";
-import { isFileManagerOpenTarget, sortInstalledEditorsForOpenWith } from "@/lib/openWithEditors.js";
+import {
+  getEditorDisplayName,
+  isFileManagerOpenTarget,
+  sortInstalledEditorsForOpenWith,
+} from "@/lib/openWithEditors.js";
 
 function makeEditor(id: string): EditorInfo {
   return {
@@ -47,5 +51,19 @@ describe("open-with editor ordering", () => {
       "cursor",
       "vscode",
     ]);
+  });
+
+  it("localizes the Windows explorer display name and keeps brand names as-is", () => {
+    const intl = {
+      formatMessage: ({ id }: { id: string }) =>
+        id === "appHeader.editorName.explorer" ? "File Explorer" : id,
+    };
+
+    expect(getEditorDisplayName({ id: "explorer", name: "资源管理器" }, intl)).toBe(
+      "File Explorer",
+    );
+    expect(getEditorDisplayName({ id: "vscode", name: "Visual Studio Code" }, intl)).toBe(
+      "Visual Studio Code",
+    );
   });
 });

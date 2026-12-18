@@ -27,6 +27,7 @@ const koKR: Record<string, string> = {
   "appHeader.goToProviderConfig": "구성으로 이동",
   "appHeader.goToProviderConfigPrefix": "이동:",
   "appHeader.goToProviderConfigSuffix": "구성",
+  "appHeader.editorName.explorer": "파일 탐색기",
   "appHeader.openInEditor": "{editor}에서 열기",
   "appHeader.openInFileExplorer": "파일 탐색기에서 열기",
   "appHeader.openInFileManager": "파일 관리자에서 열기",

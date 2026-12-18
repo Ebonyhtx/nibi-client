@@ -27,6 +27,7 @@ const jaJP: Record<string, string> = {
   "appHeader.goToProviderConfig": "構成へ移動",
   "appHeader.goToProviderConfigPrefix": "移動先:",
   "appHeader.goToProviderConfigSuffix": "の構成",
+  "appHeader.editorName.explorer": "エクスプローラー",
   "appHeader.openInEditor": "{editor}で開く",
   "appHeader.openInFileExplorer": "エクスプローラーで開く",
   "appHeader.openInFileManager": "ファイルマネージャーで開く",
