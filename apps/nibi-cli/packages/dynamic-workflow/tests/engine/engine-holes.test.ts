@@ -53,6 +53,8 @@ function fillFor(overrides: Partial<HoleFill> = {}): HoleFill {
     script: { text: "effective", hash: "h1" },
     askSpecs: untyped("ask#1", "hole#1/ask#1"),
     sitePhases: new Map([["hole#1/ask#1", "Verdict"]]),
+    // 补全测试不跑 world.run：授权表给空集，引擎的准入核验照样有表可查。
+    worldRunCommands: new Set(),
     phaseNames: ["Gather", "Verdict"],
     holes: [],
     filledBy: "session-main",

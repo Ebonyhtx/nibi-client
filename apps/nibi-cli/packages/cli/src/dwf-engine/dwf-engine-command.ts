@@ -62,6 +62,7 @@ import {
   collectPhaseNames,
   collectSitePhases,
   collectSites,
+  collectWorldRunCommands,
   createWorkflowProgram,
   interpret,
   lowerWorkflow,
@@ -123,6 +124,8 @@ const validateFn: ValidateFn = (schema, value) => validate(schema as JsonSchema,
 
 function askSpecsFor(scriptText: string): {
   askSpecs: Map<string, AskSpec>;
+  /** 脚本声明的 world.run 命令集（引擎执行前核验；缺席即空集，一条命令也不放行）。 */
+  worldRunCommands: ReadonlySet<string>;
   holes: { siteId: string; name: string; type: string; line: number; open: boolean }[];
   phases: string[];
   openHoleIndexes: number[];
@@ -137,6 +140,7 @@ function askSpecsFor(scriptText: string): {
   const flowNames = collectPhaseNames(projectControlFlow(core));
   return {
     askSpecs: buildAskSpecs(table, schemas),
+    worldRunCommands: new Set(collectWorldRunCommands(workflow, table).commands),
     holes: table.holes.map((site) => ({
       siteId: site.id,
       name: site.name ?? site.id,
@@ -383,6 +387,7 @@ interface EngineRun {
       script: { text: string; hash: string };
       askSpecs: ReadonlyMap<string, AskSpec>;
       sitePhases: ReadonlyMap<string, string>;
+      worldRunCommands: ReadonlySet<string>;
       phaseNames: string[];
       holes?: number[];
       filledBy?: string;
@@ -474,6 +479,7 @@ function launchRun(
     // 锚点落 dwf_run.tool_call_id（Node 的 run 行同一条写法）；launch.inputId 是事件头，两处同源。
     ...(params.toolCallId === undefined ? {} : { toolCallId: params.toolCallId }),
     askSpecs: compiled.askSpecs,
+    worldRunCommands: compiled.worldRunCommands,
     validate: validateFn,
     ...(launch === undefined ? {} : { launch }),
     ...(params.resumedFrom === undefined ? {} : { resumedFrom: params.resumedFrom }),
@@ -686,6 +692,7 @@ function compileFillProgram(
 ): {
   askSpecs: Map<string, AskSpec>;
   sitePhases: ReadonlyMap<string, string>;
+  worldRunCommands: ReadonlySet<string>;
   holeBodies: Record<string, string>;
   phases: { phaseNames: string[]; holes: number[] };
   scriptHash: string;
@@ -705,6 +712,8 @@ function compileFillProgram(
   return {
     askSpecs,
     sitePhases: collectSitePhases(core),
+    // 授权表随规格表一起换成有效脚本的：补全的函数体里可以第一次出现 world.run。
+    worldRunCommands: new Set(collectWorldRunCommands(workflow, table).commands),
     holeBodies: lowered.holeBodies,
     phases: collectPhaseNames(projectControlFlow(core)),
     scriptHash: createHash("sha256").update(scriptText, "utf8").digest("hex"),
@@ -2341,6 +2350,7 @@ export async function runDwfEngineCommand(ctx: RunContext): Promise<number> {
         script: { text: spliced.text, hash: compiledFill.scriptHash },
         askSpecs: compiledFill.askSpecs,
         sitePhases: compiledFill.sitePhases,
+        worldRunCommands: compiledFill.worldRunCommands,
         phaseNames: compiledFill.phases.phaseNames,
         ...(compiledFill.phases.holes.length === 0 ? {} : { holes: compiledFill.phases.holes }),
         ...(params.parentSessionId === undefined ? {} : { filledBy: params.parentSessionId }),

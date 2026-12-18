@@ -94,6 +94,7 @@ function fillFor(code: string, overrides: Partial<HoleFill> = {}): HoleFill {
     script: { text: "effective", hash: "h1" },
     askSpecs: untyped("ask#1", "hole#1/ask#1"),
     sitePhases: new Map(),
+    worldRunCommands: new Set(),
     phaseNames: [],
     ...overrides,
   };
