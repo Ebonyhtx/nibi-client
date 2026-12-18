@@ -40,7 +40,10 @@ describe("sanitizeConversationShareIssues", () => {
     ]);
 
     expect(result.issues).toHaveLength(1);
-    expect(result.issues[0]).toMatchObject({ code: "artifact_type_not_allowed", scope: "artifact" });
+    expect(result.issues[0]).toMatchObject({
+      code: "artifact_type_not_allowed",
+      scope: "artifact",
+    });
     expect(result.issues[0]).not.toHaveProperty("artifactDisplayName");
     expect(result.omittedIssueCount).toBe(0);
   });
@@ -56,5 +59,29 @@ describe("sanitizeConversationShareIssues", () => {
     expect(result.issues).toHaveLength(5);
     expect(result.issueCount).toBe(7);
     expect(result.omittedIssueCount).toBe(2);
+  });
+
+  it("截断前让未上传文件类提示优先于降级提示", () => {
+    const issues = [
+      ...Array.from({ length: 3 }, (_, index) => ({
+        code: "tool_presentation_unavailable" as const,
+        scope: "turn" as const,
+        productTurnId: `turn-${index}`,
+        actual: 1,
+      })),
+      {
+        code: "artifact_read_failed" as const,
+        scope: "artifact" as const,
+        artifactDisplayName: "report.pdf",
+      },
+    ];
+    const result = sanitizeConversationShareIssues(issues);
+
+    expect(result.issues).toHaveLength(4);
+    expect(result.issues[0]).toMatchObject({
+      code: "artifact_read_failed",
+      artifactDisplayName: "report.pdf",
+    });
+    expect(result.issues[1]).toMatchObject({ code: "tool_presentation_unavailable" });
   });
 });

@@ -2819,7 +2819,7 @@ const ruRU: Record<string, string> = {
   "conversationShare.popover.title": "Поделиться диалогом",
   "conversationShare.preflight.reviewDeferred": "Часть файлов нужно проверить · Подробнее",
   "conversationShare.preflight.reviewIssues": "Проблемы публикации",
-  "conversationShare.preflight.reviewSkipped": "Файлы будут пропущены · Подробнее",
+  "conversationShare.preflight.reviewSkipped": "Часть содержимого будет неполной · Подробнее",
   "conversationShare.progress.checking": "Подтверждение публикации…",
   "conversationShare.progress.checkingFailed": "Не удалось подтвердить публикацию",
   "conversationShare.progress.collecting": "Сбор диалога и артефактов…",
@@ -2833,7 +2833,8 @@ const ruRU: Record<string, string> = {
   "conversationShare.publish.retry": "Повторить",
   "conversationShare.publishFailed": "Не удалось создать ссылку. Повторите попытку.",
   "conversationShare.publishSucceeded": "Ссылка создана",
-  "conversationShare.publishSucceededWithSkips": "Ссылка создана; пропущено файлов: {count}",
+  "conversationShare.publishSucceededWithSkips":
+    "Ссылка создана; часть содержимого включена не полностью",
   "conversationShare.range.adjust": "Изменить",
   "conversationShare.range.all": "Все завершённые ходы · {count}",
   "conversationShare.range.confirm": "Подтвердить",
@@ -2862,8 +2863,15 @@ const ruRU: Record<string, string> = {
     "Ход {turnOrdinal}: входное вложение не включено в публикацию; текст хода опубликован.",
   "conversationShare.warning.inputAttachmentUnavailable":
     "Ход {turnOrdinal}: {artifactDisplayName} больше не существует или не читается и пропущен.",
-  "conversationShare.warning.summary":
-    "Опубликовано. Пропущено файлов: {count}, они не включены в ссылку.",
+  "conversationShare.warning.banner": "Часть содержимого не полностью включена в публикацию",
+  "conversationShare.warning.details": "Подробнее",
+  "conversationShare.warning.popoverTitle": "Не полностью включённое содержимое",
+  "conversationShare.warning.groupFiles": "Не загруженные файлы",
+  "conversationShare.warning.groupDegraded": "Показано в упрощённом виде",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "Ход {turnOrdinal}: результаты инструментов ({actual}), например diff файлов или вывод терминала, на странице публикации показаны только текстом.",
+  "conversationShare.warning.toolPresentationLimit":
+    "Результаты инструментов ({actual}) превышают лимит отображения ({limit} блоков) и на странице публикации показаны только текстом.",
   "conversationShare.workflowPartial": "Часть данных рабочего процесса в этом снимке недоступна",
   "conversationShare.workflowSnapshot": "Снимок на момент выполнения инструмента; не обновляется",
   "conversationShare.workflowUnavailable": "Снимок рабочего процесса недоступен",

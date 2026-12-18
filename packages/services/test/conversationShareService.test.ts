@@ -396,7 +396,6 @@ describe("ConversationShareService", () => {
     expect(result.blockingIssues).toEqual([expect.objectContaining({ code: "running_turn" })]);
     expect(result.skippableWarnings).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ code: "content_unavailable", rowId: 7 }),
         expect.objectContaining({
           code: "artifact_type_not_allowed",
           artifactType: "image",
@@ -1220,9 +1219,8 @@ describe("ConversationShareService", () => {
     });
     const preflight = await service.preflight(publishInput());
     expect(preflight.blockingIssues).toEqual([]);
-    expect(preflight.skippableWarnings).toEqual(
-      supported ? [] : [expect.objectContaining({ code: "content_unavailable" })],
-    );
+    // 调用侧 display（如 node_repl_images）在旧服务端照常随行公开，结果侧没有不同展示时不报降级。
+    expect(preflight.skippableWarnings).toEqual([]);
     const progress = collectPublishProgress(service, "publish-op-image");
 
     await expect(service.publish(publishInput(), "publish-op-image")).resolves.toEqual(shareRecord);
@@ -1242,10 +1240,7 @@ describe("ConversationShareService", () => {
         resource_ids: ["share-artifact-1"],
         payload: { images: [{ resource_id: "share-artifact-1", mime_type: "image/png" }] },
       });
-    } else
-      expect(firstWarnings(progress)).toEqual([
-        expect.objectContaining({ code: "content_unavailable" }),
-      ]);
+    } else expect(firstWarnings(progress)).toBeUndefined();
     expect(client.uploadArtifact).toHaveBeenCalledWith(
       "preparation-1",
       expect.objectContaining({ artifact_type: "image", size_bytes: 5 }),

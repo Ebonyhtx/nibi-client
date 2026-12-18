@@ -745,7 +745,8 @@ const enUS: Record<string, string> = {
   "conversationShare.copyLink": "Copy link",
   "conversationShare.copySucceeded": "Share link copied",
   "conversationShare.publishSucceeded": "Share link created",
-  "conversationShare.publishSucceededWithSkips": "Share link created; {count} file(s) were skipped",
+  "conversationShare.publishSucceededWithSkips":
+    "Share link created; some content is not fully included",
   "conversationShare.copyFailed": "Could not copy share link",
   "conversationShare.error.serviceUnavailable":
     "The sharing service is temporarily unavailable. Try again later.",
@@ -897,8 +898,15 @@ const enUS: Record<string, string> = {
   "conversationShare.issue.deselectTurn": "Deselect this turn",
   "conversationShare.issue.retryPreflight": "Check again",
   "conversationShare.issue.more": "{count} more issue(s) not shown.",
-  "conversationShare.warning.summary":
-    "Shared successfully. {count} file(s) were skipped and are not included in the link.",
+  "conversationShare.warning.banner": "Some content is not fully included in the share",
+  "conversationShare.warning.details": "View details",
+  "conversationShare.warning.popoverTitle": "Content not fully included",
+  "conversationShare.warning.groupFiles": "Files not uploaded",
+  "conversationShare.warning.groupDegraded": "Shown in simplified form",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "Turn {turnOrdinal}: {actual} tool result(s), such as file diffs or terminal output, are shown as text only on the share page.",
+  "conversationShare.warning.toolPresentationLimit":
+    "{actual} tool result(s) exceed the share display limit ({limit} content blocks) and are shown as text only on the share page.",
   "conversationShare.warning.artifactSkipped":
     "Turn {turnOrdinal}: {artifactDisplayName} could not be read, so it was skipped. If it should have been shared, regenerate the file and share again.",
   "conversationShare.warning.inputAttachmentSkipped":
@@ -912,7 +920,7 @@ const enUS: Record<string, string> = {
   "conversationShare.partial.panelLabel": "Select conversations to share",
   "conversationShare.partial.empty": "There are no completed conversations to share",
   "conversationShare.preflight.reviewIssues": "Review share issues",
-  "conversationShare.preflight.reviewSkipped": "Files will be skipped · Details",
+  "conversationShare.preflight.reviewSkipped": "Some content will be incomplete · Details",
   "conversationShare.preflight.reviewDeferred": "Some files need checking · Details",
   "conversationShare.partial.preflightChecking": "Checking share content…",
   "conversationShare.partial.preflightUnavailable":

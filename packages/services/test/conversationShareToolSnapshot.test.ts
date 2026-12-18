@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildConversationSharePublicProjection } from "../src/conversation-share/conversationSharePublicProjection.js";
+import {
+  buildConversationSharePublicProjection,
+  collectLegacyToolPresentationWarnings,
+} from "../src/conversation-share/conversationSharePublicProjection.js";
 import type { ConversationRow } from "@nibi/shared/nibi-protocol-v4";
 const rows: ConversationRow[] = [
   {
@@ -55,4 +58,68 @@ describe("public tool snapshots", () => {
     expect(
       buildConversationSharePublicProjection({ rows, selectedProductTurnIds: ["p"] }).contentBlocks,
     ).toBeUndefined());
+
+  it("工具块超过内容块上限时回退原行文字并报告省略数", () => {
+    const manyRows: ConversationRow[] = [
+      rows[0]!,
+      ...Array.from({ length: 205 }, (_, index) => ({
+        ...(rows[1] as Extract<ConversationRow, { kind: "toolCall" }>),
+        rowId: index + 2,
+        createdAtSeq: index + 2,
+        toolCallId: `tool-${index}`,
+        entityId: `entity-${index}`,
+      })),
+    ];
+    const result = buildConversationSharePublicProjection({
+      rows: manyRows,
+      selectedProductTurnIds: ["p"],
+      toolPresentation: true,
+    });
+    expect(result.contentBlocks).toHaveLength(200);
+    expect(result.omittedToolPresentationCount).toBe(5);
+  });
+
+  it("旧服务端只按轮汇总结果侧与调用侧不同的工具展示降级", () => {
+    const callDisplay = {
+      kind: "node_repl_images" as const,
+      images: [{ base64: "aGVsbG8=", mimeType: "image/png" }],
+    };
+    const outputDisplay = {
+      kind: "bash_output" as const,
+      output: "x",
+      truncated: false,
+    };
+    const warningRows = [
+      rows[0]!,
+      {
+        ...(rows[1] as Extract<ConversationRow, { kind: "toolCall" }>),
+        rowId: 2,
+        toolCallId: "t1",
+        display: callDisplay,
+        output: { text: "", display: outputDisplay },
+      },
+      {
+        ...(rows[1] as Extract<ConversationRow, { kind: "toolCall" }>),
+        rowId: 3,
+        toolCallId: "t2",
+        display: callDisplay,
+        output: { text: "" },
+      },
+      {
+        ...(rows[1] as Extract<ConversationRow, { kind: "toolCall" }>),
+        rowId: 4,
+        toolCallId: "t3",
+        output: { text: "", display: outputDisplay },
+      },
+    ];
+    expect(collectLegacyToolPresentationWarnings(warningRows, new Map([["p", 1]]))).toEqual([
+      {
+        code: "tool_presentation_unavailable",
+        scope: "turn",
+        productTurnId: "p",
+        turnOrdinal: 1,
+        actual: 2,
+      },
+    ]);
+  });
 });

@@ -531,3 +531,18 @@ export function createConversationShareSuccessEnvelopeSchema<TSchema extends z.Z
     data: dataSchema,
   });
 }
+
+/** 内容降级类 warning：分享仍包含原行文字或摘要，只是展示简化，不是没进入链接的文件。 */
+const CONVERSATION_SHARE_DEGRADED_ISSUE_CODES: ReadonlySet<string> = new Set([
+  "content_unavailable",
+  "tool_presentation_unavailable",
+  "tool_presentation_limit",
+]);
+
+/**
+ * 非阻断 warning 的唯一分类来源：true 为「以简化形式显示」，false 为「未上传的文件」。
+ * services 的截断前排序与 UI 分组共用，不能在别处另写一份分类表。
+ */
+export function isConversationShareDegradedIssue(issue: { code: string }): boolean {
+  return CONVERSATION_SHARE_DEGRADED_ISSUE_CODES.has(issue.code);
+}

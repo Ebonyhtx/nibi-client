@@ -1030,6 +1030,7 @@ modules:
       - packages/ui/src/conversation-share-interaction/contract.ts
       - packages/ui/src/conversation-share-interaction/ConversationSharePopover.tsx
       - packages/ui/src/conversation-share-interaction/ConversationSharePreflightStatus.tsx
+      - packages/ui/src/conversation-share-interaction/ConversationShareWarningGroups.tsx
       - packages/ui/src/conversation-share-interaction/conversationSharePopoverActions.ts
       - packages/ui/src/conversation-share-interaction/conversationSharePreflightRequest.ts
       - packages/ui/src/conversation-share-interaction/conversationSharePreflightResponse.ts

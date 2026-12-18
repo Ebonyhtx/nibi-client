@@ -2776,7 +2776,7 @@ const koKR: Record<string, string> = {
   "conversationShare.popover.title": "대화 공유",
   "conversationShare.preflight.reviewDeferred": "확인이 필요한 파일 있음 · 세부 정보",
   "conversationShare.preflight.reviewIssues": "공유 문제 검토",
-  "conversationShare.preflight.reviewSkipped": "건너뛸 파일 있음 · 세부 정보",
+  "conversationShare.preflight.reviewSkipped": "일부 내용이 불완전합니다 · 자세히",
   "conversationShare.progress.checking": "게시 확인 중…",
   "conversationShare.progress.checkingFailed": "게시 확인 실패",
   "conversationShare.progress.collecting": "대화와 산출물 수집 중…",
@@ -2792,7 +2792,7 @@ const koKR: Record<string, string> = {
   "conversationShare.publishFailed": "공유 링크를 생성할 수 없습니다. 다시 시도하세요.",
   "conversationShare.publishSucceeded": "공유 링크가 생성되었습니다",
   "conversationShare.publishSucceededWithSkips":
-    "공유 링크가 생성되었습니다. 파일 {count}개를 건너뛰었습니다",
+    "공유 링크를 만들었습니다. 일부 내용이 완전히 포함되지 않았습니다",
   "conversationShare.range.adjust": "조정",
   "conversationShare.range.all": "완료된 모든 턴 · {count}",
   "conversationShare.range.confirm": "확인",
@@ -2821,8 +2821,15 @@ const koKR: Record<string, string> = {
     "{turnOrdinal}번째 턴: 입력 첨부 파일은 공유에 포함되지 않으며, 턴의 텍스트는 그대로 공유됩니다.",
   "conversationShare.warning.inputAttachmentUnavailable":
     "{turnOrdinal}번째 턴: {artifactDisplayName}이(가) 더 이상 존재하지 않거나 읽을 수 없어 건너뛰었습니다.",
-  "conversationShare.warning.summary":
-    "공유되었습니다. 파일 {count}개를 건너뛰어 링크에 포함되지 않았습니다.",
+  "conversationShare.warning.banner": "일부 내용이 공유에 완전히 포함되지 않았습니다",
+  "conversationShare.warning.details": "자세히 보기",
+  "conversationShare.warning.popoverTitle": "완전히 포함되지 않은 내용",
+  "conversationShare.warning.groupFiles": "업로드되지 않은 파일",
+  "conversationShare.warning.groupDegraded": "간략하게 표시됨",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "{turnOrdinal}번째 턴: 도구 결과 {actual}개(파일 diff, 터미널 출력 등)는 공유 페이지에 텍스트로만 표시됩니다.",
+  "conversationShare.warning.toolPresentationLimit":
+    "도구 결과 {actual}개가 공유 표시 한도(콘텐츠 블록 {limit}개)를 넘어 공유 페이지에 텍스트로만 표시됩니다.",
   "conversationShare.workflowPartial": "이 스냅샷에서는 일부 워크플로 데이터를 사용할 수 없습니다",
   "conversationShare.workflowSnapshot":
     "도구 실행 시점의 스냅샷이며 실시간으로 업데이트되지 않습니다",

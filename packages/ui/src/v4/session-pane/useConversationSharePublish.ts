@@ -247,7 +247,6 @@ export function useConversationSharePublish(options: UseConversationSharePublish
       if (warnings.length > 0) {
         collectedWarnings = {
           issues: warnings,
-          issueCount: warnings.length,
           ...(progress.omittedWarningCount
             ? { omittedIssueCount: progress.omittedWarningCount }
             : {}),
@@ -290,12 +289,7 @@ export function useConversationSharePublish(options: UseConversationSharePublish
       // collectedWarnings 只在 progress 回调里赋值，TS 的控制流分析看不到跨闭包写入，
       // 会把它收窄成 null，这里显式还原真实类型。
       if (warnings) {
-        toast(
-          intl.formatMessage(
-            { id: "conversationShare.publishSucceededWithSkips" },
-            { count: warnings.issueCount },
-          ),
-        );
+        toast(intl.formatMessage({ id: "conversationShare.publishSucceededWithSkips" }));
       } else {
         toast(intl.formatMessage({ id: "conversationShare.publishSucceeded" }));
       }
@@ -417,10 +411,6 @@ export function useConversationSharePublish(options: UseConversationSharePublish
     if (sessionId) updateShareDockState(sessionId, { error: null });
   }, [sessionId, updateShareDockState]);
 
-  const handleDismissShareWarnings = useCallback(() => {
-    if (sessionId) updateShareDockState(sessionId, { warnings: null });
-  }, [sessionId, updateShareDockState]);
-
   const handleDeselectShareTurn = useCallback(
     (productTurnId: string) => {
       if (!sessionId || !productTurnId) return;
@@ -524,7 +514,6 @@ export function useConversationSharePublish(options: UseConversationSharePublish
     handleShareCancel,
     handleConfirmShareSelection,
     handleDismissShareError,
-    handleDismissShareWarnings,
     handleDeselectShareTurn,
     handleShareTitleChange,
     handleShareAccessModeChange,

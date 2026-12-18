@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { ConversationShareSuccessDock } from "@/v4/ConversationShareSuccessDock.js";
 
 vi.mock("@/i18n/IntlProvider.js", () => ({
@@ -84,29 +85,47 @@ describe("ConversationShareSuccessDock", () => {
     expect(screen.queryByTestId("conversation-share-expires-at")).toBeNull();
   });
 
-  it("部分成功时保留成功状态并展示被跳过文件提示", () => {
+  it("部分成功时保留成功状态并展示未完整包含提示与分组明细", () => {
     render(
-      createElement(ConversationShareSuccessDock, {
-        title: "Share",
-        onOpen: vi.fn(),
-        onCopy: vi.fn(),
-        onDismiss: vi.fn(),
-        warnings: {
-          issueCount: 2,
-          issues: [
-            {
-              code: "artifact_read_failed",
-              scope: "artifact",
-              artifactDisplayName: "报告.pdf",
-            },
-          ],
-        },
-      }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(ConversationShareSuccessDock, {
+          title: "Share",
+          onOpen: vi.fn(),
+          onCopy: vi.fn(),
+          onDismiss: vi.fn(),
+          warnings: {
+            issues: [
+              {
+                code: "artifact_read_failed",
+                scope: "artifact",
+                artifactDisplayName: "报告.pdf",
+              },
+              {
+                code: "tool_presentation_unavailable",
+                scope: "turn",
+                turnOrdinal: 1,
+                actual: 2,
+              },
+            ],
+          },
+        }),
+      ),
     );
 
     expect(screen.getByTestId("conversation-share-success-status").textContent).toContain(
       "conversationShare.result.title",
     );
-    expect(screen.getByTestId("conversation-share-success-warning").textContent).toContain("2");
+    const warning = screen.getByTestId("conversation-share-success-warning");
+    expect(warning.textContent).toContain("conversationShare.warning.banner");
+    expect(warning.textContent).not.toContain("2");
+    fireEvent.click(screen.getByTestId("conversation-share-success-warning-details"));
+    expect(screen.getByTestId("conversation-share-warning-group-files").textContent).toContain(
+      "conversationShare.warning.artifactSkipped",
+    );
+    expect(screen.getByTestId("conversation-share-warning-group-degraded").textContent).toContain(
+      "conversationShare.warning.toolPresentationUnavailable",
+    );
   });
 });

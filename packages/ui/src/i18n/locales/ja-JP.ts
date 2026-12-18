@@ -2835,7 +2835,7 @@ const jaJP: Record<string, string> = {
   "conversationShare.popover.title": "会話を共有",
   "conversationShare.preflight.reviewDeferred": "確認が必要なファイルあり · 詳細",
   "conversationShare.preflight.reviewIssues": "共有の問題を確認",
-  "conversationShare.preflight.reviewSkipped": "スキップされるファイルあり · 詳細",
+  "conversationShare.preflight.reviewSkipped": "一部の内容が不完全になります · 詳細",
   "conversationShare.progress.checking": "公開を確認中…",
   "conversationShare.progress.checkingFailed": "公開の確認に失敗しました",
   "conversationShare.progress.collecting": "会話と成果物を収集中…",
@@ -2851,7 +2851,7 @@ const jaJP: Record<string, string> = {
   "conversationShare.publishFailed": "共有リンクを生成できませんでした。もう一度お試しください。",
   "conversationShare.publishSucceeded": "共有リンクを作成しました",
   "conversationShare.publishSucceededWithSkips":
-    "共有リンクを作成しました。{count} 個のファイルはスキップされました",
+    "共有リンクを作成しました。一部の内容は完全には含まれていません",
   "conversationShare.range.adjust": "調整",
   "conversationShare.range.all": "完了したすべてのターン · {count}",
   "conversationShare.range.confirm": "確定",
@@ -2880,8 +2880,15 @@ const jaJP: Record<string, string> = {
     "ターン {turnOrdinal}: 入力の添付ファイルは共有に含まれません。ターンのテキストは共有されます。",
   "conversationShare.warning.inputAttachmentUnavailable":
     "ターン {turnOrdinal}: {artifactDisplayName}は存在しないか読み込めないため、スキップしました。",
-  "conversationShare.warning.summary":
-    "共有しました。{count} 個のファイルはスキップされ、リンクには含まれていません。",
+  "conversationShare.warning.banner": "一部の内容は共有に完全には含まれていません",
+  "conversationShare.warning.details": "詳細を表示",
+  "conversationShare.warning.popoverTitle": "完全には含まれていない内容",
+  "conversationShare.warning.groupFiles": "アップロードされなかったファイル",
+  "conversationShare.warning.groupDegraded": "簡略表示",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "ターン {turnOrdinal}: {actual} 件のツール結果（ファイル差分、ターミナル出力など）は共有ページでテキストのみ表示されます。",
+  "conversationShare.warning.toolPresentationLimit":
+    "{actual} 件のツール結果が共有の表示上限（コンテンツブロック {limit} 個）を超えたため、共有ページではテキストのみ表示されます。",
   "conversationShare.workflowPartial":
     "このスナップショットでは一部のワークフローデータを利用できません",
   "conversationShare.workflowSnapshot":

@@ -293,9 +293,7 @@ export function SessionShareControls({
         totalArtifacts={shareDock.totalArtifacts}
         pending={shareDock.publishing}
         error={shareDock.error}
-        warnings={shareDock.warnings}
         onDismissError={sharePublishState.handleDismissShareError}
-        onDismissWarnings={sharePublishState.handleDismissShareWarnings}
         onCopyRequestId={sharePublishState.handleCopyShareRequestId}
         onDeselectTurn={sharePublishState.handleDeselectShareTurn}
         onTitleChange={sharePublishState.handleShareTitleChange}

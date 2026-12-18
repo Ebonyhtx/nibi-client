@@ -2,13 +2,17 @@
 import {
   projectShareToolDisplay,
   conversationShareContentBlockSchema,
+  SHARE_CONTENT_LIMITS,
   type ConversationShareContentBlock,
   type ConversationShareArtifactDescriptor,
 } from "@nibi/shared";
 import { toolCallDisplaySchema } from "@nibi/shared/nibi-protocol-v4";
 import type { ArtifactRow, WireConversationRow, ToolCallRow } from "@nibi/shared/nibi-protocol-v4";
 
-import { ConversationShareServiceError } from "./conversationShare.js";
+import {
+  ConversationShareServiceError,
+  type ConversationShareFailureIssue,
+} from "./conversationShare.js";
 
 import type { ShareContentDraft } from "./conversationShareWorkflowSnapshot.js";
 
@@ -17,6 +21,8 @@ export interface ConversationSharePublicProjection {
   rows: WireConversationRow[];
   selectedProductTurnIds: string[];
   artifacts: ConversationSharePublicArtifact[];
+  /** 超出内容块上限、退回原行文字的工具块数；不进入 confirm 载荷，只用于成功态提示。 */
+  omittedToolPresentationCount?: number;
 }
 
 export interface ConversationSharePublicArtifact {
@@ -295,7 +301,11 @@ function projectTimelineMarker(
  * 一种 kind 时这里会编译失败。那是有意的闸门——公开投影是跨版本数据交换格式，往里加一种
  * 老客户端读不了的 kind 必须是个显式决定，不能靠 default 悄悄放过去。
  */
-function projectRow(row: WireConversationRow, index: number, ids: PublicIdMaps): WireConversationRow {
+function projectRow(
+  row: WireConversationRow,
+  index: number,
+  ids: PublicIdMaps,
+): WireConversationRow {
   const base = projectBase(row, index, ids);
   switch (row.kind) {
     case "turnHeader":
@@ -797,11 +807,54 @@ export function buildConversationSharePublicProjection(input: {
         }),
       ];
     });
-    if (toolBlocks.length)
-      projection.contentBlocks = [...(projection.contentBlocks ?? []), ...toolBlocks];
+    if (toolBlocks.length) {
+      // 工作流块优先占内容块配额；工具块按时间线顺序保留到上限，超出的退回原行文字。
+      // 修复原因：此前工具块全量写入，长会话超过 200 个块时投影断言失败，整次分享不可用；
+      // 工具块只是展示增强，缺了仍有原行文字，不应升级成阻断。
+      const room = Math.max(
+        0,
+        SHARE_CONTENT_LIMITS.blocks - (projection.contentBlocks?.length ?? 0),
+      );
+      const kept = toolBlocks.slice(0, room);
+      if (kept.length) projection.contentBlocks = [...(projection.contentBlocks ?? []), ...kept];
+      if (kept.length < toolBlocks.length) {
+        projection.omittedToolPresentationCount = toolBlocks.length - kept.length;
+      }
+    }
   }
   assertConversationSharePublicProjection(projection);
   return projection;
+}
+
+/**
+ * 旧服务端（未协商 tool-presentation）下每轮的工具结果展示降级提示。
+ *
+ * 修复原因：此前只要结果侧有 display 就逐行报一条 content_unavailable，并借用工作流文案。
+ * 但调用侧 row.display（mcp_tool、task_output 等）在旧服务端照常随行公开，MCP 卡片并没有丢；
+ * 一轮 5 个工具调用就出 5 条一样的提示，还把真正跳过的文件挤出列表。现在只统计结果侧 kind
+ * 与调用侧不同（如 file_diff、bash_output、cua）的工具行，并按轮汇总为一条。
+ */
+export function collectLegacyToolPresentationWarnings(
+  rows: readonly WireConversationRow[],
+  turnOrdinals: ReadonlyMap<string, number>,
+): ConversationShareFailureIssue[] {
+  const lostByTurn = new Map<string, number>();
+  for (const row of rows) {
+    if (row.kind !== "toolCall" || !row.productTurnId) continue;
+    const display = projectShareToolDisplay(row.output?.display) as { kind: string } | undefined;
+    if (!display || display.kind === row.display?.kind) continue;
+    lostByTurn.set(row.productTurnId, (lostByTurn.get(row.productTurnId) ?? 0) + 1);
+  }
+  return [...lostByTurn].map(([productTurnId, count]) => {
+    const turnOrdinal = turnOrdinals.get(productTurnId);
+    return {
+      code: "tool_presentation_unavailable",
+      scope: "turn",
+      productTurnId,
+      ...(turnOrdinal === undefined ? {} : { turnOrdinal }),
+      actual: count,
+    };
+  });
 }
 
 function extensionOf(displayName: string): string {

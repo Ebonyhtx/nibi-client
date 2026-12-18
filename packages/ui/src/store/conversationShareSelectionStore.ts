@@ -26,10 +26,9 @@ export interface ConversationShareDisplayError {
   messageId?: string;
 }
 
-/** 发布成功但有结果物被跳过时的非阻断提示。 */
+/** 发布成功但有内容未完整包含时的非阻断提示；不带总数，展示不计数（见成功浮窗）。 */
 export interface ConversationShareDisplayWarnings {
   issues: readonly ConversationShareFailureIssue[];
-  issueCount: number;
   omittedIssueCount?: number;
 }
 

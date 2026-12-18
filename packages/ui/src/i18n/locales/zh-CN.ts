@@ -693,7 +693,7 @@ const zhCN: Record<string, string> = {
   "conversationShare.copyLink": "复制链接",
   "conversationShare.copySucceeded": "分享链接已复制",
   "conversationShare.publishSucceeded": "分享链接已生成",
-  "conversationShare.publishSucceededWithSkips": "分享链接已生成，有 {count} 个文件被跳过",
+  "conversationShare.publishSucceededWithSkips": "分享链接已生成，部分内容未完整包含在分享中",
   "conversationShare.copyFailed": "复制分享链接失败",
   "conversationShare.error.serviceUnavailable": "分享服务暂时异常，请稍后重试。",
   "conversationShare.error.safetyCheckRejected":
@@ -819,7 +819,15 @@ const zhCN: Record<string, string> = {
   "conversationShare.issue.deselectTurn": "取消选择此轮",
   "conversationShare.issue.retryPreflight": "重新检查",
   "conversationShare.issue.more": "还有 {count} 个问题未展开。",
-  "conversationShare.warning.summary": "分享已完成，有 {count} 个文件被跳过，未包含在链接中。",
+  "conversationShare.warning.banner": "部分内容未完整包含在分享中",
+  "conversationShare.warning.details": "查看详情",
+  "conversationShare.warning.popoverTitle": "未完整包含的内容",
+  "conversationShare.warning.groupFiles": "未上传的文件",
+  "conversationShare.warning.groupDegraded": "以简化形式显示",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "第 {turnOrdinal} 轮有 {actual} 个工具结果（如文件 diff、终端输出）在分享页中只显示文字。",
+  "conversationShare.warning.toolPresentationLimit":
+    "有 {actual} 个工具结果超过分享展示上限（{limit} 个内容块），在分享页中只显示文字。",
   "conversationShare.warning.artifactSkipped":
     "第 {turnOrdinal} 轮的 {artifactDisplayName} 无法读取，已跳过。如果确实需要分享该文件，请重新生成后再分享。",
   "conversationShare.warning.inputAttachmentSkipped":
@@ -833,7 +841,7 @@ const zhCN: Record<string, string> = {
   "conversationShare.partial.panelLabel": "选择要分享的对话",
   "conversationShare.partial.empty": "当前没有已完成、可分享的对话",
   "conversationShare.preflight.reviewIssues": "有内容无法分享，查看问题",
-  "conversationShare.preflight.reviewSkipped": "部分文件将跳过，查看详情",
+  "conversationShare.preflight.reviewSkipped": "部分内容将不完整，查看详情",
   "conversationShare.preflight.reviewDeferred": "部分文件待确认，查看详情",
   "conversationShare.partial.preflightChecking": "正在检查分享内容…",
   "conversationShare.partial.preflightUnavailable": "暂时无法检查分享，请按下方提示处理。",
