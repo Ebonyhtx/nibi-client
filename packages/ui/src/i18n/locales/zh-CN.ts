@@ -1283,6 +1283,19 @@ const zhCN: Record<string, string> = {
   "bots.bindCommandStep.send": "粘贴并发送，完成当前工作区绑定",
   "bots.bindCommandCopied": "绑定命令已复制，请打开机器人私聊，粘贴并发送。",
   "bots.bindCommandCopyFailed": "复制绑定命令失败：{error}",
+  "bots.storageRecovery.title": "机器人数据需要恢复",
+  "bots.storageRecovery.description": "{files} 已损坏。可先备份并重建，再继续添加机器人。",
+  "bots.storageRecovery.action": "备份并恢复",
+  "bots.storageRecovery.confirmTitle": "备份并恢复机器人数据？",
+  "bots.storageRecovery.configImpact": "配置文件已损坏。恢复后需要重新添加已有机器人。",
+  "bots.storageRecovery.stateImpact":
+    "状态文件已损坏。机器人配置保留，但当前会话关联、群授权和消息游标会重置，需要重新建立会话或群授权。",
+  "bots.storageRecovery.backupDescription":
+    "损坏文件会先备份到原文件同一目录。备份失败时不会重建。密钥和任务历史保留。",
+  "bots.storageRecovery.confirm": "确认恢复",
+  "bots.storageRecovery.success": "已备份并恢复，可以继续添加机器人。备份位于原文件同一目录。",
+  "bots.storageRecovery.failed":
+    "恢复未完成。请检查目录权限和可用磁盘空间后重试；若数据已变化，请重新确认恢复。",
   "bots.loadFailed": "加载机器人失败：{error}",
   "bots.saveSuccess": "机器人已保存",
   "bots.saveFailed": "保存机器人失败：{error}",

@@ -307,26 +307,28 @@ export function createContextPersistenceOps(
 
   async function writeBotConfig(next: BotsConfigFile): Promise<BotsConfigFile> {
     const invalidatedTopics: BotActor[] = [];
-    const previous = await state.repo.readConfig();
-    const saved = await state.repo.writeConfig(next);
-    const changedBindings = new Set(
-      previous.bots
-        .filter((before) => {
-          const after = saved.bots.find((bot) => bot.id === before.id);
-          return (
-            !after ||
-            before.providerUserId !== after.providerUserId ||
-            before.provider !== after.provider ||
-            before.feishuAppId !== after.feishuAppId ||
-            before.credentialRef !== after.credentialRef
-          );
-        })
-        .map((bot) => bot.id),
-    );
     const operation = state.stateWriteTail
       .catch(() => undefined)
       .then(async () => {
+        const previous = await state.repo.readConfig();
+        // 原因：旧流程先写配置再读状态，状态损坏时提示保存失败却已新增 Bot。
+        // 沿用状态队列先完成读取校验，避免校验与已有状态写入交错。
         const currentState = await state.repo.readState();
+        const saved = await state.repo.writeConfig(next);
+        const changedBindings = new Set(
+          previous.bots
+            .filter((before) => {
+              const after = saved.bots.find((bot) => bot.id === before.id);
+              return (
+                !after ||
+                before.providerUserId !== after.providerUserId ||
+                before.provider !== after.provider ||
+                before.feishuAppId !== after.feishuAppId ||
+                before.credentialRef !== after.credentialRef
+              );
+            })
+            .map((bot) => bot.id),
+        );
         let changed = false;
         for (const [key, context] of Object.entries(currentState.bots)) {
           const group = context.group;
@@ -384,9 +386,13 @@ export function createContextPersistenceOps(
           changed = true;
         }
         if (changed) await state.repo.writeState(currentState);
+        return { previous, saved, changedBindings };
       });
-    state.stateWriteTail = operation;
-    await operation;
+    state.stateWriteTail = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    const { previous, saved, changedBindings } = await operation;
     // 授权变更还必须失效尚未提交的材料，不能等旧准备返回后再生成回复。
     await Promise.all(invalidatedTopics.map(deps.cancelTopicInputs));
     if (changedBindings.size) {
@@ -420,12 +426,12 @@ export function createContextPersistenceOps(
         ) {
           return;
         }
-        // 群事件可能在停用、换绑或切换任务前开始处理；旧事件不能恢复已经撤销的关联。
+        // 群事件可能在停用、换绑或存储恢复前开始处理；旧事件也不能重新创建已清除的授权。
         if (
           context.group &&
           !updateAuthorization &&
-          latestGroup &&
-          (latestGroup.authorizationId !== context.group.authorizationId ||
+          (!latestGroup ||
+            latestGroup.authorizationId !== context.group.authorizationId ||
             (expectedTaskId !== undefined && latest?.activeTaskId !== expectedTaskId))
         ) {
           return;

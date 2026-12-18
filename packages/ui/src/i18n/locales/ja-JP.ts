@@ -397,6 +397,22 @@ const jaJP: Record<string, string> = {
   "bots.group.sharedWorkspace": "メンバーはワークスペースのファイルを共有します。",
   "bots.group.syncing": "返信は Feishu/Lark グループに同期されます",
   "bots.listTitle": "ボット",
+  "bots.storageRecovery.title": "ボットデータの復旧が必要です",
+  "bots.storageRecovery.description":
+    "{files} が破損しています。バックアップして再構築すると、ボットの追加を続けられます。",
+  "bots.storageRecovery.action": "バックアップして復元",
+  "bots.storageRecovery.confirmTitle": "ボットデータをバックアップして復元しますか？",
+  "bots.storageRecovery.configImpact":
+    "設定ファイルが破損しています。復元後、既存のボットを再追加する必要があります。",
+  "bots.storageRecovery.stateImpact":
+    "状態ファイルが破損しています。ボット設定は保持されますが、現在のタスクの関連付け、グループ認証、メッセージカーソルはリセットされます。新しいセッションを開始するか、グループを再認証してください。",
+  "bots.storageRecovery.backupDescription":
+    "破損したファイルは先に元のフォルダーにバックアップされます。バックアップに失敗した場合は再構築されません。認証情報とタスク履歴は保持されます。",
+  "bots.storageRecovery.confirm": "復元を確認",
+  "bots.storageRecovery.success":
+    "バックアップと復元が完了しました。ボットを追加できます。バックアップは元のファイルと同じフォルダーにあります。",
+  "bots.storageRecovery.failed":
+    "復元が完了しませんでした。フォルダーの権限と空き容量を確認して再試行してください。データが変更されている場合は、再度復元を確認してください。",
   "bots.loadFailed": "ボットを読み込めませんでした: {error}",
   "bots.name": "ボット名",
   "bots.namePlaceholder": "ボット名",

@@ -260,6 +260,12 @@ export function useBotsBindAndActivation({
     setBindCode(null);
   }, []);
 
+  const resetBindTracking = useCallback(() => {
+    autoQrStartedBotIdsRef.current.clear();
+    autoBindCreatingBotIdsRef.current.clear();
+    setBindCode(null);
+  }, []);
+
   return {
     bindCode,
     bindExpired,
@@ -268,5 +274,6 @@ export function useBotsBindAndActivation({
     handleCreateBindCode,
     copyBindCommand,
     clearBindTracking,
+    resetBindTracking,
   };
 }

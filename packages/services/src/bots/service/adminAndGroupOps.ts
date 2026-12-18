@@ -49,7 +49,11 @@ import { botsLogger, type BotsRuntimeState } from "./types.js";
 
 export type BotsAdminAndGroupPublicOps = Omit<
   IBotsService,
-  "handleInboundMessage" | "handleProviderCallback" | "handleProviderCallbackResponse"
+  | "handleInboundMessage"
+  | "handleProviderCallback"
+  | "handleProviderCallbackResponse"
+  | "getStorageIssues"
+  | "recoverStorage"
 >;
 
 export function createBotsAdminAndGroupOps(

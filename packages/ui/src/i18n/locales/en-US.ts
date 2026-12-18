@@ -1408,6 +1408,22 @@ const enUS: Record<string, string> = {
   "bots.bindCommandCopied":
     "Bind command copied. Open the private bot chat, then paste and send it.",
   "bots.bindCommandCopyFailed": "Failed to copy bind command: {error}",
+  "bots.storageRecovery.title": "Bot data needs recovery",
+  "bots.storageRecovery.description":
+    "{files} is damaged. Back it up and rebuild it to continue adding bots.",
+  "bots.storageRecovery.action": "Back up and restore",
+  "bots.storageRecovery.confirmTitle": "Back up and restore Bot data?",
+  "bots.storageRecovery.configImpact":
+    "The config file is damaged. Existing bots must be added again after recovery.",
+  "bots.storageRecovery.stateImpact":
+    "The state file is damaged. Bot configuration is kept, but current task associations, group authorizations and message cursors are reset. Start new sessions or authorize groups again.",
+  "bots.storageRecovery.backupDescription":
+    "Damaged files are backed up in their original directory first. Failed backups stop recovery. Credentials and task history are kept.",
+  "bots.storageRecovery.confirm": "Confirm recovery",
+  "bots.storageRecovery.success":
+    "Backed up and restored. You can add bots again. Backups are in the original file directory.",
+  "bots.storageRecovery.failed":
+    "Recovery did not finish. Check directory permissions and free disk space, then retry. If data changed, review recovery again.",
   "bots.loadFailed": "Failed to load bots: {error}",
   "bots.saveSuccess": "Bot saved",
   "bots.saveFailed": "Failed to save bot: {error}",

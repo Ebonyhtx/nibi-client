@@ -385,6 +385,22 @@ const koKR: Record<string, string> = {
   "bots.group.sharedWorkspace": "멤버가 워크스페이스 파일을 공유합니다.",
   "bots.group.syncing": "응답이 Feishu/Lark 그룹에 동기화됩니다",
   "bots.listTitle": "봇",
+  "bots.storageRecovery.title": "봇 데이터 복구 필요",
+  "bots.storageRecovery.description":
+    "{files}이(가) 손상되었습니다. 백업 후 재구성하면 봇을 계속 추가할 수 있습니다.",
+  "bots.storageRecovery.action": "백업 및 복구",
+  "bots.storageRecovery.confirmTitle": "봇 데이터를 백업하고 복구하시겠습니까?",
+  "bots.storageRecovery.configImpact":
+    "설정 파일이 손상되었습니다. 복구 후 기존 봇을 다시 추가해야 합니다.",
+  "bots.storageRecovery.stateImpact":
+    "상태 파일이 손상되었습니다. 봇 설정은 유지되지만 현재 작업 연결, 그룹 승인 및 메시지 커서가 재설정됩니다. 새 세션을 시작하거나 그룹을 다시 승인하세요.",
+  "bots.storageRecovery.backupDescription":
+    "손상된 파일은 먼저 원본 폴더에 백업됩니다. 백업이 실패하면 재구성되지 않습니다. 자격 증명과 작업 기록은 유지됩니다.",
+  "bots.storageRecovery.confirm": "복구 확인",
+  "bots.storageRecovery.success":
+    "백업 및 복구가 완료되었습니다. 봇을 추가할 수 있습니다. 백업은 원본 파일과 같은 폴더에 있습니다.",
+  "bots.storageRecovery.failed":
+    "복구가 완료되지 않았습니다. 폴더 권한과 디스크 공간을 확인한 후 다시 시도하세요. 데이터가 변경되었다면 복구를 다시 확인하세요.",
   "bots.loadFailed": "봇을 불러오지 못했습니다: {error}",
   "bots.name": "봇 이름",
   "bots.namePlaceholder": "봇 이름",

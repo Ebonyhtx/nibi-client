@@ -121,6 +121,8 @@ export function createInitialBotsRuntimeState(
     queueCards: undefined as unknown as BotsRuntimeState["queueCards"],
     stateWriteTail: Promise.resolve(),
     botStorageMigrationPromise: null,
+    storageRecoveryPromise: null,
+    storageGeneration: 0,
     cachedLocale: undefined,
     shutdownPromise: null,
     service: undefined,

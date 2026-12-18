@@ -104,12 +104,14 @@ export function createSyncAndActivationOps(
   }
 
   async function restorePrivateSynchronization(botId: string): Promise<void> {
+    const generation = state.storageGeneration;
     const bot = findBot(await state.repo.readConfig(), botId);
     let context = (await state.repo.readState()).bots[botId];
     const recipient =
       bot?.provider === "weixin" ? context?.privateRecipientId : bot?.providerUserId;
     const valid =
       !state.shutdownPromise &&
+      !state.storageRecoveryPromise &&
       bot?.enabled &&
       recipient &&
       privateSyncSupported(bot) &&
@@ -159,6 +161,7 @@ export function createSyncAndActivationOps(
       }
     }
     if (!valid || !bot || !context || !signature || state.privateWatches.has(botId)) return;
+    if (generation !== state.storageGeneration || state.storageRecoveryPromise) return;
     if (!(await deps.isRemoteWorkspaceConnected(context))) return;
     const taskService = await deps.resolveNibiTaskServiceForContext(context);
     const deleted = await taskService.listDeletedTaskIds?.({
@@ -173,7 +176,12 @@ export function createSyncAndActivationOps(
       workspaceIdentity: context.workspaceIdentity,
       clientMode: "desktop-continuous",
     });
-    if (state.shutdownPromise) return;
+    if (
+      state.shutdownPromise ||
+      generation !== state.storageGeneration ||
+      state.storageRecoveryPromise
+    )
+      return;
     const actor: BotActor = {
       botId,
       provider: bot.provider,

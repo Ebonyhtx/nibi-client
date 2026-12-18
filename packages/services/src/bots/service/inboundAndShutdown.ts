@@ -23,6 +23,8 @@ export interface BotsInboundAndShutdownOps {
     provider: BotProvider,
     payload: unknown,
   ): Promise<BotProviderCallbackResult>;
+  getStorageIssues(): Promise<import("../bots.js").BotStorageIssue[]>;
+  recoverStorage(issues: import("../bots.js").BotStorageIssue[]): Promise<void>;
   disposeAll(): void;
   disposeAllAndWait(): Promise<void>;
   startBackgroundTasks(): void;
@@ -67,14 +69,17 @@ export function createBotsInboundAndShutdownOps(
     ensureBotStorageMigrated: () => Promise<void>;
     telegramRuntime: {
       refresh(config?: import("@nibi/shared").BotsConfigFile): Promise<void>;
+      scheduleRefresh?: () => void;
       dispose(): Promise<void>;
     };
     weixinRuntime: {
       refresh(config?: import("@nibi/shared").BotsConfigFile): Promise<void>;
+      scheduleRefresh?: () => void;
       dispose(): Promise<void>;
     };
     feishuRuntime: {
       refresh(config?: import("@nibi/shared").BotsConfigFile): Promise<void>;
+      scheduleRefresh?: () => void;
       dispose(): Promise<void>;
     };
   },
@@ -267,21 +272,8 @@ export function createBotsInboundAndShutdownOps(
     return deps.processProviderCallback(provider, payload);
   }
 
-  function disposeAll() {
-    void disposeAllAndWait().catch((error: unknown) => {
-      botsLogger.warn(
-        undefined,
-        `dispose Bot runtimes failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
-  }
-
-  function disposeAllAndWait() {
-    if (state.shutdownPromise) {
-      return state.shutdownPromise;
-    }
-    state.memoryDiagnostics.dispose();
-    // 材料下载可能晚于 Host 关闭返回；先同步失效，再回收上传侧的取消代次。
+  function invalidateBotActivity(reason: string): string[] {
+    state.storageGeneration += 1;
     state.topicPreparation.clear();
     const pendingTopicKeys = [...state.topicContinuations.keys()];
     for (const key of pendingTopicKeys) {
@@ -290,23 +282,8 @@ export function createBotsInboundAndShutdownOps(
       for (const resolve of state.topicReplies.get(key)?.values() ?? []) resolve([]);
       state.topicReplies.get(key)?.clear();
     }
-    const cancelUploads = (async () => {
-      const states = (await state.repo.readState()).bots;
-      await Promise.all(
-        pendingTopicKeys.map(async (key) => {
-          const context = states[key];
-          if (!context?.activeTaskId) return;
-          const taskService = await deps.resolveNibiTaskServiceForContext(context);
-          await taskService.invalidateBotTopicInputs?.({
-            taskId: context.activeTaskId,
-            workspacePath: context.workspacePath,
-            workspaceIdentity: context.workspaceIdentity,
-          });
-        }),
-      );
-    })();
     for (const controller of state.streamingCardRequestControllers) {
-      controller.abort(new Error("Bot service disposed."));
+      controller.abort(new Error(reason));
     }
     state.streamingCardRequestControllers.clear();
     for (const subscription of state.streamSubscriptions.values()) {
@@ -314,7 +291,6 @@ export function createBotsInboundAndShutdownOps(
     }
     state.streamSubscriptions.clear();
     state.taskStreamHub.dispose();
-    if (state.privateRecoveryTimer) clearInterval(state.privateRecoveryTimer);
     state.privateImTraces.clear();
     state.privateWatches.clear();
     state.failedPrivateDeliveries.clear();
@@ -334,6 +310,41 @@ export function createBotsInboundAndShutdownOps(
     state.recentRemoteReconnectDeliveryAtByKey.clear();
     state.recentInboundDeliveryAtByKey.clear();
     state.automationDeliveryWarningAtByKey.clear();
+    return pendingTopicKeys;
+  }
+
+  function disposeAll() {
+    void disposeAllAndWait().catch((error: unknown) => {
+      botsLogger.warn(
+        undefined,
+        `dispose Bot runtimes failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+
+  function disposeAllAndWait() {
+    if (state.shutdownPromise) {
+      return state.shutdownPromise;
+    }
+    state.memoryDiagnostics.dispose();
+    // 材料下载可能晚于 Host 关闭返回；先同步失效，再回收上传侧的取消代次。
+    const pendingTopicKeys = invalidateBotActivity("Bot service disposed.");
+    const cancelUploads = (async () => {
+      const states = (await state.repo.readState()).bots;
+      await Promise.all(
+        pendingTopicKeys.map(async (key) => {
+          const context = states[key];
+          if (!context?.activeTaskId) return;
+          const taskService = await deps.resolveNibiTaskServiceForContext(context);
+          await taskService.invalidateBotTopicInputs?.({
+            taskId: context.activeTaskId,
+            workspacePath: context.workspacePath,
+            workspaceIdentity: context.workspaceIdentity,
+          });
+        }),
+      );
+    })();
+    if (state.privateRecoveryTimer) clearInterval(state.privateRecoveryTimer);
     state.inboundProcessingQueuesByContext.clear();
     // Bugfix：host 的异步资源回收会优先调用 disposeAllAndWait。保留统一 Promise，确保并发关闭
     // 只执行一次，并在返回前等三类 Provider runtime 的请求、WebSocket 和跨进程锁全部收口。
@@ -346,11 +357,53 @@ export function createBotsInboundAndShutdownOps(
     return state.shutdownPromise;
   }
 
+  function getStorageIssues() {
+    return state.repo.getStorageIssues();
+  }
+
+  function recoverStorage(issues: import("../bots.js").BotStorageIssue[]): Promise<void> {
+    if (state.storageRecoveryPromise) return state.storageRecoveryPromise;
+    const recovery = (async () => {
+      // 先失效旧准备和订阅，再等待渠道收口；不能把 dispose 放进状态队列，避免回调等待同一队列死锁。
+      const pendingInputs = [...state.inboundProcessingQueuesByContext.values()];
+      invalidateBotActivity("Bot activity invalidated.");
+      await Promise.all([
+        deps.telegramRuntime.dispose(),
+        deps.weixinRuntime.dispose(),
+        deps.feishuRuntime.dispose(),
+      ]);
+      await Promise.allSettled([
+        ...pendingInputs,
+        ...state.watchStarts.values(),
+        ...state.privateReconciliations.values(),
+      ]);
+      await deps.serializeStateWrite(() => state.repo.recoverStorage(issues));
+      state.botStorageMigrationPromise = null;
+      state.bindCodes.clear();
+      state.pendingSelectionsByContext.clear();
+      state.pendingTaskSelectionsByContext.clear();
+      state.pendingWorkspaceSelectionsByContext.clear();
+      state.topicHistoryReady.clear();
+      state.runtimeByBotId.clear();
+    })();
+    state.storageRecoveryPromise = recovery.finally(() => {
+      state.storageRecoveryPromise = null;
+      if (!state.shutdownPromise) {
+        for (const runtime of [deps.telegramRuntime, deps.weixinRuntime, deps.feishuRuntime]) {
+          if (runtime.scheduleRefresh) runtime.scheduleRefresh();
+          else void runtime.refresh().catch(() => undefined);
+        }
+      }
+    });
+    return state.storageRecoveryPromise;
+  }
+
   function startBackgroundTasks() {
     if (!state.runStartupBackgroundTasks) return;
     // 远端连接没有 Bot 专属事件源；只检查已存在的连接，不建立额外连接或重放历史。
     state.privateRecoveryTimer = setInterval(() => {
-      if (state.shutdownPromise || state.privateRecoveryPending) return;
+      if (state.shutdownPromise || state.storageRecoveryPromise || state.privateRecoveryPending)
+        return;
       state.privateRecoveryPending = true;
       void state.repo
         .readState()
@@ -388,6 +441,8 @@ export function createBotsInboundAndShutdownOps(
     handleInboundMessage,
     handleProviderCallback,
     handleProviderCallbackResponse,
+    getStorageIssues,
+    recoverStorage,
     disposeAll,
     disposeAllAndWait,
     startBackgroundTasks,

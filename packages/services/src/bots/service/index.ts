@@ -433,6 +433,8 @@ export function createBotsServiceInstance(
     handleInboundMessage: inboundShutdown.handleInboundMessage,
     handleProviderCallback: inboundShutdown.handleProviderCallback,
     handleProviderCallbackResponse: inboundShutdown.handleProviderCallbackResponse,
+    getStorageIssues: inboundShutdown.getStorageIssues,
+    recoverStorage: inboundShutdown.recoverStorage,
     disposeAll: inboundShutdown.disposeAll,
     disposeAllAndWait: inboundShutdown.disposeAllAndWait,
   };

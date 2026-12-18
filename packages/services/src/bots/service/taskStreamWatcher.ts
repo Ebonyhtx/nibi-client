@@ -155,11 +155,15 @@ export function createTaskStreamWatcherOps(
     user: BotConfig,
     automation: boolean | string = false,
   ): Promise<void> {
+    const generation = state.storageGeneration;
     const key = deps.taskStreamKey(context, actor);
     const previous = state.watchStarts.get(key) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => startTaskStream(bot, actor, context, user, automation));
+      .then(() => {
+        if (generation !== state.storageGeneration || state.storageRecoveryPromise) return;
+        return startTaskStream(bot, actor, context, user, automation);
+      });
     state.watchStarts.set(key, pending);
     try {
       await pending;
@@ -175,6 +179,7 @@ export function createTaskStreamWatcherOps(
     user: BotConfig,
     automation: boolean | string = false,
   ): Promise<void> {
+    const generation = state.storageGeneration;
     if (!context.activeTaskId) return;
     for (const [inputId, input] of Object.entries(context.group?.inputs ?? {})) {
       if (
@@ -651,6 +656,13 @@ export function createTaskStreamWatcherOps(
     ).onDynamicTaskEvent;
     // Bugfix: 远控/共享 host 场景会通过 workspace+task mirror 分发流事件。
     // 这里优先订阅 workspace 级事件，避免只监听本地 taskId relay 时漏掉 channel 回复。
+    // 恢复可能发生在远端任务准备期间；旧 continuation 不能在状态重建后重新挂上订阅。
+    if (
+      generation !== state.storageGeneration ||
+      state.storageRecoveryPromise ||
+      state.shutdownPromise
+    )
+      return;
     const streamDisposable = state.taskStreamHub.add(
       JSON.stringify([
         getWorkspaceKey(context.workspacePath, context.workspaceIdentity),

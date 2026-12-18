@@ -81,6 +81,9 @@ export function createProviderCallbacksOps(
     provider: BotProvider,
     payload: unknown,
   ): Promise<BotProviderCallbackResult> {
+    if (state.storageRecoveryPromise || state.shutdownPromise) {
+      return { ok: false, replies: [], status: 503 };
+    }
     const adapter = state.providers[provider];
     if (!adapter) {
       return { ok: false, replies: [], status: 400 };

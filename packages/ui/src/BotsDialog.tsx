@@ -76,6 +76,37 @@ export function BotsDialog({
           </div>
         </DialogHeader>
 
+        {controller.hasStorageIssue ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-warning-surface p-3 text-warning-surface-foreground"
+          >
+            <div className="min-w-0 flex-1 text-ui-base">
+              <p className="font-medium">
+                {intl.formatMessage({ id: "bots.storageRecovery.title" })}
+              </p>
+              <p className="mt-1 break-words">
+                {intl.formatMessage(
+                  { id: "bots.storageRecovery.description" },
+                  { files: controller.storageIssues.map((issue) => issue.filename).join(", ") },
+                )}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="bot-storage-recover"
+              disabled={controller.recoveringStorage}
+              onClick={() => void controller.handleRecoverStorage()}
+            >
+              {controller.recoveringStorage ? (
+                <Loader2 className="mr-2 size-4 animate-spin" />
+              ) : null}
+              {intl.formatMessage({ id: "bots.storageRecovery.action" })}
+            </Button>
+          </div>
+        ) : null}
+
         <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
           <aside className="flex max-h-40 w-full shrink-0 flex-col md:max-h-none md:w-64">
             <div className="min-h-0 flex-1 overflow-y-auto">
@@ -162,7 +193,8 @@ export function BotsDialog({
                   {BOT_PROVIDERS.filter((provider) => provider.id !== "webhook").map((provider) => {
                     const implemented = provider.implemented;
                     const isCreatingThisProvider = controller.creatingProvider === provider.id;
-                    const isCreatingAnyProvider = controller.creatingProvider !== null;
+                    const isCreatingAnyProvider =
+                      controller.creatingProvider !== null || controller.recoveringStorage;
                     return (
                       <button
                         key={provider.id}

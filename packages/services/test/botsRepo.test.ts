@@ -1,7 +1,17 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { BOTS_CONFIG_FILE, BOTS_STATE_FILE } from "../src/bots/config.js";
 import { BotsRepo } from "../src/bots/repo.js";
 import { setDataBaseDir } from "../src/paths.js";
 
@@ -72,5 +82,52 @@ describe("BotsRepo", () => {
         },
       },
     });
+  });
+
+  it("reports corrupt config with its filename and fingerprint, then recovers after backup", async () => {
+    const dataDir = join(tempDir!, ".nibi", "v2");
+    mkdirSync(dataDir, { recursive: true });
+    const corrupt = '{"version":3,"bots":[';
+    writeFileSync(join(dataDir, BOTS_CONFIG_FILE), corrupt);
+    const repo = new BotsRepo();
+
+    await expect(repo.readConfig()).rejects.toThrow(
+      `Invalid Bot data file "${BOTS_CONFIG_FILE}". Back up and restore it in Bot settings.`,
+    );
+    const issues = await repo.getStorageIssues();
+    expect(issues).toEqual([
+      {
+        kind: "config",
+        filename: BOTS_CONFIG_FILE,
+        fingerprint: createHash("sha256").update(corrupt).digest("hex"),
+      },
+    ]);
+
+    await repo.recoverStorage(issues);
+
+    expect(
+      readdirSync(dataDir).some((name) => name.startsWith(`${BOTS_CONFIG_FILE}.corrupt-`)),
+    ).toBe(true);
+    await expect(repo.readConfig()).resolves.toEqual({ version: 3, bots: [] });
+    await expect(repo.getStorageIssues()).resolves.toEqual([]);
+  });
+
+  it("rejects recovery when the corrupt file changed after confirmation", async () => {
+    const dataDir = join(tempDir!, ".nibi", "v2");
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, BOTS_STATE_FILE), "{broken");
+    const repo = new BotsRepo();
+    const [issue] = await repo.getStorageIssues();
+    writeFileSync(join(dataDir, BOTS_STATE_FILE), "{broken-again");
+
+    await expect(repo.recoverStorage([issue!])).rejects.toThrow(
+      "Bot data changed. Reload Bot settings before restoring.",
+    );
+    expect(readFileSync(join(dataDir, BOTS_STATE_FILE), "utf-8")).toBe("{broken-again");
+  });
+
+  it("rejects invalid recovery requests", async () => {
+    const repo = new BotsRepo();
+    await expect(repo.recoverStorage([])).rejects.toThrow("Invalid Bot recovery request.");
   });
 });

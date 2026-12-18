@@ -20,6 +20,12 @@ import { useBotsBindAndActivation } from "./useBotsBindAndActivation.js";
 import { useBotsMutationActions } from "./useBotsMutationActions.js";
 import { useBotsQrRegistration } from "./useBotsQrRegistration.js";
 
+interface BotStorageIssue {
+  kind: "config" | "state";
+  filename: string;
+  fingerprint: string;
+}
+
 function createEmptyConfig(): BotsConfigFile {
   return { version: 3, bots: [] };
 }
@@ -42,6 +48,10 @@ export function useBotsDialogController({
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [creatingBot, setCreatingBot] = useState(false);
   const [configLoaded, setConfigLoaded] = useState(false);
+  const [storageIssues, setStorageIssues] = useState<BotStorageIssue[]>([]);
+  const [recoveringStorage, setRecoveringStorage] = useState(false);
+  const recoveryConfirmationRef = useRef<AbortController | null>(null);
+  const hasStorageIssue = storageIssues.length > 0;
   const [creatingProvider, setCreatingProvider] = useState<BotProvider | null>(null);
   const [credentialValue, setCredentialValue] = useState("");
   const [secretSaving, setSecretSaving] = useState(false);
@@ -80,6 +90,7 @@ export function useBotsDialogController({
       setStatus(nextStatus);
       setWorkspaceRefs(nextWorkspaces);
       setBotStates(nextBotStates);
+      setStorageIssues([]);
       setConfigLoaded(true);
       setSelectedBotId((current) =>
         creatingBot ? current : (current ?? nextConfig.bots[0]?.id ?? null),
@@ -87,6 +98,16 @@ export function useBotsDialogController({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger.error("[BotsDialog] 加载 Bots 配置失败", message);
+      try {
+        const issues = await botsService.getStorageIssues?.();
+        if (issues && issues.length > 0) {
+          setStorageIssues(issues);
+          setConfigLoaded(false);
+          return;
+        }
+      } catch (inspectionError) {
+        logger.error("[BotsDialog] 检查机器人存储失败", inspectionError);
+      }
       toast(intl.formatMessage({ id: "bots.loadFailed" }, { error: message }));
     }
   }, [botsService, creatingBot, intl]);
@@ -145,7 +166,13 @@ export function useBotsDialogController({
   }, [resetRegistrations, selectedBotId, selectedBot?.provider]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    return () => {
+      recoveryConfirmationRef.current?.abort();
+    };
+  }, [botsService, open]);
+
+  useEffect(() => {
+    if (!open || hasStorageIssue || recoveringStorage) return undefined;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const pollStatus = async () => {
@@ -164,7 +191,7 @@ export function useBotsDialogController({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [botsService, open]);
+  }, [botsService, hasStorageIssue, open, recoveringStorage]);
 
   useEffect(() => {
     if (open) {
@@ -262,6 +289,57 @@ export function useBotsDialogController({
   });
   const { handleAddBot } = mutations;
 
+  const handleRecoverStorage = useCallback(async () => {
+    if (recoveryConfirmationRef.current || storageIssues.length === 0) return;
+    const controller = new AbortController();
+    recoveryConfirmationRef.current = controller;
+    const issues = storageIssues;
+    try {
+      const impacts = [...new Set(issues.map((issue) => issue.kind))].map((kind) =>
+        intl.formatMessage({ id: `bots.storageRecovery.${kind}Impact` }),
+      );
+      const confirmed = await confirmDialog({
+        title: intl.formatMessage({ id: "bots.storageRecovery.confirmTitle" }),
+        description: [
+          ...impacts,
+          intl.formatMessage({ id: "bots.storageRecovery.backupDescription" }),
+        ].join("\n\n"),
+        confirmVariant: "destructive",
+        confirmLabel: intl.formatMessage({ id: "bots.storageRecovery.confirm" }),
+      });
+      if (!confirmed || controller.signal.aborted) return;
+      setRecoveringStorage(true);
+      await botsService.recoverStorage(issues);
+      if (controller.signal.aborted) return;
+      setSelectedBotId(null);
+      setCreatingBot(true);
+      setCredentialValue("");
+      resetRegistrations();
+      bindAndActivation.resetBindTracking();
+      await refresh();
+      toast(intl.formatMessage({ id: "bots.storageRecovery.success" }));
+    } catch (error) {
+      logger.error("[BotsDialog] 备份并恢复机器人存储失败", error);
+      if (!controller.signal.aborted) {
+        toast(intl.formatMessage({ id: "bots.storageRecovery.failed" }));
+        await refresh();
+      }
+    } finally {
+      if (recoveryConfirmationRef.current === controller) {
+        recoveryConfirmationRef.current = null;
+        setRecoveringStorage(false);
+      }
+    }
+  }, [
+    bindAndActivation,
+    botsService,
+    confirmDialog,
+    intl,
+    refresh,
+    resetRegistrations,
+    storageIssues,
+  ]);
+
   useEffect(() => {
     if (!open || !entryProvider || !configLoaded) return;
     if (handledEntryProviderRef.current === entryProvider) return;
@@ -292,6 +370,10 @@ export function useBotsDialogController({
     setSelectedBotId,
     creatingBot,
     setCreatingBot,
+    storageIssues,
+    hasStorageIssue,
+    recoveringStorage,
+    handleRecoverStorage,
     creatingProvider,
     credentialValue,
     setCredentialValue,

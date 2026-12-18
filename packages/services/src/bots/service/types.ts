@@ -261,6 +261,8 @@ export interface BotsRuntimeState {
   queueCards: ReturnType<typeof createGroupQueueCardSync>;
   stateWriteTail: Promise<void>;
   botStorageMigrationPromise: Promise<void> | null;
+  storageRecoveryPromise: Promise<void> | null;
+  storageGeneration: number;
   cachedLocale: BotMessageLocale | undefined;
   shutdownPromise: Promise<void> | null;
   service?: BotsServiceInstance;
