@@ -6,18 +6,21 @@ type LocaleMessageTable = Record<string, string>;
 
 /**
  * 首屏同步语言只有 en-US（回退）和 zh-CN（默认中文界面）。
- * ja/ko/ru 文案表体积接近 1.5MB，改为切换语言时动态 import：
+ * 其它语言文案表体积大，改为切换语言时动态 import：
  * - 加载完成前用 en-US 兜底，界面不会出现空 key 或中文泄漏；
  * - 加载结果会原地补进 LOCALE_MESSAGES，ErrorBoundary 等同步读取方仍拿到完整表；
  * - 同一个语言只加载一次，失败后保留英文并允许下次重试。
  */
 const LAZY_LOCALE_LOADERS = {
   "ja-JP": () => import("./locales/ja-JP.js"),
-  "ru-RU": () => import("./locales/ru-RU.js"),
   "ko-KR": () => import("./locales/ko-KR.js"),
-} as const satisfies Partial<
-  Record<Locale, () => Promise<{ default: LocaleMessageTable }>>
->;
+  "es-ES": () => import("./locales/es-ES.js"),
+  "pt-BR": () => import("./locales/pt-BR.js"),
+  "ru-RU": () => import("./locales/ru-RU.js"),
+  "id-ID": () => import("./locales/id-ID.js"),
+  "hi-IN": () => import("./locales/hi-IN.js"),
+  "tr-TR": () => import("./locales/tr-TR.js"),
+} as const satisfies Partial<Record<Locale, () => Promise<{ default: LocaleMessageTable }>>>;
 
 const lazyLocalePromises = new Map<Locale, Promise<LocaleMessageTable>>();
 
@@ -25,8 +28,13 @@ export const LOCALE_MESSAGES: Record<Locale, LocaleMessageTable> = {
   "zh-CN": zhCN,
   "en-US": enUS,
   "ja-JP": { ...enUS },
-  "ru-RU": { ...enUS },
   "ko-KR": { ...enUS },
+  "es-ES": { ...enUS },
+  "pt-BR": { ...enUS },
+  "ru-RU": { ...enUS },
+  "id-ID": { ...enUS },
+  "hi-IN": { ...enUS },
+  "tr-TR": { ...enUS },
 };
 
 export function hasLazyLocaleMessages(locale: Locale): boolean {

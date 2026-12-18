@@ -5,8 +5,13 @@ export const LOCALE_NATIVE_NAMES: Record<Locale, string> = {
   "zh-CN": "中文简体",
   "en-US": "English",
   "ja-JP": "日本語",
-  "ru-RU": "Русский",
   "ko-KR": "한국어",
+  "es-ES": "Español",
+  "pt-BR": "Português (Brasil)",
+  "ru-RU": "Русский",
+  "id-ID": "Bahasa Indonesia",
+  "hi-IN": "हिन्दी",
+  "tr-TR": "Türkçe",
 };
 
 export function isLocale(value: unknown): value is Locale {
@@ -19,21 +24,38 @@ export function isLocalePreference(value: unknown): value is LocalePreference {
 
 /**
  * 把系统/浏览器语言标签（如 navigator.language、app.getLocale()、Intl locale）映射到支持的界面语言。
- * 「跟随系统」统一走这里：zh*→zh-CN、ja*→ja-JP、ru*→ru-RU、ko*→ko-KR，其它和空值→en-US。
+ * 「跟随系统」统一走这里：
+ * zh*→zh-CN（含繁体）、ja*→ja-JP、ko*→ko-KR、es*→es-ES、ru*→ru-RU、id* 和 in*→id-ID、hi*→hi-IN、tr*→tr-TR；
+ * pt 只认巴西或不带地区（pt-PT 等其它地区→en-US）；其它和空值→en-US。
  * 以前各处各自写 `startsWith("zh") ? "zh-CN" : "en-US"`，新增语言时容易漏改。
  */
 export function resolveLocaleFromLanguageTag(tag: string | null | undefined): Locale {
   const lower = tag?.trim().toLowerCase().replaceAll("_", "-") ?? "";
-  const primary = lower.split("-")[0] ?? "";
+  const subtags = lower.split("-").filter(Boolean);
+  const primary = subtags[0] ?? "";
   switch (primary) {
     case "zh":
       return "zh-CN";
     case "ja":
       return "ja-JP";
-    case "ru":
-      return "ru-RU";
     case "ko":
       return "ko-KR";
+    case "es":
+      return "es-ES";
+    case "pt": {
+      // 地区子标签是两位字母（跳过 Latn 这类四位书写系统子标签）。
+      const region = subtags.slice(1).find((part) => /^[a-z]{2}$/.test(part));
+      return region === undefined || region === "br" ? "pt-BR" : "en-US";
+    }
+    case "ru":
+      return "ru-RU";
+    case "id":
+    case "in":
+      return "id-ID";
+    case "hi":
+      return "hi-IN";
+    case "tr":
+      return "tr-TR";
     default:
       return "en-US";
   }

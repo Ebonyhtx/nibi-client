@@ -163,6 +163,88 @@ const BOUNDARY_MESSAGES: Record<Locale, Record<string, string>> = {
     "appError.title": "В приложении возникла проблема",
     "appError.unknown": "Неизвестная ошибка",
   },
+  "es-ES": {
+    "appError.title": "La aplicación tuvo un problema",
+    "appError.description":
+      "Se interceptó el error de la página, así que la aplicación no tiene que mostrar una pantalla en blanco. Primero vuelve a intentarlo y, si el problema persiste, recarga la aplicación.",
+    "appError.retry": "Reintentar",
+    "appError.reload": "Recargar aplicación",
+    "appError.restart": "Reiniciar aplicación",
+    "appError.hint": "Se registraron los detalles de diagnóstico para facilitar la investigación.",
+    "appError.details": "Ver pila de componentes",
+    "appError.unknown": "Error desconocido",
+    "appError.sectionTitle": "Esta sección tuvo un problema",
+    "appError.sectionDescription":
+      "El error está aislado en esta sección, así que el resto de la aplicación puede seguir funcionando. Primero vuelve a intentar cargar esta sección y, si el problema persiste, recarga la aplicación.",
+    "appError.sectionRetry": "Reintentar esta sección",
+    "appError.sectionHint":
+      "Se registraron los detalles de diagnóstico para facilitar la investigación.",
+  },
+  "pt-BR": {
+    "appError.title": "O app encontrou um problema",
+    "appError.description":
+      "O erro da página foi capturado, então o app não precisa exibir uma tela em branco. Tente novamente primeiro e recarregue o app se o problema persistir.",
+    "appError.retry": "Tentar novamente",
+    "appError.reload": "Recarregar app",
+    "appError.restart": "Reiniciar app",
+    "appError.hint": "Os detalhes de diagnóstico foram registrados para ajudar na investigação.",
+    "appError.details": "Ver pilha de componentes",
+    "appError.unknown": "Erro desconhecido",
+    "appError.sectionTitle": "Esta seção encontrou um problema",
+    "appError.sectionDescription":
+      "O erro está isolado nesta seção, então o restante do app continua funcionando. Tente esta seção novamente primeiro e recarregue o app se o problema persistir.",
+    "appError.sectionRetry": "Tentar esta seção novamente",
+    "appError.sectionHint":
+      "Os detalhes de diagnóstico foram registrados para ajudar na investigação.",
+  },
+  "hi-IN": {
+    "appError.title": "ऐप में समस्या आई",
+    "appError.description":
+      "पेज की गड़बड़ी को संभाल लिया गया है, इसलिए ऐप की स्क्रीन खाली नहीं होगी। पहले फिर से कोशिश करें। समस्या बनी रहे तो ऐप रीलोड करें।",
+    "appError.retry": "फिर कोशिश करें",
+    "appError.reload": "ऐप रीलोड करें",
+    "appError.restart": "ऐप रीस्टार्ट करें",
+    "appError.hint": "समस्या की जाँच के लिए डायग्नोस्टिक विवरण दर्ज कर लिए गए हैं।",
+    "appError.details": "कंपोनेंट स्टैक देखें",
+    "appError.unknown": "अज्ञात त्रुटि",
+    "appError.sectionTitle": "इस हिस्से में समस्या आई",
+    "appError.sectionDescription":
+      "गड़बड़ी इसी हिस्से तक सीमित है, इसलिए बाकी ऐप काम करता रहेगा। पहले इस हिस्से में फिर से कोशिश करें। समस्या बनी रहे तो ऐप रीलोड करें।",
+    "appError.sectionRetry": "इस हिस्से में फिर कोशिश करें",
+    "appError.sectionHint": "समस्या की जाँच के लिए डायग्नोस्टिक विवरण दर्ज कर लिए गए हैं।",
+  },
+  "id-ID": {
+    "appError.title": "Aplikasi mengalami masalah",
+    "appError.description":
+      "Kesalahan pada halaman sudah ditangani sehingga aplikasi tidak menampilkan layar kosong. Coba lagi terlebih dahulu. Jika masalah berulang, segarkan aplikasi.",
+    "appError.retry": "Coba lagi",
+    "appError.reload": "Muat ulang aplikasi",
+    "appError.restart": "Mulai ulang aplikasi",
+    "appError.hint": "Detail diagnostik telah dicatat untuk membantu menyelidiki masalah.",
+    "appError.details": "Lihat tumpukan komponen",
+    "appError.unknown": "Kesalahan tidak diketahui",
+    "appError.sectionTitle": "Bagian ini mengalami masalah",
+    "appError.sectionDescription":
+      "Kesalahan hanya terjadi di bagian ini sehingga bagian lain aplikasi tetap dapat berjalan. Coba lagi bagian ini terlebih dahulu. Jika masalah berulang, segarkan aplikasi.",
+    "appError.sectionRetry": "Coba lagi bagian ini",
+    "appError.sectionHint": "Detail diagnostik telah dicatat untuk membantu menyelidiki masalah.",
+  },
+  "tr-TR": {
+    "appError.title": "Uygulamada bir sorun oluştu",
+    "appError.description":
+      "Sayfadaki hata yakalandı, böylece ekran boş kalmadı. Önce yeniden deneyin. Sorun sürerse uygulamayı yenileyin.",
+    "appError.retry": "Yeniden dene",
+    "appError.reload": "Uygulamayı yeniden yükle",
+    "appError.restart": "Uygulamayı yeniden başlat",
+    "appError.hint": "Sorunun incelenebilmesi için tanılama ayrıntıları kaydedildi.",
+    "appError.details": "Bileşen yığınını görüntüle",
+    "appError.unknown": "Bilinmeyen hata",
+    "appError.sectionTitle": "Bu bölümde bir sorun oluştu",
+    "appError.sectionDescription":
+      "Hata bu bölümle sınırlı. Uygulamanın geri kalanı çalışmaya devam edebilir. Önce bu bölümü yeniden deneyin. Sorun sürerse uygulamayı yenileyin.",
+    "appError.sectionRetry": "Bu bölümü yeniden dene",
+    "appError.sectionHint": "Sorunun incelenebilmesi için tanılama ayrıntıları kaydedildi.",
+  },
 };
 
 function formatBoundaryMessage(id: string): string {

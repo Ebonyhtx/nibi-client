@@ -74,7 +74,18 @@ export interface SystemInfo {
 }
 
 /** 支持的界面语言（顺序即语言选择器顺序）。 */
-export const SUPPORTED_LOCALES = ["zh-CN", "en-US", "ja-JP", "ru-RU", "ko-KR"] as const;
+export const SUPPORTED_LOCALES = [
+  "zh-CN",
+  "en-US",
+  "ja-JP",
+  "ko-KR",
+  "es-ES",
+  "pt-BR",
+  "ru-RU",
+  "id-ID",
+  "hi-IN",
+  "tr-TR",
+] as const;
 
 /** 支持的语言 */
 export type Locale = (typeof SUPPORTED_LOCALES)[number];

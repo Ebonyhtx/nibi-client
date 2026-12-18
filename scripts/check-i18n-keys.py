@@ -30,10 +30,15 @@ LOCALES = {
     "zh-CN": REPO / "packages/ui/src/i18n/locales/zh-CN.ts",
     "en-US": REPO / "packages/ui/src/i18n/locales/en-US.ts",
     "ja-JP": REPO / "packages/ui/src/i18n/locales/ja-JP.ts",
-    "ru-RU": REPO / "packages/ui/src/i18n/locales/ru-RU.ts",
     "ko-KR": REPO / "packages/ui/src/i18n/locales/ko-KR.ts",
+    "es-ES": REPO / "packages/ui/src/i18n/locales/es-ES.ts",
+    "pt-BR": REPO / "packages/ui/src/i18n/locales/pt-BR.ts",
+    "ru-RU": REPO / "packages/ui/src/i18n/locales/ru-RU.ts",
+    "id-ID": REPO / "packages/ui/src/i18n/locales/id-ID.ts",
+    "hi-IN": REPO / "packages/ui/src/i18n/locales/hi-IN.ts",
+    "tr-TR": REPO / "packages/ui/src/i18n/locales/tr-TR.ts",
 }
-TRANSLATED_LOCALES = ("ja-JP", "ru-RU", "ko-KR")
+TRANSLATED_LOCALES = ("ja-JP", "ko-KR", "es-ES", "pt-BR", "ru-RU", "id-ID", "hi-IN", "tr-TR")
 # 只扫会被打进 renderer 的源码
 SCAN_ROOTS = [
     REPO / "packages/ui/src",
@@ -262,7 +267,7 @@ def main() -> int:
             print(f"    ...其余 {len(missing) - 40} 个省略")
 
     if problems == 0:
-        print("\n✓ 通过：语言间一致，ja/ko/ru 占位符/语法/品牌检查通过，源码引用的键全部有文案。")
+        print("\n✓ 通过：语言间一致，各翻译语言占位符/语法/品牌检查通过，源码引用的键全部有文案。")
         return 0
     return 1
 

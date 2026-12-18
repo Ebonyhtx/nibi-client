@@ -19,14 +19,30 @@ import {
 } from "../src/protocol.js";
 
 describe("supported locales", () => {
-  it("暴露五个界面语言与本名，顺序即语言选择器顺序", () => {
-    expect(SUPPORTED_LOCALES).toEqual(["zh-CN", "en-US", "ja-JP", "ru-RU", "ko-KR"]);
+  it("暴露十个界面语言与本名，顺序即语言选择器顺序", () => {
+    expect(SUPPORTED_LOCALES).toEqual([
+      "zh-CN",
+      "en-US",
+      "ja-JP",
+      "ko-KR",
+      "es-ES",
+      "pt-BR",
+      "ru-RU",
+      "id-ID",
+      "hi-IN",
+      "tr-TR",
+    ]);
     expect(SUPPORTED_LOCALES.map((locale) => LOCALE_NATIVE_NAMES[locale])).toEqual([
       "中文简体",
       "English",
       "日本語",
-      "Русский",
       "한국어",
+      "Español",
+      "Português (Brasil)",
+      "Русский",
+      "Bahasa Indonesia",
+      "हिन्दी",
+      "Türkçe",
     ]);
     expect(DEFAULT_LOCALE).toBe("zh-CN");
     for (const locale of SUPPORTED_LOCALES) {
@@ -49,8 +65,18 @@ describe("resolveLocaleFromLanguageTag", () => {
     ["JA_jp", "ja-JP"],
     ["ko-KR", "ko-KR"],
     ["ko_KR", "ko-KR"],
+    ["es", "es-ES"],
+    ["es-MX", "es-ES"],
+    ["pt", "pt-BR"],
+    ["pt-BR", "pt-BR"],
+    ["pt-Latn-BR", "pt-BR"],
+    ["pt-PT", "en-US"],
     ["ru", "ru-RU"],
     ["ru-RU-u-ca-gregory", "ru-RU"],
+    ["id-ID", "id-ID"],
+    ["in-ID", "id-ID"],
+    ["hi-IN", "hi-IN"],
+    ["tr-TR", "tr-TR"],
     ["en-US", "en-US"],
     ["fr-FR", "en-US"],
     ["", "en-US"],
@@ -63,7 +89,16 @@ describe("resolveLocaleFromLanguageTag", () => {
   it("只有中英内容的界面显式回退英文，不回落到中文", () => {
     expect(toZhOrEnLocale("zh-CN")).toBe("zh-CN");
     expect(toZhOrEnLocale("en-US")).toBe("en-US");
-    for (const locale of ["ja-JP", "ru-RU", "ko-KR"] as const) {
+    for (const locale of [
+      "ja-JP",
+      "ko-KR",
+      "es-ES",
+      "pt-BR",
+      "ru-RU",
+      "id-ID",
+      "hi-IN",
+      "tr-TR",
+    ] as const) {
       expect(toZhOrEnLocale(locale)).toBe("en-US");
     }
     expect(toZhOrEnLocale(undefined)).toBe("en-US");
