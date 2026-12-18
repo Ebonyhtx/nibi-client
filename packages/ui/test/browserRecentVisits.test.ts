@@ -14,8 +14,10 @@ import {
   BROWSER_RECENT_VISITS_STORAGE_KEY,
   clearBrowserRecentVisits,
   clearBrowserRecentVisitsAfterDataClear,
+  readBrowserRecentVisits,
   recordBrowserRecentVisit,
   removeBrowserRecentVisit,
+  updateBrowserVisitPreview,
 } from "@/lib/browserRecentVisits.js";
 
 function storedVisits(): Array<{
@@ -171,6 +173,63 @@ describe("browser recent visits", () => {
 
     clearBrowserRecentVisitsAfterDataClear("all", true);
     expect(storedVisits()).toEqual([]);
+  });
+
+  it("缩略图只进内存缓存，不写入历史元数据，且跟随访问版本", () => {
+    const preview = "data:image/jpeg;base64,AAAA";
+    recordBrowserRecentVisit({
+      url: "https://example.com/a",
+      workspaceKey: "ws",
+      visitedAt: 1,
+    });
+    updateBrowserVisitPreview("ws", "https://example.com/a", 1, preview);
+
+    expect(
+      readBrowserRecentVisits().find((visit) => visit.url === "https://example.com/a")
+        ?.previewDataUrl,
+    ).toBe(preview);
+    expect(storedVisits()[0]).not.toHaveProperty("previewDataUrl");
+
+    // 同一访问版本补齐标题保留缩略图。
+    recordBrowserRecentVisit({
+      url: "https://example.com/a",
+      workspaceKey: "ws",
+      title: "Page A",
+      visitedAt: 1,
+    });
+    expect(
+      readBrowserRecentVisits().find((visit) => visit.url === "https://example.com/a")
+        ?.previewDataUrl,
+    ).toBe(preview);
+
+    // 重新导航产生新版本，旧缩略图与旧截图都不能复用。
+    recordBrowserRecentVisit({
+      url: "https://example.com/a",
+      workspaceKey: "ws",
+      visitedAt: 2,
+    });
+    expect(
+      readBrowserRecentVisits().find((visit) => visit.url === "https://example.com/a")
+        ?.previewDataUrl,
+    ).toBeUndefined();
+    updateBrowserVisitPreview("ws", "https://example.com/a", 1, preview);
+    expect(
+      readBrowserRecentVisits().find((visit) => visit.url === "https://example.com/a")
+        ?.previewDataUrl,
+    ).toBeUndefined();
+    updateBrowserVisitPreview("ws", "https://example.com/a", 2, "data:image/png;base64,AAAA");
+    expect(
+      readBrowserRecentVisits().find((visit) => visit.url === "https://example.com/a")
+        ?.previewDataUrl,
+    ).toBeUndefined();
+    updateBrowserVisitPreview("ws", "https://example.com/a", 2, preview);
+    expect(
+      readBrowserRecentVisits().find((visit) => visit.url === "https://example.com/a")
+        ?.previewDataUrl,
+    ).toBe(preview);
+
+    clearBrowserRecentVisits();
+    expect(readBrowserRecentVisits()).toEqual([]);
   });
 });
 

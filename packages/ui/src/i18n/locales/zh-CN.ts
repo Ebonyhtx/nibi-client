@@ -1,6 +1,21 @@
 import { requestSecurityMessagesZhCN } from "@/request-security-edition/messages.js";
 /** 中文翻译 */
 const zhCN: Record<string, string> = {
+  "newTab.unavailable": "当前环境暂不支持",
+  "newTab.open": "打开",
+  "newTab.recent": "最近打开",
+  "newTab.searchPlaceholder": "搜索文件或输入网址",
+  "newTab.filesPlaceholder": "搜索文件",
+  "newTab.openWebsite": "打开网站",
+  "newTab.results": "搜索结果",
+  "newTab.loading": "正在搜索文件…",
+  "newTab.searchError": "无法搜索文件",
+  "newTab.retry": "重试",
+  "newTab.noResults": "没有匹配结果",
+  "newTab.noRecent": "暂无最近打开的网站",
+  "newTab.remove": "从最近打开中移除",
+  "newTab.showMore": "展开更多",
+  "newTab.showLess": "收起",
   "preview.image.copy": "复制图片",
   "preview.image.actions": "图片操作",
   "preview.image.actionFailed": "图片操作失败，请重试",

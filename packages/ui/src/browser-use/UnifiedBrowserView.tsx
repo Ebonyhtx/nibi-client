@@ -15,7 +15,11 @@ import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { BrowserDesignInspector } from "@/browser-use/BrowserDesignInspector.js";
 import { BrowserDesignToolbar } from "@/browser-use/BrowserDesignToolbar.js";
-import { captureBrowserElementScreenshot } from "@/browser-use/browserElementScreenshot.js";
+import {
+  captureBrowserElementScreenshot,
+  captureBrowserVisitPreview,
+} from "@/browser-use/browserElementScreenshot.js";
+import { readBrowserRecentVisits, updateBrowserVisitPreview } from "@/lib/browserRecentVisits.js";
 import { useBrowserDesignMode } from "@/browser-use/useBrowserDesignMode.js";
 import { useBrowserDesignPluginGate } from "@/browser-use/useBrowserDesignPluginGate.js";
 import { useBrowserFileLiveReload } from "@/browser-use/useBrowserFileLiveReload.js";
@@ -163,6 +167,7 @@ export function UnifiedBrowserView({
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [webview, setWebview] = useState<ElectronWebviewTag | null>(null);
   const [isExportingPage, setIsExportingPage] = useState(false);
+  const lastPreviewAttemptRef = useRef<string | null>(null);
   // 权限气泡的 tab 归属过滤：attach/dom-ready 后读取 guest webContents id；
   // 读不到时保持 undefined（组件按「请求缺归属 id 则兜底渲染」处理）。
   const [permissionGuestWebContentsId, setPermissionGuestWebContentsId] = useState<
@@ -462,7 +467,12 @@ export function UnifiedBrowserView({
       captureGuestPage
         ? (rect: Parameters<typeof captureBrowserElementScreenshot>[0]["rect"]) =>
             webview
-              ? captureBrowserElementScreenshot({ captureGuestPage, key: browserKey, rect, webview })
+              ? captureBrowserElementScreenshot({
+                  captureGuestPage,
+                  key: browserKey,
+                  rect,
+                  webview,
+                })
               : Promise.resolve(null)
         : undefined,
     [browserKey, captureGuestPage, webview],
@@ -523,6 +533,63 @@ export function UnifiedBrowserView({
     webview: webview as ElectronWebviewTag | null,
     workspacePath,
   });
+
+  // 最近访问缩略图：页面就绪后后台取一帧，迟到结果不能挂到新页面上。
+  const recentVisitWorkspaceKey =
+    workspaceKey?.trim() || workspaceIdentity?.trim() || workspacePath?.trim() || "unscoped";
+  useEffect(() => {
+    const capture = platform.captureBrowserGuestPage;
+    const url = browserState.currentUrl;
+    if (
+      !enableRecentVisits ||
+      !webview ||
+      !isVisible ||
+      browserState.isLoading ||
+      browserState.errorMessage ||
+      !browserState.isReady ||
+      !capture ||
+      !/^https?:/.test(url)
+    ) {
+      return;
+    }
+    const visit = readBrowserRecentVisits().find(
+      (item) => item.workspaceKey === recentVisitWorkspaceKey && item.url === url,
+    );
+    if (!visit || visit.previewDataUrl) return;
+    const attemptKey = `${visit.workspaceKey}\n${visit.url}\n${visit.visitedAt}`;
+    if (lastPreviewAttemptRef.current === attemptKey) return;
+    lastPreviewAttemptRef.current = attemptKey;
+    let canceled = false;
+    void captureBrowserVisitPreview(
+      (request) => capture.call(platform, request),
+      webview,
+      browserKey,
+    )
+      .then((data) => {
+        if (!canceled && data && safeWebviewCall(() => webview.getURL(), "") === url) {
+          updateBrowserVisitPreview(visit.workspaceKey, url, visit.visitedAt, data);
+        }
+      })
+      .catch((error) =>
+        logger.debug("[browser-use] 最近访问预览采集失败", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    return () => {
+      canceled = true;
+    };
+  }, [
+    browserKey,
+    browserState.currentUrl,
+    browserState.errorMessage,
+    browserState.isLoading,
+    browserState.isReady,
+    enableRecentVisits,
+    isVisible,
+    platform,
+    recentVisitWorkspaceKey,
+    webview,
+  ]);
 
   // ---- 从 webview 同步 chrome 状态（url/前进后退/标题）----
   const syncBrowserState = useCallback((target: ElectronWebviewTag) => {
@@ -1138,7 +1205,10 @@ export function UnifiedBrowserView({
       if (event.channel !== EmbeddedBrowserWebviewChannels.DesignUndoShortcut) return;
       const payload: unknown = event.args[0];
       const redo =
-        typeof payload === "object" && payload !== null && "redo" in payload && payload.redo === true;
+        typeof payload === "object" &&
+        payload !== null &&
+        "redo" in payload &&
+        payload.redo === true;
       void (redo ? design.redo() : design.undo());
     };
     target.addEventListener("ipc-message", handleIpcMessage);

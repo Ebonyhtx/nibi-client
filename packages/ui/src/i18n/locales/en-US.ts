@@ -1,6 +1,21 @@
 import { requestSecurityMessagesEnUS } from "@/request-security-edition/messages.js";
 /** English translations */
 const enUS: Record<string, string> = {
+  "newTab.unavailable": "Unavailable in this environment",
+  "newTab.open": "Open",
+  "newTab.recent": "Recently opened",
+  "newTab.searchPlaceholder": "Search files or enter a URL",
+  "newTab.filesPlaceholder": "Search files",
+  "newTab.openWebsite": "Open website",
+  "newTab.results": "Search results",
+  "newTab.loading": "Searching files…",
+  "newTab.searchError": "Could not search files",
+  "newTab.retry": "Retry",
+  "newTab.noResults": "No results",
+  "newTab.noRecent": "No recently opened websites",
+  "newTab.remove": "Remove from recent",
+  "newTab.showMore": "Show more",
+  "newTab.showLess": "Show less",
   "preview.image.copy": "Copy image",
   "preview.image.actions": "Image actions",
   "preview.image.actionFailed": "Could not complete the image action. Please try again.",

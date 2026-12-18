@@ -12,6 +12,8 @@ export interface BrowserRecentVisit {
   visitedAt: number;
   /** 访问发生时的 workspace 标识；无法确定时为 "unscoped"。 */
   workspaceKey: string;
+  /** 最近访问卡片缩略图（JPEG data URL）；只走异步缓存，不写入历史元数据。 */
+  previewDataUrl?: string;
 }
 
 const EMPTY_VISITS: readonly BrowserRecentVisit[] = [];
@@ -75,13 +77,31 @@ function parseVisits(raw: string | null): BrowserRecentVisit[] {
   return visits;
 }
 
+function serializeVisits(visits: readonly BrowserRecentVisit[]): string {
+  return JSON.stringify(visits.map(({ previewDataUrl: _preview, ...metadata }) => metadata));
+}
+
 function getSnapshot(): readonly BrowserRecentVisit[] {
   const raw = readNibiStorage(BROWSER_RECENT_VISITS_STORAGE_KEY);
   // localStorage 是不可变字符串来源；只有内容变化才重建快照，满足 useSyncExternalStore
   // 对同一份数据必须返回同一引用的要求。
   if (!cacheReady || raw !== cachedRaw) {
+    const previous = cachedVisits;
+    const parsed = parseVisits(raw);
+    if (cacheReady) {
+      // storage 只携带元数据；其他窗口改标题不能清掉同一访问版本的本地缩略图。
+      for (const visit of parsed) {
+        const old = previous.find(
+          (item) =>
+            item.url === visit.url &&
+            item.workspaceKey === visit.workspaceKey &&
+            item.visitedAt === visit.visitedAt,
+        );
+        if (old?.previewDataUrl) visit.previewDataUrl = old.previewDataUrl;
+      }
+    }
     cachedRaw = raw;
-    cachedVisits = parseVisits(raw);
+    cachedVisits = parsed;
     cacheReady = true;
   }
   return cachedVisits;
@@ -100,17 +120,23 @@ function subscribe(listener: () => void): () => void {
 
 function commit(next: BrowserRecentVisit[]): void {
   const limited = next.slice(0, BROWSER_RECENT_VISITS_LIMIT);
-  const serialized = JSON.stringify(limited);
+  const serialized = serializeVisits(limited);
   cachedVisits = limited;
   cachedRaw = serialized;
   cacheReady = true;
   writeNibiStorage(BROWSER_RECENT_VISITS_STORAGE_KEY, serialized);
+  schedulePersistPreviews();
   for (const listener of listeners) listener();
 }
 
 /** 最近访问的唯一读取入口；UI 通过 useSyncExternalStore 跟随写入更新。 */
 export function useBrowserRecentVisits(): readonly BrowserRecentVisit[] {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}
+
+/** 供非 React 逻辑读取当前快照（如页面就绪后采集缩略图）。 */
+export function readBrowserRecentVisits(): readonly BrowserRecentVisit[] {
+  return getSnapshot();
 }
 
 /**
@@ -132,12 +158,16 @@ export function recordBrowserRecentVisit(input: {
   const existing = visits.find((visit) => visit.url === url);
   const title = readOptionalText(input.title) ?? existing?.title;
   const faviconUrl = readOptionalText(input.faviconUrl) ?? existing?.faviconUrl;
+  const visitedAt = input.visitedAt ?? Date.now();
+  // 同一访问版本的标题/图标补齐保留缩略图；重新导航产生新 visitedAt，旧截图不能复用。
+  const sameVisit = existing?.visitedAt === visitedAt;
   const entry: BrowserRecentVisit = {
     url,
     workspaceKey: existing?.workspaceKey || input.workspaceKey,
-    visitedAt: input.visitedAt ?? Date.now(),
+    visitedAt,
     ...(title === undefined ? {} : { title }),
     ...(faviconUrl === undefined ? {} : { faviconUrl }),
+    ...(sameVisit && existing?.previewDataUrl ? { previewDataUrl: existing.previewDataUrl } : {}),
   };
   commit([entry, ...visits.filter((visit) => visit.url !== url)]);
 }
@@ -153,6 +183,7 @@ export function clearBrowserRecentVisits(): void {
   cachedRaw = null;
   cachedVisits = [];
   cacheReady = true;
+  schedulePersistPreviews();
   for (const listener of listeners) listener();
 }
 
@@ -163,3 +194,157 @@ export function clearBrowserRecentVisitsAfterDataClear(
 ): void {
   if (mode === "all" && success) clearBrowserRecentVisits();
 }
+
+const PREVIEW_LIMIT = 100;
+const MAX_PREVIEW_LENGTH = 48 * 1024;
+const PREVIEW_DB_NAME = "nibi-browser-visit-previews";
+
+interface CachedPreviewRow {
+  key: string;
+  workspaceKey: string;
+  url: string;
+  visitedAt: number;
+  data: string;
+}
+
+function isPreviewData(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.startsWith("data:image/jpeg;base64,") &&
+    value.length <= MAX_PREVIEW_LENGTH
+  );
+}
+
+function previewRowKey(workspaceKey: string, url: string, visitedAt: number): string {
+  return JSON.stringify([workspaceKey, url, visitedAt]);
+}
+
+export function updateBrowserVisitPreview(
+  workspaceKey: string,
+  url: string,
+  visitedAt: number,
+  data: string,
+): void {
+  if (!workspaceKey || !url || !isPreviewData(data)) return;
+  const visits = getSnapshot();
+  const visit = visits.find(
+    (item) =>
+      item.url === url && item.workspaceKey === workspaceKey && item.visitedAt === visitedAt,
+  );
+  // 截图属于发起时的访问，删除/重新访问后迟到的结果不能复活旧页面。
+  if (!visit || visit.previewDataUrl === data) return;
+  commit(visits.map((item) => (item === visit ? { ...item, previewDataUrl: data } : item)));
+}
+
+let previewDatabasePromise: Promise<IDBDatabase> | undefined;
+
+function openPreviewDatabase(): Promise<IDBDatabase> {
+  return (previewDatabasePromise ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(PREVIEW_DB_NAME, 1);
+    request.onupgradeneeded = () =>
+      request.result.createObjectStore("previews", { keyPath: "key" });
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
+    request.onerror = () => {
+      previewDatabasePromise = undefined;
+      reject(request.error);
+    };
+  }));
+}
+
+let previewPersistQueued = false;
+
+function schedulePersistPreviews(): void {
+  if (typeof indexedDB === "undefined" || previewPersistQueued) return;
+  previewPersistQueued = true;
+  queueMicrotask(() => {
+    previewPersistQueued = false;
+    void persistPreviewCache().catch(() => {
+      /* 缓存失败不阻断导航；历史元数据已落 localStorage。 */
+    });
+  });
+}
+
+async function persistPreviewCache(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  const database = await openPreviewDatabase();
+  const next = getSnapshot()
+    .filter((visit) => isPreviewData(visit.previewDataUrl))
+    .slice(0, PREVIEW_LIMIT)
+    .map((visit) => ({
+      key: previewRowKey(visit.workspaceKey, visit.url, visit.visitedAt),
+      workspaceKey: visit.workspaceKey,
+      url: visit.url,
+      visitedAt: visit.visitedAt,
+      data: visit.previewDataUrl!,
+    }));
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction("previews", "readwrite");
+    const store = transaction.objectStore("previews");
+    const request = store.getAll();
+    request.onerror = () => {
+      try {
+        transaction.abort();
+      } catch {
+        /* transaction already finished */
+      }
+    };
+    request.onsuccess = () => {
+      try {
+        const previous = request.result as CachedPreviewRow[];
+        const nextKeys = new Set(next.map((row) => row.key));
+        for (const row of previous) {
+          if (!nextKeys.has(row.key)) store.delete(row.key);
+        }
+        for (const row of next) store.put(row);
+      } catch {
+        transaction.abort();
+      }
+    };
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error("Preview transaction aborted"));
+  });
+}
+
+async function initializePreviewCache(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  try {
+    const database = await openPreviewDatabase();
+    const rows = await new Promise<CachedPreviewRow[]>((resolve, reject) => {
+      const request = database.transaction("previews").objectStore("previews").getAll();
+      request.onsuccess = () => resolve(request.result as CachedPreviewRow[]);
+      request.onerror = () => reject(request.error);
+    });
+    const visits = getSnapshot();
+    let changed = false;
+    const merged = visits.map((visit) => {
+      if (visit.previewDataUrl) return visit;
+      const row = rows.find(
+        (item) =>
+          item.workspaceKey === visit.workspaceKey &&
+          item.url === visit.url &&
+          item.visitedAt === visit.visitedAt,
+      );
+      if (row && isPreviewData(row.data)) {
+        changed = true;
+        return { ...visit, previewDataUrl: row.data };
+      }
+      return visit;
+    });
+    if (changed) {
+      cachedVisits = merged;
+      cachedRaw = serializeVisits(merged);
+      cacheReady = true;
+      for (const listener of listeners) listener();
+    }
+    schedulePersistPreviews();
+  } catch {
+    /* 无存储权限时继续使用图标。 */
+  }
+}
+
+void initializePreviewCache();

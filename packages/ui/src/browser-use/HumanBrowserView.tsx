@@ -7,7 +7,7 @@ import {
 import { UnifiedBrowserView } from "@/browser-use/UnifiedBrowserView.js";
 import type { HumanBrowserViewportPreferenceChangeSource } from "@/browser-use/useResponsiveBrowserViewportControl.js";
 import { useSettings } from "@/hooks/useSettingService.js";
-import { recordBrowserRecentVisit } from "@/lib/browserRecentVisits.js";
+import { readBrowserRecentVisits, recordBrowserRecentVisit } from "@/lib/browserRecentVisits.js";
 import { logger } from "@/logger.js";
 
 const HUMAN_BROWSER_VIEWPORT_PREFERENCE_WRITE_DELAY_MS = 200;
@@ -46,6 +46,7 @@ export function HumanBrowserView(props: HumanBrowserViewProps): React.JSX.Elemen
 
   // 最近访问只在 human tab 记录；agent 打开的 tab 不进入用户浏览历史。
   const currentVisitUrlRef = useRef<string | null>(null);
+  const currentVisitVersionRef = useRef<{ url: string; visitedAt: number } | null>(null);
   const pendingVisitMetadataRef = useRef<{
     title?: string;
     faviconUrl?: string | null;
@@ -56,9 +57,20 @@ export function HumanBrowserView(props: HumanBrowserViewProps): React.JSX.Elemen
 
   const recordVisit = useCallback(
     (url: string, metadata: { title?: string; faviconUrl?: string | null }) => {
+      const current = currentVisitVersionRef.current;
+      let visitedAt: number;
+      if (current?.url === url) {
+        visitedAt = current.visitedAt;
+      } else {
+        const previous =
+          readBrowserRecentVisits().find((visit) => visit.url === url)?.visitedAt ?? 0;
+        visitedAt = Math.max(Date.now(), previous + 1);
+        currentVisitVersionRef.current = { url, visitedAt };
+      }
       recordBrowserRecentVisit({
         url,
         workspaceKey: recentVisitWorkspaceKey,
+        visitedAt,
         ...(metadata.title === undefined ? {} : { title: metadata.title }),
         ...(metadata.faviconUrl === undefined ? {} : { faviconUrl: metadata.faviconUrl }),
       });

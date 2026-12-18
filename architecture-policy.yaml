@@ -1475,6 +1475,20 @@ modules:
     layers:
       ui: .
     owner: conversation
+  - id: new-tab-launcher
+    roots:
+      - packages/ui/src/new-tab-launcher
+    managed: true
+    requires:
+      - ui
+      - shared
+      - plugin-ui
+    publicEntrypoints:
+      - packages/ui/src/new-tab-launcher/index.ts
+      - packages/ui/src/new-tab-launcher/contract.ts
+    layers:
+      ui: .
+    owner: workspace
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。

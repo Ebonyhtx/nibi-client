@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- Side pane 当前集中承载 tabs、browser/git/code-viewer 内容；完整拆分需按 pane 功能边界继续推进。 */
 import type { CreateTaskRequest } from "@/app-shell/types.js";
+import { NewTabLauncher } from "@/new-tab-launcher/index.js";
 import { ServiceProvider, useComposerClientNamespace } from "@/hooks/useServices.js";
 import {
   lazy,
@@ -111,12 +112,7 @@ const PlanDetailSidePane = lazy(() =>
     default: module.PlanDetailSidePane,
   })),
 );
-import {
-  PluginUiLauncherItems,
-  PluginUiSidePane,
-  SidePaneLauncherRow,
-  useOpenPluginUi,
-} from "@/plugin-ui/index.js";
+import { PluginUiLauncherItems, PluginUiSidePane, useOpenPluginUi } from "@/plugin-ui/index.js";
 const WorkflowRunSidePane = lazy(() =>
   import("@/app-shell/WorkflowRunSidePane.js").then((module) => ({
     default: module.WorkflowRunSidePane,
@@ -936,21 +932,22 @@ export function AnimatedSidePanePanel({
       {/* 对齐原型：顶部对齐滚动、左对齐标题；内置应用与 UI 插件同为横向行，短分割线分区。 */}
       <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-          <h2 className="font-display text-ui-xl font-semibold leading-[1.35] tracking-[-0.015em] text-foreground">
-            {intl.formatMessage({ id: "sidePane.openTab" })}
-          </h2>
-          <div className="grid min-w-0 grid-cols-1 gap-3 @min-[36rem]/launcher:grid-cols-2">
-            {openTabLauncherItems.map((item) => (
-              <SidePaneLauncherRow
-                key={item.id}
-                itemId={item.id}
-                icon={item.icon}
-                label={item.label}
-                description={item.description}
-                onOpen={item.onOpen}
-              />
-            ))}
-          </div>
+          <NewTabLauncher
+            key={JSON.stringify([workspaceKey, workspaceRemoteSessionId, sidePaneOwnerId])}
+            tools={openTabLauncherItems}
+            workspacePath={workspaceAbsPath}
+            workspaceIdentity={workspaceIdentity}
+            workspaceKey={workspaceKey}
+            remoteSessionId={workspaceRemoteSessionId}
+            ownerTaskId={sidePaneOwnerId}
+            supportsBrowser={supportsEmbeddedBrowser}
+            onOpenBrowserUrl={onOpenBrowserUrl}
+            onOpenFile={(path) => {
+              const label = path.split(/[\\/]/).pop() || path;
+              if (onOpenFileLink) onOpenFileLink({ path, label });
+              else onOpenCodeViewer({ type: "file", path, title: label });
+            }}
+          />
           {/* 空会话暂不支持应用插件，连同分区入口一起隐藏。 */}
           {activeTaskId ? (
             <>
