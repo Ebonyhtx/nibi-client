@@ -2155,3 +2155,15 @@ exceptions:
       Linux 窗口拖动/缩放期间的短暂状态跟踪（移植自上游 v4.2.0）：只在 resize/move 后的 400ms 内标记窗口变换中，
       供 renderer 临时加 clip-path 兜底圆角，避免外壳常驻层叠上下文盖住 Composer。仅依赖 Electron，不新增跨层依赖；
       desktop/src 仍是 managed:false 的遗留模块，按路径准入该文件。
+
+  - id: tier3-five-locales
+    rule: unmanaged-new-file
+    paths:
+      - packages/ui/src/i18n/locales/es-ES.ts
+      - packages/ui/src/i18n/locales/hi-IN.ts
+      - packages/ui/src/i18n/locales/id-ID.ts
+      - packages/ui/src/i18n/locales/pt-BR.ts
+      - packages/ui/src/i18n/locales/tr-TR.ts
+    reason: >-
+      4.2.0 新增的五种懒加载界面语言文案文件，与既有 ja-JP / ko-KR / ru-RU 同落在 i18n/locales 目录；
+      ui 仍是 managed:false 的遗留大区，按路径准入这五个新文件，不接管整包。
