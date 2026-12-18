@@ -1114,7 +1114,6 @@
                     "type": "string"
                   },
                   "conversationQuotes": {
-                    "maxItems": 8,
                     "type": "array",
                     "items": {
                       "type": "object",
@@ -1331,7 +1330,6 @@
           ]
         },
         "conversationQuotes": {
-          "maxItems": 8,
           "type": "array",
           "items": {
             "type": "object",
@@ -1588,7 +1586,6 @@
           "type": "string"
         },
         "conversationQuotes": {
-          "maxItems": 8,
           "type": "array",
           "items": {
             "type": "object",
@@ -2029,7 +2026,6 @@
           }
         },
         "conversationQuotes": {
-          "maxItems": 8,
           "type": "array",
           "items": {
             "type": "object",
