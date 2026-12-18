@@ -10,6 +10,7 @@ const electronMocks = vi.hoisted(() => {
     isDestroyed: vi.fn(() => false),
     maximize: vi.fn(),
     on: vi.fn(),
+    once: vi.fn(),
     setWindowButtonPosition: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     webContents: {

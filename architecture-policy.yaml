@@ -2131,3 +2131,12 @@ exceptions:
       - apps/nibi-cli/packages/core/src/subagent/child-run-end.ts
     reason: >-
       后台子代理挂起等待自身后台任务（parked / child-run-end）移植自上游 v4.2.0，按既有 subagent 目录组织，不新增跨层依赖；nibi-cli core 整体仍是 managed:false 的遗留运行时，按路径准入该文件。
+
+  - id: desktop-window-transform-state
+    rule: unmanaged-new-file
+    paths:
+      - packages/desktop/src/main/desktopWindowTransform.ts
+    reason: >-
+      Linux 窗口拖动/缩放期间的短暂状态跟踪（移植自上游 v4.2.0）：只在 resize/move 后的 400ms 内标记窗口变换中，
+      供 renderer 临时加 clip-path 兜底圆角，避免外壳常驻层叠上下文盖住 Composer。仅依赖 Electron，不新增跨层依赖；
+      desktop/src 仍是 managed:false 的遗留模块，按路径准入该文件。

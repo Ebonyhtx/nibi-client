@@ -32,6 +32,7 @@ import {
   resolveDesktopZoomLevelFromFactor,
 } from "./desktopZoom.js";
 import { resolveDesktopWindowChromeState } from "./desktopWindowChromeState.js";
+import { attachLinuxWindowTransformState, isWindowTransforming } from "./desktopWindowTransform.js";
 import {
   MIN_DESKTOP_WINDOW_HEIGHT,
   MIN_DESKTOP_WINDOW_WIDTH,
@@ -140,7 +141,12 @@ function syncDesktopWindowChromeState(targetWindow: BrowserWindow) {
 
   targetWindow.webContents.send(
     PlatformChannels.DesktopWindowChromeStateChanged,
-    resolveDesktopWindowChromeState(targetWindow.isMaximized()),
+    resolveDesktopWindowChromeState(
+      targetWindow.isMaximized(),
+      undefined,
+      undefined,
+      isWindowTransforming(targetWindow),
+    ),
   );
 }
 
@@ -467,6 +473,8 @@ export function createBrowserWindow(options: {
   });
   win.on("maximize", () => syncDesktopWindowChromeState(win));
   win.on("unmaximize", () => syncDesktopWindowChromeState(win));
+  // Linux：拖动 / 缩放期间外壳临时加 clip-path 兜底圆角（见 desktopWindowTransform.ts）
+  attachLinuxWindowTransformState(win, () => syncDesktopWindowChromeState(win));
   attachWindowsWindowRepaint(win);
   attachRendererWindowNavigationGuards(win.webContents, {
     label: "desktop-window",

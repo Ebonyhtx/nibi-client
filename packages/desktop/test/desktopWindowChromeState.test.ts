@@ -27,7 +27,17 @@ describe("resolveDesktopWindowChromeState", () => {
   ] as const)("maps Darwin release %s to macOS major %s", (release, macOSMajorVersion) => {
     expect(resolveDesktopWindowChromeState(false, "darwin", release)).toEqual({
       isMaximized: false,
+      isTransforming: false,
       macOSMajorVersion,
+      supportsNativeRoundedCorners: false,
+    });
+  });
+
+  it("carries the Linux window transform flag through to the renderer state", () => {
+    expect(resolveDesktopWindowChromeState(false, "linux", "6.8.0", true)).toEqual({
+      isMaximized: false,
+      isTransforming: true,
+      macOSMajorVersion: null,
       supportsNativeRoundedCorners: false,
     });
   });

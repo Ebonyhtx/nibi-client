@@ -464,6 +464,11 @@ export interface DesktopCloseToTrayCapability {
 
 export interface DesktopWindowChromeState {
   isMaximized: boolean;
+  /**
+   * Linux 窗口正在被拖动或缩放（最后一次 resize / move 之后 400ms 内）。外壳只在这期间加 clip-path 兜底圆角，
+   * 静止时不加，免得外壳成为层叠上下文、盖住 Composer。其他平台恒为 false。
+   */
+  isTransforming?: boolean;
   /** 本机 macOS 主版本；非 macOS 或无法解析时为 null。 */
   macOSMajorVersion?: number | null;
   supportsNativeRoundedCorners: boolean;

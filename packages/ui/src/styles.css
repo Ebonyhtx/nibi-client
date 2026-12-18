@@ -32,6 +32,8 @@
 /* Bugfix: Linux desktop 的窗口标题栏由 renderer 自绘，部分 overlay 需要只在该平台避开标题栏点击区。 */
 @custom-variant platform-linux-desktop (&:where(.platform-linux-desktop, .platform-linux-desktop *));
 @custom-variant platform-linux-window-maximized (&:where(.platform-linux-desktop.window-maximized, .platform-linux-desktop.window-maximized *));
+/* Linux 窗口正在拖动 / 缩放且没有最大化：外壳临时加 clip-path 兜底圆角（DesktopWindowFrame）。 */
+@custom-variant platform-linux-window-transforming (&:where(.platform-linux-desktop.window-transforming:not(.window-maximized), .platform-linux-desktop.window-transforming:not(.window-maximized) *));
 
 /* Bugfix: macOS desktop 使用 hidden 原生标题栏，右上角浮层操作必须避开其原生命中区域。 */
 @custom-variant platform-mac-desktop (&:where(.platform-mac-desktop, .platform-mac-desktop *));
