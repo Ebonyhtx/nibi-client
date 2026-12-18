@@ -201,3 +201,99 @@ test("the command exits 0 when only a legacy file changed", async () => {
     assert.match(run.stdout, /PASS/u);
   });
 });
+
+/** 在基线之上再提交一批文件，返回新的基线。 */
+function commitMore(repo, message) {
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", message);
+  return git(repo, "rev-parse", "HEAD");
+}
+
+/** 子目录带独立 .oxfmtrc.json（仓库里对应 apps/nibi-cli），其中的文件已格式化并提交。 */
+function withNestedConfigRepo(run) {
+  return withRepo(async ({ repo }) => {
+    mkdirSync(join(repo, "cli", "src"), { recursive: true });
+    writeFileSync(join(repo, "cli", ".oxfmtrc.json"), '{ "ignorePatterns": [] }\n');
+    writeFileSync(join(repo, "cli", "src", "nested.ts"), formatted(CLEAN_SOURCE));
+    await run({ repo, base: commitMore(repo, "add nested config") });
+  });
+}
+
+test("a file under a directory with its own oxfmt config is checked, not skipped", async () => {
+  await withNestedConfigRepo(async ({ repo, base }) => {
+    writeFileSync(join(repo, "cli", "src", "nested.ts"), "const   a=1\n");
+
+    const result = await check(repo, base);
+
+    // 从仓库根启动 oxfmt 会整体跳过这个子树；修复前这一批全是这类文件，门禁直接崩溃。
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.violations, ["cli/src/nested.ts"]);
+    assert.equal(result.changed, 1);
+    assert.equal(result.checked, 1);
+  });
+});
+
+test("a change touching only files under their own oxfmt config passes", async () => {
+  await withNestedConfigRepo(async ({ repo, base }) => {
+    writeFileSync(
+      join(repo, "cli", "src", "nested.ts"),
+      formatted(CLEAN_SOURCE.replace("a = 1", "a = 2")),
+    );
+
+    const result = await check(repo, base);
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.violations, []);
+    assert.equal(result.changed, 1);
+    assert.equal(result.checked, 0);
+  });
+});
+
+test("a legacy unformatted file under its own oxfmt config is skipped like any other", async () => {
+  await withRepo(async ({ repo }) => {
+    mkdirSync(join(repo, "cli", "src"), { recursive: true });
+    writeFileSync(join(repo, "cli", ".oxfmtrc.json"), '{ "ignorePatterns": [] }\n');
+    writeFileSync(join(repo, "cli", "src", "legacy.ts"), "const   legacy=1\n");
+    const base = commitMore(repo, "add nested legacy");
+    writeFileSync(join(repo, "cli", "src", "legacy.ts"), "const   legacy=2\n");
+
+    const result = await check(repo, base);
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.violations, []);
+    assert.equal(result.checked, 1);
+    assert.equal(result.skipped, 1);
+  });
+});
+
+test("a batch made only of ignored files passes instead of failing to start", async () => {
+  await withRepo(async ({ repo }) => {
+    mkdirSync(join(repo, "generated"), { recursive: true });
+    writeFileSync(join(repo, ".oxfmtrc.json"), '{ "ignorePatterns": ["generated/**"] }\n');
+    writeFileSync(join(repo, "generated", "bundle.json"), '{"a":1}\n');
+    const base = commitMore(repo, "ignore generated");
+    writeFileSync(join(repo, "generated", "bundle.json"), '{"a":2}\n');
+
+    const result = await check(repo, base);
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.violations, []);
+    assert.equal(result.changed, 1);
+  });
+});
+
+test("the fix hint starts oxfmt from the config root that owns the file", async () => {
+  await withNestedConfigRepo(async ({ repo, base }) => {
+    writeFileSync(join(repo, "cli", "src", "nested.ts"), "const   a=1\n");
+
+    const run = spawnSync(process.execPath, [SCRIPT, "--repo", repo, "--base", base], {
+      encoding: "utf8",
+      env: { ...process.env, NIBI_OXFMT_BIN: OXFMT },
+    });
+
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, /FAIL cli\/src\/nested\.ts/u);
+    // 从仓库根执行会被静默跳过，命令必须落在那个子目录里。
+    assert.match(run.stderr, /pnpm --dir cli exec oxfmt src\/nested\.ts/u);
+  });
+});

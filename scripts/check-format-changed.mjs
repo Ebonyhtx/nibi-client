@@ -8,6 +8,9 @@
  *   - 基线里已是未格式化的文件，这次改了但仍未格式化 → 跳过并计数（不阻断）；
  *   - 基线里是格式化的文件，这次改动后未格式化 → 违规。
  *
+ * 文件按各自归属的 oxfmt 配置根检查（见 oxfmtConfigRoot）：带独立 .oxfmtrc.json 的子目录
+ * （apps/nibi-cli）从仓库根启动时会被 oxfmt 整体跳过，所以要以那个目录为 cwd 运行。
+ *
  * 基线选择与 `architecture:check --changed`、`test:unit:affected` 同一个解析器（显式 `--base` >
  * `NIBI_PRE_PUSH_BASE` > pre-push stdin 的远端 sha > upstream > 默认分支 merge-base > HEAD）。
  *
@@ -17,7 +20,7 @@
  */
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -40,6 +43,7 @@ const FORMATTABLE_EXTENSIONS = new Set([
 /** 每批路径数：Windows 命令行有长度上限。 */
 const BATCH_SIZE = 60;
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+const NO_TARGET_FILES = /Expected at least one target file/u;
 
 function toPosix(path) {
   return path.replaceAll("\\", "/");
@@ -86,6 +90,12 @@ function runOxfmt(oxfmtBin, args, { cwd, input = undefined }) {
       (error, stdout, stderr) => {
         // --list-different 在有差异时可能返回 1；只有真正的启动/解析错误才算失败。
         if (error && typeof error.code === "number" && error.code > 1) {
+          // exit 2 + 这句提示 = 这一批里没有被 oxfmt 认领的文件（例如全被 ignorePatterns 排除）。
+          // 格式化器本身没有故障，按“没有差异”处理；真有解析错误时 stderr 是别的信息。
+          if (error.code === 2 && NO_TARGET_FILES.test(String(stderr))) {
+            resolveRun("");
+            return;
+          }
           rejectRun(
             new Error(`oxfmt 启动或执行失败（exit ${error.code}）：${String(stderr).trim()}`),
           );
@@ -98,14 +108,44 @@ function runOxfmt(oxfmtBin, args, { cwd, input = undefined }) {
   });
 }
 
+/**
+ * 文件归属的 oxfmt 配置根与其下的相对路径。
+ *
+ * oxfmt 只认领“启动目录配置管辖”的文件：子目录带独立 .oxfmtrc.json（apps/nibi-cli）时，从仓库根
+ * 启动会把那个子树整体跳过——门禁因此对 CLI 源码长期失明，一批又恰好全是这类文件时 oxfmt 直接报
+ * “Expected at least one target file”，整个门禁崩溃。从文件所在目录向上找最近的配置，以它为 cwd
+ * 运行，这个子树才按自己的规则被检查。
+ */
+function oxfmtTarget(repoRoot, file) {
+  let dir = dirname(join(repoRoot, file));
+  for (;;) {
+    if (existsSync(join(dir, ".oxfmtrc.json"))) break;
+    if (dir === repoRoot) break;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return { configRoot: dir, relativePath: toPosix(relative(dir, join(repoRoot, file))) };
+}
+
+/** 按配置根分组运行 --list-different；返回值统一换算回仓库相对路径。 */
 async function listDifferent(oxfmtBin, repo, files) {
+  const repoRoot = resolve(repo);
+  const groups = new Map();
+  for (const file of files) {
+    const { configRoot, relativePath } = oxfmtTarget(repoRoot, file);
+    if (!groups.has(configRoot)) groups.set(configRoot, []);
+    groups.get(configRoot).push(relativePath);
+  }
   const different = new Set();
-  for (let index = 0; index < files.length; index += BATCH_SIZE) {
-    const batch = files.slice(index, index + BATCH_SIZE);
-    const stdout = await runOxfmt(oxfmtBin, ["--list-different", ...batch], { cwd: repo });
-    for (const line of stdout.split(/\r?\n/u)) {
-      const path = toPosix(line.trim());
-      if (path) different.add(path);
+  for (const [configRoot, relativePaths] of groups) {
+    for (let index = 0; index < relativePaths.length; index += BATCH_SIZE) {
+      const batch = relativePaths.slice(index, index + BATCH_SIZE);
+      const stdout = await runOxfmt(oxfmtBin, ["--list-different", ...batch], { cwd: configRoot });
+      for (const line of stdout.split(/\r?\n/u)) {
+        const path = toPosix(line.trim());
+        if (path) different.add(toPosix(relative(repoRoot, resolve(configRoot, path))));
+      }
     }
   }
   return different;
@@ -114,8 +154,9 @@ async function listDifferent(oxfmtBin, repo, files) {
 /** 基线版本是否已经格式化：把基线内容喂给 stdin 模式，输出与输入一致即已格式化。 */
 async function baseIsFormatted(oxfmtBin, repo, base, file) {
   const blob = await git(repo, ["show", `${base}:${file}`]);
-  const formatted = await runOxfmt(oxfmtBin, ["--stdin-filepath", file], {
-    cwd: repo,
+  const { configRoot, relativePath } = oxfmtTarget(resolve(repo), file);
+  const formatted = await runOxfmt(oxfmtBin, ["--stdin-filepath", relativePath], {
+    cwd: configRoot,
     input: blob.stdout,
   });
   return formatted === blob.stdout;
@@ -224,8 +265,22 @@ async function main() {
   );
   if (!result.ok) {
     for (const file of result.violations) console.error(`[format-changed] FAIL ${file}`);
+    // 修复命令按配置根分组：带独立配置的子目录必须以它为 cwd 启动 oxfmt，从仓库根跑会被静默跳过。
+    const repoRoot = resolve(options.repo);
+    const fixCommands = new Map();
+    for (const file of result.violations) {
+      const { configRoot, relativePath } = oxfmtTarget(repoRoot, file);
+      const prefix =
+        configRoot === repoRoot
+          ? "pnpm exec oxfmt"
+          : `pnpm --dir ${toPosix(relative(repoRoot, configRoot))} exec oxfmt`;
+      fixCommands.set(prefix, [...(fixCommands.get(prefix) ?? []), relativePath]);
+    }
+    const commands = [...fixCommands].map(([prefix, paths]) => `${prefix} ${paths.join(" ")}`);
+    const fix =
+      commands.length === 1 ? commands[0] : `\n${commands.map((cmd) => `  ${cmd}`).join("\n")}`;
     console.error(
-      `[format-changed] ${result.violations.length} 个文件是这次改动新引入的未格式化；修复：pnpm exec oxfmt ${result.violations.join(" ")}`,
+      `[format-changed] ${result.violations.length} 个文件是这次改动新引入的未格式化；修复：${fix}`,
     );
     return 1;
   }

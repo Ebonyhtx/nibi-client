@@ -11,10 +11,7 @@ import type {
 } from "@nibi/contracts";
 import { ModelApiActorKind, ModelApiOperation, ModelRequestSessionType } from "@nibi/contracts";
 import { isOpenCodeGoBaseUrl } from "./opencode-session.js";
-import {
-  MODEL_ANOMALY_GUARD_HEADER,
-  MODEL_QUERY_SOURCE_HEADER,
-} from "./model-request-headers.js";
+import { MODEL_ANOMALY_GUARD_HEADER, MODEL_QUERY_SOURCE_HEADER } from "./model-request-headers.js";
 import type { ModelStatusContext } from "./runner-status.js";
 
 const MODEL_TRACE_HEADER = "x-nibi-trace-id";
