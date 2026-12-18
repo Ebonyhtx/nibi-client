@@ -5051,6 +5051,9 @@ const jaJP: Record<string, string> = {
   "settings.mcp.form.timeoutMs": "タイムアウト（ミリ秒）",
   "settings.mcp.form.type": "種類",
   "settings.mcp.form.type.sse": "SSE（Server-Sent Events）",
+  "settings.mcp.form.shareProcess": "同じプロジェクトのセッション間でプロセスを共有",
+  "settings.mcp.form.shareProcessHint":
+    "状態を持つサーバーはセッション間で状態を共有する場合があります",
   "settings.mcp.form.type.stdio": "stdio（ローカルコマンド）",
   "settings.mcp.group.local": "構成済みの MCP サーバー",
   "settings.mcp.group.plugin": "プラグインの MCP サーバー",

@@ -4111,6 +4111,8 @@ const zhCN: Record<string, string> = {
   "settings.mcp.form.protocolVersion.auto": "自动（推荐）",
   "settings.mcp.form.protocolVersion.legacy": "兼容旧版",
   "settings.mcp.form.protocolVersion.modern": "v2",
+  "settings.mcp.form.shareProcess": "同项目会话共用进程",
+  "settings.mcp.form.shareProcessHint": "有状态的服务可能在会话间共享状态",
   "settings.mcp.form.type.stdio": "stdio（本地命令）",
   "settings.mcp.form.type.sse": "SSE（Server-Sent Events）",
   "settings.mcp.form.command": "命令",

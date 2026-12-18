@@ -5023,6 +5023,9 @@ const ruRU: Record<string, string> = {
   "settings.mcp.form.timeoutMs": "Таймаут, мс",
   "settings.mcp.form.type": "Тип",
   "settings.mcp.form.type.sse": "SSE (Server-Sent Events)",
+  "settings.mcp.form.shareProcess": "Общий процесс для сеансов этого проекта",
+  "settings.mcp.form.shareProcessHint":
+    "Серверы с состоянием могут разделять состояние между сеансами",
   "settings.mcp.form.type.stdio": "stdio (локальная команда)",
   "settings.mcp.group.local": "Настроенные MCP-серверы",
   "settings.mcp.group.plugin": "MCP-серверы плагинов",

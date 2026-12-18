@@ -52,4 +52,56 @@ describe("mcp settings shared protocolVersion round-trip", () => {
     );
     expect(draft.protocolVersion).toBe("");
   });
+
+  it("preserves workspace isolation across form and JSON round-trips", () => {
+    const server: NibiMcpServer = {
+      config: {
+        isolation: "workspace",
+        type: "http",
+        url: "https://mcp.example.com/mcp",
+      },
+      name: "feishu",
+      scope: "user",
+    } as NibiMcpServer;
+    const form = serverToForm(server);
+    expect(form.isolation).toBe("workspace");
+    expect(formToConfig(form)).toMatchObject({ isolation: "workspace", type: "http" });
+
+    const stdio = {
+      ...EMPTY_FORM,
+      type: "stdio" as const,
+      command: "npx",
+      isolation: "workspace" as const,
+    };
+    expect(formToConfig(stdio)).toMatchObject({ isolation: "workspace" });
+
+    const draft = jsonDraftToForm(
+      JSON.stringify({
+        feishu: { isolation: "workspace", type: "http", url: "https://mcp.example.com/mcp" },
+      }),
+      EMPTY_FORM,
+    );
+    expect(draft.isolation).toBe("workspace");
+    expect(
+      formToConfig({ ...EMPTY_FORM, type: "http", url: "https://mcp.example.com/mcp" }),
+    ).not.toHaveProperty("isolation");
+  });
+
+  it("normalizes session or invalid isolation to the default unsaved value", () => {
+    for (const isolation of ["session", "invalid"]) {
+      const server = {
+        config: { isolation, type: "http", url: "https://mcp.example.com/mcp" },
+        name: "feishu",
+        scope: "user",
+      } as unknown as NibiMcpServer;
+      expect(serverToForm(server).isolation).toBe("");
+      const draft = jsonDraftToForm(
+        JSON.stringify({
+          feishu: { isolation, type: "http", url: "https://mcp.example.com/mcp" },
+        }),
+        EMPTY_FORM,
+      );
+      expect(draft.isolation).toBe("");
+    }
+  });
 });

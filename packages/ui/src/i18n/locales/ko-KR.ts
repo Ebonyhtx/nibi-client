@@ -4951,6 +4951,8 @@ const koKR: Record<string, string> = {
   "settings.mcp.form.timeoutMs": "시간 제한(ms)",
   "settings.mcp.form.type": "유형",
   "settings.mcp.form.type.sse": "SSE(Server-Sent Events)",
+  "settings.mcp.form.shareProcess": "같은 프로젝트의 세션 간 프로세스 공유",
+  "settings.mcp.form.shareProcessHint": "상태를 가진 서버는 세션 간에 상태를 공유할 수 있습니다",
   "settings.mcp.form.type.stdio": "stdio(로컬 명령)",
   "settings.mcp.group.local": "구성된 MCP 서버",
   "settings.mcp.group.plugin": "플러그인 MCP 서버",

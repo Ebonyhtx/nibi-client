@@ -9,6 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select.js";
+import { Switch } from "@/components/ui/switch.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { PluginScopeMenu } from "@/settings/PluginScopeMenu.js";
 import type { ConfigWorkspaceTarget } from "@/workspace-config-catalog/index.js";
@@ -411,6 +412,22 @@ export function McpServerForm({
               </Select>
             </div>
           )}
+
+          <div className="space-y-1">
+            <label className="flex items-center gap-2">
+              <Switch
+                checked={form.isolation === "workspace"}
+                onCheckedChange={(checked) => update({ isolation: checked ? "workspace" : "" })}
+                data-testid="mcp-form-isolation-switch"
+              />
+              <span className="text-ui-base font-medium text-foreground-subtle">
+                {intl.formatMessage({ id: "settings.mcp.form.shareProcess" })}
+              </span>
+            </label>
+            <p className="text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "settings.mcp.form.shareProcessHint" })}
+            </p>
+          </div>
 
           {form.type === "stdio" ? (
             <>

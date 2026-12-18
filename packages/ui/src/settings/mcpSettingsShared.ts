@@ -41,6 +41,8 @@ export interface FormState {
   timeoutMs: string;
   oauth?: string;
   protocolVersion: string;
+  // 空串 = 未设置（等价 session，每个会话独立进程）；"workspace" = 同项目会话共用进程。
+  isolation: "" | "workspace";
 }
 
 export const EMPTY_FORM: FormState = {
@@ -56,6 +58,7 @@ export const EMPTY_FORM: FormState = {
   timeoutMs: "",
   oauth: "",
   protocolVersion: "",
+  isolation: "",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -89,6 +92,9 @@ export function serverToForm(server: NibiMcpServer): FormState {
     // 非法枚举值归一为未设置（等价 auto），与 shared DTO 的 isMcpProtocolVersion
     // 静默丢弃行为对齐；否则 config 里的手滑值会让协议版本下拉显示空白。
     protocolVersion: isMcpProtocolVersion(cfg.protocolVersion) ? cfg.protocolVersion : "",
+    // 修复原因：FormState 曾没有 isolation，编辑保存会把手写的 isolation="workspace" 丢掉。
+    // 只认 "workspace"；"session" 与非法值都归一为未设置（等价默认 session）。
+    isolation: cfg.isolation === "workspace" ? "workspace" : "",
   };
 }
 
@@ -113,6 +119,7 @@ export function formToConfig(form: FormState): McpServerConfig {
       ...(form.protocolVersion
         ? { protocolVersion: form.protocolVersion as McpServerConfig["protocolVersion"] }
         : {}),
+      ...(form.isolation ? { isolation: form.isolation } : {}),
     };
   }
 
@@ -143,6 +150,7 @@ export function formToConfig(form: FormState): McpServerConfig {
     ...(form.protocolVersion
       ? { protocolVersion: form.protocolVersion as McpServerConfig["protocolVersion"] }
       : {}),
+    ...(form.isolation ? { isolation: form.isolation } : {}),
   };
 }
 
@@ -229,6 +237,8 @@ export function jsonDraftToForm(jsonText: string, fallback: FormState): FormStat
     protocolVersion: isMcpProtocolVersion(normalizedConfig.protocolVersion)
       ? normalizedConfig.protocolVersion
       : "",
+    // JSON 模式同样先转 FormState 再保存；不保留 isolation 会让粘贴的共用进程配置被静默还原。
+    isolation: normalizedConfig.isolation === "workspace" ? "workspace" : "",
   };
 }
 

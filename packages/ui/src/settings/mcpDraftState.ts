@@ -39,6 +39,7 @@ const DRAFT_COMPARE_FIELDS = [
   "timeoutMs",
   "oauth",
   "protocolVersion",
+  "isolation",
 ] as const satisfies readonly (keyof FormState)[];
 
 export function isMcpFormDraftDirty(draft: FormState, baseline: FormState): boolean {
