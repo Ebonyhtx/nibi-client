@@ -238,6 +238,8 @@ async function writeWindowsInstallManifest(context) {
   const visit = async (directory, relativeDirectory = "") => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
+      // 清单自身不列入：先写清单再扫描会把旧清单算成载荷文件，更新时卸载器拿到一条不存在的项。
+      if (relativePath.toLowerCase() === WINDOWS_INSTALL_MANIFEST_NAME) continue;
       const absolutePath = join(directory, entry.name);
       if (entry.isDirectory()) {
         await visit(absolutePath, relativePath);
@@ -781,6 +783,9 @@ export default {
           electronVersion: desktopElectronVersion,
         }),
       );
+    }
+    // 安装清单是 NIBI 自有的卸载保留判据，与 CUA helper 无关：不打包 helper 时同样要写。
+    if (actualWindowsTarget) {
       await runTimedAsync("afterPack:writeWindowsInstallManifest", () =>
         writeWindowsInstallManifest(context),
       );

@@ -16,6 +16,7 @@ SilentInstall silent
 
 !define APP_DESCRIPTION "Nibi NSIS smoke fixture"
 !define APP_FILENAME "Nibi"
+!define APP_EXECUTABLE_FILENAME "Nibi.exe"
 !define APP_ID "dev.nibistudio.nibi.installer-nsh-smoke"
 !define UNINSTALL_FILENAME "uninstaller.exe"
 ; This fixture invokes the cleanup macro from a normal section; electron-builder's real uninstaller uses un.*.
@@ -102,6 +103,10 @@ Section
 
   ; Expand cleanup diagnostics in the uninstaller smoke fixture so /WX checks the reference.
   !ifdef BUILD_UNINSTALLER
+    ; 清理前必须有一份包含主程序的完整所有权清单；校验通过才会删除受管文件。
+    FileOpen $0 "$INSTDIR\.nibi-install-manifest" w
+    FileWrite $0 "Nibi.exe$\r$\nlaunch-link.txt$\r$\n"
+    FileClose $0
     !insertmacro customRemoveFiles
   !endif
 

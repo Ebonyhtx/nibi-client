@@ -11,6 +11,7 @@ SilentInstall silent
 !include "LogicLib.nsh"
 
 !define APP_FILENAME "Nibi"
+!define APP_EXECUTABLE_FILENAME "Nibi.exe"
 !define APP_ID "dev.nibistudio.nibi.preserve-files-smoke"
 !define UNINSTALL_FILENAME "uninstaller.exe"
 !define isUpdated `1 == 1`
@@ -29,8 +30,14 @@ Section
   StrCpy $appExe "$INSTDIR\Nibi.exe"
   !ifndef OMIT_MANIFEST
     FileOpen $0 "$INSTDIR\.nibi-install-manifest" w
+    FileWrite $0 "Nibi.exe$\r$\n"
     FileWrite $0 "owned-by-nibi.txt$\r$\n"
-    FileWrite $0 "..\user-data.txt$\r$\n"
+    !ifdef SELF_MANIFEST
+      FileWrite $0 ".nibi-install-manifest$\r$\n"
+    !endif
+    !ifdef BAD_MANIFEST
+      FileWrite $0 "..\user-data.txt$\r$\n"
+    !endif
     FileClose $0
   !endif
   !ifdef FAIL_DELETE
@@ -46,6 +53,9 @@ Section
   FileWrite $0 "keep me"
   FileClose $0
   !insertmacro customRemoveFiles
+  ; 成功清理后模拟新版本文件落盘（主程序在清单里，清理阶段会被删掉）。
+  SetOutPath "$INSTDIR"
+  File /oname=Nibi.exe "${FIXTURE_EXE}"
   IfFileExists "$INSTDIR\owned-by-nibi.txt" 0 nibiOwnedRemoved
     StrCpy $1 "present"
     Goto nibiWriteMarker

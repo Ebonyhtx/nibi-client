@@ -651,7 +651,7 @@ describe("autoUpdater ready state sync", () => {
     });
   });
 
-  it("冷启动恢复的待安装状态被点击时不会执行退出准备而是重新 staging", async () => {
+  it("冷启动恢复的待安装状态被点击时先向 manifest 确认、不执行退出准备也不直接重新下载", async () => {
     mockProcessPlatform("darwin");
     appMock.getVersion.mockReturnValue("3.5.0");
     const onBeforeQuitAndInstall = vi.fn();
@@ -673,22 +673,62 @@ describe("autoUpdater ready state sync", () => {
       settingService: settingServiceMock,
       onBeforeQuitAndInstall,
     });
+    const checksBefore = autoUpdaterMock.checkForUpdates.mock.calls.length;
 
     const quitAndInstallHandler = ipcMainHandle.mock.calls.find(
       ([channel]: [string, unknown]) => channel === PlatformChannels.QuitAndInstallUpdate,
     )?.[1] as (() => Promise<void>) | undefined;
-    await quitAndInstallHandler?.();
-
-    // Bugfix: 从 pending release notes 恢复出的 ready 没有当前进程内的
-    // Squirrel.Mac staging 上下文，不能执行退出准备。用户点击时应先恢复为
-    // 可下载更新并重新 downloadUpdate，等真实 update-downloaded 后再允许安装。
+    // 从 pending 恢复的 ready 没有本进程的下载上下文：点击安装先发起一次确认检查并拒绝本次
+    // 安装 ACK（renderer 不能误以为安装已接管）。确认前既不退出也不直接 downloadUpdate——
+    // 后者依赖 checkForUpdates 写入的版本信息，在伪 ready 上必抛 "Please check update first"。
+    await expect(quitAndInstallHandler?.()).rejects.toThrow(
+      /confirming pending update version=3\.6\.4/,
+    );
     expect(onBeforeQuitAndInstall).not.toHaveBeenCalled();
     expect(autoUpdaterMock.quitAndInstall).not.toHaveBeenCalled();
-    expect(autoUpdaterMock.downloadUpdate).toHaveBeenCalledTimes(1);
+    expect(autoUpdaterMock.downloadUpdate).not.toHaveBeenCalled();
+    expect(autoUpdaterMock.checkForUpdates.mock.calls.length).toBeGreaterThan(checksBefore);
     expect(getAutoUpdaterState()).toMatchObject({
-      kind: "update-available",
+      kind: "update-downloaded",
       version: "3.6.4",
-      channel: "stable",
+    });
+  });
+
+  it("冷启动恢复的待安装更新在远端已撤回时清除 pending 并回到 idle", async () => {
+    mockProcessPlatform("darwin");
+    appMock.getVersion.mockReturnValue("3.5.0");
+    settingServiceMock.get.mockResolvedValue({
+      recentProjects: [],
+      locale: "en-US",
+      autoDownloadAndInstallUpdates: true,
+      pendingPostUpdateReleaseNotes: {
+        version: "3.6.4",
+        title: "Release v3.6.4",
+        markdown: "## Fixes",
+      },
+    });
+    const { getAutoUpdaterState, hydratePendingPostUpdateReleaseNotes, initAutoUpdater } =
+      await import("../src/main/autoUpdater.js");
+
+    await hydratePendingPostUpdateReleaseNotes(settingServiceMock);
+    await initAutoUpdater({ settingService: settingServiceMock });
+
+    const quitAndInstallHandler = ipcMainHandle.mock.calls.find(
+      ([channel]: [string, unknown]) => channel === PlatformChannels.QuitAndInstallUpdate,
+    )?.[1] as (() => Promise<void>) | undefined;
+    await expect(quitAndInstallHandler?.()).rejects.toThrow(/confirming pending update/);
+
+    // manifest 已不提供 3.6.4（灰度撤回/回滚）：确认结果为 up-to-date，待安装状态与持久化
+    // pending 一并清除，不再每次启动重复提示并安装失败。
+    autoUpdaterMock.emit("update-not-available", { version: "3.5.0" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getAutoUpdaterState()).toEqual({ kind: "idle", enabled: true });
+    expect(autoUpdaterMock.downloadUpdate).not.toHaveBeenCalled();
+    expect(autoUpdaterMock.quitAndInstall).not.toHaveBeenCalled();
+    expect(settingServiceMock.update).toHaveBeenCalledWith({
+      pendingPostUpdateReleaseNotes: undefined,
     });
   });
 

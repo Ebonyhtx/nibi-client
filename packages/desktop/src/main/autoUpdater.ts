@@ -483,24 +483,23 @@ async function quitAndInstallUpdate(rejectUnavailable = false, requireTaskConfir
     readyUpdateVersion &&
     readyUpdateRestoredFromPendingReleaseNotes
   ) {
-    const restoredVersion = readyUpdateVersion;
-    const restoredReleaseNotes = readyUpdateReleaseNotes;
-    const restoredChannel = readyUpdateChannel ?? availableUpdateChannel;
-    logger.warn(
-      `[auto-update] restage restored pending update before install version=${restoredVersion}`,
+    // 修复原因：这里原先清掉伪 ready 后直接 downloadUpdate。
+    // 但 downloadUpdate 依赖本进程 checkForUpdates 写入的版本信息，而伪 ready 只来自持久化的
+    // pending 说明，本进程从未 check 过该版本；更新器必抛 "Please check update first"。
+    // 更新源回滚后（灰度撤回）该异常每次启动重复，pending 又没有任何清除路径，形成死循环。
+    //
+    // pending 只证明「曾经下载完成」，manifest 才是它是否仍有效的事实源。这里只发起一次确认，
+    // 由既有状态机裁决：远端仍提供 -> update-available 清伪 ready 并命中缓存重新下载；
+    // 远端已回滚 -> update-not-available 清除 pending。检查在途时复用在途的那次，不重复请求。
+    logger.info(
+      `[auto-update] confirm restored pending update before install version=${readyUpdateVersion}`,
     );
-    clearReadyUpdateState();
-    availableUpdateReleaseNotes = restoredReleaseNotes;
-    setAutoUpdaterMenuState(
-      buildUpdateAvailableState(restoredVersion, restoredReleaseNotes, restoredChannel),
-    );
-    // 强制更新没有“稍后下载”的入口，重建安装上下文后必须继续拉包，
-    // 再回到“更新已下载，等待用户点击安装”的状态。
-    if (
-      activeForceAutoUpdateListener ||
-      (await shouldAutoDownloadAndInstallUpdates(autoUpdaterSettingService))
-    ) {
-      downloadAvailableUpdate("restored-pending-install");
+    recheckAfterDownload?.("restored-pending-install");
+    // 确认完成前安装不可准入。必须 reject：返回成功 ACK 会让 renderer 认为安装已接管而丢弃这次点击。
+    if (rejectUnavailable) {
+      throw new Error(
+        `Update is not ready to install: confirming pending update version=${readyUpdateVersion}`,
+      );
     }
     return;
   }
@@ -1891,6 +1890,28 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
       logger.info(
         `[auto-update] already up to date (local=${getCurrentAppVersionForUpdate()}, remote=${info.version})`,
       );
+      if (
+        menuState.kind === "update-downloaded" &&
+        readyUpdateVersion &&
+        readyUpdateRestoredFromPendingReleaseNotes
+      ) {
+        // 修复原因：待安装状态是从持久化的 pending 说明恢复的，不是本进程真实下载的。
+        // manifest 已不提供该版本（灰度撤回或回滚），安装所需的校验信息随之失效，这个版本无法
+        // 再安装。原先这里无条件保留 ready，pending 没有任何清除路径，每次启动都会重新提示并
+        // 安装失败。本进程真实下载的 ready 包完整可装，不走这条清除。
+        const staleVersion = readyUpdateVersion;
+        clearReadyUpdateState();
+        // clearReadyUpdateState 只清模块变量；menuState 仍是 update-downloaded，
+        // 不归位会被下面的「有可见目标」分支当成仍可安装而原样保留。
+        setAutoUpdaterMenuState({ kind: "idle", enabled: true });
+        clearPersistedPostUpdateReleaseNotesForVersion(
+          staleVersion,
+          "remote-no-longer-offers-pending-update",
+        );
+        logger.info(
+          `[auto-update] discard restored pending update; remote no longer offers it version=${staleVersion} remote=${info.version}`,
+        );
+      }
       if (readyUpdateVersion && isReadyUpdateCurrentTarget()) {
         setAutoUpdaterMenuState(buildUpdateDownloadedState(readyUpdateVersion));
         sendManualCheckResult({ kind: "ready", version: readyUpdateVersion });
