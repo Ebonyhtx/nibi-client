@@ -102,6 +102,31 @@
       "reason": "上游 3.18.2 人工翻译；GLM 只出现在模型示例（Z.ai GLM）与 provider id 键名，不是产品身份；ZCode 品牌由 check-i18n-keys 单独扫描。"
     },
     {
+      "file": "packages/ui/src/i18n/locales/es-ES.ts",
+      "pattern": "^\\s{2}\"settings\\.(?:modelProvider\\.namePlaceholder|skills\\.agent\\.glm)\":",
+      "reason": "上游 4.2.0 人工翻译；GLM 只出现在模型示例（Z.ai GLM）与 provider id 键名，不是产品身份；品牌由 check-i18n-keys 单独扫描。"
+    },
+    {
+      "file": "packages/ui/src/i18n/locales/pt-BR.ts",
+      "pattern": "^\\s{2}\"settings\\.(?:modelProvider\\.namePlaceholder|skills\\.agent\\.glm)\":",
+      "reason": "上游 4.2.0 人工翻译；GLM 只出现在模型示例（Z.ai GLM）与 provider id 键名，不是产品身份；品牌由 check-i18n-keys 单独扫描。"
+    },
+    {
+      "file": "packages/ui/src/i18n/locales/hi-IN.ts",
+      "pattern": "^\\s{2}\"settings\\.(?:modelProvider\\.namePlaceholder|skills\\.agent\\.glm)\":",
+      "reason": "上游 4.2.0 人工翻译；GLM 只出现在模型示例（Z.ai GLM）与 provider id 键名，不是产品身份；品牌由 check-i18n-keys 单独扫描。"
+    },
+    {
+      "file": "packages/ui/src/i18n/locales/id-ID.ts",
+      "pattern": "^\\s{2}\"settings\\.(?:modelProvider\\.namePlaceholder|skills\\.agent\\.glm)\":",
+      "reason": "上游 4.2.0 人工翻译；GLM 只出现在模型示例（Z.ai GLM）与 provider id 键名，不是产品身份；品牌由 check-i18n-keys 单独扫描。"
+    },
+    {
+      "file": "packages/ui/src/i18n/locales/tr-TR.ts",
+      "pattern": "^\\s{2}\"settings\\.(?:modelProvider\\.namePlaceholder|skills\\.agent\\.glm)\":",
+      "reason": "上游 4.2.0 人工翻译；GLM 只出现在模型示例（Z.ai GLM）与 provider id 键名，不是产品身份；品牌由 check-i18n-keys 单独扫描。"
+    },
+    {
       "file": "packages/services/src/session/tasksDatabase/provider-selection-v2.ts",
       "pattern": "\\[\"glm\", \"zcode\", \"nibi-agent\"\\]",
       "reason": "B02：旧 provider 选择值仍要能读。"

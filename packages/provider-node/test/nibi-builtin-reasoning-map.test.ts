@@ -134,6 +134,9 @@ describe("Todo95 专用 Map 合法请求等价", () => {
       // 依据：docs/provider-mimo-templates.md「模型及兼容边界」「验收」MIMO-01/02；
       // 独立覆盖见同目录 mimo-templates.test.ts（含 thinking.type / max_tokens 请求映射）。
       ".*mimo-v2\\.6-(?:pro|flash).*",
+      // Gemini 4 由 Google 协议 wire 与签名回放用例独立验收。
+      ".*gemini-4-(?:carbon|neon|hydrogen|argon).*",
+      ".*gemini-4-(?:carbon|neon|hydrogen|argon)(?:[.\\-:/\\[].*)?",
     ]);
     const current = ["modelApiRules", "providerSiteRules"].flatMap((scope) =>
       rules[scope]!.flatMap((rule) =>

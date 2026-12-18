@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 37,
+  "revision": 38,
   "config": {
     "providerConfigRules": {
       "templateRules": [
@@ -763,6 +763,33 @@
           }
         },
         {
+          "templateId": "google",
+          "templateNameMap": {
+            "zh-CN": "Google Gemini",
+            "en-US": "Google Gemini"
+          },
+          "config": {
+            "access": {
+              "type": "api-key",
+              "apiKeyManagementUrl": "https://aistudio.google.com/apikey"
+            },
+            "api": {
+              "type": "google-interactions",
+              "baseUrl": "https://generativelanguage.googleapis.com/v1beta"
+            },
+            "builtinModelIds": [
+              "gemini-4-carbon",
+              "gemini-4-neon",
+              "gemini-4-hydrogen",
+              "gemini-4-argon"
+            ],
+            "logo": {
+              "type": "builtin",
+              "key": "google"
+            }
+          }
+        },
+        {
           "templateId": "siliconflow-cn",
           "templateNameMap": {
             "zh-CN": "硅基流动 API（中国）",
@@ -873,7 +900,11 @@
               "minimax/minimax-m2.5",
               "xiaomi/mimo-v2.5",
               "x-ai/grok-build-0.1",
-              "x-ai/grok-4.3"
+              "x-ai/grok-4.3",
+              "google/gemini-4-carbon",
+              "google/gemini-4-neon",
+              "google/gemini-4-hydrogen",
+              "google/gemini-4-argon"
             ],
             "logo": {
               "type": "builtin",
@@ -975,6 +1006,30 @@
               "deepseek-v4-flash-vision-exp",
               "hy4-preview",
               "hy3"
+            ],
+            "logo": {
+              "type": "builtin",
+              "key": "opencode"
+            }
+          }
+        },
+        {
+          "templateId": "opencode-go-google",
+          "templateNameMap": {
+            "zh-CN": "OpenCode Go (Google)",
+            "en-US": "OpenCode Go (Google)"
+          },
+          "config": {
+            "access": {
+              "type": "api-key",
+              "apiKeyManagementUrl": "https://opencode.ai/auth"
+            },
+            "api": {
+              "type": "google-generative-ai",
+              "baseUrl": "https://opencode.ai/inference/go/google/v1beta"
+            },
+            "builtinModelIds": [
+              "gemini-4-argon"
             ],
             "logo": {
               "type": "builtin",
@@ -1094,6 +1149,33 @@
               "deepseek-v4-flash",
               "glm-5.1",
               "nemotron-3.5-lightning-free"
+            ],
+            "logo": {
+              "type": "builtin",
+              "key": "opencode"
+            }
+          }
+        },
+        {
+          "templateId": "opencode-zen-google",
+          "templateNameMap": {
+            "zh-CN": "OpenCode Zen (Google)",
+            "en-US": "OpenCode Zen (Google)"
+          },
+          "config": {
+            "access": {
+              "type": "api-key",
+              "apiKeyManagementUrl": "https://opencode.ai/auth"
+            },
+            "api": {
+              "type": "google-generative-ai",
+              "baseUrl": "https://opencode.ai/inference/google/v1beta"
+            },
+            "builtinModelIds": [
+              "gemini-4-carbon",
+              "gemini-4-neon",
+              "gemini-4-hydrogen",
+              "gemini-4-argon"
             ],
             "logo": {
               "type": "builtin",
@@ -2859,6 +2941,48 @@
               }
             }
           }
+        },
+        {
+          "modelMatch": ".*gemini-4-(?:carbon|neon|hydrogen|argon).*",
+          "config": {
+            "properties": {
+              "contextWindow": 1048576,
+              "inputFormat": {
+                "supportsImage": true,
+                "supportsVideo": true,
+                "supportsAudio": true,
+                "supportsPdf": true
+              },
+              "supportsJsonSchemaOutput": true
+            },
+            "optionSpecs": {
+              "maxOutputTokens": {
+                "max": 65536
+              },
+              "reasoningLevel": {
+                "values": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "modelMatch": ".*gemini-4-(?:neon|hydrogen).*",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ]
+              }
+            }
+          }
         }
       ],
       "modelApiRules": [
@@ -2909,6 +3033,34 @@
               },
               "maxOutputTokens": {
                 "map": "{'max_output_tokens': maxOutputTokens}"
+              }
+            }
+          }
+        },
+        {
+          "modelMatch": ".*",
+          "apiTypeMatch": "google-interactions",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "{}"
+              },
+              "maxOutputTokens": {
+                "map": "{'generation_config': {'max_output_tokens': maxOutputTokens}}"
+              }
+            }
+          }
+        },
+        {
+          "modelMatch": ".*",
+          "apiTypeMatch": "google-generative-ai",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "{}"
+              },
+              "maxOutputTokens": {
+                "map": "{'generationConfig': {'maxOutputTokens': maxOutputTokens}}"
               }
             }
           }
@@ -3678,6 +3830,28 @@
             "optionSpecs": {
               "reasoningLevel": {
                 "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
+            }
+          }
+        },
+        {
+          "modelMatch": ".*gemini-4-(?:carbon|neon|hydrogen|argon).*",
+          "apiTypeMatch": "google-interactions",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "{\n  \"generation_config\": {\n    \"thinking_level\": reasoningLevel,\n    \"thinking_summaries\": \"auto\"\n  }\n}"
+              }
+            }
+          }
+        },
+        {
+          "modelMatch": ".*gemini-4-(?:carbon|neon|hydrogen|argon).*",
+          "apiTypeMatch": "google-generative-ai",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "{\n  \"generationConfig\": {\n    \"thinkingConfig\": {\n      \"thinkingLevel\": reasoningLevel\n    }\n  }\n}"
               }
             }
           }
@@ -4795,6 +4969,18 @@
           "config": {
             "properties": {
               "supportsJsonSchemaOutput": false
+            }
+          }
+        },
+        {
+          "modelMatch": ".*gemini-4-(?:carbon|neon|hydrogen|argon)(?:[.\\-:/\\[].*)?",
+          "apiTypeMatch": "anthropic-messages",
+          "baseUrlMatch": "https://openrouter\\.ai/api(?:/v1)?/?",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "{\n  \"output_config\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
             }
           }
         }
@@ -8603,6 +8789,97 @@
                 "map": "{\"max_tokens\": maxOutputTokens}"
               }
             }
+          }
+        },
+        {
+          "templateId": "google",
+          "modelId": "gemini-4-carbon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "google",
+          "modelId": "gemini-4-neon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "google",
+          "modelId": "gemini-4-hydrogen",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "google",
+          "modelId": "gemini-4-argon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "opencode-go-google",
+          "modelId": "gemini-4-argon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "opencode-zen-google",
+          "modelId": "gemini-4-carbon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "opencode-zen-google",
+          "modelId": "gemini-4-neon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "opencode-zen-google",
+          "modelId": "gemini-4-hydrogen",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "opencode-zen-google",
+          "modelId": "gemini-4-argon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "openrouter",
+          "modelId": "google/gemini-4-carbon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "openrouter",
+          "modelId": "google/gemini-4-neon",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "openrouter",
+          "modelId": "google/gemini-4-hydrogen",
+          "config": {
+            "enabled": true
+          }
+        },
+        {
+          "templateId": "openrouter",
+          "modelId": "google/gemini-4-argon",
+          "config": {
+            "enabled": true
           }
         }
       ],

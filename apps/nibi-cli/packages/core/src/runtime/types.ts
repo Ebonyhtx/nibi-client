@@ -937,6 +937,8 @@ export interface RuntimeModelTextResult {
   providerMetadata?: Record<string, unknown>;
   reasoning?: ModelReasoningContentBlock[];
   text: string;
+  /** 只含 google 命名空间的文字签名回放数据。 */
+  textProviderReplay?: Record<string, unknown>;
   toolCalls?: ModelToolCall[];
   usage: ModelUsage;
   /** 结果来自签名修复后的重试，提交 assistant 时要记 signedReasoningReset。 */

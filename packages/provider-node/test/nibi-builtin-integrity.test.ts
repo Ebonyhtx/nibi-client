@@ -28,7 +28,13 @@ function reasoningPatch(map: string, reasoningLevel: string) {
 }
 
 describe("Nibi Built-in Provider Config 完整性", () => {
-  it.each(["anthropic-messages", "openai-chat-completions", "openai-responses"] as const)(
+  it.each([
+    "anthropic-messages",
+    "openai-chat-completions",
+    "openai-responses",
+    "google-interactions",
+    "google-generative-ai",
+  ] as const)(
     "未知模型在 %s 下拥有完整两档兜底并可进入 Registry",
     async (apiType) => {
       const source = new NodeNibiBuiltinProviderConfigSource({

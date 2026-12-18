@@ -5261,6 +5261,8 @@ const jaJP: Record<string, string> = {
   "settings.modelProvider.apiFormat.title.anthropicMessages": "Anthropic messages",
   "settings.modelProvider.apiFormat.title.chatCompletions": "Chat completions",
   "settings.modelProvider.apiFormat.title.responses": "Responses",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
   "settings.modelProvider.apiKey": "API Key",
   "settings.modelProvider.apiKeyDisabledHint":
     "このプロバイダーを有効にするには API Key を設定してください。",

@@ -114,7 +114,10 @@ export function commitAssistantToTurnRequest(
 ): boolean {
   const reasoning = result.reasoning?.filter(hasAssistantReasoningContent);
   const hasAssistantContent =
-    state.modelResponse.length > 0 || (reasoning?.length ?? 0) > 0 || (toolCalls?.length ?? 0) > 0;
+    state.modelResponse.length > 0 ||
+    Boolean(result.textProviderReplay) ||
+    (reasoning?.length ?? 0) > 0 ||
+    (toolCalls?.length ?? 0) > 0;
   if (!hasAssistantContent) return false;
   // provider result metadata 可能报告别的模型；assistant 归因必须使用
   // Turn 已绑定的 Model，避免恢复链重新引入旧的 provider-owned 模型身份。
@@ -126,6 +129,7 @@ export function commitAssistantToTurnRequest(
       reasoning,
       modelRef,
       toTokenUsageInfo(result.usage),
+      result.textProviderReplay,
     ),
   ];
   // 签名修复后成功的请求：在这一步产出的第一条 assistant 上记标记（见 withSignedReasoningReset）。

@@ -256,6 +256,7 @@ describe("发布模型规则的前后缀与覆盖顺序", () => {
         [
           "anthropic",
           "deepseek",
+          "google",
           "minimax",
           "moonshotai",
           "openai",

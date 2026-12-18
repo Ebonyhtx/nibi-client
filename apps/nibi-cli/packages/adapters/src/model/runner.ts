@@ -38,6 +38,7 @@ import { DEFAULT_MODEL_STREAM_IDLE_TIMEOUT_MS } from "./stream-idle-timeout.js";
 import { runGenerateText } from "./runner-generate.js";
 import { runStreamText } from "./runner-stream.js";
 import {
+  normalizeGoogleReplayHistory,
   normalizeOpenAiReasoningHistory,
   normalizeReasoningHistory,
 } from "./reasoning-history-normalization.js";
@@ -389,6 +390,10 @@ function projectRequestHistory(
   const targetModel = { providerId: resolved.providerId, modelId: resolved.modelId };
   if (resolved.providerKind === "openai") {
     const messages = normalizeOpenAiReasoningHistory(request.messages, targetModel);
+    return messages === request.messages ? request : { ...request, messages };
+  }
+  if (resolved.providerKind === "google") {
+    const messages = normalizeGoogleReplayHistory(request.messages, targetModel);
     return messages === request.messages ? request : { ...request, messages };
   }
   if (resolved.providerKind !== "anthropic") return request;

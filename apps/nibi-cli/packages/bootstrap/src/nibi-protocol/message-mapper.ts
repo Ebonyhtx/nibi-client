@@ -1,4 +1,5 @@
 import type { NibiMessagePart, NibiMessageWithParts, NibiToolState } from "@nibi/shared";
+import { PROVIDER_REPLAY_PART_METADATA_KEY } from "@nibi/contracts";
 import type { MessagePart, MessageWithParts, ToolState } from "@nibi/contracts";
 import { shouldHideInvalidToolCallFromProduct } from "../tool-call-product-visibility.js";
 
@@ -71,7 +72,7 @@ function mapMessagePart(part: MessagePart): NibiMessagePart {
       return {
         ...base,
         ignored: part.ignored,
-        metadata: part.metadata,
+        metadata: mapTextPartMetadata(part.metadata),
         synthetic: part.synthetic,
         text: part.text,
         type: "text",
@@ -202,16 +203,33 @@ function mapMessagePart(part: MessagePart): NibiMessagePart {
   }
 }
 
+// providerToolName 只用于 Agent cold hydration 恢复模型原始空名；App 使用 ToolPart.tool 的
+// non-empty 占位值。providerReplay 是只给模型回放的 Gemini 签名，两者都是 Agent 内部字段，
+// 不能投影到公共协议。
+const TOOL_PART_INTERNAL_METADATA_KEYS = ["providerToolName", PROVIDER_REPLAY_PART_METADATA_KEY];
+const TEXT_PART_INTERNAL_METADATA_KEYS = [PROVIDER_REPLAY_PART_METADATA_KEY];
+
 function mapToolPartMetadata(
   metadata: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined {
-  if (!metadata || !Object.prototype.hasOwnProperty.call(metadata, "providerToolName")) {
+  return withoutInternalPartMetadata(metadata, TOOL_PART_INTERNAL_METADATA_KEYS);
+}
+
+function mapTextPartMetadata(
+  metadata: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  return withoutInternalPartMetadata(metadata, TEXT_PART_INTERNAL_METADATA_KEYS);
+}
+
+function withoutInternalPartMetadata(
+  metadata: Record<string, unknown> | undefined,
+  internalKeys: readonly string[],
+): Record<string, unknown> | undefined {
+  if (!metadata || !internalKeys.some((key) => Object.hasOwn(metadata, key))) {
     return metadata;
   }
-  // providerToolName 只用于 Agent cold hydration 恢复模型原始空名；App 使用
-  // ToolPart.tool 的 non-empty 占位值，不能把内部 provider 字段投影到公共协议。
   const visibleMetadata = { ...metadata };
-  delete visibleMetadata.providerToolName;
+  for (const key of internalKeys) delete visibleMetadata[key];
   return Object.keys(visibleMetadata).length > 0 ? visibleMetadata : undefined;
 }
 

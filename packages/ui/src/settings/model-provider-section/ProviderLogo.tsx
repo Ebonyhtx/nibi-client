@@ -16,6 +16,7 @@ import stepFunLogo from "@/assets/provider-icons/model-provider-stepfun.png";
 import tencentCloudLogo from "@/assets/provider-icons/model-provider-tencent-cloud.png";
 import volcengineLogo from "@/assets/provider-icons/model-provider-volcengine.png";
 import xAiLogo from "@/assets/provider-icons/model-provider-xai.png";
+import googleLogo from "@/assets/provider-icons/model-provider-google.png";
 import xiaomiMimoLogo from "@/assets/provider-icons/model-provider-xiaomi-mimo.png";
 import zaiLogo from "@/assets/provider-icons/model-provider-zai-app.png";
 import openrouterLight from "@/assets/provider-icons/model-provider-openrouter-light.svg";
@@ -47,6 +48,7 @@ const BUILTIN_PROVIDER_LOGO_ASSETS: Readonly<Record<string, BuiltinProviderLogoA
   openai: { light: openAiLogo },
   anthropic: { light: anthropicLogo },
   xai: { light: xAiLogo },
+  google: { light: googleLogo },
   openrouter: { light: openrouterLight, dark: openrouterDark },
   opencode: { light: opencodeLight, dark: opencodeDark },
 };

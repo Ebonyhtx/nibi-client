@@ -1,3 +1,4 @@
+import { providerReplayPartMetadata } from "@nibi/contracts";
 import { traceContextToLogContext, TurnMachineImpl } from "../deps.js";
 import type {
   MessageId,
@@ -133,6 +134,7 @@ export async function settleToolResults(
             ...(toolCallById.get(result.toolCallId)?.modelCallWrapper
               ? { modelCallWrapper: toolCallById.get(result.toolCallId)?.modelCallWrapper }
               : {}),
+            ...providerReplayPartMetadata(toolCallById.get(result.toolCallId)?.providerReplay),
           },
           state: result.success
             ? {

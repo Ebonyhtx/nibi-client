@@ -10,6 +10,7 @@ import { BUILTIN_MODEL_PROVIDER_IDS } from "@nibi/shared";
 import { inspectProviderFailure } from "./failure-classifier.js";
 import { getHttpResponseStatus, getStatusCode, unwrapRetryError } from "./failure-inspection.js";
 import type { AiSdkProviderKind } from "./model-execution.js";
+import { hasGoogleSignature, withoutGoogleSignature } from "./runner-normalization.js";
 import { hasOpenAiEncryptedReasoning } from "./transform.js";
 
 const EMPTY_ASSISTANT_CONTENT_FALLBACK = "(no content)";
@@ -225,6 +226,62 @@ export function normalizeOpenAiReasoningHistory(
 // assistant 轮次，不需要 Anthropic 那样补占位文本。
 function removeOpenAiEncryptedReasoning(messages: ModelInputMessage[]): ModelInputMessage[] {
   return filterReasoningBlocks(messages, hasOpenAiEncryptedReasoning);
+}
+
+/**
+ * Gemini 签名（推理、文字、工具调用上）只对生成它的模型有效。目标是 Google 协议时，来自其他
+ * Provider/模型的历史去掉签名，内容保留；兼容判断与签名推理相同。只在 Google 目标上执行，
+ * 其他协议的历史投影不经过这里。
+ */
+export function normalizeGoogleReplayHistory(
+  messages: ModelInputMessage[],
+  targetModel: { modelId: ModelId; providerId: ModelProviderId },
+): ModelInputMessage[] {
+  let result: ModelInputMessage[] | undefined;
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!;
+    if (message.role !== "assistant") continue;
+    if (
+      message.providerId &&
+      message.modelId &&
+      message.modelId === targetModel.modelId &&
+      areReasoningProvidersCompatible(message.providerId, targetModel.providerId)
+    ) {
+      continue;
+    }
+    const stripped = withoutGoogleReplay(message);
+    if (stripped === message) continue;
+    result ??= messages.slice();
+    result[index] = stripped;
+  }
+  return result ?? messages;
+}
+
+function withoutGoogleReplay(message: ModelInputMessage): ModelInputMessage {
+  let changed = false;
+  const content = Array.isArray(message.content)
+    ? message.content.map((block) => {
+        if (block.type === "text" && block.providerReplay) {
+          changed = true;
+          const { providerReplay: _dropped, ...rest } = block;
+          return rest;
+        }
+        if (block.type === "reasoning" && hasGoogleSignature(block.providerOptions)) {
+          changed = true;
+          const providerOptions = withoutGoogleSignature(block.providerOptions ?? {});
+          const { providerOptions: _old, ...rest } = block;
+          return providerOptions ? { ...rest, providerOptions } : rest;
+        }
+        return block;
+      })
+    : message.content;
+  const toolCalls = message.toolCalls?.map((call) => {
+    if (!call.providerReplay) return call;
+    changed = true;
+    const { providerReplay: _dropped, ...rest } = call;
+    return rest;
+  });
+  return changed ? { ...message, content, ...(toolCalls ? { toolCalls } : {}) } : message;
 }
 
 function areReasoningProvidersCompatible(

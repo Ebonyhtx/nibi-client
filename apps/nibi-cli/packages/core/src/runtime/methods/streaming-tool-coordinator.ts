@@ -1,3 +1,4 @@
+import { providerReplayPartMetadata } from "@nibi/contracts";
 import { resolveDeferredToolCall } from "../../tool/deferred-call.js";
 import type { ToolSearchExecutionContext } from "@nibi/contracts";
 import { TurnMachineImpl, createPartId } from "../deps.js";
@@ -336,9 +337,15 @@ async function executeDuringStream(
           callID: toolCall.id,
           declarationIndex: options.declarationIndex,
           tool: toolCall.name,
-          metadata: toolCall.modelCallWrapper
-            ? { modelCallWrapper: toolCall.modelCallWrapper }
-            : undefined,
+          metadata:
+            toolCall.modelCallWrapper || toolCall.providerReplay
+              ? {
+                  ...(toolCall.modelCallWrapper
+                    ? { modelCallWrapper: toolCall.modelCallWrapper }
+                    : {}),
+                  ...providerReplayPartMetadata(toolCall.providerReplay),
+                }
+              : undefined,
           state: {
             status: "running",
             input,

@@ -5,6 +5,8 @@ export const providerApiTypeDataSchema = z.enum([
   "anthropic-messages",
   "openai-chat-completions",
   "openai-responses",
+  "google-interactions",
+  "google-generative-ai",
 ]);
 export const providerGroupDataSchema = z.enum([
   "standard-personal",

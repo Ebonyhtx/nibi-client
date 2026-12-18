@@ -173,6 +173,21 @@ describe("ProviderConfig access / api boundaries", () => {
     ).toThrow();
   });
 
+  it.each(["google-interactions", "google-generative-ai"] as const)(
+    "接受 Google 原生协议 %s",
+    (apiType) => {
+      expect(
+        parseProviderConfig({
+          access: { type: "api-key", apiKey: "secret" },
+          api: { type: apiType, baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+        }).toJSON(),
+      ).toEqual({
+        access: { type: "api-key", apiKey: "secret" },
+        api: { type: apiType, baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+      });
+    },
+  );
+
   it("visibility 遵循 Provider Overlay 顺序并默认可见", () => {
     const builtIn = new ProviderConfig({ visibility: "hidden" });
 

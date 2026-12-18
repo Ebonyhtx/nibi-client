@@ -10,7 +10,11 @@ import { runtimeInputMetadata } from "./runtime-input-presentation.js";
 // Session History Hydration - rebuild provider-visible context
 // ============================================================
 
-import { modelMessageContentToText, selectActiveConversationBranch } from "@nibi/contracts";
+import {
+  modelMessageContentToText,
+  providerReplayFromPartMetadata,
+  selectActiveConversationBranch,
+} from "@nibi/contracts";
 import type {
   Logger,
   MessagePart,
@@ -152,12 +156,14 @@ export async function hydrateMessageHistoryFromSession(input: {
     }
 
     const text = assistantTextFromParts(parts);
+    const textProviderReplay = assistantTextReplayFromParts(parts);
     const reasoning = assistantReasoningFromParts(parts);
     const toolParts = selectToolPartsForHistory(parts.filter(isToolPart));
     // live history 会保留带合法 provider usage 的空 assistant 作为估算锚点，
     // 旧 hydration 却无条件丢弃它，导致重启前后的 context estimate 不一致。
     if (
       text.trim().length === 0 &&
+      !textProviderReplay &&
       reasoning.length === 0 &&
       toolParts.length === 0 &&
       !persistedTokenUsageBaseline(message.info.tokens)
@@ -165,6 +171,7 @@ export async function hydrateMessageHistoryFromSession(input: {
       continue;
     }
 
+    const messageMetadata = message.info.metadata as Record<string, unknown> | undefined;
     input.history.addAssistant(
       text,
       toolParts.map(
@@ -173,6 +180,9 @@ export async function hydrateMessageHistoryFromSession(input: {
           input: part.state.input,
           modelCallWrapper: modelCallWrapperFromPart(part),
           name: historyToolNameFromPart(part),
+          ...(providerReplayFromPartMetadata(part.metadata)
+            ? { providerReplay: providerReplayFromPartMetadata(part.metadata) }
+            : {}),
         }),
       ),
       reasoning,
@@ -181,8 +191,13 @@ export async function hydrateMessageHistoryFromSession(input: {
         : undefined,
       message.info.tokens,
       // 签名修复后成功的那一步：标记回到这条消息拆出的 assistant，与 live 提交时一致。
-      (message.info.metadata as Record<string, unknown> | undefined)?.signedReasoningReset === true
-        ? { signedReasoningReset: true }
+      messageMetadata?.signedReasoningReset === true || textProviderReplay
+        ? {
+            ...(messageMetadata?.signedReasoningReset === true
+              ? { signedReasoningReset: true }
+              : {}),
+            ...(textProviderReplay ? { textProviderReplay } : {}),
+          }
         : undefined,
     );
     appliedMessageCount++;
@@ -568,6 +583,17 @@ function assistantTextFromParts(parts: MessagePart[]): string {
   }
 
   return chunks.join("\n\n");
+}
+
+function assistantTextReplayFromParts(parts: MessagePart[]): Record<string, unknown> | undefined {
+  let replay: Record<string, unknown> | undefined;
+  for (const part of parts) {
+    if (part.type === "text" && !part.ignored) {
+      const candidate = providerReplayFromPartMetadata(part.metadata);
+      if (candidate) replay = candidate;
+    }
+  }
+  return replay;
 }
 
 function assistantReasoningFromParts(parts: MessagePart[]): ModelReasoningContentBlock[] {

@@ -13,6 +13,7 @@ import { resolveAnthropicRequestMetadataUserId } from "./anthropic-request-metad
 import { createGenerateTextOptions } from "./runner-options.js";
 import { detectProviderBusinessFinishError } from "./provider-finish-business-error.js";
 import {
+  extractGoogleTextProviderReplay,
   normalizeReasoning,
   normalizeSources,
   normalizeToolCalls,
@@ -227,6 +228,7 @@ export async function runGenerateText(input: {
         ? serializeStructuredOutput(result)
         : result.text;
       const reasoning = normalizeReasoning(result.reasoning);
+      const textProviderReplay = extractGoogleTextProviderReplay(result);
       const contextError = createEmptyContextExceededError({
         finishReason: result.finishReason,
         rawFinishReason: result.rawFinishReason ?? result.providerMetadata?.rawFinishReason,
@@ -347,6 +349,7 @@ export async function runGenerateText(input: {
         toolResults,
         sources,
         providerMetadata: result.providerMetadata as Record<string, unknown> | undefined,
+        ...(textProviderReplay ? { textProviderReplay } : {}),
         // 修复后的重试成功：core 在产出的 assistant 上记标记，之后的请求不再发被拒的块。
         ...(signatureRepairAttempted ? { signedReasoningReset: true } : {}),
       };

@@ -351,6 +351,11 @@ export interface ModelToolCall {
   name: string;
   input: unknown;
   providerExecuted?: boolean;
+  /**
+   * Provider 要求原样回传的不透明数据，只含 `google` 命名空间（Gemini thoughtSignature）。
+   * 其他 Provider 的 metadata 不进入这里，避免改变已有协议的回放请求。
+   */
+  providerReplay?: Record<string, unknown>;
 }
 
 export type AttachmentKind = "local_file" | "resource" | "inline";
@@ -371,6 +376,8 @@ export interface AttachmentRef {
 export interface ModelTextContentBlock {
   type: "text";
   text: string;
+  /** 只含 `google` 命名空间的回放数据（Gemini 文字 thoughtSignature）。 */
+  providerReplay?: Record<string, unknown>;
 }
 
 export interface ModelReasoningContentBlock {
@@ -427,6 +434,26 @@ export interface ModelCacheControl {
   type: "ephemeral";
   ttl?: "5m" | "1h";
   scope?: "global" | "org";
+}
+
+/** Text / Tool Part 的 metadata 中保存 providerReplay 的键。 */
+export const PROVIDER_REPLAY_PART_METADATA_KEY = "providerReplay";
+
+/** 从 Part.metadata 读取 providerReplay；不是对象时视为没有。 */
+export function providerReplayFromPartMetadata(
+  metadata: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  const value = metadata?.[PROVIDER_REPLAY_PART_METADATA_KEY];
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** 生成写入 Part.metadata 的片段；没有 providerReplay 时返回空对象，已有协议写入内容不变。 */
+export function providerReplayPartMetadata(
+  providerReplay: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  return providerReplay ? { [PROVIDER_REPLAY_PART_METADATA_KEY]: providerReplay } : {};
 }
 
 export interface ModelInputMessage {
@@ -749,6 +776,8 @@ export interface ModelTextResult {
   toolResults?: ModelToolResult[];
   sources?: ModelSource[];
   providerMetadata?: Record<string, unknown>;
+  /** 只含 `google` 命名空间的文字签名回放数据（非流式结果用）。 */
+  textProviderReplay?: Record<string, unknown>;
   /** 本次结果来自签名修复后的重试：调用方要在产出的 assistant 上记 signedReasoningReset。 */
   signedReasoningReset?: boolean;
 }
@@ -793,15 +822,21 @@ export type ModelStreamEvent =
   | {
       type: "text_start";
       id: string;
+      /** 只含 `google` 命名空间的回放数据；流式下 Gemini 把文字签名放在 start / delta 上。 */
+      providerReplay?: Record<string, unknown>;
     }
   | {
       type: "text_delta";
       id?: string;
       text: string;
+      /** 同 text_start.providerReplay；可能出现在空文字 delta 上。 */
+      providerReplay?: Record<string, unknown>;
     }
   | {
       type: "text_end";
       id: string;
+      /** 只含 `google` 命名空间的回放数据，语义同 ModelTextContentBlock.providerReplay。 */
+      providerReplay?: Record<string, unknown>;
     }
   | {
       type: "reasoning_start";
@@ -904,6 +939,7 @@ const modelMessageContentBlockJsonSchema = {
       properties: {
         type: { enum: ["text"] },
         text: { type: "string" },
+        providerReplay: { type: "object" },
       },
     },
     {

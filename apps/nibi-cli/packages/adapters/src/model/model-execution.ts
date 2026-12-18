@@ -5,6 +5,7 @@ import { withoutRequestVerificationHeaders } from "@nibi/shared";
 // ============================================================
 
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
@@ -36,7 +37,11 @@ import {
   withoutModelQuerySourceHeader,
 } from "./model-request-headers.js";
 
-export type AiSdkProviderKind = "openai" | "anthropic" | "openai-compatible";
+export type AiSdkProviderKind = "openai" | "anthropic" | "openai-compatible" | "google";
+
+/** Google 两个协议共用 `kind: "google"`，由 providerOptions.apiFormat 区分。 */
+export const GOOGLE_INTERACTIONS_API_FORMAT = "google-interactions";
+export const GOOGLE_GENERATIVE_AI_API_FORMAT = "google-generative-ai";
 
 export type EnvRecord = Record<string, string | undefined>;
 
@@ -334,6 +339,20 @@ export class AiSdkModelExecution {
         return provider as LanguageModelFactory;
       }
 
+      case "google": {
+        const provider = createGoogleGenerativeAI({
+          apiKey,
+          baseURL: providerConfig.baseURL,
+          fetch: optionFetch,
+          headers,
+        });
+        return (
+          providerConfig.providerOptions?.apiFormat === GOOGLE_INTERACTIONS_API_FORMAT
+            ? (modelId: string) => provider.interactions(modelId)
+            : (modelId: string) => provider(modelId)
+        ) as LanguageModelFactory;
+      }
+
       case "openai-compatible": {
         const provider = createOpenAICompatible<string, string, string, string>({
           name: providerConfig.name ?? providerId,
@@ -390,7 +409,12 @@ function toAiSdkProviderConfig(
       : {}),
     baseURL: config.api.baseUrl,
     ...(config.api.headers ? { headers: { ...config.api.headers } } : {}),
-    providerOptions: { apiFormat: config.api.type },
+    // Interactions 强制无状态：SDK 默认不传 store，服务端会保存对话；
+    // NIBI 自己持有完整历史，固定 store=false。
+    providerOptions:
+      config.api.type === GOOGLE_INTERACTIONS_API_FORMAT
+        ? { apiFormat: config.api.type, google: { store: false } }
+        : { apiFormat: config.api.type },
     access: config.access,
   };
   switch (config.api.type) {
@@ -400,6 +424,9 @@ function toAiSdkProviderConfig(
       return { kind: "openai", ...common };
     case "openai-chat-completions":
       return { kind: "openai-compatible", name: providerId, ...common };
+    case GOOGLE_INTERACTIONS_API_FORMAT:
+    case GOOGLE_GENERATIVE_AI_API_FORMAT:
+      return { kind: "google", ...common };
   }
   throw new Error(`Unsupported Provider API type: ${String(config.api.type)}`);
 }

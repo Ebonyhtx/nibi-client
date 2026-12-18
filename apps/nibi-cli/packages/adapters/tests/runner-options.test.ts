@@ -42,17 +42,19 @@ describe("shouldIncludeStreamResponseBody", () => {
 });
 
 describe("isOpenCodeGoBaseUrl", () => {
-  it.each(["https://opencode.ai/zen/go/v1", "https://api.opencode.ai/zen/go/v1/"])(
-    "matches OpenCode Go host and path boundaries: %s",
-    (baseURL) => {
-      expect(isOpenCodeGoBaseUrl(baseURL)).toBe(true);
-    },
-  );
+  it.each([
+    "https://opencode.ai/zen/go/v1",
+    "https://api.opencode.ai/zen/go/v1/",
+    "https://opencode.ai/inference/go/google/v1beta",
+  ])("matches OpenCode Go host and path boundaries: %s", (baseURL) => {
+    expect(isOpenCodeGoBaseUrl(baseURL)).toBe(true);
+  });
 
   it.each([
     "https://opencode.ai/zen/v1",
     "https://opencode.ai/zen/go/v2",
     "https://opencode.ai.example/zen/go/v1",
+    "https://opencode.ai/inference/google/v1beta",
     "not a url",
     undefined,
   ])("rejects unrelated OpenCode endpoints: %s", (baseURL) => {

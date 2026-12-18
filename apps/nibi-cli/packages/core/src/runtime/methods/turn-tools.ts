@@ -1,4 +1,4 @@
-import type { ToolSearchExecutionContext } from "@nibi/contracts";
+import { providerReplayPartMetadata, type ToolSearchExecutionContext } from "@nibi/contracts";
 import { createPartId, TurnMachineImpl } from "../deps.js";
 import type {
   MessageId,
@@ -51,6 +51,7 @@ export async function executeToolCallsForModelStep(
     name: tc.name,
     input: tc.input,
     ...(tc.modelCallWrapper ? { modelCallWrapper: tc.modelCallWrapper } : {}),
+    ...(tc.providerReplay ? { providerReplay: tc.providerReplay } : {}),
   }));
   const streamedResultsById = new Map(
     (options.streamedToolResults ?? []).map((entry) => [entry.toolCallId, entry]),
@@ -189,6 +190,7 @@ export async function executeToolCallsForModelStep(
                 ...(toolCall.modelCallWrapper
                   ? { modelCallWrapper: toolCall.modelCallWrapper }
                   : {}),
+                ...providerReplayPartMetadata(toolCall.providerReplay),
               },
               state: {
                 status: "running",

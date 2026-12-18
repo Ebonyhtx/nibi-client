@@ -200,6 +200,8 @@ describe("project config allowlist (PROJECT-CONFIG)", () => {
       expect(result.config.toolConcurrency.maxConcurrency).toBe(10);
       expect(result.config.modelAnomalyGuard).toEqual({
         repeatedToolCallWarningThreshold: 3,
+        repeatedToolResultWarningThreshold: 2,
+        repetitionLoopMaxResends: 2,
         maxBudgetWarningsPerTurn: 3,
       });
       expect(result.config.ui).toEqual({ locale: "auto", theme: "auto" });

@@ -53,6 +53,7 @@ export async function persistCompletedAssistantStep(
         undefined,
         model,
         toTokenUsageInfo(options.result.usage),
+        options.result.textProviderReplay,
       ),
     ]);
     committed = true;

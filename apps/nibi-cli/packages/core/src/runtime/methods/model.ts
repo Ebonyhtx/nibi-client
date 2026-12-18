@@ -167,6 +167,7 @@ export async function runModelTextRequest(
   let finishReason = "unknown";
   let usage: ModelUsage = {};
   let providerMetadata: Record<string, unknown> | undefined;
+  let textProviderReplay: Record<string, unknown> | undefined;
   let signedReasoningReset = false;
   const reasoning: ModelReasoningContentBlock[] = [];
   const reasoningById = new Map<string, ModelReasoningContentBlock>();
@@ -252,6 +253,7 @@ export async function runModelTextRequest(
         }
 
         case "text_start": {
+          if (event.providerReplay) textProviderReplay = event.providerReplay;
           await enqueueStreamingEvent({
             assistantMessageId: options.assistantMessageId,
             delta: "",
@@ -262,6 +264,7 @@ export async function runModelTextRequest(
         }
 
         case "text_delta": {
+          if (event.providerReplay) textProviderReplay = event.providerReplay;
           text += event.text;
           options.onStreamTextDelta?.(event.text);
           publishStreamSnapshot();
@@ -275,6 +278,7 @@ export async function runModelTextRequest(
         }
 
         case "text_end": {
+          if (event.providerReplay) textProviderReplay = event.providerReplay;
           await enqueueStreamingEvent({
             assistantMessageId: options.assistantMessageId,
             delta: "",
@@ -527,6 +531,7 @@ export async function runModelTextRequest(
     text,
     toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
     usage,
+    ...(textProviderReplay ? { textProviderReplay } : {}),
     ...(signedReasoningReset ? { signedReasoningReset } : {}),
   };
 }

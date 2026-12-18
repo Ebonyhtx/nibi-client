@@ -164,6 +164,7 @@
       "deepmerge-ts": "8.0.0",
       "linkify-it": "5.0.2",
       "@ai-sdk/provider-utils": "4.0.39",
+      "@ai-sdk/google>@ai-sdk/provider-utils": "4.0.69",
       "brace-expansion@1": "1.1.21",
       "brace-expansion@2": "2.1.7",
       "cross-spawn": "7.1.2",

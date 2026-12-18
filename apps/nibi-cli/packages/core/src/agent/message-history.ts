@@ -28,6 +28,8 @@ export interface ToolCallInput {
   id: string;
   name: string;
   input: unknown;
+  /** 只含 google 命名空间的签名回放数据，语义同 ModelToolCall.providerReplay。 */
+  providerReplay?: Record<string, unknown>;
 }
 
 // 仅模型协议出口和原始调用诊断使用；内部消费者始终读取目标 name/input。
@@ -37,6 +39,7 @@ export function toModelToolCall(call: ToolCallInput): ModelToolCall {
     id: call.id,
     name: call.modelCallWrapper,
     input: { name: call.name, input: call.input },
+    ...(call.providerReplay ? { providerReplay: call.providerReplay } : {}),
   };
 }
 
@@ -134,7 +137,7 @@ export interface MessageHistory {
     reasoning?: ReasoningContentInput[],
     model?: Pick<Model, "providerId" | "modelId">,
     tokens?: TokenUsageInfo,
-    options?: { signedReasoningReset?: boolean },
+    options?: { signedReasoningReset?: boolean; textProviderReplay?: Record<string, unknown> },
   ): void;
 
   // Add tool result
@@ -222,24 +225,33 @@ export class MessageHistoryImpl implements MessageHistory {
     reasoning?: ReasoningContentInput[],
     model?: Pick<Model, "providerId" | "modelId">,
     tokens?: TokenUsageInfo,
-    options?: { signedReasoningReset?: boolean },
+    options?: { signedReasoningReset?: boolean; textProviderReplay?: Record<string, unknown> },
   ): void {
     const reasoningBlocks = reasoning?.map((block) => cloneReasoningBlock(block)) ?? [];
+    const textProviderReplay = options?.textProviderReplay;
+    const textBlock =
+      content.length > 0 || textProviderReplay
+        ? [
+            {
+              type: "text" as const,
+              text: content,
+              ...(textProviderReplay ? { providerReplay: textProviderReplay } : {}),
+            },
+          ]
+        : [];
     this.entries.push({
       message: {
         role: "assistant",
         content:
-          reasoningBlocks.length > 0
-            ? [
-                ...reasoningBlocks,
-                ...(content.length > 0 ? [{ type: "text" as const, text: content }] : []),
-              ]
+          reasoningBlocks.length > 0 || textProviderReplay
+            ? [...reasoningBlocks, ...textBlock]
             : content,
         toolCalls: toolCalls?.map((tc) => ({
           id: tc.id,
           name: tc.name,
           input: tc.input,
           ...(tc.modelCallWrapper ? { modelCallWrapper: tc.modelCallWrapper } : {}),
+          ...(tc.providerReplay ? { providerReplay: tc.providerReplay } : {}),
         })),
         ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
         // 冷恢复：签名修复后成功的那一步（AssistantMessageInfo.metadata），与 live 提交一致。
@@ -400,23 +412,32 @@ export function createRuntimeAssistantEntry(
   reasoning?: readonly ReasoningContentInput[],
   model?: Pick<Model, "providerId" | "modelId">,
   tokens?: TokenUsageInfo,
+  textProviderReplay?: Record<string, unknown>,
 ): RuntimeMessageMessageEntry {
   const reasoningBlocks = reasoning?.map((block) => cloneReasoningBlock(block)) ?? [];
+  const textBlock =
+    content.length > 0 || textProviderReplay
+      ? [
+          {
+            type: "text" as const,
+            text: content,
+            ...(textProviderReplay ? { providerReplay: textProviderReplay } : {}),
+          },
+        ]
+      : [];
   return {
     message: {
       role: "assistant",
       content:
-        reasoningBlocks.length > 0
-          ? [
-              ...reasoningBlocks,
-              ...(content.length > 0 ? [{ type: "text" as const, text: content }] : []),
-            ]
+        reasoningBlocks.length > 0 || textProviderReplay
+          ? [...reasoningBlocks, ...textBlock]
           : content,
       toolCalls: toolCalls?.map((toolCall) => ({
         id: toolCall.id,
         name: toolCall.name,
         input: toolCall.input,
         ...(toolCall.modelCallWrapper ? { modelCallWrapper: toolCall.modelCallWrapper } : {}),
+        ...(toolCall.providerReplay ? { providerReplay: toolCall.providerReplay } : {}),
       })),
       ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
     },

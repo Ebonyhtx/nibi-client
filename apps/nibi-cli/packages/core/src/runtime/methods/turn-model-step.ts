@@ -1,7 +1,7 @@
 import type { ToolSearchExecutionContext } from "@nibi/contracts";
 import { getTurnTools } from "./turn-tool-visibility.js";
 
-import { beginLocalTurnPreparation } from "@nibi/contracts";
+import { beginLocalTurnPreparation, providerReplayPartMetadata } from "@nibi/contracts";
 import {
   CompactTrigger,
   CoreErrorType,
@@ -599,7 +599,7 @@ async function runModelBackedTurnStepImpl(
       modelTraceContext,
     );
   }
-  if (state.modelResponse.length > 0) {
+  if (state.modelResponse.length > 0 || result.textProviderReplay) {
     await this.persistPart(
       {
         id: createPartId(),
@@ -607,6 +607,9 @@ async function runModelBackedTurnStepImpl(
         messageID: assistantMessageId,
         type: "text",
         text: state.modelResponse,
+        ...(result.textProviderReplay
+          ? { metadata: providerReplayPartMetadata(result.textProviderReplay) }
+          : {}),
         time: {
           start: modelStartedAt,
           end: Date.now(),

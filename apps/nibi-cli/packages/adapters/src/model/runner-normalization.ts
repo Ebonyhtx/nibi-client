@@ -39,6 +39,25 @@ export function normalizeUsage(usage?: Partial<LanguageModelUsage>): ModelUsage 
   };
 }
 
+/**
+ * 从非流式 generateText 结果里取出文字 part 的 Google 签名。
+ * NIBI 单个 assistant 只持久化一段文字；有多个文字 part 时取最后一个带签名的。
+ */
+export function extractGoogleTextProviderReplay(
+  result: AiSdkGenerateTextResult,
+): Record<string, unknown> | undefined {
+  const content = (result as unknown as { content?: unknown[] }).content;
+  if (!Array.isArray(content)) return undefined;
+  let replay: Record<string, unknown> | undefined;
+  for (const part of content) {
+    const record = asRecord(part);
+    if (stringProperty(record, "type") !== "text") continue;
+    const candidate = extractGoogleProviderReplay(record?.providerMetadata);
+    if (candidate) replay = candidate;
+  }
+  return replay;
+}
+
 export function normalizeReasoning(
   reasoning?: readonly {
     providerMetadata?: unknown;
@@ -66,24 +85,33 @@ export function toModelStreamEvent(chunk: TextStreamPart<ToolSet>): ModelStreamE
         type: "start",
       };
 
-    case "text-start":
+    case "text-start": {
+      const providerReplay = extractGoogleProviderReplay(chunk.providerMetadata);
       return {
         type: "text_start",
         id: chunk.id,
+        ...(providerReplay ? { providerReplay } : {}),
       };
+    }
 
-    case "text-delta":
+    case "text-delta": {
+      const providerReplay = extractGoogleProviderReplay(chunk.providerMetadata);
       return {
         type: "text_delta",
         id: chunk.id,
         text: chunk.text,
+        ...(providerReplay ? { providerReplay } : {}),
       };
+    }
 
-    case "text-end":
+    case "text-end": {
+      const providerReplay = extractGoogleProviderReplay(chunk.providerMetadata);
       return {
         type: "text_end",
         id: chunk.id,
+        ...(providerReplay ? { providerReplay } : {}),
       };
+    }
 
     case "reasoning-start":
       return {
@@ -137,6 +165,7 @@ export function toModelStreamEvent(chunk: TextStreamPart<ToolSet>): ModelStreamE
       };
 
     case "tool-call": {
+      const providerReplay = extractGoogleProviderReplay(chunk.providerMetadata);
       return {
         type: "tool_call",
         toolCall: {
@@ -147,6 +176,8 @@ export function toModelStreamEvent(chunk: TextStreamPart<ToolSet>): ModelStreamE
           // 执行参数只取 AI SDK final tool-call，避免从展示用 delta 猜测输入，
           // 也避免 stream/model-io 多次解析并重复告警。
           input: chunk.input,
+          // Gemini 当前轮 functionCall 缺签名会被 400，签名必须随调用保存并回放。
+          ...(providerReplay ? { providerReplay } : {}),
         },
       };
     }
@@ -186,6 +217,7 @@ export function normalizeToolCalls(
       input?: unknown;
       args?: unknown;
       providerExecuted?: boolean;
+      providerMetadata?: unknown;
     };
     const id = value.toolCallId ?? value.id ?? crypto.randomUUID();
     const name = normalizeModelToolName(value.toolName ?? value.name, {
@@ -194,6 +226,7 @@ export function normalizeToolCalls(
       toolCallId: id,
       toolCallIndex: index,
     });
+    const providerReplay = extractGoogleProviderReplay(value.providerMetadata);
 
     return {
       id,
@@ -206,6 +239,7 @@ export function normalizeToolCalls(
         source: "generateText",
         toolName: name,
       }),
+      ...(providerReplay ? { providerReplay } : {}),
     };
   });
 }
@@ -299,4 +333,46 @@ function buildFinishProviderMetadata(
   };
 
   return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+/**
+ * Gemini 签名回放：只搬运 google 命名空间里的两个签名字段。
+ * 其他 Provider 的 metadata（例如 Responses 的 itemId）若一起回放，会改变已有协议的请求。
+ */
+const GOOGLE_NAMESPACE = "google";
+const GOOGLE_SIGNATURE_KEYS = ["thoughtSignature", "signature"] as const;
+
+export type GoogleProviderReplay = { readonly google: Readonly<Record<string, string>> };
+
+/** 从 AI SDK part 的 providerMetadata 中取出需要回放的 Google 签名；没有时返回 undefined。 */
+export function extractGoogleProviderReplay(
+  providerMetadata: unknown,
+): GoogleProviderReplay | undefined {
+  const google = isRecord(providerMetadata) ? providerMetadata[GOOGLE_NAMESPACE] : undefined;
+  if (!isRecord(google)) return undefined;
+  const signatures: Record<string, string> = {};
+  for (const key of GOOGLE_SIGNATURE_KEYS) {
+    const value = google[key];
+    if (typeof value === "string" && value.length > 0) signatures[key] = value;
+  }
+  return Object.keys(signatures).length > 0 ? { google: signatures } : undefined;
+}
+
+/** 回放数据或推理 providerOptions 中是否含 Google 签名；用于跨模型清理。 */
+export function hasGoogleSignature(providerOptions: unknown): boolean {
+  return extractGoogleProviderReplay(providerOptions) !== undefined;
+}
+
+/** 删除 providerOptions 中的 Google 签名字段；其余命名空间与字段保持原样。 */
+export function withoutGoogleSignature(
+  providerOptions: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const google = providerOptions[GOOGLE_NAMESPACE];
+  if (!isRecord(google)) return providerOptions;
+  const rest = { ...google };
+  for (const key of GOOGLE_SIGNATURE_KEYS) delete rest[key];
+  const next: Record<string, unknown> = { ...providerOptions };
+  if (Object.keys(rest).length > 0) next[GOOGLE_NAMESPACE] = rest;
+  else delete next[GOOGLE_NAMESPACE];
+  return Object.keys(next).length > 0 ? next : undefined;
 }
