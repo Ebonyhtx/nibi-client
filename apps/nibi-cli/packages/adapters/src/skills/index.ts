@@ -18,6 +18,8 @@ import { resolveDefaultSkillRoots, type SkillRootResolutionOptions } from "./roo
 import { scanSkillFilesUnderRoot } from "./scan.js";
 
 const MAX_DESCRIPTION_LENGTH = 1024;
+const HIGH_SURROGATE_MIN = 0xd800;
+const HIGH_SURROGATE_MAX = 0xdbff;
 const SAFE_FRONTMATTER_KEYS = new Set([
   "name",
   "description",
@@ -136,6 +138,30 @@ export class NodeSkillAdapter implements SkillPort {
       // 一并拒绝）；用户级根保持跟随，symlink 技能导入能力不变。
       return await scanSkillFilesUnderRoot(skillRoot.path, {
         followSymbolicLinks: skillRoot.source !== "plugin",
+        onEntryError:
+          skillRoot.source === "plugin"
+            ? undefined
+            : (path, error) => {
+                // 条目不是目录而报 ENOTDIR（例如指向普通文件的链接）说明它不是技能，是常态缺失：
+                // 与 ENOENT 一样跳过，不报诊断。Windows 上同样的链接报 ENOENT，行为一致。
+                if (
+                  typeof error === "object" &&
+                  error !== null &&
+                  "code" in error &&
+                  (error as { code?: unknown }).code === "ENOTDIR"
+                ) {
+                  return;
+                }
+                diagnostics.push({
+                  code: "skill_scan_failed",
+                  severity: "warning",
+                  message:
+                    error instanceof Error
+                      ? error.message
+                      : `Failed to scan skill directory: ${path}`,
+                  path,
+                });
+              },
       });
     } catch (error) {
       if (isNotFoundError(error)) {
@@ -198,16 +224,18 @@ export class NodeSkillAdapter implements SkillPort {
       });
       return null;
     }
-    const description = rawDescription ?? "";
+    let description = rawDescription ?? "";
     if (description.length > MAX_DESCRIPTION_LENGTH) {
+      // 部分第三方/社区 skill 的 description 超过 1024 码元，旧逻辑返回 null 会丢弃整个 skill，
+      // 导致不可发现与不可调用；改为截断至上限并继续加载，诊断降级为 warning。
+      description = truncateDescription(description, MAX_DESCRIPTION_LENGTH);
       diagnostics.push({
         code: "skill_description_too_long",
-        severity: "error",
-        message: `Skill description is too long: ${name}`,
+        severity: "warning",
+        message: `Skill description exceeds ${MAX_DESCRIPTION_LENGTH} characters and was truncated: ${name}`,
         path,
         skillName: name,
       });
-      return null;
     }
 
     // 第三方/旧版 skill 常带 version、homepage 等扩展字段。
@@ -408,6 +436,17 @@ function parseScalar(value: string | undefined): string | undefined {
     return trimmed.slice(1, -1).trim();
   }
   return trimmed;
+}
+
+function truncateDescription(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  let end = maxLength;
+  // 避免在 UTF-16 代理对中间切断，防止截出孤立高代理项。
+  const lastCode = end > 0 ? value.charCodeAt(end - 1) : 0;
+  if (lastCode >= HIGH_SURROGATE_MIN && lastCode <= HIGH_SURROGATE_MAX) {
+    end -= 1;
+  }
+  return value.slice(0, end);
 }
 
 function matchesSkillRequest(skill: SkillMetadata, requestName: string): boolean {

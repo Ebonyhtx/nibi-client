@@ -1,14 +1,5 @@
 /* eslint-disable max-lines -- skill 发现 + 校验 + 状态 + 通用目录管理在同一服务里聚合，分层后跳转成本更高 */
-import {
-  access,
-  appendFile,
-  cp,
-  mkdir,
-  realpath,
-  rm,
-  readFile,
-  readdir,
-} from "node:fs/promises";
+import { access, appendFile, cp, mkdir, realpath, rm, readFile, readdir } from "node:fs/promises";
 import { existsSync, type Dirent } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -58,8 +49,21 @@ const HOME_PREFIX = "~/";
 const NIBI_OFFICIAL_PLUGIN_MARKETPLACE = "nibi-official";
 const NIBI_INLINE_PLUGIN_MARKETPLACE = "inline";
 
-/** 对齐 apps/nibi-cli/packages/adapters/src/skills/index.ts:19 */
+/** 对齐 apps/nibi-cli/packages/adapters/src/skills/index.ts */
 const MAX_DESCRIPTION_LENGTH = 1024;
+const HIGH_SURROGATE_MIN = 0xd800;
+const HIGH_SURROGATE_MAX = 0xdbff;
+
+function truncateDescription(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  let end = maxLength;
+  // 避免在 UTF-16 代理对中间切断，防止截出孤立高代理项。
+  const lastCode = end > 0 ? value.charCodeAt(end - 1) : 0;
+  if (lastCode >= HIGH_SURROGATE_MIN && lastCode <= HIGH_SURROGATE_MAX) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
 function resolveUserHomeDir() {
   const envHome = process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
   return envHome && envHome.length > 0 ? envHome : homedir();
@@ -281,7 +285,7 @@ function collectMentionedSkillNames(prompt: string): Set<string> {
 function escapeXmlAttribute(value: string): string {
   return value
     .replaceAll("&", "&amp;")
-    .replaceAll("\"", "&quot;")
+    .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 }
@@ -483,7 +487,7 @@ function hasYamlUnsafeLooseInlineField(frontmatterText: string): boolean {
     const rawValue = line.slice(colonIndex + 1).trim();
     if (
       rawValue.length === 0 ||
-      rawValue.startsWith("\"") ||
+      rawValue.startsWith('"') ||
       rawValue.startsWith("'") ||
       rawValue.startsWith("|") ||
       rawValue.startsWith(">")
@@ -673,9 +677,7 @@ function readBooleanRecord(value: unknown): Record<string, boolean> {
 
 function readStorageDirFromConfig(config: Record<string, unknown>): string {
   const storage = isObjectRecord(config.storage) ? config.storage : {};
-  return typeof storage.dir === "string" && storage.dir.trim().length > 0
-    ? storage.dir
-    : "~/.nibi";
+  return typeof storage.dir === "string" && storage.dir.trim().length > 0 ? storage.dir : "~/.nibi";
 }
 
 function resolveConfigPath(path: string): string {
@@ -701,8 +703,7 @@ function resolveCliStorageRoot(storageDir: string): string {
  * （列出的是线上实例的插件），而本实例的 plugin-creator 根本不在视野里。
  */
 function resolvePluginStorageRoot(config: { storageDir: string }): string {
-  const envRoot =
-    process.env.NIBI_STORAGE_DIR?.trim() || process.env.NIBI_HOME?.trim();
+  const envRoot = process.env.NIBI_STORAGE_DIR?.trim() || process.env.NIBI_HOME?.trim();
   const base = resolveConfigPath(envRoot || readStorageDirFromConfig(config));
   return join(resolveCliStorageRoot(base), "plugins");
 }
@@ -885,9 +886,7 @@ async function discoverSkills(params: {
   includeUserSkills: boolean;
   provider: NibiProvider;
 }): Promise<DiscoverResult> {
-  const workspaceRoots = dedupeRoots(
-    await resolveAncestorWorkspaceRoots(params.workspacePath),
-  );
+  const workspaceRoots = dedupeRoots(await resolveAncestorWorkspaceRoots(params.workspacePath));
   const roots: SkillRootDescriptor[] = workspaceRoots.map((rootPath) => ({
     scope: "workspace" as const,
     rootPath,
@@ -950,10 +949,7 @@ async function discoverSkills(params: {
         diagnostics.push({
           code: "skill_read_failed",
           severity: "warning",
-          message:
-            error instanceof Error
-              ? error.message
-              : `Failed to read skill: ${skillPath}`,
+          message: error instanceof Error ? error.message : `Failed to read skill: ${skillPath}`,
           path: skillPath,
         });
         continue;
@@ -975,16 +971,18 @@ async function discoverSkills(params: {
         continue;
       }
 
-      const description = parsed.hasFrontmatter ? parsed.description.trim() : "";
+      let description = parsed.hasFrontmatter ? parsed.description.trim() : "";
       if (description.length > MAX_DESCRIPTION_LENGTH) {
+        // 与 NodeSkillAdapter 对齐：超长描述不再跳过整个技能，改为截断至上限并保留加载，
+        // 诊断降级为 warning 提示已截断。
+        description = truncateDescription(description, MAX_DESCRIPTION_LENGTH);
         diagnostics.push({
           code: "skill_description_too_long",
-          severity: "error",
-          message: `Skill description is too long (>${MAX_DESCRIPTION_LENGTH}): ${resolvedName}`,
+          severity: "warning",
+          message: `Skill description exceeds ${MAX_DESCRIPTION_LENGTH} characters and was truncated: ${resolvedName}`,
           path: skillPath,
           skillName: resolvedName,
         });
-        continue;
       }
 
       // frontmatter 扩展字段通常来自不同 skill 生态的元信息。
@@ -1041,10 +1039,7 @@ async function collectSkillMarkdownPaths(
       diagnostics.push({
         code: "skill_scan_failed",
         severity: "warning",
-        message:
-          error instanceof Error
-            ? error.message
-            : `Failed to scan skill directory: ${path}`,
+        message: error instanceof Error ? error.message : `Failed to scan skill directory: ${path}`,
         path,
       });
     },
@@ -1055,8 +1050,7 @@ async function collectSkillMarkdownPaths(
 }
 
 function resolveCapabilities(options?: SkillsServiceOptions): SkillsCapability {
-  const isDesktopRuntime =
-    options?.isDesktopRuntime ?? Boolean(process.env.NIBI_PROCESS_LABEL);
+  const isDesktopRuntime = options?.isDesktopRuntime ?? Boolean(process.env.NIBI_PROCESS_LABEL);
   if (isDesktopRuntime) {
     return { userScopeAvailable: true };
   }
@@ -1237,7 +1231,9 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
       }
       // plugin 作用域的技能由其所属插件管理，应通过卸载插件移除，这里拒绝单独删除。
       if (skill.scope === "plugin") {
-        throw new Error("Plugin-provided skills cannot be deleted individually; uninstall the plugin instead.");
+        throw new Error(
+          "Plugin-provided skills cannot be deleted individually; uninstall the plugin instead.",
+        );
       }
 
       // 用发现阶段命中的原始路径（sourcePath，未 realpath）定位技能目录项。
@@ -1267,10 +1263,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
         const canonicalRoot = await realpath(root).catch(() => root);
         const relativePath = relative(canonicalRoot, canonicalParent);
         // 父目录等于根（叶子直接位于根下）也是合法的常见场景，故允许 "".
-        if (
-          relativePath === "" ||
-          (!relativePath.startsWith("..") && !isAbsolute(relativePath))
-        ) {
+        if (relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath))) {
           contained = true;
           break;
         }

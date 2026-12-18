@@ -1115,7 +1115,7 @@ body`,
     ).toBe(false);
   });
 
-  it("description 超过 1024 字符会产出 error 并跳过", async () => {
+  it("description 超过 1024 字符会截断并产出 warning，而非跳过技能", async () => {
     const home = makeTempHome();
     const workspacePath = join(home, "workspace");
     const longDescription = "a".repeat(1100);
@@ -1132,9 +1132,41 @@ body`,
     const service = await createSkillsServiceInEnv(home, { isDesktopRuntime: true });
     const result = await service.list({ workspacePath, provider: "nibi-agent" });
 
-    expect(result.skills).toEqual([]);
+    expect(result.skills.map((skill) => skill.name)).toEqual(["too-long"]);
+    expect(result.skills[0]?.description).toBe("a".repeat(1024));
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        code: "skill_description_too_long",
+        severity: "warning",
+        skillName: "too-long",
+      }),
+    ]);
+  });
+
+  it("description 截断不会切开 UTF-16 代理对", async () => {
+    const home = makeTempHome();
+    const workspacePath = join(home, "workspace");
+    const prefix = "a".repeat(1023);
+    writeSkill(
+      workspaceSkillRoot(workspacePath),
+      "emoji-boundary",
+      `---
+name: emoji-boundary
+description: "${prefix}😀tail"
+---
+body`,
+    );
+
+    const service = await createSkillsServiceInEnv(home, { isDesktopRuntime: true });
+    const result = await service.list({ workspacePath, provider: "nibi-agent" });
+
+    expect(result.skills.map((skill) => skill.name)).toEqual(["emoji-boundary"]);
+    expect(result.skills[0]?.description).toBe(prefix);
     expect(
-      result.diagnostics.some((diagnostic) => diagnostic.code === "skill_description_too_long"),
+      result.diagnostics.some(
+        (diagnostic) =>
+          diagnostic.code === "skill_description_too_long" && diagnostic.severity === "warning",
+      ),
     ).toBe(true);
   });
 
