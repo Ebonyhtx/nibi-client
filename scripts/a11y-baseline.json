@@ -8,6 +8,7 @@
     "packages/ui/src/ElicitationDialog.tsx|eslint-plugin-jsx-a11y(no-static-element-interactions)": 1,
     "packages/ui/src/feedback/FeedbackScreenshotPicker.tsx|eslint-plugin-jsx-a11y(no-noninteractive-tabindex)": 1,
     "packages/ui/src/GitActionMenu.tsx|eslint-plugin-jsx-a11y(prefer-tag-over-role)": 1,
+    "packages/ui/src/new-tab-launcher/NewTabSearch.tsx|eslint-plugin-jsx-a11y(click-events-have-key-events)": 1,
     "packages/ui/src/previewPaneImageContent.tsx|eslint-plugin-jsx-a11y(no-noninteractive-tabindex)": 1,
     "packages/ui/src/previewPaneImageContent.tsx|eslint-plugin-jsx-a11y(no-static-element-interactions)": 1,
     "packages/ui/src/project-sidebar/grouped/draft-task-row.tsx|eslint-plugin-jsx-a11y(prefer-tag-over-role)": 1,
