@@ -33,6 +33,10 @@ use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse
 use crate::settings::{self, NativeSettings};
 use crate::theme;
 use crate::usage::{UsageRange, UsageView, format_app_usage, format_rate, format_session_usage};
+use crate::workflows::{
+    WorkflowList, WorkflowRuns, WorkflowScope, format_relative_time, parse_workflow_list,
+    parse_workflow_runs,
+};
 
 #[derive(Debug, Clone)]
 enum KernelStatus {
@@ -74,6 +78,12 @@ pub struct NibiDesktopApp {
     background_output_loading: bool,
     background_output_error: Option<String>,
     background_output: Option<BackgroundOutputView>,
+    workflow_panel_open: bool,
+    workflow_loading: bool,
+    workflow_error: Option<String>,
+    workflow_scope: WorkflowScope,
+    workflow_list: WorkflowList,
+    workflow_runs: WorkflowRuns,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -226,6 +236,12 @@ impl NibiDesktopApp {
             background_output_loading: false,
             background_output_error: None,
             background_output: None,
+            workflow_panel_open: false,
+            workflow_loading: false,
+            workflow_error: None,
+            workflow_scope: WorkflowScope::Project,
+            workflow_list: WorkflowList::default(),
+            workflow_runs: WorkflowRuns::default(),
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -324,6 +340,12 @@ impl NibiDesktopApp {
         self.background_output_loading = false;
         self.background_output_error = None;
         self.background_output = None;
+        self.workflow_panel_open = false;
+        self.workflow_loading = false;
+        self.workflow_error = None;
+        self.workflow_scope = WorkflowScope::Project;
+        self.workflow_list = WorkflowList::default();
+        self.workflow_runs = WorkflowRuns::default();
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -488,6 +510,12 @@ impl NibiDesktopApp {
         self.background_output_loading = false;
         self.background_output_error = None;
         self.background_output = None;
+        self.workflow_panel_open = false;
+        self.workflow_loading = false;
+        self.workflow_error = None;
+        self.workflow_scope = WorkflowScope::Project;
+        self.workflow_list = WorkflowList::default();
+        self.workflow_runs = WorkflowRuns::default();
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -1907,6 +1935,72 @@ impl NibiDesktopApp {
                         }
                         Err(error) => {
                             app.usage_error = Some(format!("读取用量失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toggle_workflow_panel(&mut self, cx: &mut Context<Self>) {
+        self.workflow_panel_open = !self.workflow_panel_open;
+        if self.workflow_panel_open {
+            self.refresh_workflows(cx);
+        }
+        cx.notify();
+    }
+
+    fn cycle_workflow_scope(&mut self, cx: &mut Context<Self>) {
+        self.workflow_scope = self.workflow_scope.next();
+        self.workflow_list = WorkflowList::default();
+        self.workflow_runs = WorkflowRuns::default();
+        self.refresh_workflows(cx);
+    }
+
+    fn refresh_workflows(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_loading {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        let scope = self.workflow_scope;
+        let generation = self.kernel_generation;
+        self.workflow_loading = true;
+        self.workflow_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let list = client.list_workflows(&workspace, scope.param())?;
+                    let runs = client.list_workflow_runs(&workspace, scope.param(), 30)?;
+                    Ok::<_, String>((parse_workflow_list(&list), parse_workflow_runs(&runs)))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_scope != scope
+                        || app.workspace != workspace_for_check
+                    {
+                        return;
+                    }
+                    app.workflow_loading = false;
+                    match result {
+                        Ok((list, runs)) => {
+                            app.workflow_list = list;
+                            app.workflow_runs = runs;
+                            app.workflow_error = None;
+                        }
+                        Err(error) => {
+                            app.workflow_error = Some(format!("读取工作流失败：{error}"));
                         }
                     }
                     cx.notify();
@@ -4655,6 +4749,285 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let workflow_panel: Option<AnyElement> = if self.workflow_panel_open {
+            let loading = self.workflow_loading;
+            let now = now_millis();
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.workflow_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if !self.workflow_list.dir.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(format!("目录：{}", self.workflow_list.dir))
+                        .into_any_element(),
+                );
+            }
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!(
+                        "已保存工作流 · {}",
+                        self.workflow_list.workflows.len()
+                    ))
+                    .into_any_element(),
+            );
+            if self.workflow_list.workflows.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(if loading {
+                            "正在读取…"
+                        } else {
+                            "当前范围还没有已保存的工作流。"
+                        })
+                        .into_any_element(),
+                );
+            } else {
+                for item in &self.workflow_list.workflows {
+                    let mut rows: Vec<AnyElement> = vec![
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .font_bold()
+                                    .text_size(px(12.))
+                                    .child(item.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(item.scope.clone()),
+                            )
+                            .into_any_element(),
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(if item.description.is_empty() {
+                                "（无描述）".to_owned()
+                            } else {
+                                item.description.clone()
+                            })
+                            .into_any_element(),
+                    ];
+                    if let Some(when) = &item.when_to_use {
+                        rows.push(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format!("适用：{when}"))
+                                .into_any_element(),
+                        );
+                    }
+                    sections.push(
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .children(rows)
+                            .into_any_element(),
+                    );
+                }
+            }
+            if !self.workflow_list.invalid.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.error))
+                        .child(format!("无法解析 · {}", self.workflow_list.invalid.len()))
+                        .into_any_element(),
+                );
+                for item in &self.workflow_list.invalid {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.error))
+                            .child(format!("{} · {}", item.path, item.reason))
+                            .into_any_element(),
+                    );
+                }
+            }
+            let run_heading = if self.workflow_runs.truncated {
+                format!(
+                    "运行历史 · {}（仅显示最近 {} 条）",
+                    self.workflow_runs.runs.len(),
+                    self.workflow_runs.runs.len()
+                )
+            } else {
+                format!("运行历史 · {}", self.workflow_runs.runs.len())
+            };
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(run_heading)
+                    .into_any_element(),
+            );
+            if self.workflow_runs.runs.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(if loading {
+                            "正在读取…"
+                        } else {
+                            "当前范围还没有运行记录。"
+                        })
+                        .into_any_element(),
+                );
+            } else {
+                for run in &self.workflow_runs.runs {
+                    let status_color = match run.status.as_str() {
+                        "running" => palette.brand,
+                        "completed" => palette.success,
+                        "errored" => palette.error,
+                        _ => palette.ink_subtle,
+                    };
+                    let mut meta_parts: Vec<String> = vec![format_relative_time(
+                        run.updated_at.max(run.created_at),
+                        now,
+                    )];
+                    if run.spent_tokens > 0 {
+                        meta_parts.push(format!("{} tokens", run.spent_tokens));
+                    }
+                    if run.artifact_count > 0 {
+                        meta_parts.push(format!("{} 件产物", run.artifact_count));
+                    }
+                    if let Some(stop) = run.stop_label() {
+                        meta_parts.push(stop.to_owned());
+                    }
+                    if self.workflow_scope == WorkflowScope::Global
+                        && let Some(cwd) = &run.cwd
+                    {
+                        meta_parts.push(cwd.clone());
+                    }
+                    let mut head: Vec<AnyElement> = vec![
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(12.))
+                            .font_bold()
+                            .child(run.title().to_owned())
+                            .into_any_element(),
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(status_color))
+                            .child(run.status_label().to_owned())
+                            .into_any_element(),
+                    ];
+                    let known_session = run
+                        .parent_session_id
+                        .clone()
+                        .filter(|id| self.sessions.iter().any(|session| session.id == *id));
+                    if let Some(session_id) = known_session {
+                        head.push(
+                            Button::new(format!("workflow-run-open-{}", run.run_id))
+                                .ghost()
+                                .compact()
+                                .label("打开会话")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.workflow_panel_open = false;
+                                    this.activate_session(session_id.clone(), cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    sections.push(
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .child(h_flex().gap_2().items_center().children(head))
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(meta_parts.join(" · ")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!("runId: {}", run.run_id)),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("工作流"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("workflow-cycle-scope")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!("范围：{}", self.workflow_scope.label()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_workflow_scope(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("workflow-refresh")
+                                    .secondary()
+                                    .compact()
+                                    .label("刷新")
+                                    .disabled(loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_workflows(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("workflow-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.workflow_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("workflow-panel-scroll")
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let changes_panel: Option<AnyElement> = if self.changes_panel_open {
             let turn_changes = self.conversation_state.turn_change_entries();
             let selected = self.changes_selected;
@@ -5604,6 +5977,15 @@ impl Render for NibiDesktopApp {
                                                 this.start_new_session(cx);
                                             })),
                                     )
+                                    .child(
+                                        Button::new("workflow-panel-toggle")
+                                            .ghost()
+                                            .icon(IconName::Network)
+                                            .tooltip("工作流")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_workflow_panel(cx);
+                                            })),
+                                    )
                                 }),
                         )
                         .when(!sidebar_collapsed, |this| {
@@ -6023,6 +6405,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(usage_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(workflow_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()

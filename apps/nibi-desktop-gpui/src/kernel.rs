@@ -550,6 +550,29 @@ impl KernelClient {
         )
     }
 
+    pub fn list_workflows(&self, workspace: &Path, scope: &str) -> Result<Value, String> {
+        self.request(
+            "workflows/list",
+            json!({"workspace": workspace_ref(workspace), "scope": scope}),
+        )
+    }
+
+    pub fn list_workflow_runs(
+        &self,
+        workspace: &Path,
+        scope: &str,
+        limit: u64,
+    ) -> Result<Value, String> {
+        self.request(
+            "workflows/runs",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "scope": scope,
+                "limit": limit,
+            }),
+        )
+    }
+
     pub fn mcp_list(&self, workspace: &Path, connect: bool) -> Result<Value, String> {
         self.request(
             "mcp/list",

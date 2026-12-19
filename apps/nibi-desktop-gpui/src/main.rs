@@ -8,6 +8,7 @@ mod resources;
 mod settings;
 mod theme;
 mod usage;
+mod workflows;
 
 use gpui_kit::assets::Assets;
 use gpui_kit::*;
