@@ -316,6 +316,42 @@ impl KernelClient {
         self.command_ack(command, "编辑重发")
     }
 
+    pub fn fork_assistant(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        base_revision: u64,
+        base_log_epoch: &str,
+    ) -> Result<String, String> {
+        let (row_id, entity_id) = target;
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "baseRevision": base_revision,
+            "baseLogEpoch": base_log_epoch,
+            "type": "forkAssistant",
+            "payload": {"target": {"rowId": row_id, "entityId": entity_id}},
+            "issuedAt": now_millis(),
+        });
+        let ack = self.request("v4/command", command)?;
+        match ack["status"].as_str() {
+            Some("accepted" | "duplicate") => ack["result"]["sessionId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| "forkAssistant 响应缺少 sessionId".to_owned()),
+            Some(status) => {
+                let detail = ack["message"]
+                    .as_str()
+                    .or_else(|| ack["reasonCode"].as_str())
+                    .unwrap_or("未知原因");
+                Err(format!("分叉失败（{status}）：{detail}"))
+            }
+            None => Err(format!("无法识别的内核响应：{ack}")),
+        }
+    }
+
     pub fn compact_session(&self, session_id: &str) -> Result<Value, String> {
         self.session_command(session_id, "compact", json!({}), "压缩上下文")
     }

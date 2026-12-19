@@ -68,6 +68,7 @@ pub struct NibiDesktopApp {
     stopping: bool,
     deleting: bool,
     loading_older: bool,
+    forking: bool,
     editing_query: Option<EditableQuery>,
     rename_mode: bool,
     delete_confirm: bool,
@@ -187,6 +188,7 @@ impl NibiDesktopApp {
             stopping: false,
             deleting: false,
             loading_older: false,
+            forking: false,
             editing_query: None,
             rename_mode: false,
             delete_confirm: false,
@@ -345,6 +347,7 @@ impl NibiDesktopApp {
         self.snoozed_interactions.clear();
         self.attachments.clear();
         self.editing_query = None;
+        self.forking = false;
         self.conversation_state = ConversationState::default();
         self.status_notice = None;
         self.resource_panel_open = false;
@@ -422,6 +425,7 @@ impl NibiDesktopApp {
         self.snoozed_interactions.clear();
         self.attachments.clear();
         self.editing_query = None;
+        self.forking = false;
         self.status_notice = None;
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
@@ -624,6 +628,7 @@ impl NibiDesktopApp {
         self.snoozed_interactions.clear();
         self.attachments.clear();
         self.editing_query = None;
+        self.forking = false;
         self.status_notice = None;
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
@@ -1517,6 +1522,87 @@ impl NibiDesktopApp {
         self.set_markdown(&markdown, cx);
     }
 
+    fn fork_session(&mut self, cx: &mut Context<Self>) {
+        if self.forking || self.config_busy || self.draft_mode {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(target) = self.conversation_state.latest_assistant_target() else {
+            self.status_notice = Some("当前会话没有可分叉的助手回复。".to_owned());
+            cx.notify();
+            return;
+        };
+        let epoch = self
+            .conversation_state
+            .log_epoch
+            .clone()
+            .unwrap_or_default();
+        if epoch.is_empty() {
+            self.status_notice = Some("会话日志代际未知，请刷新后再分叉。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let revision = self.conversation_state.revision;
+        self.forking = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let source_session = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.fork_assistant(
+                        &source_session,
+                        (target.row_id, target.entity_id.as_str()),
+                        revision,
+                        &epoch,
+                    )
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.forking = false;
+                    match result {
+                        Ok(child_id) => {
+                            if !app.sessions.iter().any(|session| session.id == child_id) {
+                                app.sessions.insert(
+                                    0,
+                                    SessionSummary {
+                                        id: child_id.clone(),
+                                        title: "分叉会话".to_owned(),
+                                        phase: "idle".to_owned(),
+                                        pending_kind: None,
+                                        pending_tool: None,
+                                        last_activity_at: now_millis(),
+                                    },
+                                );
+                            }
+                            if app.selected_session.as_deref() == Some(session_id.as_str()) {
+                                app.activate_session(child_id, cx);
+                            }
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("分叉失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn begin_edit_last_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(query) = self.conversation_state.latest_user_query() else {
             self.status_notice = Some("当前会话没有可编辑的用户输入。".to_owned());
@@ -2053,6 +2139,12 @@ impl Render for NibiDesktopApp {
             && !stopping
             && !self.conversation_state.can_stop()
             && self.conversation_state.latest_user_query().is_some();
+        let forking = self.forking;
+        let can_fork = can_edit_session
+            && !sending
+            && !stopping
+            && !forking
+            && self.conversation_state.latest_assistant_target().is_some();
         let can_stop =
             self.selected_session.is_some() && self.conversation_state.can_stop() && !stopping;
         let can_send = matches!(self.kernel_status, KernelStatus::Ready)
@@ -3800,6 +3892,17 @@ impl Render for NibiDesktopApp {
                                         .disabled(!can_edit_query)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.begin_edit_last_query(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("fork-assistant")
+                                        .ghost()
+                                        .compact()
+                                        .label(if forking { "分叉中…" } else { "分叉" })
+                                        .tooltip("从最后一条助手回复分叉新会话")
+                                        .disabled(!can_fork)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.fork_session(cx);
                                         })),
                                 )
                                 .when_some(goal_action, |this, (id, label, allowed)| {

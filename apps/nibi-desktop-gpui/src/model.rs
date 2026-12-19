@@ -103,6 +103,12 @@ pub struct EditableQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForkTarget {
+    pub row_id: u64,
+    pub entity_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalSummary {
     pub objective: String,
     pub status_label: String,
@@ -472,6 +478,27 @@ impl ConversationState {
                 entity_id: entity_id.to_owned(),
                 text: row["text"].as_str().unwrap_or_default().to_owned(),
                 attachments: row["attachments"].as_array().cloned().unwrap_or_default(),
+            })
+        })
+    }
+
+    pub fn latest_assistant_target(&self) -> Option<ForkTarget> {
+        self.rows.values().rev().find_map(|row| {
+            if row["kind"].as_str() != Some("assistantText") {
+                return None;
+            }
+            let row_id = row["rowId"].as_u64()?;
+            let entity_id = row["entityId"].as_str()?.trim();
+            if entity_id.is_empty() {
+                return None;
+            }
+            let response_id = row["assistantResponseId"].as_str()?.trim();
+            if response_id.is_empty() {
+                return None;
+            }
+            Some(ForkTarget {
+                row_id,
+                entity_id: entity_id.to_owned(),
             })
         })
     }
@@ -856,9 +883,10 @@ mod tests {
                         "entityId": "m4",
                         "text": "新问题",
                         "attachments": [{"ref": "nibi-artifact://s/a.png", "fileName": "a.png", "mime": "image/png", "bytes": 4}]
-                    }
+                    },
+                    {"rowId": 5, "kind": "assistantText", "entityId": "m5", "assistantResponseId": "r5", "text": "回答", "state": "complete"}
                 ],
-                "totalCount": 4,
+                "totalCount": 5,
                 "firstRowId": 1
             }
         }));
@@ -868,6 +896,9 @@ mod tests {
         assert_eq!(query.text, "新问题");
         assert_eq!(query.attachments.len(), 1);
         assert_eq!(query.attachments[0]["ref"], "nibi-artifact://s/a.png");
+        let fork = state.latest_assistant_target().expect("fork target");
+        assert_eq!(fork.row_id, 5);
+        assert_eq!(fork.entity_id, "m5");
     }
 
     #[test]
