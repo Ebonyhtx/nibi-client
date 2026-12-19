@@ -576,6 +576,27 @@ impl KernelClient {
         }
     }
 
+    pub fn retry_turn(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        base_revision: u64,
+        base_log_epoch: &str,
+    ) -> Result<(), String> {
+        let (row_id, entity_id) = target;
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "baseRevision": base_revision,
+            "baseLogEpoch": base_log_epoch,
+            "type": "retryTurn",
+            "payload": {"target": {"rowId": row_id, "entityId": entity_id}},
+            "issuedAt": now_millis(),
+        });
+        self.command_ack(command, "重试上一轮").map(|_| ())
+    }
+
     pub fn compact_session(&self, session_id: &str) -> Result<Value, String> {
         self.session_command(session_id, "compact", json!({}), "压缩上下文")
     }

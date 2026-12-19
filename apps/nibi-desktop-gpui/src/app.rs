@@ -289,6 +289,8 @@ pub struct NibiDesktopApp {
     delete_confirm: bool,
     restart_confirm: bool,
     restarting: bool,
+    retry_confirm: bool,
+    retrying_turn: bool,
     config_busy: bool,
     interaction_busy: Option<String>,
     hook_review_busy: bool,
@@ -634,6 +636,8 @@ impl NibiDesktopApp {
             delete_confirm: false,
             restart_confirm: false,
             restarting: false,
+            retry_confirm: false,
+            retrying_turn: false,
             config_busy: false,
             interaction_busy: None,
             hook_review_busy: false,
@@ -856,6 +860,8 @@ impl NibiDesktopApp {
         self.delete_confirm = false;
         self.restart_confirm = false;
         self.restarting = false;
+        self.retry_confirm = false;
+        self.retrying_turn = false;
         self.release_editing_queue_lock(cx);
         self.reset_git_panel();
         self.sessions.clear();
@@ -990,6 +996,8 @@ impl NibiDesktopApp {
         self.delete_confirm = false;
         self.restart_confirm = false;
         self.restarting = false;
+        self.retry_confirm = false;
+        self.retrying_turn = false;
         self.selected_session = Some(session_id.clone());
         self.conversation_state.reset_for(&session_id);
         self.config_busy = false;
@@ -1230,6 +1238,8 @@ impl NibiDesktopApp {
         self.delete_confirm = false;
         self.restart_confirm = false;
         self.restarting = false;
+        self.retry_confirm = false;
+        self.retrying_turn = false;
         self.selected_session = None;
         self.conversation_state = ConversationState::default();
         self.config_busy = false;
@@ -1716,6 +1726,8 @@ impl NibiDesktopApp {
         self.delete_confirm = false;
         self.restart_confirm = false;
         self.restarting = false;
+        self.retry_confirm = false;
+        self.retrying_turn = false;
         self.status_notice = None;
         cx.notify();
     }
@@ -1798,6 +1810,8 @@ impl NibiDesktopApp {
         self.delete_confirm = false;
         self.restart_confirm = false;
         self.restarting = false;
+        self.retry_confirm = false;
+        self.retrying_turn = false;
         self.rename_mode = false;
         self.deleting = true;
         self.status_notice = None;
@@ -6017,6 +6031,83 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn retry_last_turn(&mut self, cx: &mut Context<Self>) {
+        if self.retrying_turn || self.forking || self.config_busy || self.draft_mode {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        if self.sending || self.stopping || self.conversation_state.can_stop() {
+            return;
+        }
+        let Some(target) = self.conversation_state.latest_assistant_target() else {
+            self.status_notice = Some("当前会话没有可重试的助手回复。".to_owned());
+            cx.notify();
+            return;
+        };
+        if !self.retry_confirm {
+            self.retry_confirm = true;
+            self.status_notice =
+                Some("再次点击「重试」确认：会回退最后一条助手回复并用原输入重新生成。".to_owned());
+            cx.notify();
+            return;
+        }
+        self.retry_confirm = false;
+        let epoch = self
+            .conversation_state
+            .log_epoch
+            .clone()
+            .unwrap_or_default();
+        if epoch.is_empty() {
+            self.status_notice = Some("会话日志代际未知，请刷新后再重试。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let revision = self.conversation_state.revision;
+        self.retrying_turn = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.retry_turn(
+                        &session_for_call,
+                        (target.row_id, target.entity_id.as_str()),
+                        revision,
+                        &epoch,
+                    )
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.retrying_turn = false;
+                    match result {
+                        Ok(()) => {
+                            app.status_notice = Some("已请求重试上一轮。".to_owned());
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("重试失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn begin_edit_last_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(query) = self.conversation_state.latest_user_query() else {
             self.status_notice = Some("当前会话没有可编辑的用户输入。".to_owned());
@@ -7200,6 +7291,15 @@ impl Render for NibiDesktopApp {
             && !sending
             && !stopping
             && !forking
+            && self.conversation_state.latest_assistant_target().is_some();
+        let retrying_turn = self.retrying_turn;
+        let retry_confirm = self.retry_confirm;
+        let can_retry_turn = can_edit_session
+            && !sending
+            && !stopping
+            && !retrying_turn
+            && !forking
+            && !self.conversation_state.can_stop()
             && self.conversation_state.latest_assistant_target().is_some();
         let feedback_target = if show_session_actions {
             self.conversation_state.latest_assistant_feedback_target()
@@ -15126,6 +15226,23 @@ impl Render for NibiDesktopApp {
                                         .disabled(!can_compact_session)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.compact_session(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("retry-last-turn")
+                                        .ghost()
+                                        .compact()
+                                        .label(if retrying_turn {
+                                            "重试中…"
+                                        } else if retry_confirm {
+                                            "确认重试"
+                                        } else {
+                                            "重试"
+                                        })
+                                        .tooltip("回退最后一条助手回复并用原输入重试")
+                                        .disabled(!can_retry_turn)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.retry_last_turn(cx);
                                         })),
                                 )
                                 .child(
