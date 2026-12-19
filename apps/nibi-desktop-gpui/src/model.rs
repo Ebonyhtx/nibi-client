@@ -224,6 +224,42 @@ impl ContextBreakdownItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactEntry {
+    pub row_id: u64,
+    pub name: String,
+    pub artifact_type: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub reference: String,
+}
+
+impl ArtifactEntry {
+    pub fn type_label(&self) -> &str {
+        match self.artifact_type.as_str() {
+            "file" => "文件",
+            "markdown" => "Markdown",
+            "chart" => "图表",
+            "table" => "表格",
+            "metrics" => "指标",
+            "board" => "看板",
+            other if !other.is_empty() => other,
+            _ => "产物",
+        }
+    }
+
+    pub fn meta_label(&self) -> String {
+        let mut parts = vec![self.type_label().to_owned()];
+        if !self.mime_type.is_empty() {
+            parts.push(self.mime_type.clone());
+        }
+        if self.size_bytes > 0 {
+            parts.push(format_attachment_bytes(self.size_bytes));
+        }
+        parts.join(" · ")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanItem {
     pub content: String,
     pub status: String,
@@ -892,6 +928,30 @@ impl ConversationState {
         self.usage["contextWindow"]["cache"]["hitRate"]
             .as_f64()
             .filter(|rate| rate.is_finite() && *rate >= 0.0)
+    }
+
+    pub fn artifacts(&self) -> Vec<ArtifactEntry> {
+        let mut entries: Vec<ArtifactEntry> = self
+            .rows
+            .values()
+            .filter(|row| row["kind"].as_str() == Some("artifact"))
+            .filter_map(|row| {
+                let name = row["displayName"].as_str()?.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                Some(ArtifactEntry {
+                    row_id: row["rowId"].as_u64().unwrap_or(0),
+                    name: name.to_owned(),
+                    artifact_type: row["artifactType"].as_str().unwrap_or_default().to_owned(),
+                    mime_type: row["mimeType"].as_str().unwrap_or_default().to_owned(),
+                    size_bytes: row["sizeBytes"].as_u64().unwrap_or(0),
+                    reference: row["ref"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect();
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.row_id));
+        entries
     }
 
     pub fn turn_change_entries(&self) -> Vec<TurnChangeEntry> {
@@ -1716,5 +1776,48 @@ mod tests {
         assert!(markdown.contains("- 附件：note.txt（12 B）"));
         assert!(markdown.contains("- 附件：photo.png（image/png · 3.0 MB）"));
         assert_eq!(markdown.matches("### 你").count(), 2);
+    }
+
+    #[test]
+    fn collects_artifacts_from_rows() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.rows.insert(
+            3,
+            json!({
+                "rowId": 3,
+                "kind": "artifact",
+                "displayName": "图表一",
+                "artifactType": "chart",
+                "mimeType": "image/png",
+                "sizeBytes": 2048,
+                "ref": "nibi-artifact://a1"
+            }),
+        );
+        state.rows.insert(
+            5,
+            json!({
+                "rowId": 5,
+                "kind": "artifact",
+                "displayName": "结果表",
+                "artifactType": "table",
+                "mimeType": "text/csv",
+                "sizeBytes": 0,
+                "ref": "nibi-artifact://a2"
+            }),
+        );
+        state.rows.insert(
+            6,
+            json!({"rowId": 6, "kind": "artifact", "displayName": "  "}),
+        );
+        let artifacts = state.artifacts();
+        assert_eq!(artifacts.len(), 2);
+        assert_eq!(artifacts[0].row_id, 5);
+        assert_eq!(artifacts[0].name, "结果表");
+        assert_eq!(artifacts[0].type_label(), "表格");
+        assert_eq!(artifacts[0].meta_label(), "表格 · text/csv");
+        assert_eq!(artifacts[1].type_label(), "图表");
+        assert_eq!(artifacts[1].meta_label(), "图表 · image/png · 2 KB");
+        assert_eq!(artifacts[1].reference, "nibi-artifact://a1");
     }
 }

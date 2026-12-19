@@ -64,6 +64,7 @@ pub struct NibiDesktopApp {
     usage_range: UsageRange,
     usage_view: Option<UsageView>,
     context_panel_open: bool,
+    artifact_panel_open: bool,
     changes_panel_open: bool,
     changes_loading: bool,
     changes_error: Option<String>,
@@ -223,6 +224,7 @@ impl NibiDesktopApp {
             usage_range: UsageRange::Session,
             usage_view: None,
             context_panel_open: false,
+            artifact_panel_open: false,
             changes_panel_open: false,
             changes_loading: false,
             changes_error: None,
@@ -499,6 +501,7 @@ impl NibiDesktopApp {
         self.usage_error = None;
         self.usage_view = None;
         self.context_panel_open = false;
+        self.artifact_panel_open = false;
         self.changes_panel_open = false;
         self.changes_loading = false;
         self.changes_error = None;
@@ -2001,6 +2004,11 @@ impl NibiDesktopApp {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn toggle_artifact_panel(&mut self, cx: &mut Context<Self>) {
+        self.artifact_panel_open = !self.artifact_panel_open;
         cx.notify();
     }
 
@@ -4829,6 +4837,105 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let artifact_panel: Option<AnyElement> = if self.artifact_panel_open {
+            let artifacts = self.conversation_state.artifacts();
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if artifacts.is_empty() {
+                rows.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前会话还没有产物。")
+                        .into_any_element(),
+                );
+            } else {
+                for artifact in &artifacts {
+                    let mut detail: Vec<AnyElement> = vec![
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .text_size(px(12.))
+                                    .font_bold()
+                                    .child(artifact.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(artifact.meta_label()),
+                            )
+                            .into_any_element(),
+                    ];
+                    if !artifact.reference.is_empty() {
+                        detail.push(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(format!("引用：{}", artifact.reference))
+                                .into_any_element(),
+                        );
+                    }
+                    rows.push(
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .children(detail)
+                            .into_any_element(),
+                    );
+                }
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_bold()
+                                    .child(format!("产物 · {}", artifacts.len())),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("artifact-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.artifact_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("artifact-panel-scroll")
+                            .max_h(px(280.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(rows)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let workflow_panel: Option<AnyElement> = if self.workflow_panel_open {
             let loading = self.workflow_loading;
             let now = now_millis();
@@ -6058,6 +6165,15 @@ impl Render for NibiDesktopApp {
                                             })),
                                     )
                                     .child(
+                                        Button::new("artifact-panel-toggle")
+                                            .ghost()
+                                            .icon(IconName::File)
+                                            .tooltip("本会话产物")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_artifact_panel(cx);
+                                            })),
+                                    )
+                                    .child(
                                         Button::new("workflow-panel-toggle")
                                             .ghost()
                                             .icon(IconName::Network)
@@ -6485,6 +6601,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(usage_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(artifact_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()
