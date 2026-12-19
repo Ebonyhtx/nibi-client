@@ -1053,6 +1053,24 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn compact_session(&mut self, cx: &mut Context<Self>) {
+        self.run_config_command("压缩上下文", cx, |client, session_id, _revision| {
+            client.compact_session(&session_id)
+        });
+    }
+
+    fn pause_goal(&mut self, cx: &mut Context<Self>) {
+        self.run_config_command("暂停目标", cx, |client, session_id, _revision| {
+            client.pause_goal(&session_id)
+        });
+    }
+
+    fn resume_goal(&mut self, cx: &mut Context<Self>) {
+        self.run_config_command("恢复目标", cx, |client, session_id, _revision| {
+            client.resume_goal(&session_id)
+        });
+    }
+
     fn sync_selected_title(&mut self) {
         let Some(session_id) = self.selected_session.clone() else {
             return;
@@ -1398,11 +1416,30 @@ impl Render for NibiDesktopApp {
             && !self.config_busy
             && !sending
             && !stopping;
+        let thought_controls_enabled =
+            config_controls_enabled && self.conversation_state.can_switch_model_config();
         let model_picker_enabled = matches!(self.kernel_status, KernelStatus::Ready)
             && (self.selected_session.is_some() || draft_mode)
+            && (draft_mode || self.conversation_state.can_switch_model_config())
             && !self.config_busy
             && !sending
             && !stopping;
+        let can_compact_session =
+            can_edit_session && !sending && !stopping && self.conversation_state.can_compact();
+        let goal_action: Option<(&'static str, &'static str, bool)> =
+            match self.conversation_state.goal_status() {
+                Some("active") => Some((
+                    "pause-goal",
+                    "暂停目标",
+                    self.conversation_state.can_pause_goal(),
+                )),
+                Some("paused") => Some((
+                    "resume-goal",
+                    "恢复目标",
+                    self.conversation_state.can_resume_goal(),
+                )),
+                _ => None,
+            };
         let model_label = if draft_mode {
             self.draft_model
                 .as_ref()
@@ -1519,7 +1556,7 @@ impl Render for NibiDesktopApp {
             };
             thought_buttons.push(
                 button
-                    .disabled(!config_controls_enabled)
+                    .disabled(!thought_controls_enabled)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_thought_level(&level_for_click, cx);
                     }))
@@ -2048,6 +2085,38 @@ impl Render for NibiDesktopApp {
                             .child(div().flex_1())
                             .when(show_session_actions, |this| {
                                 this.child(
+                                    Button::new("compact-session")
+                                        .ghost()
+                                        .compact()
+                                        .label("压缩")
+                                        .tooltip("压缩上下文")
+                                        .disabled(!can_compact_session)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.compact_session(cx);
+                                        })),
+                                )
+                                .when_some(goal_action, |this, (id, label, allowed)| {
+                                    let toggle_goal = can_edit_session
+                                        && allowed
+                                        && !sending
+                                        && !stopping;
+                                    let pause = id == "pause-goal";
+                                    this.child(
+                                        Button::new(id)
+                                            .ghost()
+                                            .compact()
+                                            .label(label)
+                                            .disabled(!toggle_goal)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if pause {
+                                                    this.pause_goal(cx);
+                                                } else {
+                                                    this.resume_goal(cx);
+                                                }
+                                            })),
+                                    )
+                                })
+                                .child(
                                     Button::new("rename-session")
                                         .ghost()
                                         .compact()

@@ -70,6 +70,7 @@ pub struct ConversationState {
     pub title: String,
     pub control: Value,
     pub config: Value,
+    pub availability: Value,
     pub usage: Value,
     pub goal: Value,
     pub plan: Value,
@@ -104,6 +105,7 @@ impl ConversationState {
         }
         self.control = snapshot["control"].clone();
         self.config = snapshot["config"].clone();
+        self.availability = snapshot["availability"].clone();
         self.usage = snapshot["usage"].clone();
         self.goal = snapshot["goal"].clone();
         self.plan = snapshot["plan"].clone();
@@ -168,6 +170,10 @@ impl ConversationState {
                     }
                     if let Some(config) = patch.get("config") {
                         self.config = config.clone();
+                        changed = true;
+                    }
+                    if let Some(availability) = patch.get("availability") {
+                        self.availability = availability.clone();
                         changed = true;
                     }
                     if let Some(usage) = patch.get("usage") {
@@ -244,6 +250,34 @@ impl ConversationState {
             "未选择模型".to_owned()
         } else {
             format!("{provider}/{model}")
+        }
+    }
+
+    fn availability_allowed(&self, key: &str) -> bool {
+        self.availability[key]["allowed"].as_bool().unwrap_or(true)
+    }
+
+    pub fn can_compact(&self) -> bool {
+        self.availability_allowed("compact")
+    }
+
+    pub fn can_switch_model_config(&self) -> bool {
+        self.availability_allowed("switchModelConfig")
+    }
+
+    pub fn can_pause_goal(&self) -> bool {
+        self.availability_allowed("pauseGoal")
+    }
+
+    pub fn can_resume_goal(&self) -> bool {
+        self.availability_allowed("resumeGoal")
+    }
+
+    pub fn goal_status(&self) -> Option<&str> {
+        if self.goal.is_null() {
+            None
+        } else {
+            self.goal["status"].as_str()
         }
     }
 
@@ -559,6 +593,9 @@ mod tests {
             Some("目标 · 进行中 · 第 2 轮 · 完成原生壳")
         );
         assert_eq!(state.plan_progress_label().as_deref(), Some("计划 1/2"));
+        assert_eq!(state.goal_status(), Some("active"));
+        assert!(state.can_compact());
+        assert!(state.can_switch_model_config());
         let markdown = state.markdown();
         assert!(markdown.contains("### 你"));
         assert!(markdown.contains("你好，我是 NIBI。"));
@@ -577,6 +614,11 @@ mod tests {
                     "planEnabled": true
                 },
                 "pendingInteractions": [],
+                "availability": {
+                    "compact": {"allowed": false, "reasonCode": "guard.running"},
+                    "switchModelConfig": {"allowed": true},
+                    "pauseGoal": {"allowed": true}
+                },
                 "usage": {"contextWindow": {"usedTokens": 125_000, "maxTokens": 1_000_000}},
                 "goal": null,
                 "plan": {"items": [
@@ -600,6 +642,9 @@ mod tests {
             Some("上下文 12.5% · 125k/1M")
         );
         assert!(state.goal_label().is_none());
+        assert_eq!(state.goal_status(), None);
+        assert!(!state.can_compact());
+        assert!(state.can_resume_goal());
         assert_eq!(state.plan_progress_label().as_deref(), Some("计划 2/2"));
         let markdown = state.markdown();
         assert!(markdown.contains("你好，我是 NIBI。\n\n继续"));

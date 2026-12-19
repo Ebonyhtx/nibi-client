@@ -273,6 +273,18 @@ impl KernelClient {
         self.session_command(session_id, "deleteSession", json!({}), "删除会话")
     }
 
+    pub fn compact_session(&self, session_id: &str) -> Result<Value, String> {
+        self.session_command(session_id, "compact", json!({}), "压缩上下文")
+    }
+
+    pub fn pause_goal(&self, session_id: &str) -> Result<Value, String> {
+        self.session_command(session_id, "pauseGoal", json!({}), "暂停目标")
+    }
+
+    pub fn resume_goal(&self, session_id: &str) -> Result<Value, String> {
+        self.session_command(session_id, "resumeGoal", json!({}), "恢复目标")
+    }
+
     pub fn resolve_interaction(
         &self,
         session_id: &str,
