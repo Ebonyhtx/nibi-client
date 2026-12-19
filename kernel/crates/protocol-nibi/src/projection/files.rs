@@ -142,16 +142,18 @@ impl Projection {
             self.upsert(
                 &key,
                 |row| {
-                    row.insert(
-                        "fileChanges".into(),
-                        summary(counts.0, counts.1, counts.2),
-                    );
+                    row.insert("fileChanges".into(), summary(counts.0, counts.1, counts.2));
                     if open && row["state"] != "running" {
                         set_can_rewind(row);
                     }
                 },
                 &mut out,
             );
+        }
+        let mut patch = Map::new();
+        self.update_latest_file_changes(&mut patch);
+        if !patch.is_empty() {
+            out.push(json!({"op": "state.updated", "patch": patch}));
         }
         out
     }

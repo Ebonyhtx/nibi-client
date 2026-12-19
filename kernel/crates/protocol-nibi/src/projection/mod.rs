@@ -10,8 +10,8 @@ mod display;
 mod files;
 mod rows;
 pub mod state;
-mod subagents;
 mod subagent_rows;
+mod subagents;
 mod workflow_runs;
 
 pub use auto_resolution::Step;
@@ -138,6 +138,8 @@ pub struct Projection {
     auto_resolution: auto_resolution::AutoResolution,
     /// 当前行的动作缓存标志：当无现存动作且会话处于 running 时，refresh_actions 可 O(1) 短路。
     has_any_actions: bool,
+    /// 最近有文件变化的轮头（快照的 `latestFileChanges`）：取自完整投影，不只是尾窗。
+    latest_file_changes: Option<Value>,
     created_at: u64,
 }
 
@@ -165,7 +167,11 @@ impl SubagentsState {
     }
 
     /// 换成新的子代理表：语义没变时返回 None（不发帧）。
-    fn set(&mut self, entries: &[nibi_kernel_api::panels::SubagentEntry], now: u64) -> Option<Value> {
+    fn set(
+        &mut self,
+        entries: &[nibi_kernel_api::panels::SubagentEntry],
+        now: u64,
+    ) -> Option<Value> {
         let (child_session_ids, running, ended_total) = subagents::semantic(entries, now);
         if json!(child_session_ids) == self.value["childSessionIds"]
             && json!(running) == self.value["running"]
@@ -287,9 +293,11 @@ impl Projection {
                 .collect(),
             denied: std::collections::HashSet::new(),
             has_any_actions: true,
+            latest_file_changes: None,
             created_at: view.meta.created_at_ms,
         };
         cold::rows(&mut projection, view);
+        projection.latest_file_changes = projection.compute_latest_file_changes();
         for (interaction, request) in &view.pending {
             projection.ask(interaction.as_str(), request, view.meta.created_at_ms);
         }
@@ -647,15 +655,16 @@ impl Projection {
                 self.files_restored(turn.as_str(), &mut out);
             }
             KernelEvent::HistoryRewritten {
-                truncate_from_entity, ..
+                truncate_from_entity,
+                ..
             } => {
                 // rewind 后投影重建：只截断目标消息及其所属轮头（含）之后的行，
                 // 保留的历史继续留在投影里，客户端按 `row.removed{fromRowId}` 局部裁剪；
                 // 找不到截断点（旧日志/首轮回退）时退回整表清空语义。
                 let mut cut_at = truncate_from_entity.as_ref().and_then(|entity| {
-                    self.rows
-                        .iter()
-                        .position(|row| row.get("entityId").and_then(Value::as_str) == Some(entity.as_str()))
+                    self.rows.iter().position(|row| {
+                        row.get("entityId").and_then(Value::as_str) == Some(entity.as_str())
+                    })
                 });
                 if let Some(mut at) = cut_at {
                     let target_turn = self.rows[at]
@@ -665,7 +674,8 @@ impl Projection {
                     if let Some(turn_id) = target_turn.as_deref() {
                         while at > 0 {
                             let prev = &self.rows[at - 1];
-                            let same_turn = prev.get("turnId").and_then(Value::as_str) == Some(turn_id);
+                            let same_turn =
+                                prev.get("turnId").and_then(Value::as_str) == Some(turn_id);
                             let is_turn_prefix = matches!(
                                 prev.get("kind").and_then(Value::as_str),
                                 Some("turnHeader" | "timelineMarker")
@@ -827,7 +837,10 @@ impl Projection {
                     self.phase_patch(&mut patch);
                 }
                 if !control_only {
-                    patch.insert("usage".into(), state::usage(self.context, &self.total, &self.breakdown));
+                    patch.insert(
+                        "usage".into(),
+                        state::usage(self.context, &self.total, &self.breakdown),
+                    );
                 }
                 if !self.pending.is_empty() {
                     self.pending.clear();
@@ -932,10 +945,36 @@ impl Projection {
         ) {
             self.refresh_actions(&mut out);
         }
+        self.update_latest_file_changes(&mut patch);
         if !patch.is_empty() {
             out.push(json!({"op": "state.updated", "patch": patch}));
         }
         out
+    }
+
+    /// 最近有文件变化的轮头：按 rowId 取最大的一条（完整历史，不随尾窗裁剪）。
+    fn compute_latest_file_changes(&self) -> Option<Value> {
+        self.rows
+            .iter()
+            .filter(|row| {
+                row.get("kind").and_then(Value::as_str) == Some("turnHeader")
+                    && row
+                        .get("fileChanges")
+                        .and_then(|changes| changes.get("files"))
+                        .and_then(Value::as_u64)
+                        .is_some_and(|files| files > 0)
+            })
+            .max_by_key(|row| row.get("rowId").and_then(Value::as_u64).unwrap_or(0))
+            .map(|row| Value::Object(row.clone()))
+    }
+
+    /// 语义变化时把 `latestFileChanges` 放进同一条 `state.updated`。
+    fn update_latest_file_changes(&mut self, patch: &mut Map<String, Value>) {
+        let latest = self.compute_latest_file_changes();
+        if latest != self.latest_file_changes {
+            self.latest_file_changes = latest.clone();
+            patch.insert("latestFileChanges".into(), latest.unwrap_or(Value::Null));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1192,9 +1231,7 @@ impl Projection {
                 }
                 // 这一轮的 checkpoint 都在收口前落定：摘要与撤销入口一次写齐。
                 if let Some((count, additions, deletions, rewindable)) = file_summary {
-                    files::finish_summary(
-                        row, count, additions, deletions, rewindable, can_rewind,
-                    );
+                    files::finish_summary(row, count, additions, deletions, rewindable, can_rewind);
                 }
                 // 轮头已经有一轮的摘要（`FileChanges` 早于收口到达）：这时补上撤销入口。
                 if can_rewind
@@ -1339,6 +1376,7 @@ impl Projection {
             "subagents": self.subagents.value,
             "goal": null,
             "plan": null,
+            "latestFileChanges": self.latest_file_changes,
             "workspaceHookAdmission": self.hook_admission,
             "rows": {
                 "window": &self.rows[start..],
