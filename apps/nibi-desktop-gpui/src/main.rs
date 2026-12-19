@@ -6,6 +6,7 @@ mod models;
 mod providers;
 mod resources;
 mod settings;
+mod subagents;
 mod theme;
 mod usage;
 mod workflows;

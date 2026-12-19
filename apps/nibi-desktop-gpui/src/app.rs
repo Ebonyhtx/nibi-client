@@ -31,6 +31,7 @@ use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::providers::{self, ProviderEntry, ProviderTemplate};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
+use crate::subagents::{SubagentDirectory, parse_subagent_directory};
 use crate::theme;
 use crate::usage::{UsageRange, UsageView, format_app_usage, format_rate, format_session_usage};
 use crate::workflows::{
@@ -65,6 +66,12 @@ pub struct NibiDesktopApp {
     usage_view: Option<UsageView>,
     context_panel_open: bool,
     artifact_panel_open: bool,
+    subagent_panel_open: bool,
+    subagent_loading: bool,
+    subagent_loading_more: bool,
+    subagent_error: Option<String>,
+    subagent_directory: SubagentDirectory,
+    subagent_return_session: Option<String>,
     changes_panel_open: bool,
     changes_loading: bool,
     changes_error: Option<String>,
@@ -225,6 +232,12 @@ impl NibiDesktopApp {
             usage_view: None,
             context_panel_open: false,
             artifact_panel_open: false,
+            subagent_panel_open: false,
+            subagent_loading: false,
+            subagent_loading_more: false,
+            subagent_error: None,
+            subagent_directory: SubagentDirectory::default(),
+            subagent_return_session: None,
             changes_panel_open: false,
             changes_loading: false,
             changes_error: None,
@@ -350,6 +363,12 @@ impl NibiDesktopApp {
         self.workflow_scope = WorkflowScope::Project;
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
+        self.subagent_panel_open = false;
+        self.subagent_loading = false;
+        self.subagent_loading_more = false;
+        self.subagent_error = None;
+        self.subagent_directory = SubagentDirectory::default();
+        self.subagent_return_session = None;
         self.provider_loading = false;
         self.provider_mutating = false;
         self.provider_testing = None;
@@ -502,6 +521,12 @@ impl NibiDesktopApp {
         self.usage_view = None;
         self.context_panel_open = false;
         self.artifact_panel_open = false;
+        self.subagent_panel_open = false;
+        self.subagent_loading = false;
+        self.subagent_loading_more = false;
+        self.subagent_error = None;
+        self.subagent_directory = SubagentDirectory::default();
+        self.subagent_return_session = None;
         self.changes_panel_open = false;
         self.changes_loading = false;
         self.changes_error = None;
@@ -609,6 +634,8 @@ impl NibiDesktopApp {
         self.background_output_loading = false;
         self.background_output_error = None;
         self.background_output = None;
+        self.subagent_return_session = None;
+        self.subagent_loading_more = false;
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
             self.status_notice = Some("Rust 内核未连接。".to_owned());
@@ -640,6 +667,9 @@ impl NibiDesktopApp {
         .detach();
         if self.usage_panel_open && self.usage_range == UsageRange::Session {
             self.refresh_usage(cx);
+        }
+        if self.subagent_panel_open {
+            self.refresh_subagents(cx);
         }
         cx.notify();
     }
@@ -827,6 +857,11 @@ impl NibiDesktopApp {
         self.background_output_loading = false;
         self.background_output_error = None;
         self.background_output = None;
+        self.subagent_loading = false;
+        self.subagent_loading_more = false;
+        self.subagent_error = None;
+        self.subagent_directory = SubagentDirectory::default();
+        self.subagent_return_session = None;
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
             self.workspace.display()
@@ -2010,6 +2045,152 @@ impl NibiDesktopApp {
     fn toggle_artifact_panel(&mut self, cx: &mut Context<Self>) {
         self.artifact_panel_open = !self.artifact_panel_open;
         cx.notify();
+    }
+
+    fn toggle_subagent_panel(&mut self, cx: &mut Context<Self>) {
+        self.subagent_panel_open = !self.subagent_panel_open;
+        if self.subagent_panel_open {
+            self.refresh_subagents(cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_subagents(&mut self, cx: &mut Context<Self>) {
+        if self.subagent_loading {
+            return;
+        }
+        if self.draft_mode {
+            self.subagent_loading = false;
+            self.subagent_loading_more = false;
+            self.subagent_directory = SubagentDirectory::default();
+            self.subagent_error = Some("请先打开一个会话查看子代理。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.subagent_loading = false;
+            self.subagent_loading_more = false;
+            self.subagent_directory = SubagentDirectory::default();
+            self.subagent_error = Some("请先打开一个会话查看子代理。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.subagent_loading = false;
+            self.subagent_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let selected_session = session_id.clone();
+        self.subagent_loading = true;
+        self.subagent_loading_more = false;
+        self.subagent_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.list_subagents(&session_id, 20, None)?;
+                    Ok::<_, String>(parse_subagent_directory(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session != Some(selected_session)
+                    {
+                        return;
+                    }
+                    app.subagent_loading = false;
+                    match result {
+                        Ok(directory) => {
+                            app.subagent_directory = directory;
+                            app.subagent_error = None;
+                        }
+                        Err(error) => {
+                            app.subagent_directory = SubagentDirectory::default();
+                            app.subagent_error = Some(format!("读取子代理失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn load_more_subagents(&mut self, cx: &mut Context<Self>) {
+        if self.subagent_loading || self.subagent_loading_more {
+            return;
+        }
+        let Some(cursor) = self.subagent_directory.next_cursor.clone() else {
+            return;
+        };
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.subagent_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let selected_session = session_id.clone();
+        self.subagent_loading_more = true;
+        self.subagent_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.list_subagents(&session_id, 20, Some(cursor.as_str()))?;
+                    Ok::<_, String>(parse_subagent_directory(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session != Some(selected_session)
+                    {
+                        return;
+                    }
+                    app.subagent_loading_more = false;
+                    match result {
+                        Ok(page) => {
+                            app.subagent_directory.append_page(page);
+                            app.subagent_error = None;
+                        }
+                        Err(error) => {
+                            app.subagent_error = Some(format!("加载更多子代理失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn open_subagent_session(&mut self, child_session_id: String, cx: &mut Context<Self>) {
+        if child_session_id.trim().is_empty() {
+            return;
+        }
+        let parent = if self.draft_mode {
+            None
+        } else {
+            self.selected_session.clone()
+        };
+        self.activate_session(child_session_id, cx);
+        self.subagent_return_session = parent;
+        cx.notify();
+    }
+
+    fn return_from_subagent(&mut self, cx: &mut Context<Self>) {
+        let Some(parent) = self.subagent_return_session.take() else {
+            return;
+        };
+        self.activate_session(parent, cx);
     }
 
     fn toggle_workflow_panel(&mut self, cx: &mut Context<Self>) {
@@ -4837,6 +5018,371 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let subagent_panel: Option<AnyElement> = if self.subagent_panel_open {
+            let loading = self.subagent_loading;
+            let loading_more = self.subagent_loading_more;
+            let now = now_millis();
+            let directory = self.subagent_directory.clone();
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if self.subagent_return_session.is_some() {
+                sections.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("subagent-return")
+                                .secondary()
+                                .compact()
+                                .label("返回上一个会话")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.return_from_subagent(cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("当前查看的是子代理会话"),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if let Some(error) = self.subagent_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if self.draft_mode || self.selected_session.is_none() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("请先打开一个会话查看子代理。")
+                        .into_any_element(),
+                );
+            } else if loading
+                && directory.running.is_empty()
+                && directory.ended.is_empty()
+                && directory.ended_total == 0
+            {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在读取子代理…")
+                        .into_any_element(),
+                );
+            } else if directory.running.is_empty()
+                && directory.ended.is_empty()
+                && directory.ended_total == 0
+            {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前会话还没有子代理。")
+                        .into_any_element(),
+                );
+            } else {
+                sections.push(
+                    div()
+                        .font_bold()
+                        .text_size(px(12.))
+                        .child(format!("运行中 · {}", directory.running.len()))
+                        .into_any_element(),
+                );
+                if directory.running.is_empty() {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("没有运行中的子代理。")
+                            .into_any_element(),
+                    );
+                } else {
+                    for entry in &directory.running {
+                        let title = entry.display_title().to_owned();
+                        let kind = match (
+                            entry.subagent_type.trim().is_empty(),
+                            entry.agent_id.trim().is_empty(),
+                        ) {
+                            (false, false) => {
+                                format!("{} · {}", entry.subagent_type, entry.agent_id)
+                            }
+                            (false, true) => entry.subagent_type.clone(),
+                            (true, false) => entry.agent_id.clone(),
+                            (true, true) => String::new(),
+                        };
+                        let status_color = match entry.status.as_str() {
+                            "running" | "waiting" => palette.brand,
+                            "failed" => palette.error,
+                            "success" => palette.success,
+                            _ => palette.ink_subtle,
+                        };
+                        let child_id = entry.child_session_id.clone();
+                        let mut rows: Vec<AnyElement> = vec![
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(12.))
+                                        .font_bold()
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(status_color))
+                                        .child(entry.status_label().to_owned()),
+                                )
+                                .child(
+                                    Button::new(format!(
+                                        "subagent-open-{}",
+                                        entry.child_session_id
+                                    ))
+                                    .ghost()
+                                    .compact()
+                                    .label("打开")
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.open_subagent_session(child_id.clone(), cx);
+                                        },
+                                    )),
+                                )
+                                .into_any_element(),
+                        ];
+                        let mut meta: Vec<String> = Vec::new();
+                        if !kind.is_empty() {
+                            meta.push(kind);
+                        }
+                        if entry.started_at > 0 {
+                            meta.push(format!(
+                                "开始于 {}",
+                                format_relative_time(entry.started_at, now)
+                            ));
+                        }
+                        if !meta.is_empty() {
+                            rows.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(meta.join(" · "))
+                                    .into_any_element(),
+                            );
+                        }
+                        if let Some(summary) = &entry.summary {
+                            rows.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(summary.clone())
+                                    .into_any_element(),
+                            );
+                        }
+                        sections.push(
+                            v_flex()
+                                .gap_1()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .children(rows)
+                                .into_any_element(),
+                        );
+                    }
+                }
+                sections.push(
+                    div()
+                        .font_bold()
+                        .text_size(px(12.))
+                        .child(format!(
+                            "已结束 · {}/{}",
+                            directory.ended.len(),
+                            directory.ended_total.max(directory.ended.len() as u64)
+                        ))
+                        .into_any_element(),
+                );
+                if directory.ended.is_empty() {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("没有已结束的子代理。")
+                            .into_any_element(),
+                    );
+                } else {
+                    for entry in &directory.ended {
+                        let title = entry.display_title().to_owned();
+                        let kind = match (
+                            entry.subagent_type.trim().is_empty(),
+                            entry.agent_id.trim().is_empty(),
+                        ) {
+                            (false, false) => {
+                                format!("{} · {}", entry.subagent_type, entry.agent_id)
+                            }
+                            (false, true) => entry.subagent_type.clone(),
+                            (true, false) => entry.agent_id.clone(),
+                            (true, true) => String::new(),
+                        };
+                        let status_color = match entry.status.as_str() {
+                            "success" => palette.success,
+                            "failed" => palette.error,
+                            "cancelled" => palette.ink_subtle,
+                            _ => palette.brand,
+                        };
+                        let child_id = entry.child_session_id.clone();
+                        let mut rows: Vec<AnyElement> = vec![
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(12.))
+                                        .font_bold()
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(status_color))
+                                        .child(entry.status_label().to_owned()),
+                                )
+                                .child(
+                                    Button::new(format!(
+                                        "subagent-open-{}",
+                                        entry.child_session_id
+                                    ))
+                                    .ghost()
+                                    .compact()
+                                    .label("打开")
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.open_subagent_session(child_id.clone(), cx);
+                                        },
+                                    )),
+                                )
+                                .into_any_element(),
+                        ];
+                        let mut meta: Vec<String> = Vec::new();
+                        if !kind.is_empty() {
+                            meta.push(kind);
+                        }
+                        if let Some(ended_at) = entry.ended_at {
+                            meta.push(format!("结束于 {}", format_relative_time(ended_at, now)));
+                        }
+                        if !meta.is_empty() {
+                            rows.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(meta.join(" · "))
+                                    .into_any_element(),
+                            );
+                        }
+                        if let Some(summary) = &entry.summary {
+                            rows.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(summary.clone())
+                                    .into_any_element(),
+                            );
+                        }
+                        sections.push(
+                            v_flex()
+                                .gap_1()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .children(rows)
+                                .into_any_element(),
+                        );
+                    }
+                }
+                if directory.next_cursor.is_some() {
+                    sections.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("subagent-load-more")
+                                    .secondary()
+                                    .compact()
+                                    .label(if loading_more {
+                                        "加载中…"
+                                    } else {
+                                        "加载更多已结束"
+                                    })
+                                    .disabled(loading || loading_more)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.load_more_subagents(cx);
+                                    })),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("子代理"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("subagent-refresh")
+                                    .secondary()
+                                    .compact()
+                                    .label("刷新")
+                                    .disabled(loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_subagents(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("subagent-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.subagent_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("subagent-panel-scroll")
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let artifact_panel: Option<AnyElement> = if self.artifact_panel_open {
             let artifacts = self.conversation_state.artifacts();
             let mut rows: Vec<AnyElement> = Vec::new();
@@ -6165,6 +6711,15 @@ impl Render for NibiDesktopApp {
                                             })),
                                     )
                                     .child(
+                                        Button::new("subagent-panel-toggle")
+                                            .ghost()
+                                            .icon(IconName::Bot)
+                                            .tooltip("子代理")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_subagent_panel(cx);
+                                            })),
+                                    )
+                                    .child(
                                         Button::new("artifact-panel-toggle")
                                             .ghost()
                                             .icon(IconName::File)
@@ -6601,6 +7156,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(usage_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(subagent_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()

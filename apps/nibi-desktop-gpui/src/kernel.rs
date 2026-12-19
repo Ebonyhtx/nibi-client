@@ -522,6 +522,19 @@ impl KernelClient {
         self.request("v4/conversation/usage", json!({"sessionId": session_id}))
     }
 
+    pub fn list_subagents(
+        &self,
+        session_id: &str,
+        ended_limit: u64,
+        ended_cursor: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut params = json!({"sessionId": session_id, "endedLimit": ended_limit});
+        if let Some(cursor) = ended_cursor {
+            params["endedCursor"] = json!(cursor);
+        }
+        self.request("session/subagents", params)
+    }
+
     pub fn usage_stats(&self, range: &str) -> Result<Value, String> {
         self.request("v4/usage/stats", json!({"range": range}))
     }
