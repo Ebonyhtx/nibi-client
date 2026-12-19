@@ -16,6 +16,7 @@ use crate::env_files::{
     PutFile, ReadText, StatFile, StatMany, TextRead, TextSlice,
 };
 use crate::env_git::{GitStatus, GitStatusRequest};
+use crate::env_pdf::PdfPageCount;
 use crate::env_rewind::{RewindPlan, RewindPrepare, RewindStatus};
 use crate::env_shell::ShellState;
 use crate::ids::{OperationId, SessionId};
@@ -48,6 +49,8 @@ pub struct MemoryEnvironment {
     finished: Mutex<Vec<OperationId>>,
     /// `background_foreground` 收到的原因，按顺序（修复线 F105：低延迟投递转不转后台）。没有前台命令，转了 0 个。
     moved: Mutex<Vec<crate::env_command::BackgroundReason>>,
+    /// `pdf_page_count` 的文件表（`with_pdf_page_count`）；空表时保持未提供该操作。
+    pdf_pages: Mutex<BTreeMap<String, u64>>,
 }
 
 fn separator(path: &str) -> char {
@@ -88,6 +91,7 @@ impl MemoryEnvironment {
             shell_cwd: Mutex::default(),
             rewinds: Mutex::default(),
             moved: Mutex::default(),
+            pdf_pages: Mutex::default(),
         }
     }
 
@@ -107,6 +111,13 @@ impl MemoryEnvironment {
     #[must_use]
     pub fn with_special(self, path: &str) -> Self {
         lock(&self.specials).insert(path.to_owned());
+        self
+    }
+
+    /// `pdf_page_count` 对这一路径返回的页数；设置后 `pdf_page_count` 不再返回 `Unsupported`。
+    #[must_use]
+    pub fn with_pdf_page_count(self, path: &str, pages: u64) -> Self {
+        lock(&self.pdf_pages).insert(path.to_owned(), pages);
         self
     }
 
@@ -460,7 +471,22 @@ impl Background for MemoryEnvironment {
         Ok(Vec::new())
     }
 }
-impl Pdf for MemoryEnvironment {}
+#[async_trait]
+impl Pdf for MemoryEnvironment {
+    async fn pdf_page_count(
+        &self,
+        _workspace: &WorkspaceRef,
+        request: PdfPageCount,
+    ) -> Result<Option<u64>, EnvError> {
+        let pages = lock(&self.pdf_pages);
+        if pages.is_empty() {
+            return Err(EnvError::Unsupported {
+                what: "pdf_page_count".to_owned(),
+            });
+        }
+        Ok(pages.get(request.path.as_str()).copied())
+    }
+}
 impl Fetch for MemoryEnvironment {}
 
 impl MemoryEnvironment {

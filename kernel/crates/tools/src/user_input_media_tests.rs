@@ -88,8 +88,8 @@ impl PermissionGate for AllowAll {
 
 const PDF: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n";
 
-fn context() -> ToolUseContext {
-    let environment = MemoryEnvironment::new(EnvFacts {
+fn environment() -> MemoryEnvironment {
+    MemoryEnvironment::new(EnvFacts {
         cwd: EnvPath::new("/Users/dev/work"),
         platform: "darwin".to_owned(),
         os_version: String::new(),
@@ -103,6 +103,11 @@ fn context() -> ToolUseContext {
     .with_file("/Users/dev/work/doc.pdf", PDF)
     .with_file(
         "/Users/dev/work/big.pdf",
+        &format!("{PDF}{}", "%".repeat(1_100_000)),
+    )
+    // 大小超过按 100KB/页的估算，但真实页数可能很少（pdfinfo 可用时以真实页数为准）。
+    .with_file(
+        "/Users/dev/work/few.pdf",
         &format!("{PDF}{}", "%".repeat(1_100_000)),
     )
     // 恰好 10 页（1,024,000 字节）时仍然读。
@@ -119,10 +124,21 @@ fn context() -> ToolUseContext {
     .with_file("/Users/dev/work/huge.ipynb", &"n".repeat(300_000))
     .with_file("/Users/dev/work/blob", &"b".repeat(300_000))
     .with_file("/Users/dev/work/big.zip", &"z".repeat(300_000))
-    .with_file("/Users/dev/work/big.txt", &"x".repeat(300_000));
+    .with_file("/Users/dev/work/big.txt", &"x".repeat(300_000))
+}
+
+fn context_with_pdf_pages(pages: &[(&str, u64)]) -> ToolUseContext {
+    let mut environment = environment();
+    for (path, count) in pages {
+        environment = environment.with_pdf_page_count(path, *count);
+    }
     let mut ctx = Ctx::new(Arc::new(ScriptedInteractions::new([])));
     ctx.set_env(Arc::new(environment));
     ctx.build()
+}
+
+fn context() -> ToolUseContext {
+    context_with_pdf_pages(&[])
 }
 
 fn tools(read: Arc<MediaRead>) -> UserInputTools {
@@ -133,13 +149,17 @@ fn tools(read: Arc<MediaRead>) -> UserInputTools {
     }
 }
 
-async fn mention(name: &str) -> (Vec<InputAttachment>, Vec<String>) {
+async fn mention_in(name: &str, context: ToolUseContext) -> (Vec<InputAttachment>, Vec<String>) {
     let read = Arc::new(MediaRead::default());
     let found = tools(read.clone())
-        .mentions(&format!("look at @{name}"), context())
+        .mentions(&format!("look at @{name}"), context)
         .await;
     let paths = read.paths.lock().unwrap().clone();
     (found, paths)
+}
+
+async fn mention(name: &str) -> (Vec<InputAttachment>, Vec<String>) {
+    mention_in(name, context()).await
 }
 
 fn wrapped(text: &str) -> String {
@@ -222,6 +242,52 @@ async fn a_long_pdf_is_a_reference_with_an_unknown_page_count() {
     assert_eq!(
         attachment.data,
         json!({"filename": "/Users/dev/work/big.pdf", "pageCount": null, "fileSize": size, "displayPath": "big.pdf"})
+    );
+}
+
+#[tokio::test]
+async fn pdf_page_count_from_pdfinfo_overrides_the_size_estimate() {
+    let (found, _) = mention_in(
+        "few.pdf",
+        context_with_pdf_pages(&[("/Users/dev/work/few.pdf", 5)]),
+    )
+    .await;
+    assert_eq!(found[0].source, "file");
+
+    let (found, _) = mention_in(
+        "edge.pdf",
+        context_with_pdf_pages(&[("/Users/dev/work/edge.pdf", 10)]),
+    )
+    .await;
+    assert_eq!(found[0].source, "file");
+
+    let (found, _) = mention_in(
+        "edge.pdf",
+        context_with_pdf_pages(&[("/Users/dev/work/edge.pdf", 11)]),
+    )
+    .await;
+    assert_eq!(found[0].source, "pdf_reference");
+    assert_eq!(found[0].data["pageCount"], 11);
+
+    let (found, _) = mention_in(
+        "big.pdf",
+        context_with_pdf_pages(&[("/Users/dev/work/big.pdf", 15)]),
+    )
+    .await;
+    let [attachment] = found.as_slice() else {
+        panic!("one attachment: {found:?}");
+    };
+    let size = PDF.len() + 1_100_000;
+    assert_eq!(attachment.source, "pdf_reference");
+    assert_eq!(
+        attachment.text,
+        wrapped(
+            "PDF file: /Users/dev/work/big.pdf (15 pages, 1MB). This PDF is too large to read all at once. You MUST use the Read tool with the pages parameter to read specific page ranges (e.g., pages: \"1-5\"). Do NOT call Read without the pages parameter or it will fail. Start by reading the first few pages to understand the structure, then read more as needed. Maximum 20 pages per request."
+        )
+    );
+    assert_eq!(
+        attachment.data,
+        json!({"filename": "/Users/dev/work/big.pdf", "pageCount": 15, "fileSize": size, "displayPath": "big.pdf"})
     );
 }
 

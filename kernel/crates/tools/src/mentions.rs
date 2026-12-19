@@ -250,19 +250,31 @@ pub fn pdf(path: &str, display: &str, size: &str) -> InputAttachment {
     file(path, display, &format!("PDF file read: {path} ({size})"))
 }
 
-/// 提及 PDF 时按大小估页数（没有 pdfinfo 时每页约 100KB），超过这么多页给引用。
+/// 提及 PDF 时 pdfinfo 不可用的回退：按大小估页数（每页约 100KB），超过这么多页给引用。
 pub const PDF_PAGE_BYTES: u64 = 102_400;
 pub const PDF_INLINE_PAGES: u64 = 10;
 
-/// `pdf_reference`（页数未知）：太长，不附。
-pub fn pdf_reference(path: &str, display: &str, size: u64, size_text: &str) -> InputAttachment {
+/// `pdf_reference`（太长，不附）：已知页数时写真实页数，未知时写明页数未知并保留文件大小。
+pub fn pdf_reference(
+    path: &str,
+    display: &str,
+    size: u64,
+    size_text: &str,
+    page_count: Option<u64>,
+) -> InputAttachment {
+    let escaped = escape_path(path);
+    let text = match page_count {
+        Some(count) => format!(
+            "PDF file: {escaped} ({count} pages, {size_text}). This PDF is too large to read all at once. You MUST use the Read tool with the pages parameter to read specific page ranges (e.g., pages: \"1-5\"). Do NOT call Read without the pages parameter or it will fail. Start by reading the first few pages to understand the structure, then read more as needed. Maximum 20 pages per request."
+        ),
+        None => format!(
+            "PDF file: {escaped} (page count unknown, {size_text}). It was not attached because it may be too long. Use the Read tool with the pages parameter to read specific page ranges (e.g., pages: \"1-5\"). Start by reading the first few pages to understand the structure, then read more as needed. Maximum 20 pages per request."
+        ),
+    };
     InputAttachment {
         source: "pdf_reference".to_owned(),
-        text: wrap(&format!(
-            "PDF file: {} (page count unknown, {size_text}). It was not attached because it may be too long. Use the Read tool with the pages parameter to read specific page ranges (e.g., pages: \"1-5\"). Start by reading the first few pages to understand the structure, then read more as needed. Maximum 20 pages per request.",
-            escape_path(path)
-        )),
-        data: json!({ "filename": path, "pageCount": null, "fileSize": size, "displayPath": display }),
+        text: wrap(&text),
+        data: json!({ "filename": path, "pageCount": page_count, "fileSize": size, "displayPath": display }),
     }
 }
 

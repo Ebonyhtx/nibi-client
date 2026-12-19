@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use nibi_kernel_api::env::{EnvPath, ReadFile};
 use nibi_kernel_api::env_files::{FileKind, ListDir};
 use nibi_kernel_api::env_path;
+use nibi_kernel_api::env_pdf::PdfPageCount;
 use nibi_kernel_api::message::ToolResultContent;
 use nibi_kernel_api::orchestration::{PermissionGate, ToolRegistry};
 use nibi_kernel_api::permission::PermissionDecision;
@@ -124,7 +125,9 @@ impl UserInputTools {
     }
 
     /// 提及 PDF（tui-input.md §1.3）：本工程的 Read 不读 PDF，这里经执行环境做与 Read 整读
-    /// 同样的检查。估计超过 10 页给引用；否则空文件与没有 `%PDF-` 开头的跳过（Read 会报错）。不写 readFileState。
+    /// 同样的检查。先用 pdfinfo 取真实页数，超过 10 页给引用；取不到页数时退回按大小估页数。
+    /// 页数已知且不超过 10 页时跳过 `%PDF-` 校验；页数未知且按大小不超过 10 页时读文件检查开头
+    /// （空文件与没有 `%PDF-` 开头的跳过，Read 会报错）。不写 readFileState。
     async fn pdf(
         &self,
         path: &str,
@@ -133,10 +136,29 @@ impl UserInputTools {
         context: &ToolUseContext,
     ) -> Option<InputAttachment> {
         let size_text = format_bytes(size);
-        if size.div_ceil(mentions::PDF_PAGE_BYTES) > mentions::PDF_INLINE_PAGES {
-            return Some(mentions::pdf_reference(path, display, size, &size_text));
+        let asked = context.machine.pdf().pdf_page_count(
+            &context.workspace,
+            PdfPageCount {
+                path: EnvPath::new(path),
+            },
+        );
+        let page_count = tokio::select! {
+            output = asked => output.ok().flatten().filter(|count| *count > 0),
+            () = context.cancel.cancelled() => return None,
+        };
+        let too_long = match page_count {
+            Some(pages) => pages > mentions::PDF_INLINE_PAGES,
+            None => size.div_ceil(mentions::PDF_PAGE_BYTES) > mentions::PDF_INLINE_PAGES,
+        };
+        if too_long {
+            return Some(mentions::pdf_reference(
+                path, display, size, &size_text, page_count,
+            ));
         }
-        // 走到这里的不超过 1,024,000 字节（20MB 上限碰不到），整个读出来只看开头。
+        if page_count.is_some() {
+            return Some(mentions::pdf(path, display, &size_text));
+        }
+        // 页数未知且按大小估不超过 1,024,000 字节，整个读出来只看开头。
         let request = ReadFile {
             path: EnvPath::new(path),
         };
