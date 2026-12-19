@@ -76,6 +76,16 @@ impl TaskIndex {
         self.persist()
     }
 
+    pub fn forget(&mut self, session_id: &str) -> Result<(), String> {
+        let archived = self.archived.remove(session_id);
+        let pinned = self.pinned.remove(session_id);
+        if archived || pinned {
+            self.persist()
+        } else {
+            Ok(())
+        }
+    }
+
     fn persist(&self) -> Result<(), String> {
         let Some(path) = config_path() else {
             return Err("找不到用户目录。".to_owned());

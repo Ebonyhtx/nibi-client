@@ -1940,11 +1940,15 @@ impl NibiDesktopApp {
                     app.deleting = false;
                     match result {
                         Ok(_) => {
+                            let _ = app.task_index.forget(&session_id);
                             app.sessions.retain(|session| session.id != session_id);
                             if app.selected_session.as_deref() == Some(session_id.as_str()) {
-                                if let Some(next) =
-                                    app.sessions.first().map(|session| session.id.clone())
-                                {
+                                let next = app
+                                    .sessions
+                                    .iter()
+                                    .find(|session| !app.task_index.is_archived(&session.id))
+                                    .map(|session| session.id.clone());
+                                if let Some(next) = next {
                                     app.activate_session(next, cx);
                                 } else {
                                     app.start_new_session(cx);
