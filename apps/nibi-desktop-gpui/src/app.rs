@@ -128,7 +128,7 @@ impl NibiDesktopApp {
             selected_session: None,
             conversation_state: ConversationState::default(),
             sidebar_collapsed: false,
-            theme: theme::ThemeKind::Light,
+            theme: theme::load_theme(),
             draft_mode: false,
             sending: false,
             stopping: false,
@@ -2147,6 +2147,7 @@ impl Render for NibiDesktopApp {
                                     .tooltip(theme_tooltip)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.theme = this.theme.next();
+                                        theme::save_theme(this.theme);
                                         cx.notify();
                                     })),
                             )
