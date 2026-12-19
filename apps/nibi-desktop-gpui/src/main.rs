@@ -4,6 +4,7 @@ mod artifact_preview;
 mod attachments;
 mod commands;
 mod debug;
+mod files;
 mod hooks;
 mod kernel;
 mod model;

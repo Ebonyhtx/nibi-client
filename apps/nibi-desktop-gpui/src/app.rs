@@ -25,6 +25,7 @@ use crate::artifact_preview::load_artifact_preview as load_workflow_artifact_pre
 use crate::attachments::{AttachmentPreview, load_preview as load_attachment_preview};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::debug::{ChildProcessEntry, SessionDebug, parse_child_processes, parse_session_debug};
+use crate::files::{self, FileEntry, FilePreview};
 use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace_hook_admission};
 use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, default_workspace, recent_workspaces,
@@ -158,6 +159,14 @@ pub struct NibiDesktopApp {
     artifact_preview_loading: bool,
     artifact_preview_error: Option<String>,
     artifact_preview: Option<AttachmentPreview>,
+    file_panel_open: bool,
+    file_current_dir: PathBuf,
+    file_entries: Vec<FileEntry>,
+    file_error: Option<String>,
+    file_selected: Option<(PathBuf, FilePreview)>,
+    file_editing: bool,
+    file_notice: Option<String>,
+    file_editor: Entity<TextareaState>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -252,6 +261,11 @@ impl NibiDesktopApp {
         });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
         let plan_detail = cx.new(|cx| TextViewState::markdown("", cx));
+        let file_editor = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("编辑文件内容…")
+                .auto_grow(1, 10)
+        });
         let subscription =
             cx.subscribe_in(
                 &composer,
@@ -282,6 +296,7 @@ impl NibiDesktopApp {
 
         let workspace = default_workspace();
         let workspaces = recent_workspaces(&workspace);
+        let initial_file_dir = workspace.clone();
         let mut app = Self {
             workspace,
             workspaces,
@@ -379,6 +394,14 @@ impl NibiDesktopApp {
             artifact_preview_loading: false,
             artifact_preview_error: None,
             artifact_preview: None,
+            file_panel_open: false,
+            file_current_dir: initial_file_dir,
+            file_entries: Vec::new(),
+            file_error: None,
+            file_selected: None,
+            file_editing: false,
+            file_notice: None,
+            file_editor,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -489,6 +512,7 @@ impl NibiDesktopApp {
         self.workflow_runs = WorkflowRuns::default();
         self.reset_workflow_events();
         self.reset_storage_panel();
+        self.reset_file_panel();
         self.subagent_panel_open = false;
         self.subagent_loading = false;
         self.subagent_loading_more = false;
@@ -2798,6 +2822,156 @@ impl NibiDesktopApp {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn reset_file_panel(&mut self) {
+        self.file_panel_open = false;
+        self.file_current_dir = self.workspace.clone();
+        self.file_entries.clear();
+        self.file_error = None;
+        self.file_selected = None;
+        self.file_editing = false;
+        self.file_notice = None;
+    }
+
+    fn toggle_file_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_panel_open = !self.file_panel_open;
+        if self.file_panel_open {
+            self.file_current_dir = self.workspace.clone();
+            self.file_selected = None;
+            self.file_editing = false;
+            self.file_error = None;
+            self.file_notice = None;
+            self.refresh_file_directory(cx);
+        } else {
+            self.file_editing = false;
+        }
+        let _ = window;
+        cx.notify();
+    }
+
+    fn refresh_file_directory(&mut self, cx: &mut Context<Self>) {
+        let dir = self.file_current_dir.clone();
+        let root = self.workspace.clone();
+        match files::list_directory(&dir, &root) {
+            Ok(entries) => {
+                self.file_entries = entries;
+                self.file_error = None;
+            }
+            Err(error) => {
+                self.file_entries.clear();
+                self.file_error = Some(error);
+            }
+        }
+        cx.notify();
+    }
+
+    fn enter_file_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !files::is_within_root(&path, &self.workspace) {
+            self.file_error = Some("路径不在当前工作区内。".to_owned());
+            cx.notify();
+            return;
+        }
+        self.file_current_dir = path;
+        self.file_selected = None;
+        self.file_editing = false;
+        self.file_notice = None;
+        self.refresh_file_directory(cx);
+    }
+
+    fn go_up_file_directory(&mut self, cx: &mut Context<Self>) {
+        if let Some(parent) = files::parent_directory(&self.file_current_dir, &self.workspace) {
+            self.file_current_dir = parent;
+            self.file_selected = None;
+            self.file_editing = false;
+            self.file_notice = None;
+            self.refresh_file_directory(cx);
+        }
+    }
+
+    fn select_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        match files::read_file_preview(&path, &self.workspace) {
+            Ok(preview) => {
+                self.file_editing = false;
+                self.file_notice = None;
+                self.file_error = None;
+                self.file_selected = Some((path, preview));
+            }
+            Err(error) => {
+                self.file_selected = None;
+                self.file_editing = false;
+                self.file_error = Some(error);
+            }
+        }
+        let _ = window;
+        cx.notify();
+    }
+
+    fn begin_edit_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, preview)) = self.file_selected.clone() else {
+            return;
+        };
+        if !preview.editable {
+            return;
+        }
+        let Some(text) = preview.text_content().map(str::to_owned) else {
+            return;
+        };
+        self.file_editor
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.file_editing = true;
+        self.file_error = None;
+        self.file_notice = None;
+        cx.notify();
+    }
+
+    fn cancel_edit_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_editing = false;
+        self.file_notice = None;
+        if let Some((_, preview)) = self.file_selected.clone()
+            && let Some(text) = preview.text_content().map(str::to_owned)
+        {
+            self.file_editor
+                .update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn save_file(&mut self, cx: &mut Context<Self>) {
+        let Some((path, _)) = self.file_selected.clone() else {
+            return;
+        };
+        if !self.file_editing {
+            return;
+        }
+        let content = self.file_editor.read(cx).value().to_string();
+        match files::save_text_file(&path, &self.workspace, &content) {
+            Ok(()) => {
+                self.file_editing = false;
+                match files::read_file_preview(&path, &self.workspace) {
+                    Ok(preview) => {
+                        self.file_error = None;
+                        self.file_selected = Some((path.clone(), preview));
+                    }
+                    Err(error) => {
+                        self.file_error = Some(error);
+                    }
+                }
+                self.file_notice = Some(format!(
+                    "已保存 {}",
+                    files::relative_label(&path, &self.workspace)
+                ));
+                let dir = self.file_current_dir.clone();
+                let root = self.workspace.clone();
+                if let Ok(entries) = files::list_directory(&dir, &root) {
+                    self.file_entries = entries;
+                }
+            }
+            Err(error) => {
+                self.file_error = Some(error);
+            }
+        }
         cx.notify();
     }
 
@@ -7926,6 +8100,304 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let file_panel: Option<AnyElement> = if self.file_panel_open {
+            let relative_dir = files::relative_label(&self.file_current_dir, &self.workspace);
+            let can_go_up =
+                files::parent_directory(&self.file_current_dir, &self.workspace).is_some();
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.file_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if let Some(notice) = self.file_notice.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.success))
+                        .child(notice)
+                        .into_any_element(),
+                );
+            }
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if self.file_entries.is_empty() {
+                rows.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前目录为空。")
+                        .into_any_element(),
+                );
+            } else {
+                for (index, entry) in self.file_entries.iter().enumerate() {
+                    let is_selected = self
+                        .file_selected
+                        .as_ref()
+                        .is_some_and(|(selected, _)| selected == &entry.path);
+                    let path = entry.path.clone();
+                    let button_label = if entry.is_dir { "进入" } else { "预览" };
+                    rows.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(if is_selected {
+                                palette.primary
+                            } else {
+                                palette.border
+                            }))
+                            .when(is_selected, |this| this.bg(rgb(palette.accent)))
+                            .child(
+                                Icon::new(if entry.is_dir {
+                                    IconName::Folder
+                                } else {
+                                    IconName::File
+                                })
+                                .size_4()
+                                .text_color(rgb(palette.ink_subtle)),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .text_size(px(12.))
+                                            .font_bold()
+                                            .child(entry.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(entry.size_label()),
+                                    ),
+                            )
+                            .child(
+                                Button::new(format!("file-entry-{index}"))
+                                    .ghost()
+                                    .compact()
+                                    .label(button_label)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if path.is_dir() {
+                                            this.enter_file_directory(path.clone(), cx);
+                                        } else {
+                                            this.select_file(path.clone(), window, cx);
+                                        }
+                                    })),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+            sections.push(
+                div()
+                    .id("file-entries-scroll")
+                    .max_h(px(180.))
+                    .overflow_y_scroll()
+                    .child(v_flex().gap_2().children(rows))
+                    .into_any_element(),
+            );
+            if let Some((path, preview)) = self.file_selected.clone() {
+                let relative_path = files::relative_label(&path, &self.workspace);
+                let caption = preview.preview.caption();
+                let can_edit = preview.editable && !self.file_editing;
+                let mut preview_sections: Vec<AnyElement> = Vec::new();
+                if let Some(caption) = caption {
+                    preview_sections.push(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(caption)
+                            .into_any_element(),
+                    );
+                }
+                if self.file_editing {
+                    preview_sections.push(
+                        div()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
+                            .p_2()
+                            .child(
+                                Textarea::new(&self.file_editor)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h(px(180.)),
+                            )
+                            .into_any_element(),
+                    );
+                    preview_sections.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("file-save")
+                                    .secondary()
+                                    .compact()
+                                    .label("保存")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_file(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("file-cancel-edit")
+                                    .ghost()
+                                    .compact()
+                                    .label("取消")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.cancel_edit_file(window, cx);
+                                    })),
+                            )
+                            .into_any_element(),
+                    );
+                } else {
+                    match preview.preview.clone() {
+                        AttachmentPreview::Image { image, .. } => {
+                            preview_sections.push(
+                                img(image)
+                                    .w_full()
+                                    .max_h(px(260.))
+                                    .rounded(px(8.))
+                                    .into_any_element(),
+                            );
+                        }
+                        AttachmentPreview::Text { text, .. } => {
+                            preview_sections.push(
+                                div()
+                                    .id("file-preview-text")
+                                    .max_h(px(220.))
+                                    .overflow_y_scroll()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.paper))
+                                    .p_2()
+                                    .child(div().text_size(px(11.)).child(text))
+                                    .into_any_element(),
+                            );
+                        }
+                        AttachmentPreview::Unsupported { .. } => {}
+                    }
+                }
+                sections.push(
+                    v_flex()
+                        .gap_2()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .font_bold()
+                                        .text_size(px(12.))
+                                        .child(relative_path),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format!(
+                                            "{} · {}",
+                                            preview.mime,
+                                            preview.size_label()
+                                        )),
+                                )
+                                .when(can_edit, |this| {
+                                    this.child(
+                                        Button::new("file-begin-edit")
+                                            .ghost()
+                                            .compact()
+                                            .label("编辑")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.begin_edit_file(window, cx);
+                                            })),
+                                    )
+                                }),
+                        )
+                        .children(preview_sections)
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_bold()
+                                    .child(format!("工作区文件 · {relative_dir}")),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("file-go-up")
+                                    .ghost()
+                                    .compact()
+                                    .label("上级")
+                                    .disabled(!can_go_up)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.go_up_file_directory(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("file-refresh")
+                                    .ghost()
+                                    .compact()
+                                    .label("刷新")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_file_directory(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("file-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.file_panel_open = false;
+                                        this.file_editing = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("file-panel-scroll")
+                            .max_h(px(460.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let plans_panel: Option<AnyElement> = if self.plans_panel_open {
             let plans = &self.plan_history;
             let selected = self
@@ -10228,6 +10700,16 @@ impl Render for NibiDesktopApp {
                                     })),
                             )
                             .child(
+                                Button::new("file-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("文件")
+                                    .tooltip("工作区文件")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_file_panel(window, cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("changes-panel-toggle")
                                     .ghost()
                                     .compact()
@@ -10464,6 +10946,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(attachment_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(file_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()
