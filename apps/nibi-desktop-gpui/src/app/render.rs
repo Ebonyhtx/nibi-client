@@ -3691,6 +3691,15 @@ impl Render for NibiDesktopApp {
                                     })),
                             )
                             .child(
+                                Button::new("debug-export-logs")
+                                    .ghost()
+                                    .compact()
+                                    .label("导出日志")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.export_logs(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("debug-close")
                                     .ghost()
                                     .compact()

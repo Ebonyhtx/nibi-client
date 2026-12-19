@@ -29,6 +29,72 @@ pub fn hide_console(command: &mut Command) {
 #[cfg(not(windows))]
 pub fn hide_console(_command: &mut Command) {}
 
+/// Windows Job Object：带 `KILL_ON_JOB_CLOSE`，把子进程绑定到当前壳进程的生命周期。
+///
+/// 句柄在本结构 Drop 时关闭；壳进程正常退出、崩溃或被系统结束时，Job 关闭会连带终止
+/// assign 进去的子进程（内核），避免 Windows 关机/强杀路径留下孤儿 `nibi-rs`。
+#[cfg(windows)]
+pub struct ProcessJob {
+    handle: isize,
+}
+
+#[cfg(windows)]
+impl ProcessJob {
+    pub fn attach(child: &std::process::Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+
+        // SAFETY: 句柄由本结构独占拥有并在 Drop 中关闭；`info` 在调用期间存活。
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let configured = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            let assigned = AssignProcessToJobObject(job, child.as_raw_handle() as _);
+            if configured == 0 || assigned == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self {
+                handle: job as isize,
+            })
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ProcessJob {
+    fn drop(&mut self) {
+        // SAFETY: `handle` 来自成功的 `CreateJobObjectW`，只在这里关闭一次。
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.handle as _);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub struct ProcessJob;
+
+#[cfg(not(windows))]
+impl ProcessJob {
+    pub fn attach(_child: &std::process::Child) -> Option<Self> {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

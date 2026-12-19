@@ -3,6 +3,7 @@
 //! 帧格式来自 `packages/shared/src/nibi-protocol-v4/`：会话快照整体替换，增量按
 //! `row.appended` / `row.upserted` / `row.removed` / `row.delta` / `state.updated` 施加。
 
+use std::cell::{Ref, RefCell};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -588,6 +589,104 @@ pub fn parse_shared_context_import(value: &Value) -> Option<SharedContextImport>
     })
 }
 
+pub const EMPTY_CONVERSATION_MARKDOWN: &str = "这个会话还没有消息。在下方输入第一条任务开始对话。";
+
+/// 会话 Markdown 的行级缓存（W0-09）。
+///
+/// 流式 token 通常只改最后一行：只重渲染受影响行并只拼接该行之后的后缀，避免每帧
+/// 遍历全部行做 `serde_json::Value` 取值与格式化。
+#[derive(Debug, Default)]
+struct MarkdownCache {
+    segments: BTreeMap<u64, String>,
+    ends: BTreeMap<u64, usize>,
+    full: String,
+    valid: bool,
+    dirty_from: Option<u64>,
+    row_render_count: usize,
+}
+
+impl MarkdownCache {
+    fn invalidate_all(&mut self) {
+        self.segments.clear();
+        self.ends.clear();
+        self.full.clear();
+        self.valid = false;
+        self.dirty_from = None;
+    }
+
+    fn invalidate_row(&mut self, row_id: u64) {
+        self.segments.remove(&row_id);
+        self.ends.remove(&row_id);
+        self.mark_dirty_from(row_id);
+    }
+
+    fn invalidate_from(&mut self, from_row_id: u64) {
+        self.segments.retain(|row_id, _| *row_id < from_row_id);
+        self.ends.retain(|row_id, _| *row_id < from_row_id);
+        self.mark_dirty_from(from_row_id);
+    }
+
+    fn mark_dirty_from(&mut self, row_id: u64) {
+        self.dirty_from = Some(
+            self.dirty_from
+                .map_or(row_id, |current| current.min(row_id)),
+        );
+    }
+
+    fn ensure(&mut self, rows: &BTreeMap<u64, Value>) {
+        if !self.valid {
+            self.segments.clear();
+            self.ends.clear();
+            self.full.clear();
+            for (row_id, row) in rows {
+                let segment = render_row_markdown(row);
+                self.row_render_count += 1;
+                self.full.push_str(&segment);
+                self.ends.insert(*row_id, self.full.len());
+                self.segments.insert(*row_id, segment);
+            }
+            self.valid = true;
+            self.dirty_from = None;
+            return;
+        }
+        let Some(from_row_id) = self.dirty_from.take() else {
+            return;
+        };
+        let prefix_end = rows
+            .range(..from_row_id)
+            .next_back()
+            .and_then(|(row_id, _)| self.ends.get(row_id).copied())
+            .unwrap_or(0);
+        self.full.truncate(prefix_end);
+        self.ends.retain(|row_id, _| *row_id < from_row_id);
+        let segments = &mut self.segments;
+        let ends = &mut self.ends;
+        let full = &mut self.full;
+        let row_render_count = &mut self.row_render_count;
+        for (row_id, row) in rows.range(from_row_id..) {
+            if let std::collections::btree_map::Entry::Vacant(entry) = segments.entry(*row_id) {
+                entry.insert(render_row_markdown(row));
+                *row_render_count += 1;
+            }
+            if let Some(segment) = segments.get(row_id) {
+                full.push_str(segment);
+            }
+            ends.insert(*row_id, full.len());
+        }
+        // 清理已不存在的行缓存，防止删除后复用旧片段。
+        segments.retain(|row_id, _| rows.contains_key(row_id));
+        ends.retain(|row_id, _| rows.contains_key(row_id));
+    }
+
+    fn display(&self) -> &str {
+        if self.full.trim().is_empty() {
+            EMPTY_CONVERSATION_MARKDOWN
+        } else {
+            self.full.trim_end()
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ConversationState {
     pub session_id: Option<String>,
@@ -611,6 +710,7 @@ pub struct ConversationState {
     pub shared_context_import: Option<SharedContextImport>,
     pub first_row_id: Option<u64>,
     pub rows: BTreeMap<u64, Value>,
+    markdown_cache: RefCell<MarkdownCache>,
 }
 
 impl ConversationState {
@@ -661,6 +761,7 @@ impl ConversationState {
             .and_then(parse_shared_context_import);
         self.first_row_id = snapshot["rows"]["firstRowId"].as_u64();
         self.rows.clear();
+        self.markdown_cache.borrow_mut().invalidate_all();
         if let Some(window) = snapshot["rows"]["window"].as_array() {
             for row in window {
                 if let Some(row_id) = row["rowId"].as_u64() {
@@ -683,6 +784,7 @@ impl ConversationState {
                 continue;
             }
             self.rows.insert(row_id, row.clone());
+            self.markdown_cache.borrow_mut().invalidate_row(row_id);
             changed = true;
         }
         changed
@@ -710,12 +812,16 @@ impl ConversationState {
                         && let Some(row_id) = row["rowId"].as_u64()
                     {
                         self.rows.insert(row_id, row.clone());
+                        self.markdown_cache.borrow_mut().invalidate_row(row_id);
                         changed = true;
                     }
                 }
                 "row.removed" => {
                     if let Some(from_row_id) = delta["fromRowId"].as_u64() {
                         self.rows.retain(|row_id, _| *row_id < from_row_id);
+                        self.markdown_cache
+                            .borrow_mut()
+                            .invalidate_from(from_row_id);
                         changed = true;
                     }
                 }
@@ -726,7 +832,11 @@ impl ConversationState {
                         delta["append"].as_str(),
                     ) && let Some(row) = self.rows.get_mut(&row_id)
                     {
-                        changed |= append_row_text(row, path, append);
+                        let appended = append_row_text(row, path, append);
+                        if appended {
+                            self.markdown_cache.borrow_mut().invalidate_row(row_id);
+                        }
+                        changed |= appended;
                     }
                 }
                 "state.updated" => {
@@ -1371,232 +1481,239 @@ impl ConversationState {
             })
             .unwrap_or_default()
     }
+}
+
+impl ConversationState {
+    /// 返回缓存的 Markdown 显示文本（借用缓存，避免每帧克隆整段长会话）。
+    pub fn markdown_text(&self) -> Ref<'_, str> {
+        self.markdown_cache.borrow_mut().ensure(&self.rows);
+        Ref::map(self.markdown_cache.borrow(), |cache| cache.display())
+    }
 
     pub fn markdown(&self) -> String {
-        let mut out = String::new();
-        for row in self.rows.values() {
-            match row["kind"].as_str().unwrap_or_default() {
-                "userInput" => {
-                    let text = row["text"].as_str().unwrap_or_default().trim();
-                    let attachments = row["attachments"].as_array();
-                    let has_attachments = attachments.is_some_and(|items| !items.is_empty());
-                    if text.is_empty() && !has_attachments {
-                        continue;
-                    }
-                    let _ = write!(out, "### 你\n\n");
-                    if !text.is_empty() {
-                        let _ = writeln!(out, "{text}");
-                    }
-                    if let Some(attachments) = attachments {
-                        for attachment in attachments {
-                            let name = attachment["fileName"]
-                                .as_str()
-                                .map(str::trim)
-                                .filter(|name| !name.is_empty())
-                                .unwrap_or("附件");
-                            let mime = attachment["mime"].as_str().unwrap_or_default().trim();
-                            let bytes = attachment["bytes"].as_u64().unwrap_or(0);
-                            let mut meta: Vec<String> = Vec::new();
-                            if !mime.is_empty() {
-                                meta.push(mime.to_owned());
-                            }
-                            if bytes > 0 {
-                                meta.push(format_attachment_bytes(bytes));
-                            }
-                            if meta.is_empty() {
-                                let _ = writeln!(out, "- 附件：{name}");
-                            } else {
-                                let _ = writeln!(out, "- 附件：{name}（{}）", meta.join(" · "));
-                            }
-                        }
-                    }
-                    let _ = writeln!(out, "\n---\n");
-                }
-                "assistantText" => {
-                    let text = row["text"].as_str().unwrap_or_default().trim();
-                    if text.is_empty() {
-                        continue;
-                    }
-                    if let Some(model) = row["model"].as_str().filter(|model| !model.is_empty()) {
-                        let _ = writeln!(out, "_{model}_\n");
-                    }
-                    let _ = writeln!(out, "{text}\n");
-                }
-                "reasoning" => {
-                    let text = row["text"].as_str().unwrap_or_default().trim();
-                    if text.is_empty() {
-                        continue;
-                    }
-                    let preview = truncate_chars(text, 800);
-                    let _ = writeln!(out, "> **思考**");
-                    for line in preview.lines() {
-                        let _ = writeln!(out, "> {line}");
-                    }
-                    out.push('\n');
-                }
-                "toolCall" => {
-                    let name = row["toolName"].as_str().unwrap_or("未知工具");
-                    let status = match row["status"].as_str().unwrap_or_default() {
-                        "inputStreaming" => "准备中",
-                        "pendingApproval" => "等待审批",
-                        "running" => "运行中",
-                        "success" => "成功",
-                        "error" => "失败",
-                        "cancelled" => "已取消",
-                        _ => "未知状态",
-                    };
-                    let _ = writeln!(out, "> **工具 · {name}** · {status}");
-                    if let Some(message) = row["error"]["message"].as_str() {
-                        let _ = writeln!(out, "> 错误：{message}");
-                    }
-                    if let Some(input) = row["inputText"]
+        self.markdown_text().to_owned()
+    }
+}
+
+fn render_row_markdown(row: &Value) -> String {
+    let mut out = String::new();
+    match row["kind"].as_str().unwrap_or_default() {
+        "userInput" => {
+            let text = row["text"].as_str().unwrap_or_default().trim();
+            let attachments = row["attachments"].as_array();
+            let has_attachments = attachments.is_some_and(|items| !items.is_empty());
+            if text.is_empty() && !has_attachments {
+                return String::new();
+            }
+            let _ = write!(out, "### 你\n\n");
+            if !text.is_empty() {
+                let _ = writeln!(out, "{text}");
+            }
+            if let Some(attachments) = attachments {
+                for attachment in attachments {
+                    let name = attachment["fileName"]
                         .as_str()
                         .map(str::trim)
-                        .filter(|input| !input.is_empty())
-                    {
-                        let _ = writeln!(out, "> 输入：{}", truncate_chars(input, 300));
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("附件");
+                    let mime = attachment["mime"].as_str().unwrap_or_default().trim();
+                    let bytes = attachment["bytes"].as_u64().unwrap_or(0);
+                    let mut meta: Vec<String> = Vec::new();
+                    if !mime.is_empty() {
+                        meta.push(mime.to_owned());
                     }
-                    if let Some(text) = tool_output_text(row)
-                        .map(str::trim)
-                        .filter(|text| !text.is_empty())
-                    {
-                        let _ = writeln!(out, "> 输出：{}", truncate_chars(text, 300));
+                    if bytes > 0 {
+                        meta.push(format_attachment_bytes(bytes));
                     }
-                    out.push('\n');
+                    if meta.is_empty() {
+                        let _ = writeln!(out, "- 附件：{name}");
+                    } else {
+                        let _ = writeln!(out, "- 附件：{name}（{}）", meta.join(" · "));
+                    }
                 }
-                "turnHeader" => {
-                    let changes = &row["fileChanges"];
-                    let files = changes["files"].as_u64().unwrap_or(0);
-                    if files > 0 {
-                        let additions = changes["additions"].as_u64().unwrap_or(0);
-                        let deletions = changes["deletions"].as_u64().unwrap_or(0);
-                        let reverted = changes["state"].as_str() == Some("reverted");
-                        let suffix = if reverted { " · 已回退" } else { "" };
-                        let _ = writeln!(
-                            out,
-                            "> **改动** · {files} 个文件 · +{additions} −{deletions}{suffix}
+            }
+            let _ = writeln!(out, "\n---\n");
+        }
+        "assistantText" => {
+            let text = row["text"].as_str().unwrap_or_default().trim();
+            if text.is_empty() {
+                return String::new();
+            }
+            if let Some(model) = row["model"].as_str().filter(|model| !model.is_empty()) {
+                let _ = writeln!(out, "_{model}_\n");
+            }
+            let _ = writeln!(out, "{text}\n");
+        }
+        "reasoning" => {
+            let text = row["text"].as_str().unwrap_or_default().trim();
+            if text.is_empty() {
+                return String::new();
+            }
+            let preview = truncate_chars(text, 800);
+            let _ = writeln!(out, "> **思考**");
+            for line in preview.lines() {
+                let _ = writeln!(out, "> {line}");
+            }
+            out.push('\n');
+        }
+        "toolCall" => {
+            let name = row["toolName"].as_str().unwrap_or("未知工具");
+            let status = match row["status"].as_str().unwrap_or_default() {
+                "inputStreaming" => "准备中",
+                "pendingApproval" => "等待审批",
+                "running" => "运行中",
+                "success" => "成功",
+                "error" => "失败",
+                "cancelled" => "已取消",
+                _ => "未知状态",
+            };
+            let _ = writeln!(out, "> **工具 · {name}** · {status}");
+            if let Some(message) = row["error"]["message"].as_str() {
+                let _ = writeln!(out, "> 错误：{message}");
+            }
+            if let Some(input) = row["inputText"]
+                .as_str()
+                .map(str::trim)
+                .filter(|input| !input.is_empty())
+            {
+                let _ = writeln!(out, "> 输入：{}", truncate_chars(input, 300));
+            }
+            if let Some(text) = tool_output_text(row)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                let _ = writeln!(out, "> 输出：{}", truncate_chars(text, 300));
+            }
+            out.push('\n');
+        }
+        "turnHeader" => {
+            let changes = &row["fileChanges"];
+            let files = changes["files"].as_u64().unwrap_or(0);
+            if files > 0 {
+                let additions = changes["additions"].as_u64().unwrap_or(0);
+                let deletions = changes["deletions"].as_u64().unwrap_or(0);
+                let reverted = changes["state"].as_str() == Some("reverted");
+                let suffix = if reverted { " · 已回退" } else { "" };
+                let _ = writeln!(
+                    out,
+                    "> **改动** · {files} 个文件 · +{additions} −{deletions}{suffix}
 "
-                        );
-                    }
-                }
-                "artifact" => {
-                    let name = row["displayName"].as_str().unwrap_or("未命名产物");
-                    let kind = row["artifactType"].as_str().unwrap_or("file");
-                    let mut details: Vec<String> = Vec::new();
-                    if let Some(mime) = row["mimeType"]
+                );
+            }
+        }
+        "artifact" => {
+            let name = row["displayName"].as_str().unwrap_or("未命名产物");
+            let kind = row["artifactType"].as_str().unwrap_or("file");
+            let mut details: Vec<String> = Vec::new();
+            if let Some(mime) = row["mimeType"]
+                .as_str()
+                .map(str::trim)
+                .filter(|mime| !mime.is_empty())
+            {
+                details.push(mime.to_owned());
+            }
+            if let Some(size) = row["sizeBytes"].as_u64().filter(|size| *size > 0) {
+                details.push(format_attachment_bytes(size));
+            }
+            if details.is_empty() {
+                let _ = writeln!(out, "> **产物** · {name}（{kind}）\n");
+            } else {
+                let _ = writeln!(
+                    out,
+                    "> **产物** · {name}（{kind} · {}）\n",
+                    details.join(" · ")
+                );
+            }
+        }
+        "subagent" => {
+            let label = row["title"]
+                .as_str()
+                .or_else(|| row["agentName"].as_str())
+                .or_else(|| row["subagentType"].as_str())
+                .unwrap_or("子代理");
+            let status_label = match row["status"].as_str().unwrap_or_default() {
+                "running" => "运行中",
+                "success" => "成功",
+                "failed" => "失败",
+                "cancelled" => "已取消",
+                _ => "",
+            };
+            if status_label.is_empty() {
+                let _ = writeln!(out, "> **子代理** · {label}");
+            } else {
+                let _ = writeln!(out, "> **子代理** · {label} · {status_label}");
+            }
+            if let Some(summary) = row["summaryText"]
+                .as_str()
+                .map(str::trim)
+                .filter(|summary| !summary.is_empty())
+            {
+                let _ = writeln!(out, "> {}", truncate_chars(summary, 300));
+            }
+            out.push('\n');
+        }
+        "timelineMarker" => {
+            if let Some(line) = timeline_marker_text(row) {
+                let _ = writeln!(out, "> {line}\n");
+            }
+        }
+        "hookInvocation" => {
+            let event = row["hookEventName"].as_str().unwrap_or("Hook");
+            let state = match row["state"].as_str().unwrap_or_default() {
+                "running" => "运行中",
+                "completed" => "完成",
+                "failed" => "失败",
+                _ => "未知",
+            };
+            let count = row["hookCount"].as_u64().unwrap_or(0);
+            let _ = writeln!(out, "> **钩子 · {event}** · {state} · {count} 项");
+            if let Some(executions) = row["executions"].as_array() {
+                for execution in executions {
+                    let name = execution["displayName"]
                         .as_str()
-                        .map(str::trim)
-                        .filter(|mime| !mime.is_empty())
-                    {
-                        details.push(mime.to_owned());
-                    }
-                    if let Some(size) = row["sizeBytes"].as_u64().filter(|size| *size > 0) {
-                        details.push(format_attachment_bytes(size));
-                    }
-                    if details.is_empty() {
-                        let _ = writeln!(out, "> **产物** · {name}（{kind}）\n");
-                    } else {
-                        let _ = writeln!(
-                            out,
-                            "> **产物** · {name}（{kind} · {}）\n",
-                            details.join(" · ")
-                        );
-                    }
-                }
-                "subagent" => {
-                    let label = row["title"]
-                        .as_str()
-                        .or_else(|| row["agentName"].as_str())
-                        .or_else(|| row["subagentType"].as_str())
-                        .unwrap_or("子代理");
-                    let status_label = match row["status"].as_str().unwrap_or_default() {
-                        "running" => "运行中",
-                        "success" => "成功",
-                        "failed" => "失败",
-                        "cancelled" => "已取消",
-                        _ => "",
-                    };
-                    if status_label.is_empty() {
-                        let _ = writeln!(out, "> **子代理** · {label}");
-                    } else {
-                        let _ = writeln!(out, "> **子代理** · {label} · {status_label}");
-                    }
-                    if let Some(summary) = row["summaryText"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|summary| !summary.is_empty())
-                    {
-                        let _ = writeln!(out, "> {}", truncate_chars(summary, 300));
-                    }
-                    out.push('\n');
-                }
-                "timelineMarker" => {
-                    if let Some(line) = timeline_marker_text(row) {
-                        let _ = writeln!(out, "> {line}\n");
-                    }
-                }
-                "hookInvocation" => {
-                    let event = row["hookEventName"].as_str().unwrap_or("Hook");
-                    let state = match row["state"].as_str().unwrap_or_default() {
+                        .or_else(|| execution["toolName"].as_str())
+                        .unwrap_or("钩子");
+                    let exec_state = match execution["state"].as_str().unwrap_or_default() {
                         "running" => "运行中",
                         "completed" => "完成",
                         "failed" => "失败",
                         _ => "未知",
                     };
-                    let count = row["hookCount"].as_u64().unwrap_or(0);
-                    let _ = writeln!(out, "> **钩子 · {event}** · {state} · {count} 项");
-                    if let Some(executions) = row["executions"].as_array() {
-                        for execution in executions {
-                            let name = execution["displayName"]
-                                .as_str()
-                                .or_else(|| execution["toolName"].as_str())
-                                .unwrap_or("钩子");
-                            let exec_state = match execution["state"].as_str().unwrap_or_default() {
-                                "running" => "运行中",
-                                "completed" => "完成",
-                                "failed" => "失败",
-                                _ => "未知",
-                            };
-                            let mut line = format!("> - {name} · {exec_state}");
-                            if let Some(outcome) = execution["outcome"].as_str() {
-                                let label = match outcome {
-                                    "success" => "成功",
-                                    "blocked" => "已阻止",
-                                    "failed" => "失败",
-                                    "cancelled" => "已取消",
-                                    "timed_out" => "已超时",
-                                    _ => "",
-                                };
-                                if !label.is_empty() {
-                                    line.push_str(&format!(" · {label}"));
-                                }
-                            }
-                            if let Some(reason) = execution["blockReason"]
-                                .as_str()
-                                .map(str::trim)
-                                .filter(|reason| !reason.is_empty())
-                            {
-                                line.push_str(&format!(" · {}", truncate_chars(reason, 120)));
-                            }
-                            if let Some(duration) = execution["durationMs"].as_u64() {
-                                line.push_str(&format!(" · {duration}ms"));
-                            }
-                            let _ = writeln!(out, "{line}");
+                    let mut line = format!("> - {name} · {exec_state}");
+                    if let Some(outcome) = execution["outcome"].as_str() {
+                        let label = match outcome {
+                            "success" => "成功",
+                            "blocked" => "已阻止",
+                            "failed" => "失败",
+                            "cancelled" => "已取消",
+                            "timed_out" => "已超时",
+                            _ => "",
+                        };
+                        if !label.is_empty() {
+                            line.push_str(&format!(" · {label}"));
                         }
                     }
-                    out.push('\n');
+                    if let Some(reason) = execution["blockReason"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|reason| !reason.is_empty())
+                    {
+                        line.push_str(&format!(" · {}", truncate_chars(reason, 120)));
+                    }
+                    if let Some(duration) = execution["durationMs"].as_u64() {
+                        line.push_str(&format!(" · {duration}ms"));
+                    }
+                    let _ = writeln!(out, "{line}");
                 }
-                "unreadable" => {
-                    let _ = writeln!(out, "> 有一条消息无法解析。\n");
-                }
-                _ => {}
             }
+            out.push('\n');
         }
-        if out.trim().is_empty() {
-            return "这个会话还没有消息。在下方输入第一条任务开始对话。".to_owned();
+        "unreadable" => {
+            let _ = writeln!(out, "> 有一条消息无法解析。\n");
         }
-        out.trim_end().to_owned()
+        _ => {}
     }
+    out
 }
 
 fn timeline_marker_text(row: &Value) -> Option<String> {
@@ -2676,5 +2793,127 @@ mod tests {
         ]));
         assert!(!state.workflow_run_resumable("run_1"));
         assert!(state.workflow_run_live("run_2").is_none());
+    }
+
+    #[test]
+    fn markdown_cache_rebuilds_only_dirty_rows_and_matches_fresh_render() {
+        let mut state = ConversationState::default();
+        let mut window = Vec::new();
+        for row_id in 1..=300u64 {
+            let kind = if row_id % 2 == 0 {
+                "assistantText"
+            } else {
+                "userInput"
+            };
+            window.push(json!({
+                "rowId": row_id,
+                "kind": kind,
+                "model": "test/model",
+                "text": format!("row {row_id} {}", "x".repeat(120))
+            }));
+        }
+        state.apply_snapshot(&json!({"rows": {"firstRowId": 1, "window": window}}));
+        let initial = state.markdown();
+        assert!(initial.contains("row 300"));
+        assert_eq!(state.markdown_cache.borrow().row_render_count, 300);
+
+        let before = state.markdown_cache.borrow().row_render_count;
+        for index in 0..50 {
+            let changed = state.apply_deltas(&json!([{
+                "op": "row.delta",
+                "rowId": 300,
+                "path": "text",
+                "append": format!("-{index}")
+            }]));
+            assert!(changed);
+            let markdown = state.markdown();
+            assert!(markdown.contains("row 300 x"));
+        }
+        let after = state.markdown_cache.borrow().row_render_count;
+        assert_eq!(
+            after - before,
+            50,
+            "只应重渲染被 row.delta 修改的最后一行，不得重建全部 300 行"
+        );
+        assert!(state.markdown().ends_with("-49"));
+
+        let before = state.markdown_cache.borrow().row_render_count;
+        assert!(state.apply_deltas(&json!([{
+            "op": "row.appended",
+            "row": {"rowId": 301, "kind": "assistantText", "model": "test/model", "text": "tail"}
+        }])));
+        assert!(state.markdown().ends_with("tail"));
+        assert_eq!(state.markdown_cache.borrow().row_render_count - before, 1);
+
+        // 中间行 upsert、尾部删除与 prepend 后，增量缓存结果应与全量重建一致。
+        assert!(state.apply_deltas(&json!([
+            {"op": "row.upserted", "row": {"rowId": 150, "kind": "assistantText", "model": "m2", "text": "updated middle"}},
+            {"op": "row.removed", "fromRowId": 260}
+        ])));
+        assert!(state.prepend_rows(&json!({
+            "rows": [{"rowId": 0, "kind": "userInput", "text": "older"}]
+        })));
+        let cached = state.markdown();
+        assert!(cached.contains("updated middle"));
+        assert!(cached.contains("older"));
+        assert!(!cached.contains("row 300 x"));
+        assert!(!cached.contains("tail"));
+
+        let fresh = ConversationState {
+            rows: state.rows.clone(),
+            ..Default::default()
+        };
+        assert_eq!(cached, fresh.markdown());
+        let snapshot_rows = fresh.markdown();
+        assert_eq!(cached, snapshot_rows);
+    }
+
+    #[test]
+    fn long_session_streaming_benchmark_stays_incremental() {
+        use std::time::{Duration, Instant};
+
+        let mut state = ConversationState::default();
+        let mut window = Vec::new();
+        for row_id in 1..=2000u64 {
+            let kind = if row_id % 2 == 0 {
+                "assistantText"
+            } else {
+                "userInput"
+            };
+            window.push(json!({
+                "rowId": row_id,
+                "kind": kind,
+                "model": "bench/model",
+                "text": format!("row {row_id} {}", "x".repeat(120))
+            }));
+        }
+        state.apply_snapshot(&json!({"rows": {"firstRowId": 1, "window": window}}));
+        let snapshot_started = Instant::now();
+        let initial = state.markdown();
+        let snapshot_elapsed = snapshot_started.elapsed();
+        assert!(initial.contains("row 2000"));
+        let before = state.markdown_cache.borrow().row_render_count;
+
+        let stream_started = Instant::now();
+        for index in 0..500 {
+            assert!(state.apply_deltas(&json!([{
+                "op": "row.delta",
+                "rowId": 2000,
+                "path": "text",
+                "append": format!("-tok{index}")
+            }])));
+            let markdown = state.markdown_text();
+            assert!(markdown.ends_with(&format!("-tok{index}")));
+        }
+        let stream_elapsed = stream_started.elapsed();
+        let renders = state.markdown_cache.borrow().row_render_count - before;
+        println!(
+            "markdown benchmark: snapshot={snapshot_elapsed:?} stream_500_deltas={stream_elapsed:?} row_renders={renders}"
+        );
+        assert_eq!(renders, 500);
+        assert!(
+            stream_elapsed < Duration::from_secs(5),
+            "500 streaming deltas over 2000 rows should stay under 5s, took {stream_elapsed:?}"
+        );
     }
 }

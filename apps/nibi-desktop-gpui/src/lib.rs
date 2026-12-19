@@ -1,0 +1,36 @@
+//! NIBI Desktop（GPUI）库根：窗口层 `app` 与 Host/协议/平台/启动/日志模块。
+//!
+//! 二进制入口在 `src/main.rs`；库目标供集成测试（fake-kernel 契约、启动参数等）直接使用。
+
+mod account;
+pub mod app;
+mod artifact_data;
+mod artifact_preview;
+mod attachments;
+mod commands;
+mod debug;
+mod deletion;
+mod files;
+mod git;
+mod hooks;
+pub mod host;
+pub mod kernel;
+pub mod launch;
+pub mod logging;
+mod mentions;
+mod model;
+mod models;
+mod notifications;
+pub mod paths;
+mod plans;
+pub mod platform;
+mod providers;
+mod resources;
+mod settings;
+pub mod single_instance;
+mod storage;
+mod subagents;
+mod task_index;
+mod theme;
+mod usage;
+mod workflows;

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender as ResponseSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -124,12 +124,19 @@ pub struct KernelClient {
     events: Receiver<KernelEvent>,
     connection_id: String,
     dynamic_workflow_mode: Mutex<String>,
+    #[allow(dead_code, reason = "保持 Job 句柄存活以绑定子进程生命周期")]
+    process_job: Option<crate::platform::ProcessJob>,
 }
 
 impl KernelClient {
     pub fn spawn(workspace: &Path) -> Result<Arc<Self>, String> {
         let binary = find_kernel_binary();
-        let mut command = Command::new(&binary);
+        Self::spawn_with_binary(&binary, workspace)
+    }
+
+    /// 用指定可执行文件拉起内核；测试用 fake kernel 走这条入口，避免改写进程级环境变量。
+    pub fn spawn_with_binary(binary: &Path, workspace: &Path) -> Result<Arc<Self>, String> {
+        let mut command = Command::new(binary);
         crate::paths::apply_child_env(&mut command);
         crate::platform::hide_console(&mut command);
         let mut child = command
@@ -137,16 +144,28 @@ impl KernelClient {
             .current_dir(workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("无法启动 Rust 内核（{}）：{error}", binary.display()))?;
+        let process_job = crate::platform::ProcessJob::attach(&child);
         let Some(stdin) = child.stdin.take() else {
+            let _ = child.kill();
             return Err("Rust 内核 stdin 不可用".to_owned());
         };
         let Some(stdout) = child.stdout.take() else {
             let _ = child.kill();
             return Err("Rust 内核 stdout 不可用".to_owned());
         };
+        let Some(stderr) = child.stderr.take() else {
+            let _ = child.kill();
+            return Err("Rust 内核 stderr 不可用".to_owned());
+        };
+        if let Err(error) = thread::Builder::new()
+            .name("nibi-kernel-stderr".to_owned())
+            .spawn(move || read_stderr_loop(stderr))
+        {
+            crate::logging::warn("kernel", &format!("无法启动内核 stderr 线程：{error}"));
+        }
 
         let stdin = Arc::new(Mutex::new(Some(stdin)));
         let pending: PendingResponses = Arc::new(Mutex::new(HashMap::new()));
@@ -171,6 +190,7 @@ impl KernelClient {
             events: event_rx,
             connection_id: CONNECTION_ID.to_owned(),
             dynamic_workflow_mode: Mutex::new("alwaysOn".to_owned()),
+            process_job,
         }))
     }
 
@@ -1616,6 +1636,39 @@ impl KernelClient {
             let _ = child.wait();
         }
     }
+
+    /// 优雅关闭：先关闭 stdin（协议关闭，内核读到 EOF 后自行收尾退出），在 `grace`
+    /// 内等待退出；超时仍未退出则强杀并回收。
+    pub fn shutdown_gracefully(&self, grace: Duration) {
+        drop(
+            self.stdin
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+        let Some(mut child) = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            return;
+        };
+        let deadline = Instant::now() + grace;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 pub fn recent_workspaces(current: &Path) -> Vec<PathBuf> {
@@ -2016,6 +2069,16 @@ fn write_line(stdin: &Mutex<Option<ChildStdin>>, message: &Value) -> bool {
 struct Fragments {
     parts: Vec<Option<Vec<u8>>>,
     received: usize,
+}
+
+fn read_stderr_loop(stderr: impl Read) {
+    let reader = BufReader::new(stderr);
+    for line in reader.lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        crate::logging::kernel_stderr_line(&line);
+    }
 }
 
 fn read_loop(

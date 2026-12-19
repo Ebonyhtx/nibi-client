@@ -199,11 +199,24 @@ pub struct NibiDesktopApp {
     pub(super) resync_in_flight: bool,
     pub(super) session_lifecycle: Option<LifecycleSnapshot>,
     pub(super) telemetry_notices: VecDeque<TelemetryNotice>,
+    pub(super) window_handle: AnyWindowHandle,
+    #[allow(dead_code, reason = "主实例单实例锁与 IPC 端点守卫：保持到窗口销毁")]
+    pub(super) launch_guard: Option<LaunchGuard>,
+    #[allow(dead_code, reason = "OAuth 回调路由暂存：账号模块接入后消费")]
+    pub(super) pending_oauth_callback: Option<String>,
+    #[allow(dead_code, reason = "支付回调路由暂存：会员购买接入后消费")]
+    pub(super) pending_payment_callback: Option<String>,
+    #[allow(dead_code, reason = "分享导入队列：分享模块接入后消费")]
+    pub(super) pending_share_imports: Vec<String>,
     pub(super) sessions: Vec<SessionSummary>,
     pub(super) session_filter: SessionFilter,
     pub(super) task_index: TaskIndex,
     pub(super) selected_session: Option<String>,
     pub(super) conversation_state: ConversationState,
+    pub(super) conversation_render_dirty: bool,
+    pub(super) conversation_render_scheduled: bool,
+    pub(super) conversation_scroll_to_bottom: bool,
+    pub(super) conversation_force_bottom: bool,
     pub(super) sidebar_collapsed: bool,
     pub(super) theme: theme::ThemeKind,
     pub(super) draft_mode: bool,
@@ -263,7 +276,12 @@ pub struct NibiDesktopApp {
 }
 
 impl NibiDesktopApp {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
+        let AppLaunch {
+            initial: pending_launch,
+            receiver: launch_receiver,
+            guard: launch_guard,
+        } = launch;
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("描述你想完成的任务…")
@@ -412,7 +430,24 @@ impl NibiDesktopApp {
                 }
             });
 
-        let workspace = default_workspace();
+        let quit_subscription = cx.on_app_quit(|this, _cx| {
+            this.shutdown_for_quit();
+            async {}
+        });
+
+        let mut workspace = default_workspace();
+        let requested_workspace = match pending_launch.route() {
+            Some(LaunchRoute::OpenWorkspace(path)) => Some(path),
+            Some(LaunchRoute::DeepLink(DeepLinkRoute::WorkspaceOpen {
+                path: Some(path), ..
+            })) => Some(path),
+            _ => None,
+        };
+        if let Some(path) = requested_workspace.as_deref()
+            && crate::launch::is_valid_local_workspace_directory(path)
+        {
+            workspace = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
+        }
         let host = Host::new(workspace.clone());
         let workspaces = recent_workspaces(&workspace);
         let initial_file_dir = workspace.clone();
@@ -609,11 +644,20 @@ impl NibiDesktopApp {
             resync_in_flight: false,
             session_lifecycle: None,
             telemetry_notices: VecDeque::new(),
+            window_handle: window.window_handle(),
+            launch_guard,
+            pending_oauth_callback: None,
+            pending_payment_callback: None,
+            pending_share_imports: Vec::new(),
             sessions: Vec::new(),
             session_filter: SessionFilter::All,
             task_index: task_index::load_task_index(),
             selected_session: None,
             conversation_state: ConversationState::default(),
+            conversation_render_dirty: false,
+            conversation_render_scheduled: false,
+            conversation_scroll_to_bottom: false,
+            conversation_force_bottom: false,
             sidebar_collapsed: false,
             theme: theme::load_theme(),
             draft_mode: false,
@@ -677,10 +721,15 @@ impl NibiDesktopApp {
                 search_subscription,
                 model_search_subscription,
                 file_search_subscription,
+                quit_subscription,
             ],
         };
         app.ensure_countdown_timer(cx);
         app.start_kernel(cx);
+        if let Some(receiver) = launch_receiver {
+            app.spawn_launch_listener(receiver, cx);
+        }
+        app.handle_launch_request(pending_launch, cx);
         app
     }
 }

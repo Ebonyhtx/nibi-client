@@ -101,8 +101,9 @@ impl NibiDesktopApp {
     }
 
     pub(in crate::app) fn refresh_markdown(&mut self, cx: &mut Context<Self>) {
-        let markdown = self.conversation_state.markdown();
-        self.set_markdown(&markdown, cx);
+        let conversation = self.conversation.clone();
+        let markdown = self.conversation_state.markdown_text();
+        conversation.update(cx, |state, cx| state.set_text(&markdown, cx));
     }
 
     pub(in crate::app) fn set_assistant_feedback(&mut self, next: &str, cx: &mut Context<Self>) {

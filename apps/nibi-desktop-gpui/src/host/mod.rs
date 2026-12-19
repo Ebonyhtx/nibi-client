@@ -12,6 +12,7 @@ pub mod bus;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use smol::channel::Receiver;
 
@@ -97,6 +98,13 @@ impl Host {
     pub fn shutdown_kernel(&mut self) {
         if let Some(kernel) = self.kernel.take() {
             kernel.shutdown();
+        }
+    }
+
+    /// 退出路径：关闭内核 stdin 等它自行退出，超时后强杀。
+    pub fn shutdown_kernel_gracefully(&mut self, grace: Duration) {
+        if let Some(kernel) = self.kernel.take() {
+            kernel.shutdown_gracefully(grace);
         }
     }
 }

@@ -50,6 +50,7 @@ use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, SendTextExtras, default_workspace,
     recent_workspaces,
 };
+use crate::launch::{DeepLinkRoute, LaunchRequest, LaunchRoute};
 use crate::mentions;
 use crate::model::{
     BackgroundOutputView, ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView,
@@ -64,6 +65,7 @@ use crate::resources::{
     PluginCatalogEntry, ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills,
 };
 use crate::settings::{self, NativeSettings};
+use crate::single_instance::LaunchGuard;
 use crate::storage::{
     StorageMeasure, StoragePurgeResult, default_storage_selection, parse_storage_measure,
     parse_storage_purge,
@@ -83,12 +85,20 @@ use crate::workflows::{
     parse_workflow_node_result, parse_workflow_run_events, parse_workflow_run_workspace,
     parse_workflow_runs, saved_workflow_args_to_json,
 };
+use smol::channel::Receiver;
 
 #[derive(Debug, Clone)]
 enum KernelStatus {
     Starting,
     Ready,
     Error(String),
+}
+
+/// 传给窗口层的启动上下文：冷启动参数、主实例 IPC 接收端与单实例锁守卫。
+pub struct AppLaunch {
+    pub initial: LaunchRequest,
+    pub receiver: Option<Receiver<LaunchRequest>>,
+    pub guard: Option<LaunchGuard>,
 }
 
 #[derive(Clone)]
@@ -105,6 +115,23 @@ struct WorkflowArgInput {
     has_default: bool,
     flag: bool,
     text: Option<Entity<TextareaState>>,
+}
+
+/// GPUI 的 `on_app_quit` 清理 future 只有约 200ms 预算；给内核 EOF 收尾留出余量，
+/// 超时立即强杀，避免壳进程挂着无法退出。
+const QUIT_KERNEL_GRACE: Duration = Duration::from_millis(150);
+
+/// 流式帧合并窗口：同一帧内到达的多个 delta 只刷新一次 Markdown 与通知。
+const RENDER_COALESCE_DELAY: Duration = Duration::from_millis(16);
+/// 会话区距底部不超过该像素数时视为“贴底”，自动滚动；用户上翻后保持当前位置。
+const SCROLL_BOTTOM_THRESHOLD_PX: f32 = 24.0;
+
+pub(super) fn scroll_distance_from_bottom(offset_y: f32, max_offset_y: f32) -> f32 {
+    (max_offset_y + offset_y).max(0.0)
+}
+
+pub(super) fn should_stick_to_bottom(offset_y: f32, max_offset_y: f32) -> bool {
+    scroll_distance_from_bottom(offset_y, max_offset_y) <= SCROLL_BOTTOM_THRESHOLD_PX
 }
 
 #[derive(Debug, Clone)]
@@ -398,7 +425,8 @@ mod tests {
 
     use super::{
         PendingQuote, auto_resolution_countdown, build_question_content, format_bytes, guess_mime,
-        interaction_answer_key, sanitize_export_filename, truncate_chars,
+        interaction_answer_key, sanitize_export_filename, scroll_distance_from_bottom,
+        should_stick_to_bottom, truncate_chars,
     };
 
     #[test]
@@ -496,5 +524,15 @@ mod tests {
             None
         );
         assert_eq!(auto_resolution_countdown(&json!({}), now), None);
+    }
+
+    #[test]
+    fn scroll_sticks_to_bottom_only_within_threshold() {
+        assert!(should_stick_to_bottom(0.0, 0.0));
+        assert!(should_stick_to_bottom(-1000.0, 1000.0));
+        assert!(should_stick_to_bottom(-985.0, 1000.0));
+        assert!(!should_stick_to_bottom(-900.0, 1000.0));
+        assert_eq!(scroll_distance_from_bottom(-900.0, 1000.0), 100.0);
+        assert_eq!(scroll_distance_from_bottom(-50.0, 0.0), 0.0);
     }
 }

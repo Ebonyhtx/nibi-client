@@ -7,10 +7,17 @@ on:
   push:
     paths:
       - "apps/nibi-desktop-gpui/**"
+      # 内核协议/共享契约变化会改变 GPUI 通过 stdio 消费的 V4 线形（W0-11）。
+      - "kernel/crates/protocol-nibi/**"
+      - "kernel/crates/protocol-core/**"
+      - "kernel/crates/kernel-api/**"
       - ".github/workflows/gpui-desktop.yml"
   pull_request:
     paths:
       - "apps/nibi-desktop-gpui/**"
+      - "kernel/crates/protocol-nibi/**"
+      - "kernel/crates/protocol-core/**"
+      - "kernel/crates/kernel-api/**"
       - ".github/workflows/gpui-desktop.yml"
   workflow_dispatch:
 
@@ -23,9 +30,13 @@ concurrency:
 
 jobs:
   check:
-    name: gpui-desktop-check
-    runs-on: windows-latest
-    timeout-minutes: 45
+    name: gpui-desktop-check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
     defaults:
       run:
         working-directory: apps/nibi-desktop-gpui
@@ -37,6 +48,14 @@ jobs:
         with:
           toolchain: "1.100.0"
           components: clippy,rustfmt
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev pkg-config
       - name: cargo fmt --check
         run: cargo fmt --check
       - name: cargo clippy
@@ -45,3 +64,35 @@ jobs:
         run: cargo test --locked
       - name: cargo build
         run: cargo build --locked
+
+  supply-chain:
+    name: gpui-desktop-supply-chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/nibi-desktop-gpui
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
+        with:
+          tool: cargo-deny
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
+        with:
+          tool: cargo-audit
+      - name: cargo deny check
+        run: cargo deny check
+      - name: cargo audit
+        run: cargo audit
+      - name: assert test-support is dev-only
+        shell: bash
+        run: |
+          if cargo tree --locked -e features --edges normal,build | grep -q "test-support"; then
+            echo "test-support must only be enabled through dev-dependencies" >&2
+            exit 1
+          fi

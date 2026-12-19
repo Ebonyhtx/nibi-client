@@ -1,0 +1,63 @@
+# NIBI Desktop (GPUI) 供应链门禁（W0-11）：与 kernel/deny.toml 同一允许集合与来源策略。
+# 每次依赖变更都要重跑：cargo deny check && cargo audit。
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec 官方公告库；只读拉取，不上传任何数据。
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+ignore = [
+  # 以下均为“unmaintained”公告，不是可利用漏洞，且当前 gpui-kit/gpui 依赖链无安全升级路径；
+  # 跟随 gpui-kit 升级时逐条复核并移除。
+  # paste：proc-macro 由 gpui/zed 依赖链引入。
+  "RUSTSEC-2024-0436",
+  # ttf-parser：文本/字体解析由 gpui 引入。
+  "RUSTSEC-2026-0192",
+  # zvariant / zvariant_derive / zbus_names：Linux 无障碍 atspi/zbus 栈（gpui_platform_linux）。
+  "RUSTSEC-2026-0370",
+  "RUSTSEC-2026-0371",
+  "RUSTSEC-2026-0372",
+]
+
+[licenses]
+# 允许的许可证集合：全部为宽松/可静态链接的常见许可证。
+# 复合表达式（如 "MIT OR Apache-2.0"）只要有一个分支命中即可。
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "bzip2-1.0.6",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Unlicense",
+  "WTFPL",
+  "Zlib",
+]
+confidence-threshold = 0.9
+# 本仓自己的 crate 声明为 Apache-2.0，不需要逐个取证。
+private = { ignore = true }
+
+[bans]
+multiple-versions = "warn"
+# workspace 继承依赖（`dep.workspace = true`）在 lockfile 里解析成本仓 path+版本，
+# cargo-deny 仍会把它报成 wildcard；这里降为 warn，避免对正常的 workspace 继承误报。
+wildcards = "warn"
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

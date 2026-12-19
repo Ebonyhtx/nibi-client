@@ -73,7 +73,7 @@
 | 反向请求 | 19 个中只应答 2 个 | `kernel.rs::answer_reverse_request` |
 | 出站通知 | 只处理 `startup/storageState` 与 `v4/conversation/frame` | `kernel.rs` |
 | 测试 | 92 个 `#[test]`（89 active、3 ignored） | 各模块测试；无 UI 状态/异步测试 |
-| CI | 仅 Windows：`fmt/clippy/test/build`；path filter 只含 GPUI 目录 | `.github/workflows/gpui-desktop.yml` |
+| CI | 基线仅 Windows；W0-11 已扩为 Windows/macOS/Linux `fmt/clippy/test/build --locked` + supply-chain（cargo deny/audit、test-support 门禁），path filter 纳入内核协议/共享契约 | `.github/workflows/gpui-desktop.yml` |
 | 原生壳 | 无单实例/深链/托盘/通知/菜单/快捷键/多窗口/日志/崩溃/更新器 | `main.rs` 仅一个窗口 |
 | Windows 形态 | 无 `windows_subsystem`、无图标/版本/AUMID、内核 spawn 未隐藏控制台 | `main.rs`、`kernel.rs` |
 | 数据目录 | 主题/设置/任务索引/模型与反向请求读取硬编码 `~/.nibi/v2`；账号凭据探测已读 `NIBI_DATA_BASE_DIR` | 与内核 `NIBI_DATA_BASE_DIR`/`NIBI_STORAGE_DIR`/`NIBI_SETTINGS_DIR` 未统一 |
@@ -169,13 +169,13 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | W0-02 | 统一数据目录与路径解析 | 新增路径模块；主题/设置/任务索引/模型/账号探测统一遵守 `NIBI_STORAGE_DIR`/`NIBI_DATA_BASE_DIR`/`NIBI_SETTINGS_DIR`（兼容 Electron `dataBaseDir` bootstrap 映射）；含迁移/回退测试 | W0-01 | [x] |
 | W0-03 | 内核随包发现与布局 | 优先解析 exe 旁 `resources/rust-kernel/nibi-rs[.exe]`；开发模式回退源码树/PATH；发布布局文档化 | — | [x] |
 | W0-04 | Windows GUI 形态与进程隐藏 | `windows_subsystem="windows"`；嵌入图标/版本资源；`set_app_identity`/AUMID；所有子进程 `CREATE_NO_WINDOW`（含内核） | — | [x] |
-| W0-05 | 单实例、deep link、文件关联 | 命名互斥量/本地 IPC 第二实例转交；`nibi://` 冷/热启动路由；打开文件夹/文件 argv 解析；安装器注册占位 | W0-04 | [ ] |
-| W0-06 | 优雅退出与进程清理 | `on_app_quit` 异步清理；协议关闭/等待子进程/超时 kill；覆盖 Windows 关机、macOS Cmd+Q、Linux 退出路径 | W0-04 | [ ] |
-| W0-07 | 日志与崩溃基础 | 内核 stderr 落日志文件；日志目录/保留/脱敏；panic/崩溃捕获钩子；导出日志入口 | W0-02 | [ ] |
+| W0-05 | 单实例、deep link、文件关联 | 命名互斥量/本地 IPC 第二实例转交；`nibi://` 冷/热启动路由；打开文件夹/文件 argv 解析；安装器注册占位 | W0-04 | [x] |
+| W0-06 | 优雅退出与进程清理 | `on_app_quit` 异步清理；协议关闭/等待子进程/超时 kill；覆盖 Windows 关机、macOS Cmd+Q、Linux 退出路径 | W0-04 | [x] |
+| W0-07 | 日志与崩溃基础 | 内核 stderr 落日志文件；日志目录/保留/脱敏；panic/崩溃捕获钩子；导出日志入口 | W0-02 | [x] |
 | W0-08 | 协议稳定性修复 | `generateText` 独立长超时/取消清理/补 `sessionId`；切换会话 `unsubscribe`；记录 `logEpoch/seq` 并接入 `resync`/`reconcile`；补 lifecycle/telemetry 通知消费 | — | [x] |
-| W0-09 | 流式渲染与滚动性能 | 每帧合并增量渲染；长会话不全量重建；用户上翻时保持位置；性能基准入 CI | — | [ ] |
-| W0-10 | fake-kernel 契约测试 | fake `nibi-rs app-server --stdio` fixture：帧/分片/增量/分页/反向请求/CAS/取消/崩溃重连 | W0-01 | [ ] |
-| W0-11 | CI 三平台与依赖门禁 | Windows/macOS/Linux `fmt/clippy/test --locked`；`cargo deny/audit`；GPUI CI path filter 加入 kernel 协议/共享契约；`test-support` 仅 dev-dependency | — | [ ] |
+| W0-09 | 流式渲染与滚动性能 | 每帧合并增量渲染；长会话不全量重建；用户上翻时保持位置；性能基准入 CI | — | [x] |
+| W0-10 | fake-kernel 契约测试 | fake `nibi-rs app-server --stdio` fixture：帧/分片/增量/分页/反向请求/CAS/取消/崩溃重连 | W0-01 | [x] |
+| W0-11 | CI 三平台与依赖门禁 | Windows/macOS/Linux `fmt/clippy/test --locked`；`cargo deny/audit`；GPUI CI path filter 加入 kernel 协议/共享契约；`test-support` 仅 dev-dependency | — | [x] |
 | W0-12 | WebView2 可行性 spike | 时间盒验证 GPUI + WebView2：z-order/尺寸/焦点/DPI/IME/IPC 隔离；输出可集成或替代方案结论 | — | [x] |
 
 **Phase 0 退出门禁 G0**
@@ -428,3 +428,9 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 2026-12-20 | W0-02/03/04 完成 | 新增 `src/paths.rs`（`ShellPaths`，统一 `NIBI_*` 与 `dataBaseDir` bootstrap 映射，6 组路径单测）；内核发现优先 `resources/rust-kernel`；release `windows_subsystem`、图标/版本资源、AUMID、子进程 `CREATE_NO_WINDOW`；`cargo fmt/clippy/test` 通过（99 passed / 3 ignored） |
 | 2026-12-20 | W0-08 协议稳定性完成 | 内核 `workspace/generateText` 增可选 `sessionId`（`GenerateTextRequest.session_id` → `RequestOptions.session_id`，GPUI「增强提示」传当前会话、git 提交信息不传）；GPUI `generateText` 独立 75 s 超时，超时后尽力 `cancelGenerateText`；会话切换/新建 `unsubscribe`，记录订阅 ack 的 `logEpoch` 与帧 `seq`，缺口/订阅失败走 `resync`（失败回退重新订阅），`sessions-index` 快照/列表变化走 `reconcile` 清理已删除会话；消费 `session/lifecycle/changed` 与遥测通知（诊断面板展示 + 内存有界 64 条）；GPUI 单测 110 passed / 3 ignored，kernel `nibi-kernel-protocol-nibi` generate_text 6 passed |
 | 2026-12-20 | W0-01 拆分 `app.rs` 与 Host façade 完成 | `app.rs` 拆为 `app/mod.rs`（共享类型/待发送附件引用/测试）+ `app/state.rs`（`NibiDesktopApp` 字段与 `new`）+ `app/actions/*`（13 组 196 个方法）+ `app/render.rs`（单一 `Render` 实现与产物图表辅助，视图级细分留下阶段）；`host/mod.rs` Host façade（路径/工作区/内核进程/generation 事件转发）+ `host/bus.rs` 广播事件总线，含单测；`src/notifications.rs` 投影 lifecycle/telemetry；`cargo fmt`/`clippy --all-targets -D warnings`/`test --locked` 通过（110 passed / 3 ignored） |
+| 2026-12-20 | W0-05 单实例/深链/启动参数完成 | 新增 `src/launch.rs`（按 Electron `desktopDeepLinkUrl.ts` 解析 `nibi://` 四类路由、拆分 argv/多轮编码、`--open-workspace` 盘符引号修正、UNC 拒绝与本地目录校验）与 `src/single_instance.rs`（Windows 命名互斥量 / Unix 文件锁 + loopback IPC `{port, token}` + 3 s 转交重试）；`main.rs` 入口接线、`app/actions/launch.rs` 聚焦窗口并路由（工作区切换；OAuth/支付/分享暂存待 H18/H13）；安装器注册占位与深链路由见 `docs/desktop/gpui-shell-launch.md`；测试 launch 5 + single_instance 4 |
+| 2026-12-20 | W0-06 优雅退出与进程清理完成 | `on_app_quit` 同步清理登录子进程/挂起操作/订阅状态并调用 `Host::shutdown_kernel_gracefully(150ms)`（丢弃 stdin 等 EOF、轮询 `try_wait`、超时 kill）；Windows 子进程 attach `KILL_ON_JOB_CLOSE` Job Object（`platform::ProcessJob`）；fake-kernel 测试验证 stdin EOF 触发内核干净退出并留下退出标记 |
+| 2026-12-20 | W0-07 日志与崩溃基础完成 | 新增 `src/logging.rs`：`<config_dir>/logs/YYYY-MM-DD.log`（本地时区格式、14 天清理）、内核 stderr 泵线程写入日志、敏感键/Bearer/PEM/连接串脱敏（保留 `max_tokens`/`budget_tokens` 等计数键）、panic 钩子写日志与 `<config_dir>/crash/panic.log`、诊断面板「导出日志」脱敏导出到 `<data_base>/.nibi/export-log/...`（3 天 mtime 过滤 + 凭据/高敏目录跳过）；`main.rs` 最早初始化日志；测试 5 项 |
+| 2026-12-20 | W0-09 流式渲染与滚动性能完成 | 会话帧改为 16 ms 合并刷新（`schedule_conversation_refresh`/`flush_conversation_render`）；`ConversationState` 增行级 `MarkdownCache`（`row.delta` 只失效该行并截断重拼后缀，`refresh_markdown` 借用缓存不再克隆整段）；距底部 >24 px 时用户上翻不再强制滚底（新会话/首快照强制底部）；基准单测 2000 行 + 500 delta 实测约 0.67 s、仅重渲染 500 行，增量结果与全量重建一致的回归测试 |
+| 2026-12-20 | W0-10 fake-kernel 契约测试完成 | 新增 `tests/fake_kernel_contract.rs`（`harness = false` 自执行双身份，场景由工作区 `fake-scenario.json` 选择）：覆盖请求/反向请求、完整帧/乱序分片重组/增量帧、lifecycle/telemetry/storageState 通知、rowsRange 分页、reconcile、resync/unsubscribe、CAS accepted/stale、generateText/cancelGenerateText、请求超时清理、stdin EOF 优雅退出、崩溃后重连；3 个契约用例随 `cargo test` 运行通过 |
+| 2026-12-20 | W0-11 CI 三平台与依赖门禁完成 | `gpui-desktop.yml` 扩为 windows/macos/ubuntu 矩阵（fmt/clippy/test/build --locked，Linux 安装桌面构建依赖），新增 supply-chain job（`cargo deny check` + `cargo audit` + 断言 `test-support` 不在 normal/build 依赖）；path filter 纳入 `kernel/crates/{protocol-nibi,protocol-core,kernel-api}/**`；新增 `apps/nibi-desktop-gpui/deny.toml`（与 kernel 同允许集合/来源策略，豁免 5 条无升级路径的 unmaintained 公告）；`build.rs`/winresource 改为 Windows 目标构建依赖 |

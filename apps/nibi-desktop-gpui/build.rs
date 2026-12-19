@@ -6,26 +6,34 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
+    #[cfg(not(windows))]
+    {
+        // 非 Windows 平台不需要可执行文件资源；winresource 也只在 Windows 构建依赖里。
+        let _ = std::env::var_os("CARGO_CFG_TARGET_OS");
     }
+    #[cfg(windows)]
+    {
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+            return;
+        }
 
-    let manifest_dir = std::path::PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"),
-    );
-    let icon = manifest_dir.join("../../packages/desktop/build/icon.ico");
-    println!("cargo:rerun-if-changed={}", icon.display());
+        let manifest_dir = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"),
+        );
+        let icon = manifest_dir.join("../../packages/desktop/build/icon.ico");
+        println!("cargo:rerun-if-changed={}", icon.display());
 
-    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_owned());
-    let mut resource = winresource::WindowsResource::new();
-    resource.set_icon(&icon.to_string_lossy());
-    resource.set("ProductName", "NIBI Desktop");
-    resource.set("FileDescription", "NIBI Desktop");
-    resource.set("OriginalFilename", "nibi-desktop-gpui.exe");
-    resource.set("InternalName", "nibi-desktop-gpui");
-    resource.set("FileVersion", &version);
-    resource.set("ProductVersion", &version);
-    resource
-        .compile()
-        .expect("embedding Windows icon/version resources failed");
+        let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_owned());
+        let mut resource = winresource::WindowsResource::new();
+        resource.set_icon(&icon.to_string_lossy());
+        resource.set("ProductName", "NIBI Desktop");
+        resource.set("FileDescription", "NIBI Desktop");
+        resource.set("OriginalFilename", "nibi-desktop-gpui.exe");
+        resource.set("InternalName", "nibi-desktop-gpui");
+        resource.set("FileVersion", &version);
+        resource.set("ProductVersion", &version);
+        resource
+            .compile()
+            .expect("embedding Windows icon/version resources failed");
+    }
 }

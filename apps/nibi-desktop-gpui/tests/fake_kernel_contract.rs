@@ -1,0 +1,700 @@
+//! W0-10：fake `nibi-rs app-server --stdio` 契约测试。
+//!
+//! 同一个测试可执行文件双身份运行：
+//! - 普通启动（`cargo test`）时是测试运行器，逐项执行契约用例；
+//! - 被 [`KernelClient::spawn_with_binary`] 以 `app-server --stdio --surface desktop`
+//!   拉起时进入 fake kernel 模式，从 stdin 读 NDJSON、向 stdout 写响应与通知。
+//!
+//! fake kernel 的场景由工作区目录里的 `fake-scenario.json` 决定（工作区即子进程 cwd），
+//! 因此不同用例可并行使用各自的场景，不依赖进程级环境变量。
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use nibi_desktop_gpui::kernel::{KernelClient, KernelEvent};
+use serde_json::{Value, json};
+use smol::channel::Receiver;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--stdio") {
+        run_fake_kernel();
+        return ExitCode::SUCCESS;
+    }
+
+    let tests: &[(&str, fn())] = &[
+        (
+            "protocol_round_trip_frames_fragments_deltas_reverse_requests_and_cas",
+            protocol_round_trip_frames_fragments_deltas_reverse_requests_and_cas,
+        ),
+        (
+            "generate_text_timeout_cancel_and_graceful_shutdown",
+            generate_text_timeout_cancel_and_graceful_shutdown,
+        ),
+        (
+            "crash_reports_closed_and_new_client_reconnects",
+            crash_reports_closed_and_new_client_reconnects,
+        ),
+    ];
+    let mut failures = 0usize;
+    for (name, test) in tests {
+        match std::panic::catch_unwind(test) {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(_) => {
+                failures += 1;
+                println!("test {name} ... FAILED");
+            }
+        }
+    }
+    if failures > 0 {
+        println!(
+            "fake kernel contract tests: {} passed; {failures} failed",
+            tests.len() - failures
+        );
+        ExitCode::FAILURE
+    } else {
+        println!(
+            "fake kernel contract tests: {} passed; 0 failed",
+            tests.len()
+        );
+        ExitCode::SUCCESS
+    }
+}
+
+fn temp_workspace(label: &str, scenario: Value) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "nibi-fake-kernel-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp workspace");
+    write_scenario(&dir, &scenario);
+    dir
+}
+
+fn write_scenario(workspace: &Path, scenario: &Value) {
+    std::fs::write(workspace.join("fake-scenario.json"), scenario.to_string())
+        .expect("write fake scenario");
+}
+
+fn wait_for_events(
+    receiver: &Receiver<KernelEvent>,
+    timeout: Duration,
+    done: impl Fn(&[KernelEvent]) -> bool,
+) -> Vec<KernelEvent> {
+    let deadline = Instant::now() + timeout;
+    let mut events = Vec::new();
+    loop {
+        while let Ok(event) = receiver.try_recv() {
+            events.push(event);
+        }
+        if done(&events) {
+            return events;
+        }
+        if Instant::now() >= deadline {
+            panic!("timed out waiting for kernel events; got {events:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn protocol_round_trip_frames_fragments_deltas_reverse_requests_and_cas() {
+    let workspace = temp_workspace("basic", json!({"scenario": "basic"}));
+    let binary = std::env::current_exe().expect("current exe");
+    let client = KernelClient::spawn_with_binary(&binary, &workspace).expect("spawn fake kernel");
+    let events = client.events();
+
+    let sessions = client.list_sessions(&workspace).expect("list sessions");
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].id, "s1");
+    assert_eq!(sessions[1].title, "Second");
+
+    // 反向请求：fake 在 session/list 后发 session/readReplyLanguage，客户端读线程应答；
+    // 用 test/reverseProbe 轮询 fake 记录到的应答。
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let reverse_reply = loop {
+        let probe = client
+            .request("test/reverseProbe", json!({}))
+            .expect("reverse probe");
+        if probe["answer"].is_object() {
+            break probe["answer"].clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fake kernel did not record reverse reply: {probe}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(reverse_reply["id"], json!(9001));
+    assert!(
+        reverse_reply["result"].get("language").is_some(),
+        "reverse reply lacks result.language: {reverse_reply}"
+    );
+
+    let ack = client
+        .subscribe_conversation(&workspace, "s1", None)
+        .expect("subscribe conversation");
+    assert_eq!(ack.subscription_id, "sub-1");
+    assert_eq!(ack.log_epoch, "epoch-1");
+    assert_eq!(ack.mode, "snapshot");
+
+    let range = client.rows_range("s1", Some(1), 20).expect("rows range");
+    assert_eq!(range["rows"][0]["rowId"], json!(0));
+    assert_eq!(range["echo"]["beforeRowId"], json!(1));
+    assert_eq!(range["echo"]["sessionId"], json!("s1"));
+
+    let reconciled = client
+        .reconcile_sessions(&workspace, &["s1".to_owned(), "ghost".to_owned()])
+        .expect("reconcile");
+    assert_eq!(reconciled.len(), 2);
+    assert!(reconciled[0].exists && !reconciled[0].deleted);
+    assert!(!reconciled[1].exists && reconciled[1].deleted);
+
+    let index_ack = client
+        .subscribe_sessions_index(&workspace)
+        .expect("subscribe sessions index");
+    assert_eq!(index_ack.subscription_id, "idx-1");
+
+    let resynced = client
+        .resync_conversation("s1", "sub-1", Some(("epoch-1", 6)), false)
+        .expect("resync");
+    assert_eq!(resynced.log_epoch, "epoch-2");
+
+    let unsubscribed = client
+        .unsubscribe_conversation("s1", "sub-1")
+        .expect("unsubscribe");
+    assert_eq!(unsubscribed["ok"], json!(true));
+
+    let accepted = client.send_queued_now("s1", "q1", 7).expect("cas accepted");
+    assert_eq!(accepted["status"], json!("accepted"));
+    let stale = client
+        .send_queued_now("s1", "q1", 6)
+        .expect_err("cas stale must fail");
+    assert!(stale.contains("立即发送队列项被拒（stale）"), "{stale}");
+    assert!(stale.contains("base revision stale"), "{stale}");
+
+    let generated = client
+        .generate_text(
+            &workspace,
+            ("provider-a", "model-b", Some("high")),
+            "rewrite this draft",
+            "prompt_enhance",
+            "op-1",
+            Some("s1"),
+        )
+        .expect("generate text");
+    assert_eq!(generated, "generated");
+    let last_generate = client
+        .request("test/lastGenerate", json!({}))
+        .expect("last generate params");
+    assert_eq!(
+        last_generate["selection"]["providerId"],
+        json!("provider-a")
+    );
+    assert_eq!(last_generate["selection"]["modelId"], json!("model-b"));
+    assert_eq!(
+        last_generate["selection"]["options"]["reasoningLevel"],
+        json!("high")
+    );
+    assert_eq!(last_generate["prompt"], json!("rewrite this draft"));
+    assert_eq!(last_generate["querySource"], json!("prompt_enhance"));
+    assert_eq!(last_generate["operationId"], json!("op-1"));
+    assert_eq!(last_generate["sessionId"], json!("s1"));
+
+    let collected = wait_for_events(&events, Duration::from_secs(2), |events| {
+        let frames: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                KernelEvent::Frame {
+                    from_seq, to_seq, ..
+                } => Some((*from_seq, *to_seq)),
+                _ => None,
+            })
+            .collect();
+        frames.contains(&(1, 2))
+            && frames.contains(&(3, 4))
+            && frames.contains(&(5, 6))
+            && events
+                .iter()
+                .any(|event| matches!(event, KernelEvent::Lifecycle { .. }))
+            && events
+                .iter()
+                .any(|event| matches!(event, KernelEvent::Telemetry { .. }))
+            && events
+                .iter()
+                .any(|event| matches!(event, KernelEvent::StorageState { .. }))
+    });
+    let snapshot_frame = collected
+        .iter()
+        .find(|event| {
+            matches!(
+                event,
+                KernelEvent::Frame {
+                    from_seq: 1,
+                    to_seq: 2,
+                    ..
+                }
+            )
+        })
+        .expect("snapshot frame");
+    let KernelEvent::Frame { payload, .. } = snapshot_frame else {
+        unreachable!();
+    };
+    assert_eq!(payload["kind"], json!("snapshot"));
+    assert_eq!(payload["snapshot"]["meta"]["title"], json!("First"));
+
+    let fragmented = collected
+        .iter()
+        .find(|event| {
+            matches!(
+                event,
+                KernelEvent::Frame {
+                    from_seq: 3,
+                    to_seq: 4,
+                    ..
+                }
+            )
+        })
+        .expect("fragmented delta frame");
+    let KernelEvent::Frame { payload, .. } = fragmented else {
+        unreachable!();
+    };
+    assert_eq!(payload["kind"], json!("deltas"));
+    assert_eq!(payload["deltas"][0]["row"]["rowId"], json!(2));
+    assert_eq!(payload["deltas"][0]["row"]["text"], json!("world"));
+
+    let appended = collected
+        .iter()
+        .find(|event| {
+            matches!(
+                event,
+                KernelEvent::Frame {
+                    from_seq: 5,
+                    to_seq: 6,
+                    ..
+                }
+            )
+        })
+        .expect("complete delta frame");
+    let KernelEvent::Frame { payload, .. } = appended else {
+        unreachable!();
+    };
+    assert_eq!(payload["deltas"][0]["append"], json!("!"));
+
+    let lifecycle = collected
+        .iter()
+        .find_map(|event| match event {
+            KernelEvent::Lifecycle {
+                session_id,
+                payload,
+            } => Some((session_id.clone(), payload.clone())),
+            _ => None,
+        })
+        .expect("lifecycle event");
+    assert_eq!(lifecycle.0, "s1");
+    assert_eq!(lifecycle.1["state"], json!("ready"));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
+fn generate_text_timeout_cancel_and_graceful_shutdown() {
+    let workspace = temp_workspace(
+        "timeout",
+        json!({"scenario": "basic", "exitMarker": "exited-by-eof.txt"}),
+    );
+    let binary = std::env::current_exe().expect("current exe");
+    let client = KernelClient::spawn_with_binary(&binary, &workspace).expect("spawn fake kernel");
+
+    let timed_out = client
+        .request_with_timeout(
+            "workspace/generateText",
+            json!({
+                "operationId": "hang",
+                "prompt": "never answered",
+            }),
+            Duration::from_millis(120),
+        )
+        .expect_err("request should time out");
+    assert!(
+        timed_out.contains("等待内核响应超时：workspace/generateText"),
+        "{timed_out}"
+    );
+
+    let cancel = client.cancel_generate_text("hang").expect("cancel first");
+    assert_eq!(cancel["cancelled"], json!(true));
+    let cancel_again = client.cancel_generate_text("hang").expect("cancel second");
+    assert_eq!(cancel_again["cancelled"], json!(false));
+
+    let started = Instant::now();
+    client.shutdown_gracefully(Duration::from_secs(2));
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "graceful shutdown should wait for EOF exit, took {elapsed:?}"
+    );
+    let marker = workspace.join("exited-by-eof.txt");
+    assert!(
+        marker.is_file(),
+        "fake kernel should observe stdin EOF and exit cleanly"
+    );
+
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
+fn crash_reports_closed_and_new_client_reconnects() {
+    let workspace = temp_workspace("crash", json!({"scenario": "crash"}));
+    let binary = std::env::current_exe().expect("current exe");
+    let client = KernelClient::spawn_with_binary(&binary, &workspace).expect("spawn fake kernel");
+    let events = client.events();
+
+    let started = Instant::now();
+    let error = client
+        .list_sessions(&workspace)
+        .expect_err("crashed kernel must fail pending request");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "pending request should fail immediately on kernel exit"
+    );
+    assert!(error.contains("连接已关闭"), "{error}");
+    wait_for_events(&events, Duration::from_secs(2), |events| {
+        events
+            .iter()
+            .any(|event| matches!(event, KernelEvent::Exited(_)))
+    });
+    drop(client);
+
+    write_scenario(&workspace, &json!({"scenario": "basic"}));
+    let reconnected =
+        KernelClient::spawn_with_binary(&binary, &workspace).expect("respawn fake kernel");
+    let sessions = reconnected
+        .list_sessions(&workspace)
+        .expect("list sessions after reconnect");
+    assert_eq!(sessions.len(), 2);
+    drop(reconnected);
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
+// ---------------------------------------------------------------------------
+// fake kernel（子进程模式）
+// ---------------------------------------------------------------------------
+
+struct FakeState {
+    scenario: String,
+    exit_marker: Option<String>,
+    reverse_reply: Option<Value>,
+    operations: BTreeMap<String, bool>,
+    last_generate: Option<Value>,
+}
+
+fn run_fake_kernel() {
+    let config = std::fs::read_to_string("fake-scenario.json")
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({"scenario": "basic"}));
+    let mut state = FakeState {
+        scenario: config["scenario"].as_str().unwrap_or("basic").to_owned(),
+        exit_marker: config["exitMarker"].as_str().map(str::to_owned),
+        reverse_reply: None,
+        operations: BTreeMap::new(),
+        last_generate: None,
+    };
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if message.get("method").and_then(Value::as_str).is_none() {
+            if message.get("id").is_some() && message.get("result").is_some() {
+                state.reverse_reply = Some(message);
+            }
+            continue;
+        }
+        let method = message["method"].as_str().unwrap_or_default().to_owned();
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        handle_fake_request(&mut state, &method, &id, &params, &mut stdout);
+    }
+    if let Some(marker) = &state.exit_marker {
+        let _ = std::fs::write(marker, b"eof");
+    }
+}
+
+fn fake_send(stdout: &mut std::io::Stdout, value: &Value) {
+    let _ = writeln!(stdout, "{value}");
+    let _ = stdout.flush();
+}
+
+fn respond(stdout: &mut std::io::Stdout, id: &Value, result: Value) {
+    fake_send(stdout, &json!({"id": id, "result": result}));
+}
+
+fn respond_error(stdout: &mut std::io::Stdout, id: &Value, code: i64, message: &str) {
+    fake_send(
+        stdout,
+        &json!({"id": id, "error": {"code": code, "message": message}}),
+    );
+}
+
+fn handle_fake_request(
+    state: &mut FakeState,
+    method: &str,
+    id: &Value,
+    params: &Value,
+    stdout: &mut std::io::Stdout,
+) {
+    if state.scenario == "crash" && method == "session/list" {
+        std::process::exit(1);
+    }
+    match method {
+        "session/list" => {
+            respond(
+                stdout,
+                id,
+                json!({"sessions": [
+                    {"sessionId": "s1", "title": "First", "phase": "idle"},
+                    {"sessionId": "s2", "title": "Second", "phase": "running", "lastActivityAt": 1700000000000u64}
+                ]}),
+            );
+            fake_send(
+                stdout,
+                &json!({"id": 9001, "method": "session/readReplyLanguage", "params": {}}),
+            );
+        }
+        "test/reverseProbe" => {
+            respond(stdout, id, json!({"answer": state.reverse_reply}));
+        }
+        "test/lastGenerate" => {
+            respond(
+                stdout,
+                id,
+                state.last_generate.clone().unwrap_or(Value::Null),
+            );
+        }
+        "v4/conversation/subscribe" => {
+            let topic = params["topic"].as_str().unwrap_or_default();
+            if topic.starts_with("sessions-index/") {
+                respond(
+                    stdout,
+                    id,
+                    json!({"ack": {"subscriptionId": "idx-1", "mode": "snapshot", "logEpoch": "idx-epoch"}}),
+                );
+            } else {
+                respond(
+                    stdout,
+                    id,
+                    json!({"ack": {"subscriptionId": "sub-1", "mode": "snapshot", "logEpoch": "epoch-1"}}),
+                );
+                send_subscription_fixture(stdout);
+            }
+        }
+        "v4/conversation/unsubscribe" => {
+            respond(stdout, id, json!({"ok": true}));
+        }
+        "v4/conversation/resync" => {
+            respond(
+                stdout,
+                id,
+                json!({"ack": {"subscriptionId": "sub-1", "mode": "snapshot", "logEpoch": "epoch-2"}}),
+            );
+        }
+        "v4/conversation/rowsRange" => {
+            respond(
+                stdout,
+                id,
+                json!({
+                    "rows": [{"rowId": 0, "kind": "userInput", "text": "older"}],
+                    "hasMore": false,
+                    "echo": params,
+                }),
+            );
+        }
+        "v4/sessionsIndex/reconcile" => {
+            respond(
+                stdout,
+                id,
+                json!({"sessions": [
+                    {"sessionId": "s1", "exists": true, "deleted": false},
+                    {"sessionId": "ghost", "exists": false, "deleted": true}
+                ]}),
+            );
+        }
+        "v4/command" => {
+            let command_type = params["type"].as_str().unwrap_or_default();
+            if command_type == "sendQueuedNow" && params["baseRevision"].as_u64() != Some(7) {
+                respond(
+                    stdout,
+                    id,
+                    json!({
+                        "status": "stale",
+                        "reasonCode": "revision_mismatch",
+                        "message": "base revision stale",
+                    }),
+                );
+            } else {
+                respond(stdout, id, json!({"status": "accepted"}));
+            }
+        }
+        "workspace/generateText" => {
+            state.last_generate = Some(params.clone());
+            let operation_id = params["operationId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            state.operations.insert(operation_id.clone(), false);
+            if operation_id == "hang" {
+                return;
+            }
+            respond(
+                stdout,
+                id,
+                json!({
+                    "text": "generated",
+                    "modelSelection": {"providerId": "provider-a", "modelId": "model-b"},
+                }),
+            );
+        }
+        "workspace/cancelGenerateText" => {
+            let operation_id = params["operationId"].as_str().unwrap_or_default();
+            let cancelled = match state.operations.get_mut(operation_id) {
+                Some(flag) if !*flag => {
+                    *flag = true;
+                    true
+                }
+                _ => false,
+            };
+            respond(stdout, id, json!({"cancelled": cancelled}));
+        }
+        _ => {
+            respond_error(stdout, id, -32601, "Method not found");
+        }
+    }
+}
+
+fn send_subscription_fixture(stdout: &mut std::io::Stdout) {
+    fake_send(
+        stdout,
+        &json!({"method": "startup/storageState", "params": {"phase": "ready"}}),
+    );
+    fake_send(
+        stdout,
+        &json!({
+            "method": "session/lifecycle/changed",
+            "params": {"sessionId": "s1", "state": "ready", "generation": 1, "revision": 2}
+        }),
+    );
+    fake_send(
+        stdout,
+        &json!({
+            "method": "v4/telemetry/event",
+            "params": {"kind": "request", "eventId": "ev1", "sessionId": "s1"}
+        }),
+    );
+    fake_send(
+        stdout,
+        &json!({
+            "method": "v4/conversation/frame",
+            "params": {
+                "kind": "complete",
+                "frame": {
+                    "topic": "conversation/s1",
+                    "subscriptionId": "sub-1",
+                    "fromSeq": 1,
+                    "toSeq": 2,
+                    "sentAt": 1700000000000u64,
+                    "payload": {
+                        "kind": "snapshot",
+                        "snapshot": {
+                            "sessionId": "s1",
+                            "seq": 2,
+                            "logEpoch": "epoch-1",
+                            "meta": {"title": "First"},
+                            "control": {"phase": "idle"},
+                            "config": {},
+                            "availability": {},
+                            "usage": {},
+                            "inputRouting": {},
+                            "queue": {},
+                            "rows": {
+                                "firstRowId": 1,
+                                "window": [
+                                    {"rowId": 1, "kind": "userInput", "text": "hello"}
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+    );
+
+    // 分片帧：乱序发送（先 index 1 再 index 0），验证 read_loop 的字节重组。
+    let logical_frame = json!({
+        "topic": "conversation/s1",
+        "subscriptionId": "sub-1",
+        "fromSeq": 3,
+        "toSeq": 4,
+        "sentAt": 1700000000001u64,
+        "payload": {
+            "kind": "deltas",
+            "deltas": [{
+                "op": "row.appended",
+                "row": {"rowId": 2, "kind": "assistantText", "model": "m", "text": "world"}
+            }]
+        }
+    });
+    let bytes = logical_frame.to_string().into_bytes();
+    let midpoint = bytes.len() / 2;
+    let fragments = [&bytes[..midpoint], &bytes[midpoint..]];
+    for index in [1usize, 0usize] {
+        fake_send(
+            stdout,
+            &json!({
+                "method": "v4/conversation/frame",
+                "params": {
+                    "kind": "fragment",
+                    "logicalFrameId": "lf-1",
+                    "fragmentCount": 2,
+                    "fragmentIndex": index,
+                    "dataBase64": STANDARD.encode(fragments[index]),
+                }
+            }),
+        );
+    }
+
+    fake_send(
+        stdout,
+        &json!({
+            "method": "v4/conversation/frame",
+            "params": {
+                "kind": "complete",
+                "frame": {
+                    "topic": "conversation/s1",
+                    "subscriptionId": "sub-1",
+                    "fromSeq": 5,
+                    "toSeq": 6,
+                    "sentAt": 1700000000002u64,
+                    "payload": {
+                        "kind": "deltas",
+                        "deltas": [{"op": "row.delta", "rowId": 2, "path": "text", "append": "!"}]
+                    }
+                }
+            }
+        }),
+    );
+}

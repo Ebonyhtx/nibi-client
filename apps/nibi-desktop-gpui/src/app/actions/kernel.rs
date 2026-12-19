@@ -281,6 +281,7 @@ impl NibiDesktopApp {
         self.additional_directories.clear();
         self.clear_pending_quotes();
         self.conversation_state = ConversationState::default();
+        self.reset_conversation_render_queue(true);
         self.status_notice = None;
         self.resource_loading = false;
         self.resource_error = None;
@@ -481,6 +482,7 @@ impl NibiDesktopApp {
         self.forking = false;
         self.feedback_busy = false;
         self.conversation_state = ConversationState::default();
+        self.reset_conversation_render_queue(true);
         self.status_notice = None;
         self.resource_panel_open = false;
         self.resource_loading = false;
@@ -607,6 +609,7 @@ impl NibiDesktopApp {
         self.retrying_turn = false;
         self.selected_session = Some(session_id.clone());
         self.conversation_state.reset_for(&session_id);
+        self.reset_conversation_render_queue(true);
         self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
@@ -708,9 +711,10 @@ impl NibiDesktopApp {
                             self.conversation_state.seq = self.conversation_state.seq.max(to_seq);
                             self.sync_pending_interaction_state();
                             self.sync_selected_title();
-                            self.refresh_markdown(cx);
-                            self.scroll_handle.scroll_to_bottom();
-                            cx.notify();
+                            let scroll_to_bottom = self.conversation_force_bottom
+                                || self.conversation_sticks_to_bottom();
+                            self.conversation_force_bottom = false;
+                            self.schedule_conversation_refresh(scroll_to_bottom, cx);
                         }
                     }
                     "deltas" => {
@@ -725,9 +729,9 @@ impl NibiDesktopApp {
                         if changed {
                             self.sync_pending_interaction_state();
                             self.sync_selected_title();
-                            self.refresh_markdown(cx);
-                            self.scroll_handle.scroll_to_bottom();
-                            cx.notify();
+                            let scroll_to_bottom = self.conversation_scroll_to_bottom
+                                || self.conversation_sticks_to_bottom();
+                            self.schedule_conversation_refresh(scroll_to_bottom, cx);
                         }
                     }
                     _ => {}
@@ -769,6 +773,56 @@ impl NibiDesktopApp {
             }
         }
         true
+    }
+
+    pub(in crate::app) fn reset_conversation_render_queue(&mut self, force_bottom: bool) {
+        self.conversation_render_dirty = false;
+        self.conversation_scroll_to_bottom = false;
+        self.conversation_force_bottom = force_bottom;
+    }
+
+    fn conversation_sticks_to_bottom(&self) -> bool {
+        let offset = self.scroll_handle.offset();
+        let max_offset = self.scroll_handle.max_offset();
+        should_stick_to_bottom(f32::from(offset.y), f32::from(max_offset.y))
+    }
+
+    /// 合并同一帧内的多个会话 delta：只标记脏并预约一次 16ms 后的刷新/渲染。
+    pub(in crate::app) fn schedule_conversation_refresh(
+        &mut self,
+        scroll_to_bottom: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.conversation_render_dirty = true;
+        if scroll_to_bottom {
+            self.conversation_scroll_to_bottom = true;
+        }
+        if self.conversation_render_scheduled {
+            return;
+        }
+        self.conversation_render_scheduled = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RENDER_COALESCE_DELAY).await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| app.flush_conversation_render(cx));
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn flush_conversation_render(&mut self, cx: &mut Context<Self>) {
+        self.conversation_render_scheduled = false;
+        if !self.conversation_render_dirty {
+            return;
+        }
+        self.conversation_render_dirty = false;
+        self.refresh_markdown(cx);
+        if self.conversation_scroll_to_bottom {
+            self.scroll_handle.scroll_to_bottom();
+            self.conversation_scroll_to_bottom = false;
+        }
+        cx.notify();
     }
 
     pub(in crate::app) fn handle_sessions_index_frame(
@@ -958,6 +1012,7 @@ impl NibiDesktopApp {
         self.retrying_turn = false;
         self.selected_session = None;
         self.conversation_state = ConversationState::default();
+        self.reset_conversation_render_queue(true);
         self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
@@ -1004,5 +1059,19 @@ impl NibiDesktopApp {
             self.refresh_usage(cx);
         }
         cx.notify();
+    }
+
+    /// 退出前同步清理：停掉登录子进程，清空连接状态，再关闭内核 stdin 并等待其退出。
+    /// 不在此路径发新的 RPC（内核马上关闭，避免阻塞超过 GPUI 的退出预算）。
+    pub(in crate::app) fn shutdown_for_quit(&mut self) {
+        self.cancel_login_process();
+        self.prompt_enhance_operation_id = None;
+        self.prompt_enhancing = false;
+        self.git_generate_operation_id = None;
+        self.git_generating_message = false;
+        self.conversation_subscription = None;
+        self.kernel = None;
+        self.kernel_status = KernelStatus::Starting;
+        self.host.shutdown_kernel_gracefully(QUIT_KERNEL_GRACE);
     }
 }

@@ -289,6 +289,21 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    pub(in crate::app) fn export_logs(&mut self, cx: &mut Context<Self>) {
+        match crate::logging::export_logs_now() {
+            Ok(path) => {
+                let message = format!("已导出日志：{}", path.display());
+                crate::logging::info("logs", &message);
+                self.status_notice = Some(message);
+            }
+            Err(error) => {
+                crate::logging::warn("logs", &error);
+                self.status_notice = Some(format!("导出日志失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
     pub(in crate::app) fn refresh_debug(&mut self, cx: &mut Context<Self>) {
         if self.debug_loading {
             return;

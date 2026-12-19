@@ -6,6 +6,7 @@ mod composer;
 mod files;
 mod git;
 mod kernel;
+mod launch;
 mod panels;
 mod resources;
 mod session;
