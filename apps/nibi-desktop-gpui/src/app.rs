@@ -20,8 +20,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use crate::account::{self, LoginOutcome};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
-use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
+use crate::kernel::{
+    KernelClient, KernelEvent, LoginEvent, LoginProcess, default_workspace, recent_workspaces,
+};
 use crate::model::{
     BackgroundOutputView, ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView,
     SessionFilter, SessionSummary, TurnChangeEntry, format_elapsed, parse_background_bash_output,
@@ -72,6 +75,16 @@ pub struct NibiDesktopApp {
     subagent_error: Option<String>,
     subagent_directory: SubagentDirectory,
     subagent_return_session: Option<String>,
+    account_panel_open: bool,
+    account_outcome: Option<LoginOutcome>,
+    account_credentials_present: bool,
+    login_pending: bool,
+    login_id: u64,
+    login_code: Option<(String, String)>,
+    login_error: Option<String>,
+    login_notice: Option<String>,
+    login_process: Option<LoginProcess>,
+    logging_out: bool,
     changes_panel_open: bool,
     changes_loading: bool,
     changes_error: Option<String>,
@@ -238,6 +251,16 @@ impl NibiDesktopApp {
             subagent_error: None,
             subagent_directory: SubagentDirectory::default(),
             subagent_return_session: None,
+            account_panel_open: false,
+            account_outcome: None,
+            account_credentials_present: account::local_credentials_present(),
+            login_pending: false,
+            login_id: 0,
+            login_code: None,
+            login_error: None,
+            login_notice: None,
+            login_process: None,
+            logging_out: false,
             changes_panel_open: false,
             changes_loading: false,
             changes_error: None,
@@ -369,6 +392,7 @@ impl NibiDesktopApp {
         self.subagent_error = None;
         self.subagent_directory = SubagentDirectory::default();
         self.subagent_return_session = None;
+        self.cancel_login_process();
         self.provider_loading = false;
         self.provider_mutating = false;
         self.provider_testing = None;
@@ -520,6 +544,7 @@ impl NibiDesktopApp {
         self.usage_error = None;
         self.usage_view = None;
         self.context_panel_open = false;
+        self.account_panel_open = false;
         self.artifact_panel_open = false;
         self.subagent_panel_open = false;
         self.subagent_loading = false;
@@ -527,6 +552,7 @@ impl NibiDesktopApp {
         self.subagent_error = None;
         self.subagent_directory = SubagentDirectory::default();
         self.subagent_return_session = None;
+        self.cancel_login_process();
         self.changes_panel_open = false;
         self.changes_loading = false;
         self.changes_error = None;
@@ -2044,6 +2070,142 @@ impl NibiDesktopApp {
 
     fn toggle_artifact_panel(&mut self, cx: &mut Context<Self>) {
         self.artifact_panel_open = !self.artifact_panel_open;
+        cx.notify();
+    }
+
+    fn toggle_account_panel(&mut self, cx: &mut Context<Self>) {
+        self.account_panel_open = !self.account_panel_open;
+        if self.account_panel_open {
+            self.account_credentials_present = account::local_credentials_present();
+        }
+        cx.notify();
+    }
+
+    fn cancel_login_process(&mut self) {
+        if let Some(process) = self.login_process.take() {
+            process.cancel();
+        }
+        self.login_id = self.login_id.wrapping_add(1);
+        self.login_pending = false;
+        self.login_code = None;
+    }
+
+    fn start_nibi_login(&mut self, cx: &mut Context<Self>) {
+        if self.login_pending {
+            return;
+        }
+        match crate::kernel::start_login_process() {
+            Ok(process) => {
+                let events = process.events();
+                self.login_id = self.login_id.wrapping_add(1);
+                let login_id = self.login_id;
+                self.login_process = Some(process);
+                self.login_pending = true;
+                self.login_code = None;
+                self.login_error = None;
+                self.login_notice = None;
+                cx.spawn(async move |this, cx| {
+                    while let Ok(event) = events.recv().await {
+                        let Some(entity) = this.upgrade() else {
+                            break;
+                        };
+                        let keep_going = entity.update(cx, |app, cx| {
+                            if app.login_id != login_id {
+                                return false;
+                            }
+                            match event {
+                                LoginEvent::Prompt { url, code } => {
+                                    app.login_code = Some((url, code));
+                                    app.login_pending = true;
+                                    cx.notify();
+                                    true
+                                }
+                                LoginEvent::Finished(result) => {
+                                    app.login_pending = false;
+                                    app.login_process = None;
+                                    app.login_code = None;
+                                    match result {
+                                        Ok(stdout) => match account::parse_login_result(&stdout) {
+                                            Ok(outcome) => {
+                                                app.account_outcome = Some(outcome);
+                                                app.account_credentials_present = true;
+                                                app.login_notice =
+                                                    Some("已登录 NIBI 账号。".to_owned());
+                                                app.login_error = None;
+                                            }
+                                            Err(error) => {
+                                                app.login_error = Some(error);
+                                            }
+                                        },
+                                        Err(error) => {
+                                            app.login_error = Some(format!("登录失败：{error}"));
+                                        }
+                                    }
+                                    cx.notify();
+                                    false
+                                }
+                            }
+                        });
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(error) => {
+                self.login_error = Some(error);
+            }
+        }
+        cx.notify();
+    }
+
+    fn cancel_nibi_login(&mut self, cx: &mut Context<Self>) {
+        if !self.login_pending {
+            return;
+        }
+        self.cancel_login_process();
+        self.login_error = None;
+        self.login_notice = Some("已取消登录。".to_owned());
+        cx.notify();
+    }
+
+    fn logout_nibi(&mut self, cx: &mut Context<Self>) {
+        if self.logging_out || self.login_pending {
+            return;
+        }
+        self.logging_out = true;
+        self.login_error = None;
+        self.login_notice = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::kernel::logout_nibi_cli() })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    app.logging_out = false;
+                    match result {
+                        Ok(stdout) => match account::parse_logout_result(&stdout) {
+                            Ok(_) => {
+                                app.account_outcome = None;
+                                app.account_credentials_present = false;
+                                app.login_notice = Some("已退出 NIBI 账号。".to_owned());
+                                app.login_error = None;
+                            }
+                            Err(error) => {
+                                app.login_error = Some(error);
+                            }
+                        },
+                        Err(error) => {
+                            app.login_error = Some(format!("退出登录失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -5018,6 +5180,300 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let account_panel: Option<AnyElement> = if self.account_panel_open {
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.login_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if let Some(notice) = self.login_notice.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.success))
+                        .child(notice)
+                        .into_any_element(),
+                );
+            }
+            if let Some(outcome) = &self.account_outcome {
+                let mut rows: Vec<AnyElement> = Vec::new();
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .font_bold()
+                                .text_size(px(13.))
+                                .child(outcome.user_label.clone()),
+                        )
+                        .when_some(outcome.email.clone(), |this, email| {
+                            this.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(email),
+                            )
+                        })
+                        .into_any_element(),
+                );
+                rows.push(
+                    div()
+                        .text_size(px(12.))
+                        .child(outcome.membership_label())
+                        .into_any_element(),
+                );
+                if let Some(expiry) = outcome.expiry_label() {
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(expiry)
+                            .into_any_element(),
+                    );
+                }
+                for warning in &outcome.warnings {
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.error))
+                            .child(format!("提示：{warning}"))
+                            .into_any_element(),
+                    );
+                }
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .children(rows)
+                        .into_any_element(),
+                );
+            } else if self.account_credentials_present {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(
+                            "本机检测到已保存的 NIBI 账号凭据（加密）。点击「登录 NIBI 账号」可刷新账号资料与会员状态。",
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("尚未登录 NIBI 账号。")
+                        .into_any_element(),
+                );
+            }
+            if self.login_pending {
+                if let Some((url, code)) = &self.login_code {
+                    let url_for_open = url.clone();
+                    let url_for_copy = url.clone();
+                    let code_for_copy = code.clone();
+                    let mut rows: Vec<AnyElement> = Vec::new();
+                    rows.push(
+                        div()
+                            .font_bold()
+                            .text_size(px(12.))
+                            .child("设备码登录")
+                            .into_any_element(),
+                    );
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("在浏览器中打开以下链接，并输入设备码：")
+                            .into_any_element(),
+                    );
+                    rows.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded(px(6.))
+                                    .bg(rgb(palette.sidebar))
+                                    .font_bold()
+                                    .child(code.clone()),
+                            )
+                            .child(
+                                Button::new("login-copy-code")
+                                    .ghost()
+                                    .compact()
+                                    .label("复制设备码")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            code_for_copy.clone(),
+                                        ));
+                                        this.login_notice = Some("已复制设备码。".to_owned());
+                                        cx.notify();
+                                    })),
+                            )
+                            .into_any_element(),
+                    );
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(url.clone())
+                            .into_any_element(),
+                    );
+                    rows.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("login-open-browser")
+                                    .secondary()
+                                    .compact()
+                                    .label("打开浏览器")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Err(error) = account::open_url(&url_for_open) {
+                                            this.login_error = Some(error);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new("login-copy-url")
+                                    .ghost()
+                                    .compact()
+                                    .label("复制链接")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            url_for_copy.clone(),
+                                        ));
+                                        this.login_notice = Some("已复制登录链接。".to_owned());
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("login-cancel")
+                                    .ghost()
+                                    .compact()
+                                    .label("取消登录")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cancel_nibi_login(cx);
+                                    })),
+                            )
+                            .into_any_element(),
+                    );
+                    sections.push(
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .children(rows)
+                            .into_any_element(),
+                    );
+                } else {
+                    sections.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("正在请求设备码…"),
+                            )
+                            .child(
+                                Button::new("login-cancel-pending")
+                                    .ghost()
+                                    .compact()
+                                    .label("取消登录")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cancel_nibi_login(cx);
+                                    })),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            } else {
+                let signed_in = self.account_outcome.is_some();
+                let credentials_present = self.account_credentials_present;
+                let logging_out = self.logging_out;
+                sections.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("login-start")
+                                .secondary()
+                                .compact()
+                                .label(if signed_in {
+                                    "重新登录"
+                                } else {
+                                    "登录 NIBI 账号"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_nibi_login(cx);
+                                })),
+                        )
+                        .when(signed_in || credentials_present, |this| {
+                            this.child(
+                                Button::new("logout-nibi")
+                                    .ghost()
+                                    .compact()
+                                    .label(if logging_out {
+                                        "退出中…"
+                                    } else {
+                                        "退出登录"
+                                    })
+                                    .disabled(logging_out)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.logout_nibi(cx);
+                                    })),
+                            )
+                        })
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("NIBI 账号"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("account-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.account_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(v_flex().gap_2().children(sections))
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let subagent_panel: Option<AnyElement> = if self.subagent_panel_open {
             let loading = self.subagent_loading;
             let loading_more = self.subagent_loading_more;
@@ -6784,7 +7240,16 @@ impl Render for NibiDesktopApp {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(Icon::new(IconName::CircleUser))
+                        .child(
+                            Button::new("account-panel-toggle")
+                                .ghost()
+                                .compact()
+                                .icon(IconName::CircleUser)
+                                .tooltip("NIBI 账号")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toggle_account_panel(cx);
+                                })),
+                        )
                         .when(!sidebar_collapsed, |this| {
                             this.child(
                                 v_flex()
@@ -7156,6 +7621,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(usage_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(account_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()

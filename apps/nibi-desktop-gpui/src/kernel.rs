@@ -39,6 +39,41 @@ pub enum KernelEvent {
     Exited(String),
 }
 
+#[derive(Debug, Clone)]
+pub enum LoginEvent {
+    Prompt { url: String, code: String },
+    Finished(Result<String, String>),
+}
+
+pub struct LoginProcess {
+    child: Arc<Mutex<Option<Child>>>,
+    events: Receiver<LoginEvent>,
+}
+
+impl LoginProcess {
+    pub fn events(&self) -> Receiver<LoginEvent> {
+        self.events.clone()
+    }
+
+    pub fn cancel(&self) {
+        if let Some(mut child) = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for LoginProcess {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
 type PendingResponses = Arc<Mutex<HashMap<u64, ResponseSender<Result<Value, String>>>>>;
 
 pub struct KernelClient {
@@ -896,6 +931,186 @@ pub(crate) fn run_provider_cli(args: &[&str], stdin_line: Option<&str>) -> Resul
             .trim();
         Err(if message.is_empty() {
             format!("provider CLI 退出状态：{}", output.status)
+        } else {
+            message.to_owned()
+        })
+    }
+}
+
+pub(crate) fn start_login_process() -> Result<LoginProcess, String> {
+    let binary = find_kernel_binary();
+    let mut command = Command::new(&binary);
+    command.args(["login", "--no-browser", "--json"]);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("启动登录进程失败（{}）：{error}", binary.display()))?;
+    let Some(stderr) = child.stderr.take() else {
+        let _ = child.kill();
+        return Err("登录进程 stderr 不可用".to_owned());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("登录进程 stdout 不可用".to_owned());
+    };
+
+    let (event_tx, event_rx) = unbounded();
+    let stderr_log = Arc::new(Mutex::new(String::new()));
+    let log_for_stderr = stderr_log.clone();
+    let prompt_tx = event_tx.clone();
+    let stderr_thread = thread::Builder::new()
+        .name("nibi-login-stderr".to_owned())
+        .spawn(move || {
+            let reader = BufReader::new(stderr);
+            let mut last_url: Option<String> = None;
+            for line in reader.lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                {
+                    let mut log = log_for_stderr
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if log.len() < 8192 {
+                        log.push_str(trimmed);
+                        log.push('\n');
+                    }
+                }
+                if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                    last_url = Some(trimmed.to_owned());
+                } else if let Some(code) = trimmed.strip_prefix("Code:") {
+                    let code = code.trim();
+                    if !code.is_empty()
+                        && let Some(url) = last_url.clone()
+                    {
+                        let _ = prompt_tx.try_send(LoginEvent::Prompt {
+                            url,
+                            code: code.to_owned(),
+                        });
+                    }
+                }
+            }
+        });
+    if let Err(error) = stderr_thread {
+        let _ = child.kill();
+        return Err(format!("无法启动登录读取线程：{error}"));
+    }
+
+    let child_handle = Arc::new(Mutex::new(Some(child)));
+    let wait_child = child_handle.clone();
+    let wait_tx = event_tx;
+    let wait_thread = thread::Builder::new()
+        .name("nibi-login-wait".to_owned())
+        .spawn(move || {
+            let mut stdout_text = String::new();
+            let mut stdout = stdout;
+            let _ = stdout.read_to_string(&mut stdout_text);
+            let status = loop {
+                let result = {
+                    let mut guard = wait_child.lock().unwrap_or_else(PoisonError::into_inner);
+                    match guard.as_mut() {
+                        Some(child) => child.try_wait(),
+                        None => break None,
+                    }
+                };
+                match result {
+                    Ok(Some(status)) => break Some(status),
+                    Ok(None) => thread::sleep(Duration::from_millis(100)),
+                    Err(error) => {
+                        let _ = wait_tx.try_send(LoginEvent::Finished(Err(format!(
+                            "等待登录进程失败：{error}"
+                        ))));
+                        return;
+                    }
+                }
+            };
+            let Some(status) = status else {
+                return;
+            };
+            let outcome = if status.success() {
+                Ok(stdout_text.trim().to_owned())
+            } else {
+                let log = stderr_log
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let lines: Vec<&str> = log
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                let message = lines
+                    .iter()
+                    .rev()
+                    .find_map(|line| line.strip_prefix("Error:"))
+                    .map(str::trim)
+                    .or_else(|| lines.last().copied())
+                    .unwrap_or("");
+                Err(if message.is_empty() {
+                    format!("登录进程退出状态：{status}")
+                } else {
+                    message.to_owned()
+                })
+            };
+            let _ = wait_tx.try_send(LoginEvent::Finished(outcome));
+        });
+    if let Err(error) = wait_thread {
+        if let Some(mut child) = child_handle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        return Err(format!("无法启动登录等待线程：{error}"));
+    }
+    Ok(LoginProcess {
+        child: child_handle,
+        events: event_rx,
+    })
+}
+
+pub(crate) fn logout_nibi_cli() -> Result<String, String> {
+    let binary = find_kernel_binary();
+    let mut command = Command::new(&binary);
+    command.args(["logout", "--json"]);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("启动退出登录失败：{error}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let message = stderr
+            .trim()
+            .strip_prefix("Error:")
+            .unwrap_or(stderr.trim())
+            .trim();
+        Err(if message.is_empty() {
+            format!("退出登录进程退出状态：{}", output.status)
         } else {
             message.to_owned()
         })
