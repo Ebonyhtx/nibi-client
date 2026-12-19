@@ -264,6 +264,32 @@ pub fn load_diff(workspace: &Path, change: &GitChange, staged: bool) -> Result<S
     }
 }
 
+pub fn staged_diff_for_prompt(workspace: &Path) -> Result<String, String> {
+    let output = run_git(
+        workspace,
+        &["diff", "--cached", "--no-color", "--no-ext-diff"],
+    )?;
+    if output.chars().count() <= 12_000 {
+        return Ok(output);
+    }
+    let mut truncated: String = output.chars().take(12_000).collect();
+    truncated.push_str("\n… diff truncated");
+    Ok(truncated)
+}
+
+pub fn clean_generated_commit_message(raw: &str) -> String {
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let line = line
+        .trim_start_matches(['"', '\'', '`', '*'])
+        .trim_end_matches(['"', '\'', '`', '*'])
+        .trim();
+    line.chars().take(1_000).collect()
+}
+
 pub fn stage(workspace: &Path, change: &GitChange) -> Result<(), String> {
     let mut args = vec!["add", "-A", "--"];
     args.push(&change.path);
@@ -353,7 +379,26 @@ fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_branches, parse_status};
+    use super::{clean_generated_commit_message, parse_branches, parse_status};
+
+    #[test]
+    fn cleans_generated_commit_message() {
+        assert_eq!(
+            clean_generated_commit_message("\n`feat(git): add panel`\n\nmore explanation"),
+            "feat(git): add panel"
+        );
+        assert_eq!(
+            clean_generated_commit_message("\"fix: quote\""),
+            "fix: quote"
+        );
+        assert_eq!(clean_generated_commit_message("   \n\n"), "");
+        assert_eq!(
+            clean_generated_commit_message(&"x".repeat(1200))
+                .chars()
+                .count(),
+            1000
+        );
+    }
 
     #[test]
     fn parses_branch_tracking_and_change_entries() {

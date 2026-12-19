@@ -1025,6 +1025,36 @@ impl KernelClient {
         self.request("v4/conversation/rowsRange", params)
     }
 
+    pub fn generate_text(
+        &self,
+        workspace: &Path,
+        selection: (&str, &str, Option<&str>),
+        prompt: &str,
+        query_source: &str,
+        operation_id: &str,
+    ) -> Result<String, String> {
+        let (provider, model, thought) = selection;
+        let mut selection = json!({"providerId": provider, "modelId": model});
+        if let Some(level) = thought.map(str::trim).filter(|level| !level.is_empty()) {
+            selection["options"] = json!({"reasoningLevel": level});
+        }
+        let result = self.request(
+            "workspace/generateText",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "selection": selection,
+                "prompt": prompt,
+                "querySource": query_source,
+                "operationId": operation_id,
+            }),
+        )?;
+        let text = result["text"].as_str().unwrap_or_default().trim();
+        if text.is_empty() {
+            return Err("模型返回了空的文本结果。".to_owned());
+        }
+        Ok(text.to_owned())
+    }
+
     pub fn restart_session_lifecycle(
         &self,
         session_id: &str,

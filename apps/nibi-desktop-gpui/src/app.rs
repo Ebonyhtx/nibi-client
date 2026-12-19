@@ -252,6 +252,7 @@ pub struct NibiDesktopApp {
     git_diff_error: Option<String>,
     git_diff: Option<String>,
     git_commit_message: Entity<TextareaState>,
+    git_generating_message: bool,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -596,6 +597,7 @@ impl NibiDesktopApp {
             git_diff_error: None,
             git_diff: None,
             git_commit_message,
+            git_generating_message: false,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -3144,6 +3146,7 @@ impl NibiDesktopApp {
         self.git_diff_loading = false;
         self.git_diff_error = None;
         self.git_diff = None;
+        self.git_generating_message = false;
     }
 
     fn toggle_git_panel(&mut self, cx: &mut Context<Self>) {
@@ -3349,6 +3352,118 @@ impl NibiDesktopApp {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn generate_git_commit_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git_busy || self.git_generating_message {
+            return;
+        }
+        let Some(status) = self.git_status.clone() else {
+            self.git_error = Some("尚未读取 Git 状态。".to_owned());
+            cx.notify();
+            return;
+        };
+        let staged_files: Vec<String> = status
+            .changes
+            .iter()
+            .filter(|change| change.staged)
+            .take(20)
+            .map(|change| format!("{} {}", change.status_text(), change.display_path()))
+            .collect();
+        if staged_files.is_empty() {
+            self.git_error = Some("请先暂存要提交的更改。".to_owned());
+            cx.notify();
+            return;
+        }
+        let selection = if self.selected_session.is_some()
+            && !self.draft_mode
+            && !self.conversation_state.provider().is_empty()
+            && !self.conversation_state.model().is_empty()
+        {
+            let thought = self.conversation_state.thought().to_owned();
+            Some((
+                self.conversation_state.provider().to_owned(),
+                self.conversation_state.model().to_owned(),
+                (!thought.is_empty()).then_some(thought),
+            ))
+        } else {
+            self.models.first().map(|option| {
+                (
+                    option.provider.clone(),
+                    option.model.clone(),
+                    Some(default_thought_for(&option.thought_levels, "medium")),
+                )
+            })
+        };
+        let Some((provider, model, thought)) = selection else {
+            self.git_error = Some("没有可用模型，请先配置 Provider。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.git_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        let branch = status.branch_label();
+        let operation_id = format!("gpui-git-commit-{}", now_millis());
+        self.git_generating_message = true;
+        self.git_error = None;
+        self.git_notice = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let diff = git::staged_diff_for_prompt(&workspace)?;
+                    let prompt = format!(
+                        "You are generating a git commit message for staged changes.\n\
+                         Return ONLY a single Conventional Commit subject line in English \
+                         (feat/fix/docs/refactor/perf/test/chore/build/ci/style/revert), \
+                         at most 72 characters. No quotes, no markdown, no explanation.\n\n\
+                         Branch: {branch}\nStaged files:\n- {}\n\nStaged diff:\n{diff}",
+                        staged_files.join("\n- ")
+                    );
+                    client.generate_text(
+                        &workspace,
+                        (&provider, &model, thought.as_deref()),
+                        &prompt,
+                        "git_commit_message",
+                        &operation_id,
+                    )
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, window, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_generating_message = false;
+                    match result {
+                        Ok(raw) => {
+                            let message = git::clean_generated_commit_message(&raw);
+                            if message.is_empty() {
+                                app.git_error = Some("模型没有返回可用的提交信息。".to_owned());
+                            } else {
+                                app.git_commit_message
+                                    .update(cx, |state, cx| state.set_value(message, window, cx));
+                                app.git_error = None;
+                            }
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("生成提交信息失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
         })
         .detach();
         cx.notify();
@@ -11246,18 +11361,41 @@ impl Render for NibiDesktopApp {
                                 ),
                         )
                         .child(
-                            Button::new("git-commit")
-                                .primary()
-                                .compact()
-                                .label(if self.git_busy {
-                                    "处理中…"
-                                } else {
-                                    "提交"
-                                })
-                                .disabled(self.git_busy || !has_staged)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.submit_git_commit(window, cx);
-                                })),
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new("git-commit")
+                                        .primary()
+                                        .compact()
+                                        .label(if self.git_busy {
+                                            "处理中…"
+                                        } else {
+                                            "提交"
+                                        })
+                                        .disabled(self.git_busy || !has_staged)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.submit_git_commit(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("git-generate-commit")
+                                        .ghost()
+                                        .compact()
+                                        .label(if self.git_generating_message {
+                                            "生成中…"
+                                        } else {
+                                            "生成提交信息"
+                                        })
+                                        .disabled(
+                                            self.git_busy
+                                                || self.git_generating_message
+                                                || !has_staged,
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.generate_git_commit_message(window, cx);
+                                        })),
+                                ),
                         )
                         .into_any_element(),
                 );
