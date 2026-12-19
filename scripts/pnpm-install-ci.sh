@@ -9,11 +9,20 @@
 set -euo pipefail
 
 cleanup_node_modules() {
-  rm -rf node_modules
-  rm -rf apps/nibi-cli/node_modules
-  rm -rf apps/nibi-cli/packages/*/node_modules
-  rm -rf packages/*/node_modules
-  rm -rf kernel/packages/*/node_modules
+  local attempt
+  # Windows 上安装失败时，残留的 postinstall（如 node-gyp）可能还占着输出文件；
+  # 立即 rm 会以 Device or resource busy 失败，等进程退出后重试即可。
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if rm -rf node_modules \
+      apps/nibi-cli/node_modules \
+      apps/nibi-cli/packages/*/node_modules \
+      packages/*/node_modules \
+      kernel/packages/*/node_modules; then
+      return 0
+    fi
+    sleep 3
+  done
+  return 1
 }
 
 for attempt in 1 2 3; do
