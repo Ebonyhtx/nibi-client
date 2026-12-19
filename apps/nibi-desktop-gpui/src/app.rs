@@ -61,6 +61,7 @@ pub struct NibiDesktopApp {
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
     interaction_reply: Entity<TextareaState>,
+    permission_feedback: Entity<TextareaState>,
     rename_input: Entity<TextareaState>,
     conversation: Entity<TextViewState>,
     scroll_handle: ScrollHandle,
@@ -80,6 +81,11 @@ impl NibiDesktopApp {
                 .placeholder("输入回答…")
                 .auto_grow(1, 3)
                 .submit_on_enter(true)
+        });
+        let permission_feedback = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("补充反馈（可选）…")
+                .auto_grow(1, 2)
         });
         let rename_input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -137,6 +143,7 @@ impl NibiDesktopApp {
             status_notice: None,
             composer,
             interaction_reply,
+            permission_feedback,
             rename_input,
             conversation,
             scroll_handle: ScrollHandle::new(),
@@ -479,6 +486,24 @@ impl NibiDesktopApp {
             }
         })
         .detach();
+    }
+
+    fn respond_permission(
+        &mut self,
+        interaction_id: String,
+        option_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let feedback = self.permission_feedback.read(cx).value().trim().to_owned();
+        let mut answer = json!({"optionId": option_id});
+        if !feedback.is_empty() {
+            self.permission_feedback
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            let feedback: String = feedback.chars().take(4096).collect();
+            answer["freeText"] = json!(feedback);
+        }
+        self.respond_interaction(interaction_id, answer, cx);
     }
 
     fn respond_interaction(
@@ -1105,6 +1130,26 @@ fn build_question_content(
     Value::Object(content)
 }
 
+fn format_permission_detail(detail: &Value) -> Option<String> {
+    if detail.is_null() {
+        return None;
+    }
+    let text = if let Some(text) = detail.as_str() {
+        text.trim().to_owned()
+    } else {
+        serde_json::to_string_pretty(detail).unwrap_or_default()
+    };
+    if text.is_empty() {
+        return None;
+    }
+    let preview: String = text.chars().take(800).collect();
+    if preview.chars().count() < text.chars().count() {
+        Some(format!("{preview}…"))
+    } else {
+        Some(preview)
+    }
+}
+
 fn workspace_display_name(workspace: &Path) -> String {
     workspace
         .file_name()
@@ -1410,6 +1455,32 @@ impl Render for NibiDesktopApp {
                     {
                         panel = panel.child(div().text_size(px(12.)).child(summary.to_owned()));
                     }
+                    if let Some(detail) = format_permission_detail(&payload["detail"]) {
+                        panel = panel.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(detail),
+                        );
+                    }
+                    let permission_feedback_enabled = payload["freeText"].as_bool() == Some(true);
+                    if permission_feedback_enabled {
+                        panel = panel.child(
+                            div()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.paper))
+                                .px_2()
+                                .py_1()
+                                .child(
+                                    Textarea::new(&self.permission_feedback)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .h(px(36.)),
+                                ),
+                        );
+                    }
                     let mut options: Vec<&Value> = payload["options"]
                         .as_array()
                         .map(|options| options.iter().collect())
@@ -1442,13 +1513,16 @@ impl Render for NibiDesktopApp {
                             busy,
                             format!("perm-{index}-{option_index}"),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.respond_interaction(
-                                id_for_click.clone(),
-                                json!({"optionId": option_id}),
-                                cx,
-                            );
-                        }));
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.respond_permission(
+                                    id_for_click.clone(),
+                                    option_id.clone(),
+                                    window,
+                                    cx,
+                                );
+                            },
+                        ));
                         buttons.push(button.into_any_element());
                     }
                     if !buttons.is_empty() {
