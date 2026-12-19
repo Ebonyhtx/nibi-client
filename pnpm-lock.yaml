@@ -75,6 +75,9 @@ patchedDependencies:
   '@radix-ui/react-collapsible@1.1.12':
     hash: 4b7b3781f603e111bb33aef9c4b1694ac9bacd3dff47692606de9876d4631164
     path: patches/@radix-ui__react-collapsible@1.1.12.patch
+  chokidar@4.0.3:
+    hash: f51fdf9fcac7e61a09cd5a9a673f468b4ea6b811a9ab9fef41893802b1f7ef59
+    path: patches/chokidar@4.0.3.patch
   vitest@4.1.12:
     hash: 11fdb66aa985e1d77e68752deeb7c1130ae33c9a4e2968f23aae8adaf8bc9ba0
     path: patches/vitest@4.1.12.patch
@@ -1506,7 +1509,7 @@ importers:
         version: link:../shared
       chokidar:
         specifier: 4.0.3
-        version: 4.0.3
+        version: 4.0.3(patch_hash=f51fdf9fcac7e61a09cd5a9a673f468b4ea6b811a9ab9fef41893802b1f7ef59)
       croner:
         specifier: ^10.0.1
         version: 10.0.1
@@ -16407,7 +16410,7 @@ snapshots:
       '@wdio/utils': 9.27.0
       async-exit-hook: 2.0.1
       chalk: 5.6.2
-      chokidar: 4.0.3
+      chokidar: 4.0.3(patch_hash=f51fdf9fcac7e61a09cd5a9a673f468b4ea6b811a9ab9fef41893802b1f7ef59)
       create-wdio: 9.27.0(@types/node@25.6.0)
       dotenv: 17.4.2
       import-meta-resolve: 4.2.0
@@ -17260,7 +17263,7 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
 
-  chokidar@4.0.3:
+  chokidar@4.0.3(patch_hash=f51fdf9fcac7e61a09cd5a9a673f468b4ea6b811a9ab9fef41893802b1f7ef59):
     dependencies:
       readdirp: 4.1.2
 
@@ -22705,7 +22708,7 @@ snapshots:
     dependencies:
       bundle-require: 5.1.0(esbuild@0.28.1)
       cac: 6.7.14
-      chokidar: 4.0.3
+      chokidar: 4.0.3(patch_hash=f51fdf9fcac7e61a09cd5a9a673f468b4ea6b811a9ab9fef41893802b1f7ef59)
       consola: 3.4.2
       debug: 4.4.3(supports-color@8.1.1)
       esbuild: 0.28.1
