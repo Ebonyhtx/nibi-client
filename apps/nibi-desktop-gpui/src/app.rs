@@ -1205,6 +1205,25 @@ impl NibiDesktopApp {
         );
     }
 
+    fn reorder_queue_item(
+        &mut self,
+        queue_item_id: String,
+        before_queue_item_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_config_command(
+            "调整队列顺序",
+            cx,
+            move |client, session_id, _revision| {
+                client.reorder_queue_item(
+                    &session_id,
+                    &queue_item_id,
+                    before_queue_item_id.as_deref(),
+                )
+            },
+        );
+    }
+
     fn set_auto_drain(&mut self, auto_drain: bool, cx: &mut Context<Self>) {
         self.run_config_command(
             "切换自动发送",
@@ -2442,6 +2461,20 @@ impl Render for NibiDesktopApp {
             for (index, (queue_item_id, text)) in queued_items.iter().enumerate() {
                 let send_id = queue_item_id.clone();
                 let delete_id = queue_item_id.clone();
+                let up_id = queue_item_id.clone();
+                let up_before = if index > 0 {
+                    Some(queued_items[index - 1].0.clone())
+                } else {
+                    None
+                };
+                let down_id = queue_item_id.clone();
+                let down_before = if index + 2 < queued_items.len() {
+                    Some(queued_items[index + 2].0.clone())
+                } else {
+                    None
+                };
+                let can_move_up = index > 0;
+                let can_move_down = index + 1 < queued_items.len();
                 rows.push(
                     h_flex()
                         .gap_2()
@@ -2460,6 +2493,34 @@ impl Render for NibiDesktopApp {
                             h_flex()
                                 .gap_1()
                                 .items_center()
+                                .child(
+                                    Button::new(format!("queue-up-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("上移")
+                                        .disabled(self.config_busy || !can_move_up)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.reorder_queue_item(
+                                                up_id.clone(),
+                                                up_before.clone(),
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new(format!("queue-down-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("下移")
+                                        .disabled(self.config_busy || !can_move_down)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.reorder_queue_item(
+                                                down_id.clone(),
+                                                down_before.clone(),
+                                                cx,
+                                            );
+                                        })),
+                                )
                                 .child(
                                     Button::new(format!("queue-send-{index}"))
                                         .ghost()

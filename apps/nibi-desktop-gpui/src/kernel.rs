@@ -386,6 +386,23 @@ impl KernelClient {
         )
     }
 
+    pub fn reorder_queue_item(
+        &self,
+        session_id: &str,
+        queue_item_id: &str,
+        before_queue_item_id: Option<&str>,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "reorderQueueItem",
+            json!({
+                "queueItemId": queue_item_id,
+                "beforeQueueItemId": before_queue_item_id,
+            }),
+            "调整队列顺序",
+        )
+    }
+
     pub fn set_auto_drain(&self, session_id: &str, auto_drain: bool) -> Result<Value, String> {
         self.session_command(
             session_id,
