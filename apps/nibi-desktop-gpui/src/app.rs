@@ -1798,6 +1798,44 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn toggle_full_retention(&mut self, cx: &mut Context<Self>) {
+        let next = !self.settings.full_retention_enabled;
+        match settings::update_field("modelIoFullRetentionEnabled", Some(json!(next))) {
+            Ok(()) => {
+                self.settings.full_retention_enabled = next;
+                self.status_notice = None;
+                if let Some(client) = self.kernel.clone() {
+                    let workspace = self.workspace.clone();
+                    let generation = self.kernel_generation;
+                    cx.spawn(async move |this, cx| {
+                        let result = cx
+                            .background_executor()
+                            .spawn(
+                                async move { client.update_model_io_preferences(&workspace, next) },
+                            )
+                            .await;
+                        if let Err(error) = result
+                            && let Some(entity) = this.upgrade()
+                        {
+                            entity.update(cx, |app, cx| {
+                                if app.kernel_generation == generation {
+                                    app.status_notice =
+                                        Some(format!("同步模型 I/O 偏好失败：{error}"));
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
+                    .detach();
+                }
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("保存设置失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
     fn toggle_memory_enabled(&mut self, cx: &mut Context<Self>) {
         let next = !self.settings.memory_enabled;
         match settings::update_field("memoryEnabled", Some(json!(next))) {
@@ -4588,6 +4626,7 @@ impl Render for NibiDesktopApp {
         }
         let settings_panel: Option<AnyElement> = if self.settings_menu_open {
             let ask_auto = self.settings.ask_auto_resolution;
+            let full_retention = self.settings.full_retention_enabled;
             let memory = self.settings.memory_enabled;
             let native_search = self.settings.native_search;
             let tool_search_label = match self.settings.tool_search_mode.as_str() {
@@ -4634,6 +4673,19 @@ impl Render for NibiDesktopApp {
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_auto_resolution(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-full-retention")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!(
+                                        "完整保留模型 I/O：{}",
+                                        if full_retention { "开" } else { "关" }
+                                    ))
+                                    .tooltip("完整保留模型输入输出日志，便于排查问题，占用更多磁盘")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_full_retention(cx);
                                     })),
                             )
                             .child(
@@ -4713,7 +4765,7 @@ impl Render for NibiDesktopApp {
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("写入 ~/.nibi/v2/setting.json；自动结束同时通知 Rust 内核刷新已打开会话。"),
+                            .child("写入 ~/.nibi/v2/setting.json；自动结束与完整保留模型 I/O 同时通知 Rust 内核刷新偏好。"),
                     )
                     .into_any_element(),
             )

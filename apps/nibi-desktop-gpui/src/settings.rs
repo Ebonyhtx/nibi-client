@@ -1,7 +1,7 @@
 //! 原生壳读取与写回 `~/.nibi/v2/setting.json` 的少量偏好。
 //!
 //! 反向请求每次都会重新读取 setting.json，因此写回后新会话与回复语言立即生效；
-//! AskUserQuestion 自动结束开关另外通知内核更新已打开会话的投影。
+//! AskUserQuestion 自动结束开关与完整保留模型 I/O 开关另外通知内核刷新偏好。
 
 use std::path::PathBuf;
 
@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 pub struct NativeSettings {
     pub memory_enabled: bool,
     pub ask_auto_resolution: bool,
+    pub full_retention_enabled: bool,
     pub native_search: bool,
     pub tool_search_mode: String,
     pub reply_language: String,
@@ -21,6 +22,7 @@ impl Default for NativeSettings {
         Self {
             memory_enabled: false,
             ask_auto_resolution: true,
+            full_retention_enabled: false,
             native_search: true,
             tool_search_mode: "off".to_owned(),
             reply_language: String::new(),
@@ -35,6 +37,9 @@ impl NativeSettings {
             ask_auto_resolution: value["askUserQuestionAutoResolutionEnabled"]
                 .as_bool()
                 .unwrap_or(true),
+            full_retention_enabled: value["modelIoFullRetentionEnabled"]
+                .as_bool()
+                .unwrap_or(false),
             native_search: value["nativeSearchEnhancementsEnabled"]
                 .as_bool()
                 .unwrap_or(true),
@@ -133,11 +138,13 @@ mod tests {
         let settings = NativeSettings::from_value(&json!({
             "memoryEnabled": true,
             "askUserQuestionAutoResolutionEnabled": false,
+            "modelIoFullRetentionEnabled": true,
             "toolSearchMode": "local",
             "replyLanguage": " 简体中文 "
         }));
         assert!(settings.memory_enabled);
         assert!(!settings.ask_auto_resolution);
+        assert!(settings.full_retention_enabled);
         assert!(settings.native_search);
         assert_eq!(settings.tool_search_mode, "local");
         assert_eq!(settings.reply_language, "简体中文");

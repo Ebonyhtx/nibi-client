@@ -588,6 +588,22 @@ impl KernelClient {
         )
     }
 
+    pub fn update_model_io_preferences(
+        &self,
+        workspace: &Path,
+        full_retention_enabled: bool,
+    ) -> Result<Value, String> {
+        self.request(
+            "workspace/updateModelIoPreferences",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "preferences": {
+                    "fullRetentionEnabled": full_retention_enabled,
+                },
+            }),
+        )
+    }
+
     pub fn conversation_usage(&self, session_id: &str) -> Result<Value, String> {
         self.request("v4/conversation/usage", json!({"sessionId": session_id}))
     }
