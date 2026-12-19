@@ -23,7 +23,7 @@ cargo run
 ## 当前范围
 
 - 原生三栏工作区：会话侧栏、Markdown 会话区、输入区；顶栏可循环切换 Folio Desk 四主题（宣纸浅 / 雾色 / 墨夜深 / 曜石），选择保存到 `~/.nibi/v2/gpui-desktop.json`。
-- 通过 `session/list` 读取当前工作区的真实会话列表，并订阅 `sessions-index/<workspaceId>` 实时更新标题、运行/待交互状态与外部增删。
+- 通过 `session/list` 读取当前工作区的真实会话列表，并订阅 `sessions-index/<workspaceId>` 实时更新标题、运行/待交互状态与外部增删；侧栏支持按标题实时搜索过滤。
 - 通过 `v4/conversation/subscribe` 订阅会话，处理 `v4/conversation/frame` 的完整帧与分片帧，渲染快照并应用行增量。
 - 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`），并从 `setting.json` 读取工具搜索、增强搜索、记忆开关、自动结束、集成终端 Shell 与回复语言等偏好；顶栏「设置」面板可切换自动结束提问（同时调用 `workspace/updateInteractionPreferences`）、记忆开关、增强搜索、工具搜索与回复语言，并写回 `setting.json`。
 - 输入框通过 `v4/command` 发送 `sendText`；草稿态首条输入走 `createSession.firstInput` 创建会话并订阅，携带草稿选中的模型（`firstInput.modelSelection`）。通过原生文件选择器添加附件（路径引用 + MIME/大小），随 `sendText` / `createSession.firstInput` 的 `attachments` 提交。

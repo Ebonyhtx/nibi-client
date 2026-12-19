@@ -68,6 +68,7 @@ pub struct NibiDesktopApp {
     permission_feedback: Entity<TextareaState>,
     rename_input: Entity<TextareaState>,
     reply_language_input: Entity<TextareaState>,
+    session_search: Entity<TextareaState>,
     conversation: Entity<TextViewState>,
     scroll_handle: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -103,6 +104,11 @@ impl NibiDesktopApp {
                 .placeholder("例如：简体中文（留空表示不指定）")
                 .auto_grow(1, 2)
         });
+        let session_search = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("搜索会话…")
+                .auto_grow(1, 1)
+        });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
         let subscription = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
@@ -121,6 +127,11 @@ impl NibiDesktopApp {
                     this.submit_rename(window, cx);
                 }
             });
+        let search_subscription = cx.subscribe_in(&session_search, window, |_, _, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
 
         let workspace = default_workspace();
         let workspaces = recent_workspaces(&workspace);
@@ -159,9 +170,15 @@ impl NibiDesktopApp {
             permission_feedback,
             rename_input,
             reply_language_input,
+            session_search,
             conversation,
             scroll_handle: ScrollHandle::new(),
-            _subscriptions: vec![subscription, reply_subscription, rename_subscription],
+            _subscriptions: vec![
+                subscription,
+                reply_subscription,
+                rename_subscription,
+                search_subscription,
+            ],
         };
         app.ensure_countdown_timer(cx);
         app.start_kernel(cx);
@@ -2456,8 +2473,16 @@ impl Render for NibiDesktopApp {
             interaction_panels.push(panel.into_any_element());
         }
 
+        let search_query = self.session_search.read(cx).value().trim().to_lowercase();
         let mut session_items = Vec::with_capacity(self.sessions.len());
+        let mut visible_session_count = 0;
         for (index, session) in self.sessions.iter().enumerate() {
+            if !search_query.is_empty()
+                && !session.title.to_lowercase().contains(search_query.as_str())
+            {
+                continue;
+            }
+            visible_session_count += 1;
             let active = self.selected_session.as_deref() == Some(session.id.as_str());
             let title = if session.pending_kind.is_some() {
                 format!("● {}", session.title)
@@ -2499,43 +2524,65 @@ impl Render for NibiDesktopApp {
             .bg(rgb(palette.sidebar))
             .header(
                 SidebarHeader::new().child(
-                    h_flex()
+                    v_flex()
                         .w_full()
                         .gap_2()
-                        .items_center()
                         .child(
-                            div()
-                                .flex()
+                            h_flex()
+                                .w_full()
+                                .gap_2()
                                 .items_center()
-                                .justify_center()
-                                .size_7()
-                                .flex_shrink_0()
-                                .rounded(px(7.))
-                                .bg(rgb(palette.brand))
-                                .text_color(rgb(palette.primary_foreground))
-                                .child(Icon::new(IconName::GalleryVerticalEnd)),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .size_7()
+                                        .flex_shrink_0()
+                                        .rounded(px(7.))
+                                        .bg(rgb(palette.brand))
+                                        .text_color(rgb(palette.primary_foreground))
+                                        .child(Icon::new(IconName::GalleryVerticalEnd)),
+                                )
+                                .when(!sidebar_collapsed, |this| {
+                                    this.child(
+                                        v_flex()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .child(div().font_bold().child("NIBI"))
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .text_color(rgb(palette.ink_subtle))
+                                                    .child("原生桌面壳"),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new("new-session")
+                                            .ghost()
+                                            .icon(IconName::Plus)
+                                            .tooltip("新建任务")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.start_new_session(cx);
+                                            })),
+                                    )
+                                }),
                         )
                         .when(!sidebar_collapsed, |this| {
                             this.child(
-                                v_flex()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .child(div().font_bold().child("NIBI"))
+                                div()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.card))
+                                    .px_2()
+                                    .py_1()
                                     .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(rgb(palette.ink_subtle))
-                                            .child("原生桌面壳"),
+                                        Textarea::new(&self.session_search)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .h(px(30.)),
                                     ),
-                            )
-                            .child(
-                                Button::new("new-session")
-                                    .ghost()
-                                    .icon(IconName::Plus)
-                                    .tooltip("新建任务")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.start_new_session(cx);
-                                    })),
                             )
                         }),
                 ),
@@ -2545,10 +2592,14 @@ impl Render for NibiDesktopApp {
                 SidebarGroup::new("工作区").child(SidebarMenu::new().children(workspace_items)),
             );
         }
+        let session_header = if search_query.is_empty() {
+            format!("会话 · {}", self.sessions.len())
+        } else {
+            format!("会话 · {visible_session_count}/{}", self.sessions.len())
+        };
         let sidebar = sidebar
             .child(
-                SidebarGroup::new(format!("会话 · {}", self.sessions.len()))
-                    .child(SidebarMenu::new().children(session_items)),
+                SidebarGroup::new(session_header).child(SidebarMenu::new().children(session_items)),
             )
             .footer(
                 SidebarFooter::new().child(
