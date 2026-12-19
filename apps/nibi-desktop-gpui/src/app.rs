@@ -41,6 +41,7 @@ pub struct NibiDesktopApp {
     selected_session: Option<String>,
     conversation_state: ConversationState,
     sidebar_collapsed: bool,
+    theme: theme::ThemeKind,
     draft_mode: bool,
     sending: bool,
     stopping: bool,
@@ -95,6 +96,7 @@ impl NibiDesktopApp {
             selected_session: None,
             conversation_state: ConversationState::default(),
             sidebar_collapsed: false,
+            theme: theme::ThemeKind::Light,
             draft_mode: false,
             sending: false,
             stopping: false,
@@ -733,13 +735,19 @@ fn thought_label(level: &str) -> &str {
     }
 }
 
-fn interaction_option_button(label: String, primary: bool, disabled: bool, id: String) -> Button {
+fn interaction_option_button(
+    palette: theme::Palette,
+    label: String,
+    primary: bool,
+    disabled: bool,
+    id: String,
+) -> Button {
     let button = Button::new(id).label(label).disabled(disabled);
     if primary {
         button
             .primary()
-            .bg(rgb(theme::PRIMARY))
-            .text_color(rgb(theme::PRIMARY_FOREGROUND))
+            .bg(rgb(palette.primary))
+            .text_color(rgb(palette.primary_foreground))
     } else {
         button.secondary()
     }
@@ -747,6 +755,8 @@ fn interaction_option_button(label: String, primary: bool, disabled: bool, id: S
 
 impl Render for NibiDesktopApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.theme.palette();
+        let theme_tooltip = format!("切换主题：{}", self.theme.label());
         let sidebar_collapsed = self.sidebar_collapsed;
         let draft_mode = self.draft_mode;
         let selected_title = if draft_mode {
@@ -769,23 +779,23 @@ impl Render for NibiDesktopApp {
             && !stopping;
 
         let (dot_color, status_text) = match &self.kernel_status {
-            KernelStatus::Starting => (theme::BRAND, "正在连接 Rust 内核…".to_owned()),
-            KernelStatus::Error(reason) => (theme::ERROR, format!("内核未连接：{reason}")),
+            KernelStatus::Starting => (palette.brand, "正在连接 Rust 内核…".to_owned()),
+            KernelStatus::Error(reason) => (palette.error, format!("内核未连接：{reason}")),
             KernelStatus::Ready => {
                 if draft_mode {
-                    (theme::BRAND, "新任务 · 草稿".to_owned())
+                    (palette.brand, "新任务 · 草稿".to_owned())
                 } else if self.selected_session.is_some() {
                     let color = if self.conversation_state.phase == "running" {
-                        theme::BRAND
+                        palette.brand
                     } else {
-                        theme::SUCCESS
+                        palette.success
                     };
                     (
                         color,
                         format!("{} · GPUI 原生壳", self.conversation_state.phase_label()),
                     )
                 } else {
-                    (theme::SUCCESS, "GPUI 原生壳 · 无会话".to_owned())
+                    (palette.success, "GPUI 原生壳 · 无会话".to_owned())
                 }
             }
         };
@@ -820,8 +830,8 @@ impl Render for NibiDesktopApp {
             let button = if active {
                 button
                     .primary()
-                    .bg(rgb(theme::PRIMARY))
-                    .text_color(rgb(theme::PRIMARY_FOREGROUND))
+                    .bg(rgb(palette.primary))
+                    .text_color(rgb(palette.primary_foreground))
             } else {
                 button.ghost()
             };
@@ -841,8 +851,8 @@ impl Render for NibiDesktopApp {
             let button = if active {
                 button
                     .secondary()
-                    .bg(rgb(theme::ACCENT))
-                    .text_color(rgb(theme::INK))
+                    .bg(rgb(palette.accent))
+                    .text_color(rgb(palette.ink))
             } else {
                 button.ghost()
             };
@@ -876,8 +886,8 @@ impl Render for NibiDesktopApp {
                 .w_full()
                 .rounded(px(12.))
                 .border_1()
-                .border_color(rgb(theme::BORDER))
-                .bg(rgb(theme::CARD))
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.card))
                 .p_3();
 
             match kind {
@@ -886,7 +896,7 @@ impl Render for NibiDesktopApp {
                     panel = panel.child(
                         div()
                             .font_bold()
-                            .text_color(rgb(theme::PRIMARY))
+                            .text_color(rgb(palette.primary))
                             .child(format!("权限请求 · {tool}")),
                     );
                     if let Some(summary) = payload["summary"].as_str().map(str::trim)
@@ -920,6 +930,7 @@ impl Render for NibiDesktopApp {
                         let primary = option["kind"].as_str() != Some("deny");
                         let id_for_click = interaction_id.clone();
                         let button = interaction_option_button(
+                            palette,
                             label,
                             primary,
                             busy,
@@ -951,7 +962,7 @@ impl Render for NibiDesktopApp {
                     panel = panel.child(
                         div()
                             .font_bold()
-                            .text_color(rgb(theme::PRIMARY))
+                            .text_color(rgb(palette.primary))
                             .child(title),
                     );
                     let questions = payload["questions"].as_array().cloned().unwrap_or_default();
@@ -964,7 +975,7 @@ impl Render for NibiDesktopApp {
                         panel = panel.child(
                             div()
                                 .text_size(px(12.))
-                                .text_color(rgb(theme::INK_SUBTLE))
+                                .text_color(rgb(palette.ink_subtle))
                                 .child(preview),
                         );
                     }
@@ -979,7 +990,7 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     div()
                                         .text_size(px(11.))
-                                        .text_color(rgb(theme::INK_SUBTLE))
+                                        .text_color(rgb(palette.ink_subtle))
                                         .child(header.to_owned()),
                                 )
                                 .child(div().text_size(px(13.)).child(question_text.to_owned())),
@@ -1010,6 +1021,7 @@ impl Render for NibiDesktopApp {
                                 let question_for_click = question_text.to_owned();
                                 let questions_for_click = questions.clone();
                                 let button = interaction_option_button(
+                                    palette,
                                     label,
                                     is_selected,
                                     busy,
@@ -1035,6 +1047,7 @@ impl Render for NibiDesktopApp {
                     let id_for_decline = interaction_id.clone();
                     actions.push(
                         interaction_option_button(
+                            palette,
                             "拒绝 / 跳过".to_owned(),
                             false,
                             busy,
@@ -1052,6 +1065,7 @@ impl Render for NibiDesktopApp {
                     if payload["freeText"].as_bool() == Some(true) {
                         actions.push(
                             interaction_option_button(
+                                palette,
                                 "发送下方输入".to_owned(),
                                 true,
                                 busy,
@@ -1069,8 +1083,8 @@ impl Render for NibiDesktopApp {
                             div()
                                 .rounded(px(8.))
                                 .border_1()
-                                .border_color(rgb(theme::BORDER))
-                                .bg(rgb(theme::PAPER))
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.paper))
                                 .px_2()
                                 .py_1()
                                 .child(
@@ -1086,7 +1100,7 @@ impl Render for NibiDesktopApp {
                     panel = panel.child(
                         div()
                             .font_bold()
-                            .text_color(rgb(theme::PRIMARY))
+                            .text_color(rgb(palette.primary))
                             .child("工作区 Hook 审核"),
                     );
                     panel = panel.child(
@@ -1134,7 +1148,7 @@ impl Render for NibiDesktopApp {
             .collapsible(SidebarCollapsible::Icon)
             .collapsed(sidebar_collapsed)
             .w(px(256.))
-            .bg(rgb(theme::SIDEBAR))
+            .bg(rgb(palette.sidebar))
             .header(
                 SidebarHeader::new().child(
                     h_flex()
@@ -1149,8 +1163,8 @@ impl Render for NibiDesktopApp {
                                 .size_7()
                                 .flex_shrink_0()
                                 .rounded(px(7.))
-                                .bg(rgb(theme::BRAND))
-                                .text_color(rgb(theme::PRIMARY_FOREGROUND))
+                                .bg(rgb(palette.brand))
+                                .text_color(rgb(palette.primary_foreground))
                                 .child(Icon::new(IconName::GalleryVerticalEnd)),
                         )
                         .when(!sidebar_collapsed, |this| {
@@ -1162,7 +1176,7 @@ impl Render for NibiDesktopApp {
                                     .child(
                                         div()
                                             .text_size(px(11.))
-                                            .text_color(rgb(theme::INK_SUBTLE))
+                                            .text_color(rgb(palette.ink_subtle))
                                             .child("原生桌面壳"),
                                     ),
                             )
@@ -1214,7 +1228,7 @@ impl Render for NibiDesktopApp {
                                     .child(
                                         div()
                                             .text_size(px(10.))
-                                            .text_color(rgb(theme::INK_SUBTLE))
+                                            .text_color(rgb(palette.ink_subtle))
                                             .child(kernel_footer),
                                     ),
                             )
@@ -1224,8 +1238,8 @@ impl Render for NibiDesktopApp {
 
         h_flex()
             .size_full()
-            .bg(rgb(theme::PAPER))
-            .text_color(rgb(theme::INK))
+            .bg(rgb(palette.paper))
+            .text_color(rgb(palette.ink))
             .child(sidebar)
             .child(
                 v_flex()
@@ -1240,7 +1254,7 @@ impl Render for NibiDesktopApp {
                             .gap_3()
                             .px_5()
                             .border_b_1()
-                            .border_color(rgb(theme::BORDER))
+                            .border_color(rgb(palette.border))
                             .child(
                                 SidebarToggleButton::new()
                                     .collapsed(sidebar_collapsed)
@@ -1255,16 +1269,27 @@ impl Render for NibiDesktopApp {
                                     .items_center()
                                     .min_w_0()
                                     .child(div().font_bold().child("NIBI-Client"))
-                                    .child(div().text_color(rgb(theme::INK_SUBTLE)).child("/"))
+                                    .child(div().text_color(rgb(palette.ink_subtle)).child("/"))
                                     .child(
                                         div()
                                             .overflow_hidden()
                                             .text_ellipsis()
-                                            .text_color(rgb(theme::INK_SUBTLE))
+                                            .text_color(rgb(palette.ink_subtle))
                                             .child(selected_title),
                                     ),
                             )
                             .child(div().flex_1())
+                            .child(
+                                Button::new("theme-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .icon(IconName::Palette)
+                                    .tooltip(theme_tooltip)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.theme = this.theme.next();
+                                        cx.notify();
+                                    })),
+                            )
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -1272,9 +1297,9 @@ impl Render for NibiDesktopApp {
                                     .px_2()
                                     .py_1()
                                     .rounded(px(999.))
-                                    .bg(rgb(theme::ACCENT))
+                                    .bg(rgb(palette.accent))
                                     .border_1()
-                                    .border_color(rgb(theme::BORDER))
+                                    .border_color(rgb(palette.border))
                                     .child(div().size_2().rounded(px(999.)).bg(rgb(dot_color)))
                                     .child(
                                         div()
@@ -1282,7 +1307,7 @@ impl Render for NibiDesktopApp {
                                             .overflow_hidden()
                                             .text_ellipsis()
                                             .text_size(px(11.))
-                                            .text_color(rgb(theme::INK_SUBTLE))
+                                            .text_color(rgb(palette.ink_subtle))
                                             .child(status_text),
                                     ),
                             ),
@@ -1293,13 +1318,13 @@ impl Render for NibiDesktopApp {
                                 .flex_shrink_0()
                                 .px_5()
                                 .py_2()
-                                .bg(rgb(theme::ERROR_BG))
+                                .bg(rgb(palette.error_bg))
                                 .border_b_1()
-                                .border_color(rgb(theme::BORDER))
+                                .border_color(rgb(palette.border))
                                 .child(
                                     div()
                                         .text_size(px(12.))
-                                        .text_color(rgb(theme::ERROR))
+                                        .text_color(rgb(palette.error))
                                         .child(notice),
                                 ),
                         )
@@ -1345,8 +1370,8 @@ impl Render for NibiDesktopApp {
                                 .mx_auto()
                                 .rounded(px(14.))
                                 .border_1()
-                                .border_color(rgb(theme::BORDER))
-                                .bg(rgb(theme::CARD))
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.card))
                                 .p_3()
                                 .child(
                                     v_flex()
@@ -1367,7 +1392,7 @@ impl Render for NibiDesktopApp {
                                                                 .overflow_hidden()
                                                                 .text_ellipsis()
                                                                 .text_size(px(11.))
-                                                                .text_color(rgb(theme::INK_SUBTLE))
+                                                                .text_color(rgb(palette.ink_subtle))
                                                                 .child(format!(
                                                                     "模型 · {model_label}"
                                                                 )),
@@ -1379,7 +1404,7 @@ impl Render for NibiDesktopApp {
                                                                     div()
                                                                         .text_size(px(11.))
                                                                         .text_color(rgb(
-                                                                            theme::INK_SUBTLE,
+                                                                            palette.ink_subtle
                                                                         ))
                                                                         .child("思考"),
                                                                 )
@@ -1407,7 +1432,7 @@ impl Render for NibiDesktopApp {
                                                 .child(
                                                     div()
                                                         .text_size(px(11.))
-                                                        .text_color(rgb(theme::INK_SUBTLE))
+                                                        .text_color(rgb(palette.ink_subtle))
                                                         .child(if sending {
                                                             "正在发送…"
                                                         } else {
@@ -1438,9 +1463,9 @@ impl Render for NibiDesktopApp {
                                                         .child(
                                                             Button::new("send")
                                                                 .primary()
-                                                                .bg(rgb(theme::PRIMARY))
+                                                                .bg(rgb(palette.primary))
                                                                 .text_color(rgb(
-                                                                    theme::PRIMARY_FOREGROUND,
+                                                                    palette.primary_foreground
                                                                 ))
                                                                 .disabled(!can_send)
                                                                 .label(if sending {

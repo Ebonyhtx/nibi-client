@@ -22,7 +22,7 @@ cargo run
 
 ## 当前范围
 
-- 原生三栏工作区：会话侧栏、Markdown 会话区、输入区，使用宣纸浅（`nibi-light`）配色 token。
+- 原生三栏工作区：会话侧栏、Markdown 会话区、输入区；顶栏可循环切换 Folio Desk 四主题（宣纸浅 / 雾色 / 墨夜深 / 曜石）。
 - 通过 `session/list` 读取当前工作区的真实会话列表。
 - 通过 `v4/conversation/subscribe` 订阅会话，处理 `v4/conversation/frame` 的完整帧与分片帧，渲染快照并应用行增量。
 - 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`）。
@@ -30,4 +30,4 @@ cargo run
 - 侧栏支持新建任务、切换会话与切换工作区（读取 `setting.json` 的 `recentProjects` / `lastWorkspaceSession`）；运行中可发送 `stop`。
 - 交互卡片：权限请求（允许一次/始终允许/拒绝/完全访问）、AskUserQuestion / ExitPlanMode 选项与自由文本回答（`resolveInteraction`）。
 - 输入区配置条：显示当前模型，支持切换权限/协作模式（`switchCollaborationMode`）与思考档位（`switchModelConfig`）。
-- 尚待迁移：跨模型选择（需要 Provider 目录）、多选问答与自动结束计时、附件与面板、设置与主题切换。
+- 尚待迁移：跨模型选择（需要 Provider 目录）、多选问答与自动结束计时、附件与面板、设置页与主题持久化。
