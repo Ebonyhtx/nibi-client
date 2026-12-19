@@ -123,6 +123,7 @@ impl NibiDesktopApp {
                                         last_activity_at: now_millis(),
                                     },
                                 );
+                                app.sync_task_index();
                             }
                             if app.selected_session.as_deref() == Some(session_id.as_str()) {
                                 app.activate_session(child_id, cx);

@@ -464,6 +464,7 @@ impl NibiDesktopApp {
             crate::logging::warn("workspace", &format!("保存工作区历史失败：{error}"));
         }
         let workspaces = workspace::recent_workspaces(&workspace, settings::raw_json().as_ref());
+        let task_index = task_index::load_task_index(&workspace);
         let initial_file_dir = workspace.clone();
         let mut app = Self {
             workspace,
@@ -666,7 +667,7 @@ impl NibiDesktopApp {
             pending_share_imports: Vec::new(),
             sessions: Vec::new(),
             session_filter: SessionFilter::All,
-            task_index: task_index::load_task_index(),
+            task_index,
             selected_session: None,
             conversation_state: ConversationState::default(),
             conversation_render_dirty: false,

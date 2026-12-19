@@ -503,6 +503,7 @@ impl NibiDesktopApp {
                             if app.selected_session.as_deref() == Some(session_id.as_str()) {
                                 app.conversation_state.title = title;
                             }
+                            app.sync_task_index();
                         }
                         Err(error) => {
                             app.status_notice = Some(format!("重命名会话失败：{error}"));

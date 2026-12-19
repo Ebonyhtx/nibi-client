@@ -458,6 +458,7 @@ impl NibiDesktopApp {
         };
         self.workspace = workspace;
         self.workspace_onboarding = false;
+        self.task_index = crate::task_index::load_task_index(&self.workspace);
         self.file_current_dir = self.workspace.clone();
         let persistence_error = match crate::workspace::record_workspace_opened(&self.workspace) {
             Ok(_) => None,
@@ -561,6 +562,13 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    /// 会话列表变化后把可见会话的基础元数据同步进 `tasks-index.sqlite`（W1-04）。
+    pub(in crate::app) fn sync_task_index(&mut self) {
+        if let Err(error) = self.task_index.sync_sessions(&self.sessions) {
+            crate::logging::warn("task-index", &format!("同步任务索引失败：{error}"));
+        }
+    }
+
     pub(in crate::app) fn handle_sessions_loaded(
         &mut self,
         result: Result<Vec<SessionSummary>, String>,
@@ -592,6 +600,7 @@ impl NibiDesktopApp {
                     }
                 }
                 self.sessions = sessions;
+                self.sync_task_index();
                 self.reconcile_session_index(cx);
                 if let Some(first) = self.sessions.first() {
                     let session_id = first.id.clone();
@@ -861,6 +870,7 @@ impl NibiDesktopApp {
                     .collect();
                 sessions.sort_by_key(|session| std::cmp::Reverse(session.last_activity_at));
                 self.sessions = sessions;
+                self.sync_task_index();
                 self.reconcile_selected_session_after_removal(cx);
                 self.reconcile_session_index(cx);
                 cx.notify();
@@ -907,6 +917,7 @@ impl NibiDesktopApp {
                     }
                 }
                 if changed {
+                    self.sync_task_index();
                     cx.notify();
                 }
             }

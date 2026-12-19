@@ -805,6 +805,7 @@ impl NibiDesktopApp {
                                             last_activity_at: now_millis(),
                                         },
                                     );
+                                    app.sync_task_index();
                                 }
                                 app.activate_session(session_id, cx);
                             }
