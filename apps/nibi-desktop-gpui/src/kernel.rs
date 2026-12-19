@@ -1025,6 +1025,22 @@ impl KernelClient {
         self.request("v4/conversation/rowsRange", params)
     }
 
+    pub fn restart_session_lifecycle(
+        &self,
+        session_id: &str,
+        workspace: &Path,
+    ) -> Result<Value, String> {
+        let value = self.request(
+            "session/lifecycle/restart",
+            json!({"sessionId": session_id, "workspace": workspace_ref(workspace)}),
+        )?;
+        if value["completed"].as_bool() == Some(true) {
+            Ok(value)
+        } else {
+            Err(format!("重启会话返回异常：{value}"))
+        }
+    }
+
     pub fn read_workspace_presentation(&self, workspace: &Path) -> Result<Value, String> {
         self.request(
             "workspace/readPresentation",

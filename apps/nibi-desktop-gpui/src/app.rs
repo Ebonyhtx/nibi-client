@@ -284,6 +284,8 @@ pub struct NibiDesktopApp {
     held_queue_confirm: Option<Vec<String>>,
     rename_mode: bool,
     delete_confirm: bool,
+    restart_confirm: bool,
+    restarting: bool,
     config_busy: bool,
     interaction_busy: Option<String>,
     hook_review_busy: bool,
@@ -619,6 +621,8 @@ impl NibiDesktopApp {
             held_queue_confirm: None,
             rename_mode: false,
             delete_confirm: false,
+            restart_confirm: false,
+            restarting: false,
             config_busy: false,
             interaction_busy: None,
             hook_review_busy: false,
@@ -837,6 +841,8 @@ impl NibiDesktopApp {
         self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.restarting = false;
         self.release_editing_queue_lock(cx);
         self.reset_git_panel();
         self.sessions.clear();
@@ -968,6 +974,8 @@ impl NibiDesktopApp {
         self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.restarting = false;
         self.selected_session = Some(session_id.clone());
         self.conversation_state.reset_for(&session_id);
         self.config_busy = false;
@@ -1205,6 +1213,8 @@ impl NibiDesktopApp {
         self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.restarting = false;
         self.selected_session = None;
         self.conversation_state = ConversationState::default();
         self.config_busy = false;
@@ -1688,6 +1698,8 @@ impl NibiDesktopApp {
             .update(cx, |state, cx| state.set_value(title, window, cx));
         self.rename_mode = true;
         self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.restarting = false;
         self.status_notice = None;
         cx.notify();
     }
@@ -1768,6 +1780,8 @@ impl NibiDesktopApp {
         };
         let generation = self.kernel_generation;
         self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.restarting = false;
         self.rename_mode = false;
         self.deleting = true;
         self.status_notice = None;
@@ -5709,6 +5723,62 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn restart_session(&mut self, cx: &mut Context<Self>) {
+        if self.restarting || self.sending || self.stopping {
+            return;
+        }
+        if !self.restart_confirm {
+            self.restart_confirm = true;
+            self.status_notice = Some(
+                "再次点击「重启会话」确认重启当前会话运行实例（会中断正在进行的生成）。".to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        self.restart_confirm = false;
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        self.restarting = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(
+                    async move { client.restart_session_lifecycle(&session_for_call, &workspace) },
+                )
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.restarting = false;
+                    match result {
+                        Ok(_) => {
+                            app.activate_session(session_id, cx);
+                            app.status_notice = Some("已重启会话运行实例。".to_owned());
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("重启会话失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn fork_session(&mut self, cx: &mut Context<Self>) {
         if self.forking || self.config_busy || self.draft_mode {
             return;
@@ -6891,6 +6961,9 @@ impl Render for NibiDesktopApp {
         let show_session_actions = self.selected_session.is_some() && !draft_mode;
         let can_edit_session = show_session_actions && !deleting && !self.config_busy;
         let can_delete_session = can_edit_session && !sending && !stopping;
+        let restarting = self.restarting;
+        let restart_confirm = self.restart_confirm;
+        let can_restart_session = can_edit_session && !sending && !stopping && !restarting;
         let can_edit_query = can_edit_session
             && !sending
             && !stopping
@@ -14754,6 +14827,23 @@ impl Render for NibiDesktopApp {
                                         .disabled(!can_edit_query)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.begin_edit_last_query(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("restart-session")
+                                        .ghost()
+                                        .compact()
+                                        .label(if restarting {
+                                            "重启中…"
+                                        } else if restart_confirm {
+                                            "确认重启"
+                                        } else {
+                                            "重启"
+                                        })
+                                        .tooltip("重启当前会话运行实例")
+                                        .disabled(!can_restart_session)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.restart_session(cx);
                                         })),
                                 )
                                 .child(
