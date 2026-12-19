@@ -6063,6 +6063,12 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn copy_latest_reply(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.status_notice = Some("已复制最后一条助手回复。".to_owned());
+        cx.notify();
+    }
+
     fn retry_last_turn(&mut self, cx: &mut Context<Self>) {
         if self.retrying_turn || self.forking || self.config_busy || self.draft_mode {
             return;
@@ -7534,6 +7540,13 @@ impl Render for NibiDesktopApp {
             && self.editing_queue_item.is_none()
             && !self.conversation.read(cx).selected_text().trim().is_empty();
         let can_quote_selection = can_edit_session && !sending && !stopping && selected_quote_ready;
+        let latest_reply = if show_session_actions {
+            self.conversation_state.latest_assistant_text()
+        } else {
+            None
+        };
+        let latest_reply_for_copy = latest_reply.clone();
+        let can_copy_reply = can_edit_session && !sending && latest_reply.is_some();
         let retrying_turn = self.retrying_turn;
         let retry_confirm = self.retry_confirm;
         let can_retry_turn = can_edit_session
@@ -15758,6 +15771,19 @@ impl Render for NibiDesktopApp {
                                         .disabled(!can_quote_selection)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quote_selection(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("copy-latest-reply")
+                                        .ghost()
+                                        .compact()
+                                        .label("复制回复")
+                                        .tooltip("复制最后一条助手回复")
+                                        .disabled(!can_copy_reply)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(text) = latest_reply_for_copy.clone() {
+                                                this.copy_latest_reply(text, cx);
+                                            }
                                         })),
                                 )
                                 .child(

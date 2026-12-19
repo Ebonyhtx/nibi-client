@@ -1058,6 +1058,16 @@ impl ConversationState {
         })
     }
 
+    pub fn latest_assistant_text(&self) -> Option<String> {
+        self.rows.values().rev().find_map(|row| {
+            if row["kind"].as_str() != Some("assistantText") {
+                return None;
+            }
+            let text = row["text"].as_str()?.trim();
+            (!text.is_empty()).then(|| text.to_owned())
+        })
+    }
+
     pub fn latest_assistant_feedback_target(&self) -> Option<(ForkTarget, Option<String>)> {
         self.rows.values().rev().find_map(|row| {
             if row["kind"].as_str() != Some("assistantText") {
@@ -1890,6 +1900,7 @@ mod tests {
         let fork = state.latest_assistant_target().expect("fork target");
         assert_eq!(fork.row_id, 5);
         assert_eq!(fork.entity_id, "m5");
+        assert_eq!(state.latest_assistant_text().as_deref(), Some("回答"));
     }
 
     #[test]
