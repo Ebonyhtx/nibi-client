@@ -18,6 +18,7 @@ mod resources;
 mod settings;
 mod storage;
 mod subagents;
+mod task_index;
 mod theme;
 mod usage;
 mod workflows;

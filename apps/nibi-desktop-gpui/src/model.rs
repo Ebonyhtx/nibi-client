@@ -66,16 +66,18 @@ pub enum SessionFilter {
     All,
     Running,
     Pending,
+    Archived,
 }
 
 impl SessionFilter {
-    pub const ALL: [Self; 3] = [Self::All, Self::Running, Self::Pending];
+    pub const ALL: [Self; 4] = [Self::All, Self::Running, Self::Pending, Self::Archived];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "全部",
             Self::Running => "运行中",
             Self::Pending => "待交互",
+            Self::Archived => "归档",
         }
     }
 
@@ -84,6 +86,7 @@ impl SessionFilter {
             Self::All => true,
             Self::Running => session.is_running(),
             Self::Pending => session.pending_kind.is_some(),
+            Self::Archived => false,
         }
     }
 }

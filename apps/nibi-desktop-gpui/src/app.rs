@@ -58,6 +58,7 @@ use crate::storage::{
     parse_storage_purge,
 };
 use crate::subagents::{SubagentDirectory, parse_subagent_directory};
+use crate::task_index::{self, TaskIndex};
 use crate::theme;
 use crate::usage::{
     UsageRange, UsageView, format_app_usage, format_duration_ms, format_rate, format_session_usage,
@@ -280,6 +281,7 @@ pub struct NibiDesktopApp {
     kernel_status: KernelStatus,
     sessions: Vec<SessionSummary>,
     session_filter: SessionFilter,
+    task_index: TaskIndex,
     selected_session: Option<String>,
     conversation_state: ConversationState,
     sidebar_collapsed: bool,
@@ -654,6 +656,7 @@ impl NibiDesktopApp {
             kernel_status: KernelStatus::Starting,
             sessions: Vec::new(),
             session_filter: SessionFilter::All,
+            task_index: task_index::load_task_index(),
             selected_session: None,
             conversation_state: ConversationState::default(),
             sidebar_collapsed: false,
@@ -1271,6 +1274,65 @@ impl NibiDesktopApp {
             return;
         }
         self.activate_session(session_id, cx);
+    }
+
+    fn toggle_pin_session(&mut self, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        if self.draft_mode {
+            return;
+        }
+        let pinned = self.task_index.is_pinned(&session_id);
+        match self.task_index.set_pinned(&session_id, !pinned) {
+            Ok(()) => {
+                self.status_notice = Some(if pinned {
+                    "已取消置顶会话。".to_owned()
+                } else {
+                    "已置顶会话。".to_owned()
+                });
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("更新置顶状态失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_archive_session(&mut self, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        if self.draft_mode || self.deleting {
+            return;
+        }
+        let archived = self.task_index.is_archived(&session_id);
+        let next = !archived;
+        match self.task_index.set_archived(&session_id, next) {
+            Ok(()) => {
+                let still_visible = match self.session_filter {
+                    SessionFilter::Archived => next,
+                    _ => !next,
+                };
+                let notice = if next {
+                    "已归档会话。"
+                } else {
+                    "已取消归档会话。"
+                };
+                if still_visible {
+                    self.status_notice = Some(notice.to_owned());
+                    cx.notify();
+                } else {
+                    self.start_new_session(cx);
+                    self.status_notice = Some(notice.to_owned());
+                    cx.notify();
+                }
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("更新归档状态失败：{error}"));
+                cx.notify();
+            }
+        }
     }
 
     fn start_new_session(&mut self, cx: &mut Context<Self>) {
@@ -8072,6 +8134,16 @@ impl Render for NibiDesktopApp {
         let show_session_actions = self.selected_session.is_some() && !draft_mode;
         let can_edit_session = show_session_actions && !deleting && !self.config_busy;
         let can_delete_session = can_edit_session && !sending && !stopping;
+        let selected_archived = show_session_actions
+            && self
+                .selected_session
+                .as_deref()
+                .is_some_and(|id| self.task_index.is_archived(id));
+        let selected_pinned = show_session_actions
+            && self
+                .selected_session
+                .as_deref()
+                .is_some_and(|id| self.task_index.is_pinned(id));
         let restarting = self.restarting;
         let restart_confirm = self.restart_confirm;
         let can_restart_session = can_edit_session && !sending && !stopping && !restarting;
@@ -16090,26 +16162,47 @@ impl Render for NibiDesktopApp {
         }
 
         let search_query = self.session_search.read(cx).value().trim().to_lowercase();
-        let mut session_items = Vec::with_capacity(self.sessions.len());
+        let mut display_indices: Vec<usize> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, session)| {
+                let archived = self.task_index.is_archived(&session.id);
+                let matches_filter = if self.session_filter == SessionFilter::Archived {
+                    archived
+                } else {
+                    !archived && self.session_filter.matches(session)
+                };
+                if !matches_filter {
+                    return None;
+                }
+                if !search_query.is_empty()
+                    && !session.title.to_lowercase().contains(search_query.as_str())
+                {
+                    return None;
+                }
+                Some(index)
+            })
+            .collect();
+        display_indices
+            .sort_by_key(|&index| (!self.task_index.is_pinned(&self.sessions[index].id), index));
+        let mut session_items = Vec::with_capacity(display_indices.len());
         let mut visible_session_count = 0;
-        for (index, session) in self.sessions.iter().enumerate() {
-            if !self.session_filter.matches(session) {
-                continue;
-            }
-            if !search_query.is_empty()
-                && !session.title.to_lowercase().contains(search_query.as_str())
-            {
-                continue;
-            }
+        for index in display_indices {
+            let session = &self.sessions[index];
             visible_session_count += 1;
             let active = self.selected_session.as_deref() == Some(session.id.as_str());
-            let title = if session.pending_kind.is_some() {
+            let pinned = self.task_index.is_pinned(&session.id);
+            let mut title = if session.pending_kind.is_some() {
                 format!("● {}", session.title)
             } else if session.is_running() {
                 format!("◐ {}", session.title)
             } else {
                 session.title.clone()
             };
+            if pinned {
+                title = format!("★ {title}");
+            }
             session_items.push(
                 SidebarMenuItem::new(title)
                     .icon(IconName::Inbox)
@@ -16524,6 +16617,34 @@ impl Render for NibiDesktopApp {
                                             })),
                                     )
                                 })
+                                .child(
+                                    Button::new("pin-session")
+                                        .ghost()
+                                        .compact()
+                                        .label(if selected_pinned {
+                                            "取消置顶"
+                                        } else {
+                                            "置顶"
+                                        })
+                                        .disabled(!can_edit_session || sending || stopping)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_pin_session(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("archive-session")
+                                        .ghost()
+                                        .compact()
+                                        .label(if selected_archived {
+                                            "取消归档"
+                                        } else {
+                                            "归档"
+                                        })
+                                        .disabled(!can_edit_session || sending || stopping)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_archive_session(cx);
+                                        })),
+                                )
                                 .child(
                                     Button::new("rename-session")
                                         .ghost()

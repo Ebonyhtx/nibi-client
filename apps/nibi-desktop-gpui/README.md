@@ -23,7 +23,7 @@ cargo run
 ## 当前范围
 
 - 原生三栏工作区：会话侧栏、Markdown 会话区、输入区；顶栏可循环切换 Folio Desk 四主题（宣纸浅 / 雾色 / 墨夜深 / 曜石），选择保存到 `~/.nibi/v2/gpui-desktop.json`。
-- 通过 `session/list` 读取当前工作区的真实会话列表，并订阅 `sessions-index/<workspaceId>` 实时更新标题、运行/待交互状态与外部增删；侧栏支持按标题实时搜索，并按状态筛选（全部 / 运行中 / 待交互），标题显示过滤后的会话计数。
+- 通过 `session/list` 读取当前工作区的真实会话列表，并订阅 `sessions-index/<workspaceId>` 实时更新标题、运行/待交互状态与外部增删；侧栏支持按标题实时搜索，并按状态筛选（全部 / 运行中 / 待交互 / 归档），标题显示过滤后的会话计数；顶栏支持「置顶 / 取消置顶」（置顶会话带 ★ 排在普通视图前部）与「归档 / 取消归档」（归档后从普通视图隐藏，在「归档」筛选下可见，状态持久化到 `~/.nibi/v2/gpui-task-index.json`）。
 - 通过 `v4/conversation/subscribe` 订阅会话，处理 `v4/conversation/frame` 的完整帧与分片帧，渲染快照并应用行增量；快照尾部窗口之前还有历史行时，会话区顶部提供「加载更早消息」（`v4/conversation/rowsRange` 游标分页并按 rowId 合并）。会话区同时渲染每轮文件改动摘要（文件数 / 增删行 / 已回退）、时间线标记（上下文压缩、模型切换、目标设置/验证、重试、分叉、工作树、检查点恢复）与钩子执行记录。
 - 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`），并从 `setting.json` 读取工具搜索、增强搜索、记忆开关、自动结束、集成终端 Shell 与回复语言等偏好；顶栏「设置」面板可切换自动结束提问（同时调用 `workspace/updateInteractionPreferences`）、完整保留模型 I/O（同时调用 `workspace/updateModelIoPreferences`）、记忆开关、增强搜索、工具搜索、动态工作流模式（始终开启 / 按需 / 关闭，写回 `setting.json` 的 `dynamicWorkflowMode`；内核启动/切换时调用 `workspace/updateDynamicWorkflowPolicy` 并刷新斜杠命令目录，新建会话携带 `dynamicWorkflowEnabled` 与 `dynamicWorkflowMode`）与回复语言，并写回 `setting.json`。
 - 会话快照带 `sharedContextImport` 时在会话区顶部显示「共享会话」横幅（标题与状态）；状态为 `pending` 时下一条 `sendText` 自动携带 `context_refs`（`shared_context_import`），并可点击「忽略」发送 `discardSharedContext` 将该导入标为 `discarded`。
