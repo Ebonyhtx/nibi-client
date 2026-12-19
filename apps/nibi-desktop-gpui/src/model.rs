@@ -823,6 +823,10 @@ impl ConversationState {
         }
     }
 
+    pub fn followup_mode(&self) -> &str {
+        self.config["followupMode"].as_str().unwrap_or("queue")
+    }
+
     pub fn model_label(&self) -> String {
         let provider = self.provider().trim();
         let model = self.model().trim();
@@ -851,6 +855,10 @@ impl ConversationState {
 
     pub fn can_resume_goal(&self) -> bool {
         self.availability_allowed("resumeGoal")
+    }
+
+    pub fn can_set_followup_mode(&self) -> bool {
+        self.availability_allowed("setFollowupMode")
     }
 
     pub fn goal_status(&self) -> Option<&str> {
@@ -2492,5 +2500,26 @@ mod tests {
             {"op": "state.updated", "patch": {"inputRouting": {"mode": "enqueue"}}}
         ]));
         assert_eq!(state.input_routing_mode(), "enqueue");
+    }
+
+    #[test]
+    fn reads_followup_mode_and_availability() {
+        let mut state = ConversationState::default();
+        assert_eq!(state.followup_mode(), "queue");
+        assert!(state.can_set_followup_mode());
+        state.apply_snapshot(&json!({
+            "config": {"followupMode": "guide"},
+            "availability": {"setFollowupMode": {"allowed": false}}
+        }));
+        assert_eq!(state.followup_mode(), "guide");
+        assert!(!state.can_set_followup_mode());
+        state.apply_deltas(&json!([
+            {"op": "state.updated", "patch": {
+                "config": {"followupMode": "queue"},
+                "availability": {"setFollowupMode": {"allowed": true}}
+            }}
+        ]));
+        assert_eq!(state.followup_mode(), "queue");
+        assert!(state.can_set_followup_mode());
     }
 }

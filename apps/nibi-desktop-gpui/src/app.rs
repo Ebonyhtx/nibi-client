@@ -1764,6 +1764,17 @@ impl NibiDesktopApp {
         });
     }
 
+    fn set_followup_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        let mode = mode.to_owned();
+        self.run_config_command(
+            "切换跟进方式",
+            cx,
+            move |client, session_id, revision| {
+                client.set_followup_mode(&session_id, &mode, revision)
+            },
+        );
+    }
+
     fn set_thought_level(&mut self, thought: &str, cx: &mut Context<Self>) {
         let provider = self.conversation_state.provider().to_owned();
         let model = self.conversation_state.model().to_owned();
@@ -5825,6 +5836,8 @@ fn workspace_display_name(workspace: &Path) -> String {
         .unwrap_or_else(|| workspace.display().to_string())
 }
 
+const FOLLOWUP_MODES: [(&str, &str); 2] = [("queue", "排队"), ("guide", "插话")];
+
 const COLLABORATION_MODES: [(&str, &str); 5] = [
     ("build", "变更前确认"),
     ("edit", "自动编辑"),
@@ -5967,6 +5980,8 @@ impl Render for NibiDesktopApp {
             && !stopping;
         let thought_controls_enabled =
             config_controls_enabled && self.conversation_state.can_switch_model_config();
+        let followup_controls_enabled =
+            config_controls_enabled && self.conversation_state.can_set_followup_mode();
         let model_picker_enabled = matches!(self.kernel_status, KernelStatus::Ready)
             && (self.selected_session.is_some() || draft_mode)
             && (draft_mode || self.conversation_state.can_switch_model_config())
@@ -6123,6 +6138,7 @@ impl Render for NibiDesktopApp {
         let thought_levels = self.conversation_state.thought_levels();
         let current_thought = self.conversation_state.thought().to_owned();
         let current_mode = self.conversation_state.collaboration_mode();
+        let current_followup = self.conversation_state.followup_mode().to_owned();
         let usage_label = self.conversation_state.context_usage_label();
         let goal_label = self.conversation_state.goal_label();
         let plan_label = self.conversation_state.plan_progress_label();
@@ -12057,6 +12073,30 @@ impl Render for NibiDesktopApp {
             );
         }
 
+        let mut followup_buttons: Vec<AnyElement> = Vec::new();
+        for (mode, label) in FOLLOWUP_MODES {
+            let active = current_followup == mode;
+            let button = Button::new(format!("followup-{mode}"))
+                .compact()
+                .label(label);
+            let button = if active {
+                button
+                    .secondary()
+                    .bg(rgb(palette.accent))
+                    .text_color(rgb(palette.ink))
+            } else {
+                button.ghost()
+            };
+            followup_buttons.push(
+                button
+                    .disabled(!followup_controls_enabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_followup_mode(mode, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+
         let pending_interactions = self.conversation_state.pending_interactions.clone();
         let interaction_busy = self.interaction_busy.clone();
         let hook_review_busy = self.hook_review_busy;
@@ -13592,6 +13632,15 @@ impl Render for NibiDesktopApp {
                                                     h_flex()
                                                         .gap_1()
                                                         .items_center()
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(11.))
+                                                                .text_color(rgb(
+                                                                    palette.ink_subtle,
+                                                                ))
+                                                                .child("跟进"),
+                                                        )
+                                                        .children(followup_buttons)
                                                         .children(mode_buttons),
                                                 ),
                                         )

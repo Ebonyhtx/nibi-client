@@ -1096,6 +1096,21 @@ impl KernelClient {
         )
     }
 
+    pub fn set_followup_mode(
+        &self,
+        session_id: &str,
+        mode: &str,
+        base_revision: u64,
+    ) -> Result<Value, String> {
+        self.cas_session_command(
+            session_id,
+            "setFollowupMode",
+            json!({"mode": mode}),
+            base_revision,
+            "切换跟进方式",
+        )
+    }
+
     pub fn switch_model_config(
         &self,
         session_id: &str,
