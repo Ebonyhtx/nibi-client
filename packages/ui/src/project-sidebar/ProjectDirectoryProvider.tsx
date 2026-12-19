@@ -20,7 +20,7 @@ import { useNibiStoreWithDefault } from "@/store/StoreProvider.js";
 import { useTaskGroups } from "@/project-sidebar/useTaskGroups.js";
 import { selectSortedProjects } from "@/project-sidebar/view.js";
 import type { ProjectTaskRef, TaskRevealRequest } from "@/project-sidebar/contract.js";
-import { useOptionalTabStoreApi } from "@/store/TabStoreProvider.js";
+import { useOptionalTabStore } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
 import { useNibiSessionStore } from "@/store/nibiSessionStore.js";
 import { matchesRevealTask } from "@/project-sidebar/task-reveal.js";
@@ -40,33 +40,36 @@ function useDirectoryState(isDesktop: boolean, hideProjectRowDeviceName: boolean
     result.availability,
   );
   const [revealRequest, setRevealRequest] = useState<TaskRevealRequest | null>(null);
-  const tabs = useOptionalTabStoreApi();
+  const activeWorkspaceTab = useOptionalTabStore(({ activeTabId, tabs: openTabs }) => {
+    const tab = openTabs.find((item) => item.id === activeTabId);
+    return tab && isWorkspaceTab(tab) ? tab : null;
+  });
   const viewRef = useRef(preferences.view);
   useLayoutEffect(() => {
     viewRef.current = preferences.view;
   }, [preferences.view]);
   const isActiveRevealTarget = useCallback(
     (target: ProjectTaskRef) => {
-      if (!tabs) return false;
-      const { activeTabId, tabs: openTabs } = tabs.getState();
-      const tab = openTabs.find((item) => item.id === activeTabId);
-      if (!tab || !isWorkspaceTab(tab)) return false;
+      if (!activeWorkspaceTab) return false;
       const activeTaskId = useNibiSessionStore
         .getState()
-        .getWorkspaceState(tab.workspacePath, tab.workspaceIdentity).activeTaskId;
+        .getWorkspaceState(
+          activeWorkspaceTab.workspacePath,
+          activeWorkspaceTab.workspaceIdentity,
+        ).activeTaskId;
       return Boolean(
         activeTaskId &&
         matchesRevealTask(
           {
             taskId: activeTaskId,
-            workspacePath: tab.workspacePath,
-            workspaceIdentity: tab.workspaceIdentity,
+            workspacePath: activeWorkspaceTab.workspacePath,
+            workspaceIdentity: activeWorkspaceTab.workspaceIdentity,
           },
           target,
         ),
       );
     },
-    [tabs],
+    [activeWorkspaceTab],
   );
   const finishReveal = useCallback((request: TaskRevealRequest) => {
     setRevealRequest((current) => (current === request ? null : current));
@@ -89,14 +92,12 @@ function useDirectoryState(isDesktop: boolean, hideProjectRowDeviceName: boolean
       if (!isActiveRevealTarget(revealRequest.target) || viewRef.current !== revealRequest.view)
         finishReveal(revealRequest);
     };
-    const unsubscribeTabs = tabs?.subscribe(check);
     const unsubscribeSessions = useNibiSessionStore.subscribe(check);
     check();
     return () => {
-      unsubscribeTabs?.();
       unsubscribeSessions();
     };
-  }, [revealRequest, preferences.view, tabs, isActiveRevealTarget, finishReveal]);
+  }, [revealRequest, preferences.view, activeWorkspaceTab, isActiveRevealTarget, finishReveal]);
   const projects = useMemo(() => {
     const sorted = preferences.sort(sortedProjects);
     return [...sorted.filter((p) => p.pinned), ...sorted.filter((p) => !p.pinned)];
