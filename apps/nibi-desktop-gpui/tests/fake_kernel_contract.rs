@@ -20,7 +20,7 @@ use base64::engine::general_purpose::STANDARD;
 use nibi_desktop_gpui::app_control::{
     AppControlAction, AppControlBridge, AppControlDispatcher, ok_result,
 };
-use nibi_desktop_gpui::kernel::{KernelClient, KernelEvent};
+use nibi_desktop_gpui::kernel::{KernelClient, KernelEvent, SendTextExtras};
 use nibi_desktop_gpui::reverse::ReverseRouter;
 use serde_json::{Value, json};
 use smol::channel::Receiver;
@@ -186,10 +186,12 @@ fn protocol_round_trip_frames_fragments_deltas_reverse_requests_and_cas() {
         .expect("unsubscribe");
     assert_eq!(unsubscribed["ok"], json!(true));
 
-    let accepted = client.send_queued_now("s1", "q1", 7).expect("cas accepted");
+    let accepted = client
+        .send_queued_now("s1", "q1", None, 7)
+        .expect("cas accepted");
     assert_eq!(accepted["status"], json!("accepted"));
     let stale = client
-        .send_queued_now("s1", "q1", 6)
+        .send_queued_now("s1", "q1", None, 6)
         .expect_err("cas stale must fail");
     assert!(stale.contains("立即发送队列项被拒（stale）"), "{stale}");
     assert!(stale.contains("base revision stale"), "{stale}");
@@ -221,6 +223,198 @@ fn protocol_round_trip_frames_fragments_deltas_reverse_requests_and_cas() {
     assert_eq!(last_generate["querySource"], json!("prompt_enhance"));
     assert_eq!(last_generate["operationId"], json!("op-1"));
     assert_eq!(last_generate["sessionId"], json!("s1"));
+
+    // W1-07：提交/编辑/目标/停止命令的缺失字段（delivery、模型、模式、计划、引用、执行 ID）。
+    let quotes = [json!({"text": "quoted", "comment": "note"})];
+    let attachment = [json!({
+        "ref": "nibi-artifact://fake-upload",
+        "fileName": "a.txt",
+        "mime": "text/plain",
+        "bytes": 3
+    })];
+    client
+        .send_text(
+            "s1",
+            "hello",
+            &attachment,
+            SendTextExtras {
+                shared_context_id: Some("ctx-1"),
+                held_queue_disposition: Some("keepQueueAndSend"),
+                expected_held_queue_item_ids: Some(&["q1".to_owned()]),
+                conversation_quotes: &quotes,
+                requested_delivery: Some("startNow"),
+                mode: Some("build"),
+                plan_enabled: Some(true),
+                model_selection: Some(("provider-a", "model-b", "high")),
+            },
+        )
+        .expect("send text");
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last command");
+    assert_eq!(last["type"], json!("sendText"));
+    let payload = &last["payload"];
+    assert_eq!(payload["requestedDelivery"], json!("startNow"));
+    assert_eq!(payload["mode"], json!("build"));
+    assert_eq!(payload["planEnabled"], json!(true));
+    assert_eq!(payload["modelSelection"]["providerId"], json!("provider-a"));
+    assert_eq!(payload["modelSelection"]["modelId"], json!("model-b"));
+    assert_eq!(
+        payload["modelSelection"]["options"]["reasoningLevel"],
+        json!("high")
+    );
+    assert_eq!(payload["conversationQuotes"][0]["text"], json!("quoted"));
+    assert_eq!(
+        payload["attachments"][0]["ref"],
+        json!("nibi-artifact://fake-upload")
+    );
+    assert_eq!(payload["context_refs"][0]["context_id"], json!("ctx-1"));
+    assert_eq!(payload["heldQueueDisposition"], json!("keepQueueAndSend"));
+    assert_eq!(payload["expectedHeldQueueItemIds"][0], json!("q1"));
+
+    let created = client
+        .create_session(
+            &workspace,
+            "first",
+            Some(("provider-a", "model-b", "high")),
+            &attachment,
+            &["/extra".to_owned()],
+            "build",
+            true,
+        )
+        .expect("create session");
+    assert_eq!(created, "new-session");
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last command");
+    assert_eq!(last["type"], json!("createSession"));
+    assert_eq!(last["payload"]["firstInput"]["mode"], json!("build"));
+    assert_eq!(last["payload"]["firstInput"]["planEnabled"], json!(true));
+    assert_eq!(
+        last["payload"]["firstInput"]["modelSelection"]["providerId"],
+        json!("provider-a")
+    );
+    assert_eq!(last["payload"]["additionalDirectories"][0], json!("/extra"));
+
+    client
+        .edit_user_query(
+            "s1",
+            (3, "m3"),
+            "edited",
+            Some(&[]),
+            &quotes,
+            Some(("provider-a", "model-b", "low")),
+            2,
+            "epoch-1",
+        )
+        .expect("edit user query");
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last command");
+    assert_eq!(last["type"], json!("editUserQuery"));
+    assert!(last["payload"]["attachments"].is_array());
+    assert_eq!(
+        last["payload"]["attachments"].as_array().map(Vec::len),
+        Some(0)
+    );
+    assert_eq!(
+        last["payload"]["conversationQuotes"][0]["text"],
+        json!("quoted")
+    );
+    assert_eq!(
+        last["payload"]["modelSelection"]["modelId"],
+        json!("model-b")
+    );
+
+    client
+        .edit_queue_item(
+            "s1",
+            "q1",
+            "updated",
+            "editor-1",
+            &quotes,
+            Some(("provider-a", "model-b", "low")),
+            Some("edit"),
+            Some(false),
+        )
+        .expect("edit queue item");
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last command");
+    assert_eq!(last["type"], json!("editQueueItem"));
+    assert_eq!(last["payload"]["editorId"], json!("editor-1"));
+    assert_eq!(last["payload"]["mode"], json!("edit"));
+    assert_eq!(last["payload"]["planEnabled"], json!(false));
+    assert_eq!(
+        last["payload"]["conversationQuotes"][0]["text"],
+        json!("quoted")
+    );
+    assert_eq!(
+        last["payload"]["modelSelection"]["modelId"],
+        json!("model-b")
+    );
+
+    client
+        .send_goal_command(
+            "s1",
+            "objective",
+            "display",
+            None,
+            None,
+            Some(("provider-a", "model-b", "low")),
+            Some("guarded"),
+            Some(false),
+        )
+        .expect("send goal command");
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last command");
+    assert_eq!(last["type"], json!("sendGoalCommand"));
+    assert_eq!(last["payload"]["mode"], json!("guarded"));
+    assert_eq!(last["payload"]["planEnabled"], json!(false));
+    assert_eq!(
+        last["payload"]["modelSelection"]["modelId"],
+        json!("model-b")
+    );
+
+    client
+        .send_queued_now("s1", "q1", Some(("provider-a", "model-b", "high")), 7)
+        .expect("send queued now with model");
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last command");
+    assert_eq!(
+        last["payload"]["modelSelection"]["modelId"],
+        json!("model-b")
+    );
+
+    client
+        .stop_session_with_execution("s1", Some("exec-9"))
+        .expect("stop with execution id");
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last command");
+    assert_eq!(last["type"], json!("stop"));
+    assert_eq!(
+        last["payload"]["expectedForegroundExecutionId"],
+        json!("exec-9")
+    );
+
+    let begin = client
+        .attachment_begin("upload-1", "s1", "a.txt", "text/plain", 3, 1, "sha256:abc")
+        .expect("attachment begin");
+    assert_eq!(begin["state"], json!("staging"));
+    let chunk = client
+        .attachment_chunk("upload-1", "s1", 0, "YWJj")
+        .expect("attachment chunk");
+    assert_eq!(chunk["nextChunkIndex"], json!(1));
+    let commit = client
+        .attachment_commit("upload-1", "s1")
+        .expect("attachment commit");
+    assert_eq!(commit["ref"], json!("nibi-artifact://fake-upload"));
+    client
+        .attachment_abort("upload-1", "s1")
+        .expect("attachment abort");
 
     let collected = wait_for_events(&events, Duration::from_secs(2), |events| {
         let frames: Vec<_> = events
@@ -531,6 +725,7 @@ struct FakeState {
     reverse_replies: BTreeMap<String, Value>,
     operations: BTreeMap<String, bool>,
     last_generate: Option<Value>,
+    last_command: Option<Value>,
 }
 
 fn run_fake_kernel() {
@@ -545,6 +740,7 @@ fn run_fake_kernel() {
         reverse_replies: BTreeMap::new(),
         operations: BTreeMap::new(),
         last_generate: None,
+        last_command: None,
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -723,6 +919,13 @@ fn handle_fake_request(
                 state.last_generate.clone().unwrap_or(Value::Null),
             );
         }
+        "test/lastCommand" => {
+            respond(
+                stdout,
+                id,
+                state.last_command.clone().unwrap_or(Value::Null),
+            );
+        }
         "v4/conversation/subscribe" => {
             let topic = params["topic"].as_str().unwrap_or_default();
             if topic.starts_with("sessions-index/") {
@@ -772,6 +975,7 @@ fn handle_fake_request(
             );
         }
         "v4/command" => {
+            state.last_command = Some(params.clone());
             let command_type = params["type"].as_str().unwrap_or_default();
             if command_type == "sendQueuedNow" && params["baseRevision"].as_u64() != Some(7) {
                 respond(
@@ -783,9 +987,32 @@ fn handle_fake_request(
                         "message": "base revision stale",
                     }),
                 );
+            } else if command_type == "createSession" {
+                respond(
+                    stdout,
+                    id,
+                    json!({"status": "accepted", "result": {"sessionId": "new-session"}}),
+                );
             } else {
                 respond(stdout, id, json!({"status": "accepted"}));
             }
+        }
+        "v4/attachment/begin" => {
+            respond(stdout, id, json!({"state": "staging", "nextChunkIndex": 0}));
+        }
+        "v4/attachment/chunk" => {
+            let next = params["chunkIndex"].as_u64().unwrap_or(0) + 1;
+            respond(
+                stdout,
+                id,
+                json!({"uploadId": params["uploadId"], "nextChunkIndex": next}),
+            );
+        }
+        "v4/attachment/commit" => {
+            respond(stdout, id, json!({"ref": "nibi-artifact://fake-upload"}));
+        }
+        "v4/attachment/abort" => {
+            respond(stdout, id, json!({}));
         }
         "workspace/generateText" => {
             state.last_generate = Some(params.clone());

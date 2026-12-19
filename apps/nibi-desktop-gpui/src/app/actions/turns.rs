@@ -289,7 +289,7 @@ impl NibiDesktopApp {
         });
         let handle = self.composer.read(cx).focus_handle(cx);
         handle.focus(window, cx);
-        self.attachments.clear();
+        self.clear_attachments();
         self.release_editing_queue_lock(cx);
         self.clear_pending_quotes();
         self.editing_query = Some(query);
@@ -310,7 +310,7 @@ impl NibiDesktopApp {
             .update(cx, |state, cx| state.set_value(text, window, cx));
         let handle = self.composer.read(cx).focus_handle(cx);
         handle.focus(window, cx);
-        self.attachments.clear();
+        self.clear_attachments();
         self.clear_pending_quotes();
         self.editing_query = None;
         self.editing_queue_item = Some(queue_item_id);
@@ -513,7 +513,7 @@ impl NibiDesktopApp {
         self.held_queue_confirm = None;
         self.composer
             .update(cx, |state, cx| state.set_value("", window, cx));
-        self.attachments.clear();
+        self.clear_attachments();
         self.clear_pending_quotes();
         cx.notify();
     }

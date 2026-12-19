@@ -132,11 +132,15 @@ impl NibiDesktopApp {
         queue_item_id: String,
         cx: &mut Context<Self>,
     ) {
+        let model = self.conversation_state.model_selection();
         self.run_config_command(
             "立即发送队列项",
             cx,
             move |client, session_id, revision| {
-                client.send_queued_now(&session_id, &queue_item_id, revision)
+                let selection = model.as_ref().map(|(provider, model, thought)| {
+                    (provider.as_str(), model.as_str(), thought.as_str())
+                });
+                client.send_queued_now(&session_id, &queue_item_id, selection, revision)
             },
         );
     }

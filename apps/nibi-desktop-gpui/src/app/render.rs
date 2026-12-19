@@ -274,8 +274,10 @@ impl Render for NibiDesktopApp {
             && has_feedback_target;
         let can_stop =
             self.selected_session.is_some() && self.conversation_state.can_stop() && !stopping;
+        let attachments_ready = self.attachments.iter().all(PendingAttachment::is_ready);
         let can_send = matches!(self.kernel_status, KernelStatus::Ready)
             && (self.selected_session.is_some() || draft_mode)
+            && attachments_ready
             && !sending
             && !stopping;
         let kernel_failed = matches!(self.kernel_status, KernelStatus::Error(_));
@@ -480,6 +482,38 @@ impl Render for NibiDesktopApp {
             .enumerate()
             .map(|(index, attachment)| {
                 let remove_id = format!("remove-attachment-{index}");
+                let retry_id = format!("retry-attachment-{index}");
+                let attachment_id = attachment.id.clone();
+                let (status_label, status_color) = match attachment.status {
+                    AttachmentStatus::Ready => ("就绪".to_owned(), palette.ink_subtle),
+                    AttachmentStatus::Queued => ("排队上传".to_owned(), palette.ink_subtle),
+                    AttachmentStatus::Uploading => {
+                        (format!("上传中 {}%", attachment.progress), palette.brand)
+                    }
+                    AttachmentStatus::Committing => {
+                        (format!("提交中 {}%", attachment.progress), palette.brand)
+                    }
+                    AttachmentStatus::Failed => (
+                        match &attachment.error {
+                            Some(error) => format!("失败：{}", truncate_chars(error, 48)),
+                            None => "失败".to_owned(),
+                        },
+                        palette.error,
+                    ),
+                };
+                let border_color = match attachment.status {
+                    AttachmentStatus::Failed => palette.error,
+                    AttachmentStatus::Uploading | AttachmentStatus::Committing => palette.brand,
+                    AttachmentStatus::Ready | AttachmentStatus::Queued => palette.border,
+                };
+                let in_progress = matches!(
+                    attachment.status,
+                    AttachmentStatus::Uploading | AttachmentStatus::Committing
+                );
+                let progress_width = (140.0 * attachment.progress as f32 / 100.0).max(0.0);
+                let can_retry = attachment.status == AttachmentStatus::Failed
+                    && attachment.retryable
+                    && attachment.inline_bytes.is_some();
                 h_flex()
                     .gap_1()
                     .items_center()
@@ -487,26 +521,62 @@ impl Render for NibiDesktopApp {
                     .py_1()
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(rgb(palette.border))
+                    .border_color(rgb(border_color))
                     .bg(rgb(palette.accent))
                     .child(
-                        div()
-                            .max_w(px(260.))
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_size(px(11.))
-                            .child(attachment.display_label()),
+                        v_flex()
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .max_w(px(260.))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .text_size(px(11.))
+                                    .child(attachment.display_label()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(status_color))
+                                    .child(status_label),
+                            )
+                            .when(in_progress, |this| {
+                                this.child(
+                                    div()
+                                        .w(px(140.))
+                                        .h(px(3.))
+                                        .rounded(px(2.))
+                                        .bg(rgb(palette.border))
+                                        .child(
+                                            div()
+                                                .w(px(progress_width))
+                                                .h_full()
+                                                .rounded(px(2.))
+                                                .bg(rgb(palette.primary)),
+                                        ),
+                                )
+                            }),
                     )
+                    .when(can_retry, |this| {
+                        this.child(
+                            Button::new(retry_id)
+                                .ghost()
+                                .compact()
+                                .label("重试")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.retry_attachment(attachment_id.clone(), cx);
+                                })),
+                        )
+                    })
                     .child(
                         Button::new(remove_id)
                             .ghost()
                             .compact()
                             .label("×")
+                            .tooltip("移除附件并取消在途上传")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if index < this.attachments.len() {
-                                    this.attachments.remove(index);
-                                    cx.notify();
-                                }
+                                this.remove_attachment(index, cx);
                             })),
                     )
                     .into_any_element()
@@ -1165,6 +1235,8 @@ impl Render for NibiDesktopApp {
             let count = expected_ids.len();
             let keep_ids = expected_ids.clone();
             let clear_ids = expected_ids;
+            let keep_delivery = self.held_queue_confirm_delivery.clone();
+            let clear_delivery = self.held_queue_confirm_delivery.clone();
             status_banners.push(
                 h_flex()
                     .gap_2()
@@ -1191,9 +1263,11 @@ impl Render for NibiDesktopApp {
                             .disabled(self.sending)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.held_queue_confirm = None;
+                                this.held_queue_confirm_delivery = None;
                                 this.submit_message(
                                     Some("keepQueueAndSend".to_owned()),
                                     Some(keep_ids.clone()),
+                                    keep_delivery.as_deref(),
                                     window,
                                     cx,
                                 );
@@ -1207,9 +1281,11 @@ impl Render for NibiDesktopApp {
                             .disabled(self.sending)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.held_queue_confirm = None;
+                                this.held_queue_confirm_delivery = None;
                                 this.submit_message(
                                     Some("clearQueueAndSend".to_owned()),
                                     Some(clear_ids.clone()),
+                                    clear_delivery.as_deref(),
                                     window,
                                     cx,
                                 );
@@ -1222,6 +1298,7 @@ impl Render for NibiDesktopApp {
                             .label("取消")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.held_queue_confirm = None;
+                                this.held_queue_confirm_delivery = None;
                                 cx.notify();
                             })),
                     )
@@ -7583,7 +7660,9 @@ impl Render for NibiDesktopApp {
         };
         let composer_value = self.composer.read(cx).value().to_string();
         let prompt_enhancing = self.prompt_enhancing;
-        let slash_panel: Option<AnyElement> = if let Some(query) = slash_query(&composer_value) {
+        let slash_panel: Option<AnyElement> = if self.prompt_history_index.is_none()
+            && let Some(query) = slash_query(&composer_value)
+        {
             let mut available_slash_commands = self.slash_commands.clone();
             if self.selected_session.is_some() && !self.draft_mode {
                 for (name, hint, description) in [
@@ -7648,178 +7727,179 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
-        let mention_panel: Option<AnyElement> =
-            if let Some(trigger) = mentions::find_mention_trigger(&composer_value) {
-                let key = mention_catalog_key(
-                    &self.workspace,
-                    if self.draft_mode {
-                        None
+        let mention_panel: Option<AnyElement> = if self.prompt_history_index.is_none()
+            && let Some(trigger) = mentions::find_mention_trigger(&composer_value)
+        {
+            let key = mention_catalog_key(
+                &self.workspace,
+                if self.draft_mode {
+                    None
+                } else {
+                    self.selected_session.as_deref()
+                },
+                self.kernel_generation,
+            );
+            let loaded = self.mention_catalog_key.as_deref() == Some(key.as_str());
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if loaded {
+                for (index, plugin) in self
+                    .mention_plugin_catalog
+                    .iter()
+                    .filter(|plugin| {
+                        mentions::matches_query(
+                            &trigger.query,
+                            &[
+                                plugin.name.as_str(),
+                                plugin.display_name.as_str(),
+                                plugin.plugin_id.as_str(),
+                            ],
+                        )
+                    })
+                    .take(8)
+                    .enumerate()
+                {
+                    let canonical = mentions::plugin_mention(plugin);
+                    let disabled = !plugin.enabled || plugin.conflicting;
+                    let detail = if plugin.conflicting {
+                        "同名冲突，不可引用".to_owned()
+                    } else if !plugin.enabled {
+                        "已停用".to_owned()
+                    } else if plugin.description.is_empty() {
+                        format!("插件 · {}", plugin.marketplace)
                     } else {
-                        self.selected_session.as_deref()
-                    },
-                    self.kernel_generation,
-                );
-                let loaded = self.mention_catalog_key.as_deref() == Some(key.as_str());
-                let mut rows: Vec<AnyElement> = Vec::new();
-                if loaded {
-                    for (index, plugin) in self
-                        .mention_plugin_catalog
-                        .iter()
-                        .filter(|plugin| {
-                            mentions::matches_query(
-                                &trigger.query,
-                                &[
-                                    plugin.name.as_str(),
-                                    plugin.display_name.as_str(),
-                                    plugin.plugin_id.as_str(),
-                                ],
-                            )
-                        })
-                        .take(8)
-                        .enumerate()
-                    {
-                        let canonical = mentions::plugin_mention(plugin);
-                        let disabled = !plugin.enabled || plugin.conflicting;
-                        let detail = if plugin.conflicting {
-                            "同名冲突，不可引用".to_owned()
-                        } else if !plugin.enabled {
-                            "已停用".to_owned()
-                        } else if plugin.description.is_empty() {
-                            format!("插件 · {}", plugin.marketplace)
-                        } else {
-                            format!("插件 · {}", truncate_chars(&plugin.description, 48))
-                        };
-                        let mut button = Button::new(format!("mention-plugin-{index}"))
-                            .ghost()
-                            .compact()
-                            .label(format!("@{}", plugin.name))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.apply_mention(canonical.clone(), window, cx);
-                            }));
-                        if disabled {
-                            button = button.disabled(true);
-                        }
-                        rows.push(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(button)
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(palette.ink_subtle))
-                                        .child(detail),
-                                )
-                                .into_any_element(),
-                        );
-                    }
-                    for (index, file) in self
-                        .mention_files
-                        .iter()
-                        .filter(|file| {
-                            mentions::matches_query(&trigger.query, &[file.relative.as_str()])
-                        })
-                        .take(8)
-                        .enumerate()
-                    {
-                        let canonical = mentions::file_mention(&file.relative);
-                        let label = truncate_chars(&file.relative, 48);
-                        rows.push(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    Button::new(format!("mention-file-{index}"))
-                                        .ghost()
-                                        .compact()
-                                        .label(format!("@{label}"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.apply_mention(canonical.clone(), window, cx);
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(palette.ink_subtle))
-                                        .child(if file.is_dir { "目录" } else { "文件" }),
-                                )
-                                .into_any_element(),
-                        );
-                    }
-                    for (index, session) in self
-                        .sessions
-                        .iter()
-                        .filter(|session| {
-                            self.selected_session.as_deref() != Some(session.id.as_str())
-                                && mentions::matches_query(
-                                    &trigger.query,
-                                    &[session.title.as_str(), session.id.as_str()],
-                                )
-                        })
-                        .take(8)
-                        .enumerate()
-                    {
-                        let canonical = mentions::session_mention(session);
-                        let title = truncate_chars(session.title.trim(), 32);
-                        rows.push(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    Button::new(format!("mention-session-{index}"))
-                                        .ghost()
-                                        .compact()
-                                        .label(format!("#{title}"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.apply_mention(canonical.clone(), window, cx);
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(palette.ink_subtle))
-                                        .child("对话"),
-                                )
-                                .into_any_element(),
-                        );
-                    }
-                }
-                if rows.is_empty() {
-                    let hint = if !loaded {
-                        "正在加载引用目录…".to_owned()
-                    } else if let Some(error) = &self.mention_catalog_error {
-                        error.clone()
-                    } else {
-                        "没有匹配的 Plugin、文件或对话。".to_owned()
+                        format!("插件 · {}", truncate_chars(&plugin.description, 48))
                     };
+                    let mut button = Button::new(format!("mention-plugin-{index}"))
+                        .ghost()
+                        .compact()
+                        .label(format!("@{}", plugin.name))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.apply_mention(canonical.clone(), window, cx);
+                        }));
+                    if disabled {
+                        button = button.disabled(true);
+                    }
                     rows.push(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child(hint)
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(button)
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(detail),
+                            )
                             .into_any_element(),
                     );
                 }
-                Some(
-                    v_flex()
-                        .gap_1()
-                        .p_2()
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_color(rgb(palette.border))
-                        .bg(rgb(palette.paper))
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(palette.ink_subtle))
-                                .child("引用 Plugin、文件或对话（@）"),
-                        )
-                        .children(rows)
+                for (index, file) in self
+                    .mention_files
+                    .iter()
+                    .filter(|file| {
+                        mentions::matches_query(&trigger.query, &[file.relative.as_str()])
+                    })
+                    .take(8)
+                    .enumerate()
+                {
+                    let canonical = mentions::file_mention(&file.relative);
+                    let label = truncate_chars(&file.relative, 48);
+                    rows.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new(format!("mention-file-{index}"))
+                                    .ghost()
+                                    .compact()
+                                    .label(format!("@{label}"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.apply_mention(canonical.clone(), window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(if file.is_dir { "目录" } else { "文件" }),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                for (index, session) in self
+                    .sessions
+                    .iter()
+                    .filter(|session| {
+                        self.selected_session.as_deref() != Some(session.id.as_str())
+                            && mentions::matches_query(
+                                &trigger.query,
+                                &[session.title.as_str(), session.id.as_str()],
+                            )
+                    })
+                    .take(8)
+                    .enumerate()
+                {
+                    let canonical = mentions::session_mention(session);
+                    let title = truncate_chars(session.title.trim(), 32);
+                    rows.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new(format!("mention-session-{index}"))
+                                    .ghost()
+                                    .compact()
+                                    .label(format!("#{title}"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.apply_mention(canonical.clone(), window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("对话"),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+            if rows.is_empty() {
+                let hint = if !loaded {
+                    "正在加载引用目录…".to_owned()
+                } else if let Some(error) = &self.mention_catalog_error {
+                    error.clone()
+                } else {
+                    "没有匹配的 Plugin、文件或对话。".to_owned()
+                };
+                rows.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(hint)
                         .into_any_element(),
-                )
-            } else {
-                None
-            };
+                );
+            }
+            Some(
+                v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("引用 Plugin、文件或对话（@）"),
+                    )
+                    .children(rows)
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let mut thought_buttons: Vec<AnyElement> = Vec::new();
         for (index, level) in thought_levels.iter().enumerate() {
             let active = level == &current_thought;
@@ -8994,6 +9074,14 @@ impl Render for NibiDesktopApp {
                     .h_full()
                     .flex_1()
                     .min_w_0()
+                    .on_drop(cx.listener(
+                        |this, paths: &gpui_kit::ExternalPaths, _, cx| {
+                            this.attach_dropped_paths(paths.0.iter().cloned().collect(), cx);
+                        },
+                    ))
+                    .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| {
+                        style.bg(rgb(palette.accent))
+                    })
                     .child(
                         h_flex()
                             .h(px(56.))
@@ -9854,6 +9942,18 @@ impl Render for NibiDesktopApp {
                                 .border_color(rgb(palette.border))
                                 .bg(rgb(palette.card))
                                 .p_3()
+                                .capture_key_down(cx.listener(
+                                    |this,
+                                     event: &gpui_kit::KeyDownEvent,
+                                     window,
+                                     cx| {
+                                        if this.handle_composer_paste_key(event, window, cx)
+                                            || this.handle_prompt_history_key(event, window, cx)
+                                        {
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                ))
                                 .child(
                                     v_flex()
                                         .gap_2()
@@ -10096,6 +10196,8 @@ impl Render for NibiDesktopApp {
                                                                 ))
                                                                 .child(if sending {
                                                                     "正在发送…"
+                                                                } else if !attachments_ready {
+                                                                    "附件未就绪，暂不能发送 · Ctrl/Cmd+Enter 反转跟进方式"
                                                                 } else if editing_queue_active {
                                                                     "Enter 保存队列修改 · Shift+Enter 换行"
                                                                 } else if editing_query_active {

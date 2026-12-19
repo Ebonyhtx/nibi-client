@@ -252,6 +252,7 @@ pub struct NibiDesktopApp {
     pub(super) editing_queue_item: Option<String>,
     pub(super) editor_id: String,
     pub(super) held_queue_confirm: Option<Vec<String>>,
+    pub(super) held_queue_confirm_delivery: Option<String>,
     pub(super) rename_mode: bool,
     pub(super) delete_confirm: bool,
     pub(super) restart_confirm: bool,
@@ -267,6 +268,11 @@ pub struct NibiDesktopApp {
     pub(super) interaction_answers: BTreeMap<String, Vec<String>>,
     pub(super) snoozed_interactions: BTreeSet<String>,
     pub(super) attachments: Vec<PendingAttachment>,
+    pub(super) attachment_upload_tx: smol::channel::Sender<crate::attachment_upload::UploadEvent>,
+    pub(super) attachment_upload_queue: VecDeque<String>,
+    pub(super) active_attachment_uploads: usize,
+    pub(super) prompt_history: Vec<String>,
+    pub(super) prompt_history_index: Option<usize>,
     pub(super) additional_directories: Vec<PathBuf>,
     pub(super) pending_quotes: Vec<PendingQuote>,
     pub(super) quote_comment_input: Entity<TextareaState>,
@@ -424,8 +430,15 @@ impl NibiDesktopApp {
                 &composer,
                 window,
                 |this, _, event, window, cx| match event {
-                    InputEvent::PressEnter { shift: false, .. } => this.send_message(window, cx),
+                    InputEvent::PressEnter {
+                        shift: false,
+                        secondary,
+                    } => {
+                        let delivery = secondary.then(|| this.modified_enter_delivery());
+                        this.send_message_with_delivery(delivery, window, cx);
+                    }
                     InputEvent::Change => {
+                        this.handle_composer_change(cx);
                         this.maybe_load_mention_catalog(cx);
                         cx.notify();
                     }
@@ -499,6 +512,8 @@ impl NibiDesktopApp {
         }
         let workspaces = workspace::recent_workspaces(&workspace, settings::raw_json().as_ref());
         let task_index = task_index::load_task_index(&workspace);
+        let prompt_history = crate::prompt_history::load_entries(&workspace);
+        let (attachment_upload_tx, attachment_upload_rx) = smol::channel::unbounded();
         let initial_file_dir = workspace.clone();
         let mut app = Self {
             workspace,
@@ -742,6 +757,7 @@ impl NibiDesktopApp {
             editing_queue_item: None,
             editor_id: new_editor_id(),
             held_queue_confirm: None,
+            held_queue_confirm_delivery: None,
             rename_mode: false,
             delete_confirm: false,
             restart_confirm: false,
@@ -757,6 +773,11 @@ impl NibiDesktopApp {
             interaction_answers: BTreeMap::new(),
             snoozed_interactions: BTreeSet::new(),
             attachments: Vec::new(),
+            attachment_upload_tx,
+            attachment_upload_queue: VecDeque::new(),
+            active_attachment_uploads: 0,
+            prompt_history,
+            prompt_history_index: None,
             additional_directories: Vec::new(),
             pending_quotes: Vec::new(),
             quote_comment_input,
@@ -798,6 +819,7 @@ impl NibiDesktopApp {
             app.spawn_launch_listener(receiver, cx);
         }
         app.spawn_app_control_listener(app_control_inbox, cx);
+        app.spawn_attachment_upload_listener(attachment_upload_rx, cx);
         app.handle_launch_request(pending_launch, cx);
         app
     }

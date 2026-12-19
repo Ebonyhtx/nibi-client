@@ -404,13 +404,19 @@ impl NibiDesktopApp {
             return;
         };
         let generation = self.kernel_generation;
+        let expected_foreground = self.conversation_state.foreground_execution_id();
         self.stopping = true;
         self.status_notice = None;
         cx.spawn(async move |this, cx| {
             let session_for_call = session_id;
             let result = cx
                 .background_executor()
-                .spawn(async move { client.stop_session(&session_for_call) })
+                .spawn(async move {
+                    client.stop_session_with_execution(
+                        &session_for_call,
+                        expected_foreground.as_deref(),
+                    )
+                })
                 .await;
             if let Some(entity) = this.upgrade() {
                 entity.update(cx, |app, cx| {

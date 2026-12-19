@@ -277,7 +277,7 @@ impl NibiDesktopApp {
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
-        self.attachments.clear();
+        self.clear_attachments();
         self.additional_directories.clear();
         self.clear_pending_quotes();
         self.conversation_state = ConversationState::default();
@@ -457,6 +457,7 @@ impl NibiDesktopApp {
             return;
         };
         self.workspace = workspace;
+        self.reload_prompt_history();
         self.workspace_onboarding = false;
         self.task_index = crate::task_index::load_task_index(&self.workspace);
         self.refresh_task_views();
@@ -497,7 +498,7 @@ impl NibiDesktopApp {
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
-        self.attachments.clear();
+        self.clear_attachments();
         self.additional_directories.clear();
         self.clear_pending_quotes();
         self.editing_query = None;
@@ -652,7 +653,7 @@ impl NibiDesktopApp {
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
-        self.attachments.clear();
+        self.clear_attachments();
         self.additional_directories.clear();
         self.clear_pending_quotes();
         self.editing_query = None;
@@ -1061,7 +1062,7 @@ impl NibiDesktopApp {
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
-        self.attachments.clear();
+        self.clear_attachments();
         self.additional_directories.clear();
         self.clear_pending_quotes();
         self.editing_query = None;

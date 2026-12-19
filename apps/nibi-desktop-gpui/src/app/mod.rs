@@ -134,43 +134,157 @@ pub(super) fn should_stick_to_bottom(offset_y: f32, max_offset_y: f32) -> bool {
     scroll_distance_from_bottom(offset_y, max_offset_y) <= SCROLL_BOTTOM_THRESHOLD_PX
 }
 
-#[derive(Debug, Clone)]
-struct PendingAttachment {
-    path: PathBuf,
-    name: String,
-    mime: String,
-    bytes: u64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AttachmentStatus {
+    Ready,
+    Queued,
+    Uploading,
+    Committing,
+    Failed,
+}
+
+pub(super) struct PendingAttachment {
+    pub(super) id: String,
+    pub(super) path: Option<PathBuf>,
+    pub(super) inline_bytes: Option<Arc<Vec<u8>>>,
+    pub(super) name: String,
+    pub(super) mime: String,
+    pub(super) bytes: u64,
+    pub(super) kind: crate::attachment_upload::AttachmentKind,
+    pub(super) status: AttachmentStatus,
+    pub(super) progress: u32,
+    pub(super) error: Option<String>,
+    pub(super) retryable: bool,
+    pub(super) auto_retry_count: u8,
+    pub(super) uploaded_ref: Option<String>,
+    pub(super) source_kind: Option<String>,
+    pub(super) attempt: u64,
+    pub(super) cancel: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) session_id: Option<String>,
+}
+
+impl Drop for PendingAttachment {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl PendingAttachment {
-    fn from_path(path: PathBuf) -> Self {
+    fn from_path(path: PathBuf) -> Result<Self, String> {
         let path = std::path::absolute(&path).unwrap_or(path);
-        let bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        let metadata = std::fs::metadata(&path)
+            .map_err(|error| format!("无法读取附件：{}（{error}）", path.display()))?;
+        if !metadata.is_file() {
+            return Err("只能附加文件".to_owned());
+        }
+        let bytes = metadata.len();
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_owned)
             .unwrap_or_else(|| path.display().to_string());
-        let mime = guess_mime(&path).to_owned();
-        Self {
-            path,
+        let mime = crate::attachment_upload::normalize_mime_type(guess_mime(&path), &name);
+        let kind = crate::attachment_upload::validate_path_attachment(&path, &mime, bytes)?;
+        Ok(Self {
+            id: crate::project_storage::new_uuid(),
+            path: Some(path),
+            inline_bytes: None,
             name,
             mime,
             bytes,
-        }
-    }
-
-    fn to_ref(&self) -> Value {
-        json!({
-            "ref": self.path.to_string_lossy(),
-            "fileName": self.name,
-            "mime": self.mime,
-            "bytes": self.bytes,
+            kind,
+            status: AttachmentStatus::Ready,
+            progress: 100,
+            error: None,
+            retryable: false,
+            auto_retry_count: 0,
+            uploaded_ref: None,
+            source_kind: None,
+            attempt: 0,
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            session_id: None,
         })
     }
 
-    fn display_label(&self) -> String {
-        format!("{} · {}", self.name, format_bytes(self.bytes))
+    fn from_inline(
+        name: String,
+        mime: &str,
+        bytes: Vec<u8>,
+        session_id: Option<String>,
+    ) -> Result<Self, String> {
+        crate::attachment_upload::validate_upload_bytes(&bytes)?;
+        let mime = crate::attachment_upload::normalize_mime_type(mime, &name);
+        let kind = crate::attachment_upload::kind_for(&mime, &name);
+        if kind == crate::attachment_upload::AttachmentKind::Pdf && !bytes.starts_with(b"%PDF-") {
+            return Err(format!("文件不是有效的 PDF（缺少 %PDF- 文件头）：{name}"));
+        }
+        let size = bytes.len() as u64;
+        Ok(Self {
+            id: crate::project_storage::new_uuid(),
+            path: None,
+            inline_bytes: Some(Arc::new(bytes)),
+            name,
+            mime,
+            bytes: size,
+            kind,
+            status: if session_id.is_some() {
+                AttachmentStatus::Queued
+            } else {
+                AttachmentStatus::Failed
+            },
+            progress: 0,
+            error: None,
+            retryable: false,
+            auto_retry_count: 0,
+            uploaded_ref: None,
+            source_kind: None,
+            attempt: 0,
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            session_id,
+        })
+    }
+
+    pub(super) fn is_ready(&self) -> bool {
+        self.status == AttachmentStatus::Ready && self.to_ref().is_some()
+    }
+
+    pub(super) fn to_ref(&self) -> Option<Value> {
+        if self.status != AttachmentStatus::Ready {
+            return None;
+        }
+        let mut value = if let Some(reference) = &self.uploaded_ref {
+            json!({
+                "ref": reference,
+                "fileName": self.name,
+                "mime": self.mime,
+                "bytes": self.bytes,
+            })
+        } else {
+            let path = self.path.as_ref()?;
+            json!({
+                "ref": path.to_string_lossy(),
+                "fileName": self.name,
+                "mime": self.mime,
+                "bytes": self.bytes,
+            })
+        };
+        if let Some(source_kind) = &self.source_kind {
+            value["sourceKind"] = json!(source_kind);
+        }
+        Some(value)
+    }
+
+    pub(super) fn display_label(&self) -> String {
+        let kind_label = if self.source_kind.as_deref() == Some("clipboard-text") {
+            "剪贴板文本"
+        } else {
+            self.kind.label()
+        };
+        format!(
+            "{kind_label} · {} · {}",
+            self.name,
+            format_bytes(self.bytes)
+        )
     }
 }
 

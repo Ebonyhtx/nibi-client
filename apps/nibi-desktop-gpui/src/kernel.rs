@@ -29,7 +29,7 @@ const GENERATE_TEXT_TIMEOUT: Duration = Duration::from_secs(75);
 /// 超时后尽力通知内核取消；必须是短超时，避免收尾阶段再次挂住。
 const CANCEL_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const CLIENT_ID: &str = "nibi-desktop-gpui";
-const CONNECTION_ID: &str = "gpui-desktop";
+pub(crate) const CONNECTION_ID: &str = "gpui-desktop";
 const MAX_PENDING_FRAGMENTS: usize = 64;
 
 pub struct SendTextExtras<'a> {
@@ -37,6 +37,10 @@ pub struct SendTextExtras<'a> {
     pub held_queue_disposition: Option<&'a str>,
     pub expected_held_queue_item_ids: Option<&'a [String]>,
     pub conversation_quotes: &'a [Value],
+    pub requested_delivery: Option<&'a str>,
+    pub mode: Option<&'a str>,
+    pub plan_enabled: Option<bool>,
+    pub model_selection: Option<(&'a str, &'a str, &'a str)>,
 }
 
 #[derive(Debug, Clone)]
@@ -447,6 +451,22 @@ impl KernelClient {
         if !extras.conversation_quotes.is_empty() {
             payload["conversationQuotes"] = json!(extras.conversation_quotes);
         }
+        if let Some(delivery) = extras.requested_delivery {
+            payload["requestedDelivery"] = json!(delivery);
+        }
+        if let Some(mode) = extras.mode {
+            payload["mode"] = json!(mode);
+        }
+        if let Some(plan_enabled) = extras.plan_enabled {
+            payload["planEnabled"] = json!(plan_enabled);
+        }
+        if let Some((provider, model, thought)) = extras.model_selection {
+            payload["modelSelection"] = json!({
+                "providerId": provider,
+                "modelId": model,
+                "options": {"reasoningLevel": thought},
+            });
+        }
         let command = json!({
             "commandId": fresh_command_id(),
             "clientId": CLIENT_ID,
@@ -476,6 +496,7 @@ impl KernelClient {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_session(
         &self,
         workspace: &Path,
@@ -483,8 +504,14 @@ impl KernelClient {
         model: Option<(&str, &str, &str)>,
         attachments: &[Value],
         additional_directories: &[String],
+        mode: &str,
+        plan_enabled: bool,
     ) -> Result<String, String> {
         let mut first_input = json!({"text": first_text});
+        if !mode.trim().is_empty() {
+            first_input["mode"] = json!(mode);
+        }
+        first_input["planEnabled"] = json!(plan_enabled);
         if let Some((provider, model, thought)) = model {
             first_input["modelSelection"] = json!({
                 "providerId": provider,
@@ -661,7 +688,23 @@ impl KernelClient {
     }
 
     pub fn stop_session(&self, session_id: &str) -> Result<Value, String> {
-        self.session_command(session_id, "stop", json!({}), "停止任务")
+        self.stop_session_with_execution(session_id, None)
+    }
+
+    /// 携带快照 `activeWorks` 的 `foregroundExecutionId`，避免迟到 stop 误杀后续执行。
+    pub fn stop_session_with_execution(
+        &self,
+        session_id: &str,
+        expected_foreground_execution_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut payload = json!({});
+        if let Some(execution_id) = expected_foreground_execution_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            payload["expectedForegroundExecutionId"] = json!(execution_id);
+        }
+        self.session_command(session_id, "stop", payload, "停止任务")
     }
 
     pub fn rename_session(&self, session_id: &str, title: &str) -> Result<Value, String> {
@@ -677,12 +720,15 @@ impl KernelClient {
         self.session_command(session_id, "deleteSession", json!({}), "删除会话")
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn edit_user_query(
         &self,
         session_id: &str,
         target: (u64, &str),
         new_text: &str,
-        attachments: &[Value],
+        attachments: Option<&[Value]>,
+        conversation_quotes: &[Value],
+        model_selection: Option<(&str, &str, &str)>,
         base_revision: u64,
         base_log_epoch: &str,
     ) -> Result<Value, String> {
@@ -691,8 +737,18 @@ impl KernelClient {
             "target": {"rowId": row_id, "entityId": entity_id},
             "newText": new_text,
         });
-        if !attachments.is_empty() {
+        if let Some(attachments) = attachments {
             payload["attachments"] = json!(attachments);
+        }
+        if !conversation_quotes.is_empty() {
+            payload["conversationQuotes"] = json!(conversation_quotes);
+        }
+        if let Some((provider, model, thought)) = model_selection {
+            payload["modelSelection"] = json!({
+                "providerId": provider,
+                "modelId": model,
+                "options": {"reasoningLevel": thought},
+            });
         }
         let command = json!({
             "commandId": fresh_command_id(),
@@ -1002,6 +1058,73 @@ impl KernelClient {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn attachment_begin(
+        &self,
+        upload_id: &str,
+        session_id: &str,
+        file_name: &str,
+        mime: &str,
+        total_bytes: u64,
+        total_chunks: u64,
+        checksum: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/attachment/begin",
+            json!({
+                "connectionId": CONNECTION_ID,
+                "uploadId": upload_id,
+                "sessionId": session_id,
+                "fileName": file_name,
+                "mime": mime,
+                "totalBytes": total_bytes,
+                "totalChunks": total_chunks,
+                "checksum": checksum,
+            }),
+        )
+    }
+
+    pub fn attachment_chunk(
+        &self,
+        upload_id: &str,
+        session_id: &str,
+        chunk_index: u64,
+        data_base64: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/attachment/chunk",
+            json!({
+                "connectionId": CONNECTION_ID,
+                "uploadId": upload_id,
+                "sessionId": session_id,
+                "chunkIndex": chunk_index,
+                "dataBase64": data_base64,
+            }),
+        )
+    }
+
+    pub fn attachment_commit(&self, upload_id: &str, session_id: &str) -> Result<Value, String> {
+        self.request(
+            "v4/attachment/commit",
+            json!({
+                "connectionId": CONNECTION_ID,
+                "uploadId": upload_id,
+                "sessionId": session_id,
+            }),
+        )
+    }
+
+    pub fn attachment_abort(&self, upload_id: &str, session_id: &str) -> Result<Value, String> {
+        self.request(
+            "v4/attachment/abort",
+            json!({
+                "connectionId": CONNECTION_ID,
+                "uploadId": upload_id,
+                "sessionId": session_id,
+            }),
+        )
+    }
+
     pub fn conversation_attachment_read(
         &self,
         session_id: &str,
@@ -1049,12 +1172,21 @@ impl KernelClient {
         &self,
         session_id: &str,
         queue_item_id: &str,
+        model_selection: Option<(&str, &str, &str)>,
         base_revision: u64,
     ) -> Result<Value, String> {
+        let mut payload = json!({"queueItemId": queue_item_id});
+        if let Some((provider, model, thought)) = model_selection {
+            payload["modelSelection"] = json!({
+                "providerId": provider,
+                "modelId": model,
+                "options": {"reasoningLevel": thought},
+            });
+        }
         self.cas_session_command(
             session_id,
             "sendQueuedNow",
-            json!({"queueItemId": queue_item_id}),
+            payload,
             base_revision,
             "立即发送队列项",
         )
@@ -1102,23 +1234,40 @@ impl KernelClient {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn edit_queue_item(
         &self,
         session_id: &str,
         queue_item_id: &str,
         new_text: &str,
         editor_id: &str,
+        conversation_quotes: &[Value],
+        model_selection: Option<(&str, &str, &str)>,
+        mode: Option<&str>,
+        plan_enabled: Option<bool>,
     ) -> Result<Value, String> {
-        self.session_command(
-            session_id,
-            "editQueueItem",
-            json!({
-                "queueItemId": queue_item_id,
-                "newText": new_text,
-                "editorId": editor_id,
-            }),
-            "编辑队列项",
-        )
+        let mut payload = json!({
+            "queueItemId": queue_item_id,
+            "newText": new_text,
+            "editorId": editor_id,
+        });
+        if !conversation_quotes.is_empty() {
+            payload["conversationQuotes"] = json!(conversation_quotes);
+        }
+        if let Some((provider, model, thought)) = model_selection {
+            payload["modelSelection"] = json!({
+                "providerId": provider,
+                "modelId": model,
+                "options": {"reasoningLevel": thought},
+            });
+        }
+        if let Some(mode) = mode {
+            payload["mode"] = json!(mode);
+        }
+        if let Some(plan_enabled) = plan_enabled {
+            payload["planEnabled"] = json!(plan_enabled);
+        }
+        self.session_command(session_id, "editQueueItem", payload, "编辑队列项")
     }
 
     pub fn reorder_queue_item(
@@ -1155,6 +1304,7 @@ impl KernelClient {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn send_goal_command(
         &self,
         session_id: &str,
@@ -1162,6 +1312,9 @@ impl KernelClient {
         display_text: &str,
         held_queue_disposition: Option<&str>,
         expected_held_queue_item_ids: Option<&[String]>,
+        model_selection: Option<(&str, &str, &str)>,
+        mode: Option<&str>,
+        plan_enabled: Option<bool>,
     ) -> Result<Value, String> {
         let mut payload = json!({"text": objective, "displayText": display_text});
         if let Some(disposition) = held_queue_disposition {
@@ -1169,6 +1322,19 @@ impl KernelClient {
         }
         if let Some(ids) = expected_held_queue_item_ids {
             payload["expectedHeldQueueItemIds"] = json!(ids);
+        }
+        if let Some((provider, model, thought)) = model_selection {
+            payload["modelSelection"] = json!({
+                "providerId": provider,
+                "modelId": model,
+                "options": {"reasoningLevel": thought},
+            });
+        }
+        if let Some(mode) = mode {
+            payload["mode"] = json!(mode);
+        }
+        if let Some(plan_enabled) = plan_enabled {
+            payload["planEnabled"] = json!(plan_enabled);
         }
         self.session_command(session_id, "sendGoalCommand", payload, "发送目标")
     }

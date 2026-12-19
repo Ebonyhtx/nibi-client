@@ -934,6 +934,35 @@ impl ConversationState {
         self.control["canStop"].as_bool().unwrap_or(false)
     }
 
+    /// 快照 `control.activeWorks` 中首个前台执行的 `foregroundExecutionId`，
+    /// 传给 `stop` 防止迟到停止误杀后续无关执行。
+    pub fn foreground_execution_id(&self) -> Option<String> {
+        self.control["activeWorks"]
+            .as_array()?
+            .iter()
+            .find_map(|work| {
+                work["foregroundExecutionId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+            })
+    }
+
+    /// 本次提交的权限模式与计划开关（与 Node `createComposerSubmissionConfig` 对齐：
+    /// 旧 `plan` 模式折叠为 `mode=build, planEnabled=true`）。
+    pub fn submission_mode_and_plan(&self) -> (String, bool) {
+        let raw = self.config["mode"].as_str().unwrap_or("build");
+        let plan = self.config["planEnabled"]
+            .as_bool()
+            .unwrap_or(raw == "plan");
+        if raw == "plan" {
+            ("build".to_owned(), true)
+        } else {
+            (raw.to_owned(), plan)
+        }
+    }
+
     pub fn provider(&self) -> &str {
         self.config["provider"].as_str().unwrap_or_default()
     }
@@ -944,6 +973,24 @@ impl ConversationState {
 
     pub fn thought(&self) -> &str {
         self.config["thought"].as_str().unwrap_or_default()
+    }
+
+    pub fn model_selection(&self) -> Option<(String, String, String)> {
+        let provider = self.provider().trim();
+        let model = self.model().trim();
+        if provider.is_empty() || model.is_empty() {
+            return None;
+        }
+        let thought = self.thought().trim();
+        Some((
+            provider.to_owned(),
+            model.to_owned(),
+            if thought.is_empty() {
+                "medium".to_owned()
+            } else {
+                thought.to_owned()
+            },
+        ))
     }
 
     pub fn thought_levels(&self) -> Vec<String> {
@@ -1932,6 +1979,56 @@ pub(crate) fn compact_tokens(value: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn derives_foreground_execution_mode_plan_and_model_selection() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.apply_snapshot(&json!({
+            "sessionId": "session_1",
+            "config": {
+                "provider": "provider-a",
+                "model": "model-b",
+                "thought": "high",
+                "mode": "build",
+                "planEnabled": true
+            },
+            "control": {
+                "phase": "running",
+                "canStop": true,
+                "activeWorks": [
+                    {"workId": "w1", "kind": "compact"},
+                    {"workId": "w2", "kind": "turn", "foregroundExecutionId": "exec-9"}
+                ]
+            }
+        }));
+        assert_eq!(state.foreground_execution_id().as_deref(), Some("exec-9"));
+        assert_eq!(
+            state.model_selection(),
+            Some((
+                "provider-a".to_owned(),
+                "model-b".to_owned(),
+                "high".to_owned()
+            ))
+        );
+        assert_eq!(state.collaboration_mode(), "plan");
+        assert_eq!(state.submission_mode_and_plan(), ("build".to_owned(), true));
+
+        state.config = json!({"provider": "p", "model": "m", "mode": "plan", "planEnabled": false});
+        assert_eq!(state.submission_mode_and_plan(), ("build".to_owned(), true));
+        state.config =
+            json!({"provider": "p", "model": "m", "mode": "guarded", "planEnabled": false});
+        assert_eq!(
+            state.submission_mode_and_plan(),
+            ("guarded".to_owned(), false)
+        );
+        state.config = json!({"provider": "p", "model": "m", "mode": "edit"});
+        assert_eq!(state.submission_mode_and_plan(), ("edit".to_owned(), false));
+        state.config = json!({"provider": " ", "model": "m"});
+        assert!(state.model_selection().is_none());
+        state.control = json!({"activeWorks": [{"kind": "compact"}], "canStop": false});
+        assert!(state.foreground_execution_id().is_none());
+    }
 
     #[test]
     fn parses_session_summary_from_list_and_index_rows() {
