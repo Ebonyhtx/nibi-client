@@ -166,6 +166,13 @@ pub struct NibiDesktopApp {
     workflow_runs: WorkflowRuns,
     workflow_run_busy: bool,
     workflow_run_notice: Option<String>,
+    workflow_save_run_id: Option<String>,
+    workflow_save_scope: String,
+    workflow_save_overwrite: bool,
+    workflow_save_busy: bool,
+    workflow_save_error: Option<String>,
+    workflow_save_name: Entity<TextareaState>,
+    workflow_save_description: Entity<TextareaState>,
     workflow_events_run_id: Option<String>,
     workflow_events_session_id: Option<String>,
     workflow_events: WorkflowRunEvents,
@@ -336,6 +343,16 @@ impl NibiDesktopApp {
                 .placeholder("何时使用（可选）…")
                 .auto_grow(1, 2)
         });
+        let workflow_save_name = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("工作流名称…")
+                .auto_grow(1, 1)
+        });
+        let workflow_save_description = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("工作流说明（留空则使用名称）…")
+                .auto_grow(1, 2)
+        });
         let subscription =
             cx.subscribe_in(
                 &composer,
@@ -450,6 +467,13 @@ impl NibiDesktopApp {
             workflow_runs: WorkflowRuns::default(),
             workflow_run_busy: false,
             workflow_run_notice: None,
+            workflow_save_run_id: None,
+            workflow_save_scope: "project".to_owned(),
+            workflow_save_overwrite: false,
+            workflow_save_busy: false,
+            workflow_save_error: None,
+            workflow_save_name,
+            workflow_save_description,
             workflow_events_run_id: None,
             workflow_events_session_id: None,
             workflow_events: WorkflowRunEvents::default(),
@@ -3478,7 +3502,160 @@ impl NibiDesktopApp {
         self.workflow_meta_editing = false;
         self.workflow_run_busy = false;
         self.workflow_run_notice = None;
+        self.reset_workflow_save();
         self.reset_workflow_launch();
+    }
+
+    fn reset_workflow_save(&mut self) {
+        self.workflow_save_run_id = None;
+        self.workflow_save_scope = "project".to_owned();
+        self.workflow_save_overwrite = false;
+        self.workflow_save_busy = false;
+        self.workflow_save_error = None;
+    }
+
+    fn open_workflow_save(
+        &mut self,
+        run: &WorkflowRunEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workflow_save_run_id.as_deref() == Some(run.run_id.as_str()) {
+            self.reset_workflow_save();
+            cx.notify();
+            return;
+        }
+        self.reset_workflow_save();
+        self.workflow_save_run_id = Some(run.run_id.clone());
+        self.workflow_save_scope = "project".to_owned();
+        self.workflow_save_name.update(cx, |state, cx| {
+            state.set_value(run.title().to_owned(), window, cx);
+        });
+        self.workflow_save_description
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn submit_workflow_save(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_save_busy {
+            return;
+        }
+        let Some(run_id) = self.workflow_save_run_id.clone() else {
+            return;
+        };
+        let name = self.workflow_save_name.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            self.workflow_save_error = Some("请填写工作流名称。".to_owned());
+            cx.notify();
+            return;
+        }
+        let description = self
+            .workflow_save_description
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let description = if description.is_empty() {
+            name.clone()
+        } else {
+            description
+        };
+        let scope = self.workflow_save_scope.clone();
+        let overwrite = self.workflow_save_overwrite;
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_save_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        let name_for_notice = name.clone();
+        self.workflow_save_busy = true;
+        self.workflow_save_error = None;
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let name_for_call = name.clone();
+            let scope_for_call = scope.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.save_workflow_from_run(
+                        &workspace,
+                        &run_for_call,
+                        &name_for_call,
+                        &description,
+                        &scope_for_call,
+                        overwrite,
+                    )
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.workflow_save_busy = false;
+                    match result {
+                        Ok(value) if value["ok"].as_bool() == Some(true) => {
+                            let saved_name =
+                                value["name"].as_str().unwrap_or(name_for_notice.as_str());
+                            let saved_scope = value["scope"].as_str().unwrap_or(scope.as_str());
+                            let mut notice = format!(
+                                "已保存工作流 {}（{}）",
+                                saved_name,
+                                if saved_scope == "global" {
+                                    "全局"
+                                } else {
+                                    "项目"
+                                }
+                            );
+                            if value["overwritten"].as_bool() == Some(true) {
+                                notice.push_str(" · 已覆盖");
+                            }
+                            if let Some(shadowing) = value["shadowing"].as_str() {
+                                notice.push_str(match shadowing {
+                                    "hides_global" => " · 遮蔽全局同名",
+                                    "hidden_by_project" => " · 被项目同名遮蔽",
+                                    other => other,
+                                });
+                            }
+                            app.workflow_run_notice = Some(notice);
+                            app.reset_workflow_save();
+                            app.refresh_workflows(cx);
+                        }
+                        Ok(value) => {
+                            let reason = value["reason"].as_str().unwrap_or("unknown");
+                            let detail = value["detail"].as_str().unwrap_or_default();
+                            if reason == "target_exists" {
+                                app.workflow_save_overwrite = true;
+                                app.workflow_save_error =
+                                    Some("目标位置已有同名工作流；再次保存将覆盖。".to_owned());
+                            } else {
+                                let label = match reason {
+                                    "invalid_name" => "名称不合法",
+                                    "run_not_found" => "找不到该运行",
+                                    "script_missing" => "该运行没有可保存的脚本",
+                                    "compile_failed" => "脚本类型检查失败",
+                                    "write_error" => "写入失败",
+                                    other => other,
+                                };
+                                app.workflow_save_error = Some(if detail.is_empty() {
+                                    format!("保存工作流失败：{label}")
+                                } else {
+                                    format!("保存工作流失败：{label}（{detail}）")
+                                });
+                            }
+                        }
+                        Err(error) => {
+                            app.workflow_save_error = Some(format!("保存工作流失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn reset_workflow_launch(&mut self) {
@@ -11244,6 +11421,13 @@ impl Render for NibiDesktopApp {
                     let resumable = self.conversation_state.workflow_run_resumable(&run.run_id);
                     let resume_id = run.run_id.clone();
                     let resume_name = run.name.clone();
+                    let showing_save =
+                        self.workflow_save_run_id.as_deref() == Some(run.run_id.as_str());
+                    let save_run = run.clone();
+                    let same_workspace = run
+                        .cwd
+                        .as_deref()
+                        .is_none_or(|cwd| Path::new(cwd) == self.workspace.as_path());
                     let mut head: Vec<AnyElement> = vec![
                         div()
                             .flex_1()
@@ -11277,6 +11461,22 @@ impl Render for NibiDesktopApp {
                                         resume_name.clone(),
                                         cx,
                                     );
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    if same_workspace {
+                        head.push(
+                            Button::new(format!("workflow-run-save-{}", run.run_id))
+                                .ghost()
+                                .compact()
+                                .label(if showing_save {
+                                    "收起保存"
+                                } else {
+                                    "保存"
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_workflow_save(&save_run.clone(), window, cx);
                                 }))
                                 .into_any_element(),
                         );
@@ -11370,6 +11570,136 @@ impl Render for NibiDesktopApp {
                             )
                             .into_any_element(),
                     );
+                    if showing_save {
+                        let project_scope = self.workflow_save_scope == "project";
+                        let mut save_form = v_flex()
+                            .gap_2()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
+                            .child(
+                                div()
+                                    .font_bold()
+                                    .text_size(px(11.))
+                                    .child("保存为已保存工作流"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("名称"),
+                            )
+                            .child(
+                                div()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.card))
+                                    .px_2()
+                                    .py_1()
+                                    .child(
+                                        Textarea::new(&self.workflow_save_name)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .h(px(34.)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("说明"),
+                            )
+                            .child(
+                                div()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.card))
+                                    .px_2()
+                                    .py_1()
+                                    .child(
+                                        Textarea::new(&self.workflow_save_description)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .h(px(44.)),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
+                                        Button::new("workflow-save-scope-project")
+                                            .compact()
+                                            .label("项目")
+                                            .when(project_scope, |button| {
+                                                button.secondary().bg(rgb(palette.accent))
+                                            })
+                                            .disabled(self.workflow_save_busy)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.workflow_save_scope = "project".to_owned();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("workflow-save-scope-global")
+                                            .compact()
+                                            .label("全局")
+                                            .when(!project_scope, |button| {
+                                                button.secondary().bg(rgb(palette.accent))
+                                            })
+                                            .disabled(self.workflow_save_busy)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.workflow_save_scope = "global".to_owned();
+                                                cx.notify();
+                                            })),
+                                    ),
+                            );
+                        if let Some(error) = self.workflow_save_error.clone() {
+                            save_form = save_form.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.error))
+                                    .child(error),
+                            );
+                        }
+                        save_form = save_form.child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new(format!("workflow-save-submit-{}", run.run_id))
+                                        .primary()
+                                        .compact()
+                                        .label(if self.workflow_save_busy {
+                                            "保存中…"
+                                        } else if self.workflow_save_overwrite {
+                                            "覆盖并保存"
+                                        } else {
+                                            "保存"
+                                        })
+                                        .disabled(self.workflow_save_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.submit_workflow_save(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("workflow-save-cancel")
+                                        .ghost()
+                                        .compact()
+                                        .label("取消")
+                                        .disabled(self.workflow_save_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.reset_workflow_save();
+                                            cx.notify();
+                                        })),
+                                ),
+                        );
+                        sections.push(save_form.into_any_element());
+                    }
                     if showing_artifacts {
                         let mut artifact_lines: Vec<AnyElement> = Vec::new();
                         if let Some(error) = self.workflow_artifacts_error.clone() {

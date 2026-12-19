@@ -1039,6 +1039,28 @@ impl KernelClient {
         )
     }
 
+    pub fn save_workflow_from_run(
+        &self,
+        workspace: &Path,
+        run_id: &str,
+        name: &str,
+        description: &str,
+        scope: &str,
+        overwrite: bool,
+    ) -> Result<Value, String> {
+        let mut params = json!({
+            "workspace": workspace_ref(workspace),
+            "runId": run_id,
+            "name": name,
+            "meta": {"description": description},
+            "scope": scope,
+        });
+        if overwrite {
+            params["overwrite"] = json!(true);
+        }
+        self.request("workflows/save", params)
+    }
+
     pub fn resume_workflow_run(
         &self,
         session_id: &str,
