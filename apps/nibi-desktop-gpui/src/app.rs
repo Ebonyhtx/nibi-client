@@ -1414,10 +1414,14 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
-    fn toggle_provider_panel(&mut self, cx: &mut Context<Self>) {
+    fn toggle_provider_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.provider_panel_open = !self.provider_panel_open;
         if self.provider_panel_open {
             self.refresh_providers(cx);
+        } else {
+            self.provider_confirm_remove = None;
+            self.provider_key_input
+                .update(cx, |state, cx| state.set_value("", window, cx));
         }
         cx.notify();
     }
@@ -3967,8 +3971,12 @@ impl Render for NibiDesktopApp {
                                     .ghost()
                                     .compact()
                                     .label("收起")
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.provider_panel_open = false;
+                                        this.provider_confirm_remove = None;
+                                        this.provider_key_input.update(cx, |state, cx| {
+                                            state.set_value("", window, cx);
+                                        });
                                         cx.notify();
                                     })),
                             ),
@@ -4693,8 +4701,8 @@ impl Render for NibiDesktopApp {
                                     .ghost()
                                     .compact()
                                     .label("Provider")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_provider_panel(cx);
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_provider_panel(window, cx);
                                     })),
                             )
                             .child(
