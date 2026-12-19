@@ -354,6 +354,23 @@ impl KernelClient {
         )
     }
 
+    pub fn rows_range(
+        &self,
+        session_id: &str,
+        before_row_id: Option<u64>,
+        limit: u64,
+    ) -> Result<Value, String> {
+        let mut params = json!({
+            "sessionId": session_id,
+            "clientMode": "desktop-continuous",
+            "limit": limit,
+        });
+        if let Some(before_row_id) = before_row_id {
+            params["beforeRowId"] = json!(before_row_id);
+        }
+        self.request("v4/conversation/rowsRange", params)
+    }
+
     pub fn read_workspace_presentation(&self, workspace: &Path) -> Result<Value, String> {
         self.request(
             "workspace/readPresentation",
@@ -1100,5 +1117,16 @@ mod tests {
             commands.iter().any(|command| command["name"] == "compact"),
             "expected builtin compact command: {presentation}"
         );
+        let sessions = client.list_sessions(&workspace).expect("list sessions");
+        if let Some(session) = sessions.first() {
+            let range = client
+                .rows_range(&session.id, None, 5)
+                .expect("v4/conversation/rowsRange");
+            assert!(range["rows"].is_array(), "unexpected rowsRange: {range}");
+            assert!(
+                range["hasMore"].is_boolean(),
+                "unexpected rowsRange: {range}"
+            );
+        }
     }
 }

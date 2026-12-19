@@ -111,6 +111,7 @@ pub struct ConversationState {
     pub plan: Value,
     pub pending_interactions: Vec<Value>,
     pub background_works: Vec<Value>,
+    pub first_row_id: Option<u64>,
     pub rows: BTreeMap<u64, Value>,
 }
 
@@ -154,6 +155,7 @@ impl ConversationState {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        self.first_row_id = snapshot["rows"]["firstRowId"].as_u64();
         self.rows.clear();
         if let Some(window) = snapshot["rows"]["window"].as_array() {
             for row in window {
@@ -162,6 +164,34 @@ impl ConversationState {
                 }
             }
         }
+    }
+
+    pub fn prepend_rows(&mut self, result: &Value) -> bool {
+        let Some(items) = result["rows"].as_array() else {
+            return false;
+        };
+        let mut changed = false;
+        for row in items {
+            let Some(row_id) = row["rowId"].as_u64() else {
+                continue;
+            };
+            if self.rows.contains_key(&row_id) {
+                continue;
+            }
+            self.rows.insert(row_id, row.clone());
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn has_older_rows(&self) -> bool {
+        let Some(first) = self.first_row_id else {
+            return false;
+        };
+        self.rows
+            .keys()
+            .next()
+            .is_some_and(|oldest_loaded| *oldest_loaded > first)
     }
 
     pub fn apply_deltas(&mut self, deltas: &Value) -> bool {
@@ -670,6 +700,39 @@ mod tests {
         assert_eq!(indexed.pending_kind.as_deref(), Some("permission"));
         assert_eq!(indexed.pending_tool.as_deref(), Some("Bash"));
         assert_eq!(indexed.last_activity_at, 900);
+    }
+
+    #[test]
+    fn prepends_older_rows_and_tracks_more() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.apply_snapshot(&json!({
+            "sessionId": "session_1",
+            "rows": {
+                "window": [{"rowId": 5, "kind": "userInput", "text": "最新"}],
+                "totalCount": 5,
+                "firstRowId": 1
+            }
+        }));
+        assert!(state.has_older_rows());
+        let changed = state.prepend_rows(&json!({
+            "rows": [
+                {"rowId": 1, "kind": "userInput", "text": "旧一"},
+                {"rowId": 4, "kind": "userInput", "text": "旧四"}
+            ],
+            "hasMore": false
+        }));
+        assert!(changed);
+        assert!(!state.has_older_rows());
+        let markdown = state.markdown();
+        let first = markdown.find("旧一").expect("old row one");
+        let fourth = markdown.find("旧四").expect("old row four");
+        let latest = markdown.find("最新").expect("latest row");
+        assert!(first < fourth && fourth < latest);
+        assert!(!state.prepend_rows(&json!({
+            "rows": [{"rowId": 5, "kind": "userInput", "text": "重复"}]
+        })));
+        assert_eq!(state.rows.len(), 3);
     }
 
     #[test]

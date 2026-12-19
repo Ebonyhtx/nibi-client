@@ -61,6 +61,7 @@ pub struct NibiDesktopApp {
     sending: bool,
     stopping: bool,
     deleting: bool,
+    loading_older: bool,
     rename_mode: bool,
     delete_confirm: bool,
     config_busy: bool,
@@ -173,6 +174,7 @@ impl NibiDesktopApp {
             sending: false,
             stopping: false,
             deleting: false,
+            loading_older: false,
             rename_mode: false,
             delete_confirm: false,
             config_busy: false,
@@ -316,6 +318,7 @@ impl NibiDesktopApp {
         self.models = load_model_catalog();
         self.draft_model = None;
         self.deleting = false;
+        self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
         self.sessions.clear();
@@ -390,6 +393,7 @@ impl NibiDesktopApp {
         self.draft_mode = false;
         self.model_menu_open = false;
         self.draft_model = None;
+        self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
         self.selected_session = Some(session_id.clone());
@@ -587,6 +591,7 @@ impl NibiDesktopApp {
         self.draft_mode = true;
         self.model_menu_open = false;
         self.draft_model = None;
+        self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
         self.selected_session = None;
@@ -1400,6 +1405,54 @@ impl NibiDesktopApp {
         self.set_markdown(&markdown, cx);
     }
 
+    fn load_older_messages(&mut self, cx: &mut Context<Self>) {
+        if self.loading_older || self.draft_mode {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let before = self.conversation_state.rows.keys().next().copied();
+        let generation = self.kernel_generation;
+        self.loading_older = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.rows_range(&session_for_call, before, 80) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session.as_deref() != Some(session_id.as_str())
+                    {
+                        return;
+                    }
+                    app.loading_older = false;
+                    match result {
+                        Ok(value) => {
+                            if app.conversation_state.prepend_rows(&value) {
+                                app.refresh_markdown(cx);
+                            }
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("加载更早消息失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn apply_slash_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = format!("/{name} ");
         self.composer
@@ -1799,6 +1852,8 @@ impl Render for NibiDesktopApp {
         let sending = self.sending;
         let stopping = self.stopping;
         let deleting = self.deleting;
+        let loading_older = self.loading_older;
+        let has_older_rows = self.conversation_state.has_older_rows();
         let rename_mode = self.rename_mode;
         let delete_confirm = self.delete_confirm;
         let show_session_actions = self.selected_session.is_some() && !draft_mode;
@@ -3513,6 +3568,29 @@ impl Render for NibiDesktopApp {
                                     .mx_auto()
                                     .px_6()
                                     .py_8()
+                                    .when(has_older_rows || loading_older, |this| {
+                                        this.child(
+                                            h_flex()
+                                                .justify_center()
+                                                .pb_4()
+                                                .child(
+                                                    Button::new("load-older-messages")
+                                                        .secondary()
+                                                        .compact()
+                                                        .label(if loading_older {
+                                                            "加载中…"
+                                                        } else {
+                                                            "加载更早消息"
+                                                        })
+                                                        .disabled(loading_older)
+                                                        .on_click(cx.listener(
+                                                            |this, _, _, cx| {
+                                                                this.load_older_messages(cx);
+                                                            },
+                                                        )),
+                                                ),
+                                        )
+                                    })
                                     .child(
                                         TextView::new(&self.conversation)
                                             .selectable(true)
