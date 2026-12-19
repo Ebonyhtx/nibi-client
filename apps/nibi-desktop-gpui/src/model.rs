@@ -430,6 +430,15 @@ impl ConversationState {
             .unwrap_or_default()
     }
 
+    pub fn queue_item_text(&self, queue_item_id: &str) -> Option<String> {
+        self.queue["items"]
+            .as_array()?
+            .iter()
+            .find(|item| item["queueItemId"].as_str() == Some(queue_item_id))
+            .and_then(|item| item["text"].as_str())
+            .map(str::to_owned)
+    }
+
     pub fn auto_drain_enabled(&self) -> bool {
         self.queue["autoDrain"].as_bool().unwrap_or(true)
     }
@@ -1000,6 +1009,11 @@ mod tests {
             state.queued_items(),
             vec![("q1".to_owned(), "下一条排队输入".to_owned())]
         );
+        assert_eq!(
+            state.queue_item_text("q1").as_deref(),
+            Some("下一条排队输入")
+        );
+        assert!(state.queue_item_text("missing").is_none());
         assert!(state.auto_drain_enabled());
         assert!(state.can_compact());
         assert!(state.can_switch_model_config());

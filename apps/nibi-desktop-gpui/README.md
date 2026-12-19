@@ -31,7 +31,7 @@ cargo run
 - 交互卡片：权限请求（允许一次/始终允许/拒绝/完全访问，展示 detail 并支持 `freeText` 补充反馈）、AskUserQuestion / ExitPlanMode 单选与多选选项、自由文本回答（`resolveInteraction`），以及自动结束倒计时展示与首次操作暂停（`snoozeInteractionAutoResolution`）。
 - 输入区配置条：显示当前模型，支持从个人 `provider_config.json` 读取 Provider/模型目录并跨模型切换（`switchModelConfig`），以及切换权限/协作模式（`switchCollaborationMode`）与思考档位；草稿态可选模型并随首条输入生效。
 - 输入区底部显示上下文占用、目标状态/轮次与计划完成度（读取快照 `usage` / `goal` / `plan` 并随 `state.updated` 增量更新）；目标存在时在输入区上方展示完整目标文本、状态、轮次与用时，计划存在时展示逐项清单（已完成 / 进行中 / 待办）。输入区上方还显示会话级错误（`control.lastError`）与模型接口重试进度（`control.apiRetry`），以及后台任务列表（`backgroundWorks`，含停滞标记与 `cancelBackgroundWork` 取消）。
-- 运行中产生的发送队列显示在输入区上方：逐项上移/下移（`reorderQueueItem`）、立即发送（`sendQueuedNow`）、删除（`deleteQueueItem`）以及暂停/恢复自动发送（`setAutoDrain`）。
+- 运行中产生的发送队列显示在输入区上方：逐项编辑（`editQueueItem`，把队列项载入输入框并在保存时更新排队内容）、上移/下移（`reorderQueueItem`）、立即发送（`sendQueuedNow`）、删除（`deleteQueueItem`）以及暂停/恢复自动发送（`setAutoDrain`）。
 - 顶栏「插件/MCP」面板读取 `mcp/list`（状态快照与「连接 MCP」）、`plugins/referenceCatalogWithCategory` 与 `skills/referenceCatalog`，展示 MCP 服务器状态/错误、插件启用态与能力数量、以及技能列表。
 - 输入框以 `/` 开头时展示 `workspace/readPresentation` 返回的斜杠命令目录（内置 `goal`/`workflow`/`compact`/`init` 与工作区自定义命令），按前缀过滤，点击填入命令名。
 - 顶栏「用量」面板在「本会话 / 近 7 天 / 近 30 天 / 全部」间切换，读取 `v4/conversation/usage` 与 `v4/usage/stats`，展示 Token / 缓存 / 请求 / 错误率 / 活跃天数以及模型与工具用量排行。

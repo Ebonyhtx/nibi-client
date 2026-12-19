@@ -386,6 +386,20 @@ impl KernelClient {
         )
     }
 
+    pub fn edit_queue_item(
+        &self,
+        session_id: &str,
+        queue_item_id: &str,
+        new_text: &str,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "editQueueItem",
+            json!({"queueItemId": queue_item_id, "newText": new_text}),
+            "编辑队列项",
+        )
+    }
+
     pub fn reorder_queue_item(
         &self,
         session_id: &str,
