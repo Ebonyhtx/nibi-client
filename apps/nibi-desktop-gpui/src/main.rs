@@ -2,6 +2,7 @@ mod app;
 mod kernel;
 mod model;
 mod models;
+mod settings;
 mod theme;
 
 use gpui_kit::assets::Assets;

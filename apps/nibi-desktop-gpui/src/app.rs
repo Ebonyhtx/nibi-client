@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{ConversationState, SessionSummary};
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
+use crate::settings::{self, NativeSettings};
 use crate::theme;
 
 #[derive(Debug, Clone)]
@@ -39,6 +40,8 @@ pub struct NibiDesktopApp {
     models: Vec<ModelOption>,
     model_menu_open: bool,
     draft_model: Option<ModelOption>,
+    settings: NativeSettings,
+    settings_menu_open: bool,
     kernel: Option<Arc<KernelClient>>,
     kernel_generation: u64,
     kernel_status: KernelStatus,
@@ -64,6 +67,7 @@ pub struct NibiDesktopApp {
     interaction_reply: Entity<TextareaState>,
     permission_feedback: Entity<TextareaState>,
     rename_input: Entity<TextareaState>,
+    reply_language_input: Entity<TextareaState>,
     conversation: Entity<TextViewState>,
     scroll_handle: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -94,6 +98,11 @@ impl NibiDesktopApp {
                 .auto_grow(1, 2)
                 .submit_on_enter(true)
         });
+        let reply_language_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("例如：简体中文（留空表示不指定）")
+                .auto_grow(1, 2)
+        });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
         let subscription = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
@@ -122,6 +131,8 @@ impl NibiDesktopApp {
             models: load_model_catalog(),
             model_menu_open: false,
             draft_model: None,
+            settings: settings::load_settings(),
+            settings_menu_open: false,
             kernel: None,
             kernel_generation: 0,
             kernel_status: KernelStatus::Starting,
@@ -147,6 +158,7 @@ impl NibiDesktopApp {
             interaction_reply,
             permission_feedback,
             rename_input,
+            reply_language_input,
             conversation,
             scroll_handle: ScrollHandle::new(),
             _subscriptions: vec![subscription, reply_subscription, rename_subscription],
@@ -1104,6 +1116,117 @@ impl NibiDesktopApp {
         );
     }
 
+    fn toggle_settings_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_menu_open = !self.settings_menu_open;
+        if self.settings_menu_open {
+            self.settings = settings::load_settings();
+            let language = self.settings.reply_language.clone();
+            self.reply_language_input
+                .update(cx, |state, cx| state.set_value(language, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn toggle_auto_resolution(&mut self, cx: &mut Context<Self>) {
+        let next = !self.settings.ask_auto_resolution;
+        match settings::update_field("askUserQuestionAutoResolutionEnabled", Some(json!(next))) {
+            Ok(()) => {
+                self.settings.ask_auto_resolution = next;
+                self.status_notice = None;
+                if let Some(client) = self.kernel.clone() {
+                    let workspace = self.workspace.clone();
+                    let generation = self.kernel_generation;
+                    cx.spawn(async move |this, cx| {
+                        let result = cx
+                            .background_executor()
+                            .spawn(async move {
+                                client.update_interaction_preferences(&workspace, next)
+                            })
+                            .await;
+                        if let Err(error) = result
+                            && let Some(entity) = this.upgrade()
+                        {
+                            entity.update(cx, |app, cx| {
+                                if app.kernel_generation == generation {
+                                    app.status_notice =
+                                        Some(format!("同步自动结束偏好失败：{error}"));
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
+                    .detach();
+                }
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("保存设置失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_memory_enabled(&mut self, cx: &mut Context<Self>) {
+        let next = !self.settings.memory_enabled;
+        match settings::update_field("memoryEnabled", Some(json!(next))) {
+            Ok(()) => {
+                self.settings.memory_enabled = next;
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("保存设置失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_native_search(&mut self, cx: &mut Context<Self>) {
+        let next = !self.settings.native_search;
+        match settings::update_field("nativeSearchEnhancementsEnabled", Some(json!(next))) {
+            Ok(()) => {
+                self.settings.native_search = next;
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("保存设置失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn cycle_tool_search_mode(&mut self, cx: &mut Context<Self>) {
+        let next = self.settings.next_tool_search_mode();
+        match settings::update_field("toolSearchMode", Some(json!(next))) {
+            Ok(()) => {
+                self.settings.tool_search_mode = next.to_owned();
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("保存设置失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_reply_language(&mut self, cx: &mut Context<Self>) {
+        let text = self.reply_language_input.read(cx).value().trim().to_owned();
+        let stored = if text.is_empty() {
+            None
+        } else {
+            let trimmed: String = text.chars().take(256).collect();
+            Some(json!(trimmed))
+        };
+        match settings::update_field("replyLanguage", stored) {
+            Ok(()) => {
+                self.settings.reply_language = text.chars().take(256).collect();
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("保存回复语言失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
     fn sync_selected_title(&mut self) {
         let Some(session_id) = self.selected_session.clone() else {
             return;
@@ -1826,6 +1949,140 @@ impl Render for NibiDesktopApp {
                     .into_any_element(),
             )
         };
+        let settings_panel: Option<AnyElement> = if self.settings_menu_open {
+            let ask_auto = self.settings.ask_auto_resolution;
+            let memory = self.settings.memory_enabled;
+            let native_search = self.settings.native_search;
+            let tool_search_label = match self.settings.tool_search_mode.as_str() {
+                "auto" => "自动",
+                "local" => "本地",
+                _ => "关闭",
+            };
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().font_bold().child("设置"))
+                            .child(
+                                Button::new("settings-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.settings_menu_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("setting-auto-resolution")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!(
+                                        "自动结束提问：{}",
+                                        if ask_auto { "开" } else { "关" }
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_auto_resolution(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-memory")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!(
+                                        "记忆开关：{}",
+                                        if memory { "开" } else { "关" }
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_memory_enabled(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-native-search")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!(
+                                        "增强搜索：{}",
+                                        if native_search { "开" } else { "关" }
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_native_search(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-tool-search")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!("工具搜索：{tool_search_label}"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_tool_search_mode(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("回复语言"),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.paper))
+                                    .px_2()
+                                    .py_1()
+                                    .child(
+                                        Textarea::new(&self.reply_language_input)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .h(px(34.)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("setting-save-language")
+                                    .primary()
+                                    .compact()
+                                    .bg(rgb(palette.primary))
+                                    .text_color(rgb(palette.primary_foreground))
+                                    .label("保存")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_reply_language(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("写入 ~/.nibi/v2/setting.json；自动结束同时通知 Rust 内核刷新已打开会话。"),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let mut thought_buttons: Vec<AnyElement> = Vec::new();
         for (index, level) in thought_levels.iter().enumerate() {
             let active = level == &current_thought;
@@ -2427,6 +2684,15 @@ impl Render for NibiDesktopApp {
                                 )
                             })
                             .child(
+                                Button::new("settings-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("设置")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_settings_menu(window, cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("theme-toggle")
                                     .ghost()
                                     .compact()
@@ -2567,6 +2833,17 @@ impl Render for NibiDesktopApp {
                                         .text_color(rgb(palette.error))
                                         .child(notice),
                                 ),
+                        )
+                    })
+                    .when_some(settings_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
                         )
                     })
                     .child(

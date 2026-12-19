@@ -25,11 +25,11 @@ cargo run
 - 原生三栏工作区：会话侧栏、Markdown 会话区、输入区；顶栏可循环切换 Folio Desk 四主题（宣纸浅 / 雾色 / 墨夜深 / 曜石），选择保存到 `~/.nibi/v2/gpui-desktop.json`。
 - 通过 `session/list` 读取当前工作区的真实会话列表，并订阅 `sessions-index/<workspaceId>` 实时更新标题、运行/待交互状态与外部增删。
 - 通过 `v4/conversation/subscribe` 订阅会话，处理 `v4/conversation/frame` 的完整帧与分片帧，渲染快照并应用行增量。
-- 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`），并从 `setting.json` 读取工具搜索、增强搜索、记忆开关、自动结束、集成终端 Shell 与回复语言等偏好。
+- 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`），并从 `setting.json` 读取工具搜索、增强搜索、记忆开关、自动结束、集成终端 Shell 与回复语言等偏好；顶栏「设置」面板可切换自动结束提问（同时调用 `workspace/updateInteractionPreferences`）、记忆开关、增强搜索、工具搜索与回复语言，并写回 `setting.json`。
 - 输入框通过 `v4/command` 发送 `sendText`；草稿态首条输入走 `createSession.firstInput` 创建会话并订阅，携带草稿选中的模型（`firstInput.modelSelection`）。通过原生文件选择器添加附件（路径引用 + MIME/大小），随 `sendText` / `createSession.firstInput` 的 `attachments` 提交。
 - 侧栏支持新建任务、切换会话与切换工作区（读取 `setting.json` 的 `recentProjects` / `lastWorkspaceSession`）；运行中可发送 `stop`；顶栏支持压缩上下文（`compact`）、目标暂停/恢复（`pauseGoal` / `resumeGoal`）、重命名会话（`renameSession`）与确认后删除会话（`deleteSession`），并按快照 `availability` 禁用不可用操作。
 - 交互卡片：权限请求（允许一次/始终允许/拒绝/完全访问，展示 detail 并支持 `freeText` 补充反馈）、AskUserQuestion / ExitPlanMode 单选与多选选项、自由文本回答（`resolveInteraction`），以及自动结束倒计时展示与首次操作暂停（`snoozeInteractionAutoResolution`）。
 - 输入区配置条：显示当前模型，支持从个人 `provider_config.json` 读取 Provider/模型目录并跨模型切换（`switchModelConfig`），以及切换权限/协作模式（`switchCollaborationMode`）与思考档位；草稿态可选模型并随首条输入生效。
 - 输入区底部显示上下文占用、目标状态/轮次与计划完成度（读取快照 `usage` / `goal` / `plan` 并随 `state.updated` 增量更新）。
 - 运行中产生的发送队列显示在输入区上方：逐项立即发送（`sendQueuedNow`）、删除（`deleteQueueItem`）以及暂停/恢复自动发送（`setAutoDrain`）。
-- 尚待迁移：账号 overlay / 模板 Provider 目录、产物面板、设置页。
+- 尚待迁移：账号 overlay / 模板 Provider 目录、产物面板、插件与 MCP 面板。

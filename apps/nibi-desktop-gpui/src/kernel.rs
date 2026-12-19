@@ -329,6 +329,22 @@ impl KernelClient {
         )
     }
 
+    pub fn update_interaction_preferences(
+        &self,
+        workspace: &Path,
+        ask_auto_resolution: bool,
+    ) -> Result<Value, String> {
+        self.request(
+            "workspace/updateInteractionPreferences",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "preferences": {
+                    "askUserQuestionAutoResolutionEnabled": ask_auto_resolution,
+                },
+            }),
+        )
+    }
+
     pub fn resolve_interaction(
         &self,
         session_id: &str,

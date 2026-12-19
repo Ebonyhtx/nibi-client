@@ -1,0 +1,162 @@
+//! 原生壳读取与写回 `~/.nibi/v2/setting.json` 的少量偏好。
+//!
+//! 反向请求每次都会重新读取 setting.json，因此写回后新会话与回复语言立即生效；
+//! AskUserQuestion 自动结束开关另外通知内核更新已打开会话的投影。
+
+use std::path::PathBuf;
+
+use serde_json::{Map, Value, json};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeSettings {
+    pub memory_enabled: bool,
+    pub ask_auto_resolution: bool,
+    pub native_search: bool,
+    pub tool_search_mode: String,
+    pub reply_language: String,
+}
+
+impl Default for NativeSettings {
+    fn default() -> Self {
+        Self {
+            memory_enabled: false,
+            ask_auto_resolution: true,
+            native_search: true,
+            tool_search_mode: "off".to_owned(),
+            reply_language: String::new(),
+        }
+    }
+}
+
+impl NativeSettings {
+    pub fn from_value(value: &Value) -> Self {
+        Self {
+            memory_enabled: value["memoryEnabled"].as_bool().unwrap_or(false),
+            ask_auto_resolution: value["askUserQuestionAutoResolutionEnabled"]
+                .as_bool()
+                .unwrap_or(true),
+            native_search: value["nativeSearchEnhancementsEnabled"]
+                .as_bool()
+                .unwrap_or(true),
+            tool_search_mode: match value["toolSearchMode"].as_str() {
+                Some(mode @ ("auto" | "local" | "off")) => mode.to_owned(),
+                _ => "off".to_owned(),
+            },
+            reply_language: value["replyLanguage"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+        }
+    }
+
+    pub fn next_tool_search_mode(&self) -> &'static str {
+        match self.tool_search_mode.as_str() {
+            "off" => "local",
+            "local" => "auto",
+            _ => "off",
+        }
+    }
+}
+
+pub fn load_settings() -> NativeSettings {
+    let Some(path) = config_path() else {
+        return NativeSettings::default();
+    };
+    read_value(&path)
+        .map(|value| NativeSettings::from_value(&value))
+        .unwrap_or_default()
+}
+
+pub fn update_field(key: &str, value: Option<Value>) -> Result<(), String> {
+    let path = config_path().ok_or_else(|| "找不到用户目录".to_owned())?;
+    let mut root = read_value(&path)
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    apply_field(&mut root, key, value);
+    write_value(&path, &root)
+}
+
+fn apply_field(root: &mut Value, key: &str, value: Option<Value>) {
+    if let Some(map) = root.as_object_mut() {
+        set_field(map, key, value);
+    }
+}
+
+fn set_field(map: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+    match value {
+        Some(value) => {
+            map.insert(key.to_owned(), value);
+        }
+        None => {
+            map.remove(key);
+        }
+    }
+}
+
+fn config_path() -> Option<PathBuf> {
+    let home = if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+    } else {
+        std::env::var_os("HOME")
+    }?;
+    Some(PathBuf::from(home).join(".nibi/v2/setting.json"))
+}
+
+fn read_value(path: &PathBuf) -> Option<Value> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if metadata.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_value(path: &PathBuf, value: &Value) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Err("配置文件缺少父目录".to_owned());
+    };
+    std::fs::create_dir_all(parent).map_err(|error| format!("创建配置目录失败：{error}"))?;
+    let serialized =
+        serde_json::to_vec_pretty(value).map_err(|error| format!("序列化配置失败：{error}"))?;
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, serialized).map_err(|error| format!("写入配置失败：{error}"))?;
+    std::fs::rename(&temp, path).map_err(|error| format!("替换配置失败：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_native_settings_with_defaults() {
+        let settings = NativeSettings::from_value(&json!({
+            "memoryEnabled": true,
+            "askUserQuestionAutoResolutionEnabled": false,
+            "toolSearchMode": "local",
+            "replyLanguage": " 简体中文 "
+        }));
+        assert!(settings.memory_enabled);
+        assert!(!settings.ask_auto_resolution);
+        assert!(settings.native_search);
+        assert_eq!(settings.tool_search_mode, "local");
+        assert_eq!(settings.reply_language, "简体中文");
+        assert_eq!(settings.next_tool_search_mode(), "auto");
+        assert_eq!(NativeSettings::default().next_tool_search_mode(), "local");
+        assert_eq!(
+            NativeSettings::from_value(&json!({})),
+            NativeSettings::default()
+        );
+    }
+
+    #[test]
+    fn updates_and_removes_fields_preserving_others() {
+        let mut root = json!({"memoryEnabled": false, "recentProjects": ["x"]});
+        apply_field(&mut root, "memoryEnabled", Some(json!(true)));
+        apply_field(&mut root, "replyLanguage", Some(json!("简体中文")));
+        assert_eq!(root["memoryEnabled"], true);
+        assert_eq!(root["recentProjects"], json!(["x"]));
+        apply_field(&mut root, "replyLanguage", None);
+        assert!(root.get("replyLanguage").is_none());
+    }
+}
