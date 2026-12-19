@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::component::StyledExt as _;
@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::kernel::{KernelClient, KernelEvent, default_workspace};
+use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{ConversationState, SessionSummary};
 use crate::theme;
 
@@ -32,7 +32,10 @@ enum KernelStatus {
 
 pub struct NibiDesktopApp {
     workspace: PathBuf,
+    workspaces: Vec<PathBuf>,
+    workspace_menu_open: bool,
     kernel: Option<Arc<KernelClient>>,
+    kernel_generation: u64,
     kernel_status: KernelStatus,
     sessions: Vec<SessionSummary>,
     selected_session: Option<String>,
@@ -78,9 +81,14 @@ impl NibiDesktopApp {
                 }
             });
 
+        let workspace = default_workspace();
+        let workspaces = recent_workspaces(&workspace);
         let mut app = Self {
-            workspace: default_workspace(),
+            workspace,
+            workspaces,
+            workspace_menu_open: false,
             kernel: None,
+            kernel_generation: 0,
             kernel_status: KernelStatus::Starting,
             sessions: Vec::new(),
             selected_session: None,
@@ -103,6 +111,11 @@ impl NibiDesktopApp {
     }
 
     fn start_kernel(&mut self, cx: &mut Context<Self>) {
+        if let Some(previous) = self.kernel.take() {
+            previous.shutdown();
+        }
+        self.kernel_generation = self.kernel_generation.wrapping_add(1);
+        let generation = self.kernel_generation;
         let workspace = self.workspace.clone();
         match KernelClient::spawn(&workspace) {
             Ok(client) => {
@@ -113,8 +126,12 @@ impl NibiDesktopApp {
                         let Some(entity) = this.upgrade() else {
                             break;
                         };
-                        let keep_running =
-                            entity.update(cx, |app, cx| app.handle_kernel_event(event, cx));
+                        let keep_running = entity.update(cx, |app, cx| {
+                            if app.kernel_generation != generation {
+                                return false;
+                            }
+                            app.handle_kernel_event(event, cx)
+                        });
                         if !keep_running {
                             break;
                         }
@@ -124,14 +141,17 @@ impl NibiDesktopApp {
 
                 let list_workspace = workspace.clone();
                 cx.spawn(async move |this, cx| {
-                    let client = client;
                     let workspace = list_workspace;
                     let result = cx
                         .background_executor()
                         .spawn(async move { client.list_sessions(&workspace) })
                         .await;
                     if let Some(entity) = this.upgrade() {
-                        entity.update(cx, |app, cx| app.handle_sessions_loaded(result, cx));
+                        entity.update(cx, |app, cx| {
+                            if app.kernel_generation == generation {
+                                app.handle_sessions_loaded(result, cx);
+                            }
+                        });
                     }
                 })
                 .detach();
@@ -145,6 +165,29 @@ impl NibiDesktopApp {
                 self.set_markdown(&markdown, cx);
             }
         }
+    }
+
+    fn switch_workspace(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
+        self.workspace_menu_open = false;
+        if workspace == self.workspace {
+            cx.notify();
+            return;
+        }
+        self.workspace = workspace;
+        self.workspaces = recent_workspaces(&self.workspace);
+        self.sessions.clear();
+        self.selected_session = None;
+        self.draft_mode = false;
+        self.sending = false;
+        self.stopping = false;
+        self.interaction_busy = None;
+        self.interaction_answers.clear();
+        self.conversation_state = ConversationState::default();
+        self.status_notice = None;
+        self.kernel_status = KernelStatus::Starting;
+        self.set_markdown("正在连接 Rust 内核…", cx);
+        self.start_kernel(cx);
+        cx.notify();
     }
 
     fn handle_sessions_loaded(
@@ -185,6 +228,7 @@ impl NibiDesktopApp {
             return;
         };
         let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
         cx.spawn(async move |this, cx| {
             let workspace = workspace;
             let session_for_call = session_id.clone();
@@ -196,7 +240,9 @@ impl NibiDesktopApp {
                 && let Some(entity) = this.upgrade()
             {
                 entity.update(cx, |app, cx| {
-                    if app.selected_session.as_deref() == Some(session_id.as_str()) {
+                    if app.kernel_generation == generation
+                        && app.selected_session.as_deref() == Some(session_id.as_str())
+                    {
                         app.status_notice = Some(format!("订阅会话失败：{error}"));
                         cx.notify();
                     }
@@ -314,6 +360,7 @@ impl NibiDesktopApp {
         let Some(client) = self.kernel.clone() else {
             return;
         };
+        let generation = self.kernel_generation;
         self.interaction_busy = Some(interaction_id.clone());
         self.status_notice = None;
         cx.spawn(async move |this, cx| {
@@ -327,6 +374,9 @@ impl NibiDesktopApp {
                 .await;
             if let Some(entity) = this.upgrade() {
                 entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
                     if app.interaction_busy.as_deref() == Some(interaction_id.as_str()) {
                         app.interaction_busy = None;
                     }
@@ -425,6 +475,7 @@ impl NibiDesktopApp {
         let Some(client) = self.kernel.clone() else {
             return;
         };
+        let generation = self.kernel_generation;
         self.stopping = true;
         self.status_notice = None;
         cx.spawn(async move |this, cx| {
@@ -435,6 +486,9 @@ impl NibiDesktopApp {
                 .await;
             if let Some(entity) = this.upgrade() {
                 entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
                     app.stopping = false;
                     if let Err(error) = result {
                         app.status_notice = Some(format!("停止任务失败：{error}"));
@@ -497,6 +551,7 @@ impl NibiDesktopApp {
             return;
         }
 
+        let generation = self.kernel_generation;
         self.sending = true;
         self.status_notice = None;
         let text_for_clear = text.clone();
@@ -522,6 +577,9 @@ impl NibiDesktopApp {
             };
             entity
                 .update_in(cx, |app, window, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
                     app.sending = false;
                     match result {
                         Ok(created_session) => {
@@ -574,6 +632,14 @@ fn session_title_from_input(text: &str) -> String {
 
 fn interaction_answer_key(interaction_id: &str, question: &str) -> String {
     format!("{interaction_id}\u{0}{question}")
+}
+
+fn workspace_display_name(workspace: &Path) -> String {
+    workspace
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| workspace.display().to_string())
 }
 
 fn interaction_option_button(label: String, primary: bool, disabled: bool, id: String) -> Button {
@@ -902,7 +968,23 @@ impl Render for NibiDesktopApp {
             );
         }
 
-        let sidebar = Sidebar::new("nibi-sidebar")
+        let mut workspace_items = Vec::new();
+        if self.workspace_menu_open {
+            for workspace in &self.workspaces {
+                let active = workspace == &self.workspace;
+                let target = workspace.clone();
+                workspace_items.push(
+                    SidebarMenuItem::new(workspace_display_name(workspace))
+                        .icon(IconName::Folder)
+                        .active(active)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.switch_workspace(target.clone(), cx);
+                        })),
+                );
+            }
+        }
+
+        let mut sidebar = Sidebar::new("nibi-sidebar")
             .collapsible(SidebarCollapsible::Icon)
             .collapsed(sidebar_collapsed)
             .w(px(256.))
@@ -949,7 +1031,13 @@ impl Render for NibiDesktopApp {
                             )
                         }),
                 ),
-            )
+            );
+        if !workspace_items.is_empty() {
+            sidebar = sidebar.child(
+                SidebarGroup::new("工作区").child(SidebarMenu::new().children(workspace_items)),
+            );
+        }
+        let sidebar = sidebar
             .child(
                 SidebarGroup::new(format!("会话 · {}", self.sessions.len()))
                     .child(SidebarMenu::new().children(session_items)),
@@ -963,7 +1051,20 @@ impl Render for NibiDesktopApp {
                         .when(!sidebar_collapsed, |this| {
                             this.child(
                                 v_flex()
-                                    .child(div().text_size(px(12.)).child(workspace_name))
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .child(
+                                        Button::new("workspace-switcher")
+                                            .ghost()
+                                            .icon(IconName::Folder)
+                                            .label(workspace_name)
+                                            .tooltip("切换工作区")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.workspace_menu_open =
+                                                    !this.workspace_menu_open;
+                                                cx.notify();
+                                            })),
+                                    )
                                     .child(
                                         div()
                                             .text_size(px(10.))

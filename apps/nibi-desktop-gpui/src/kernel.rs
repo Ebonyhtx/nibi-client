@@ -274,6 +274,12 @@ impl KernelClient {
 
 impl Drop for KernelClient {
     fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl KernelClient {
+    pub fn shutdown(&self) {
         if let Some(mut child) = self
             .child
             .lock()
@@ -283,6 +289,56 @@ impl Drop for KernelClient {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+pub fn recent_workspaces(current: &Path) -> Vec<PathBuf> {
+    let mut workspaces = vec![current.to_path_buf()];
+    let Some(settings) = read_settings_json() else {
+        return workspaces;
+    };
+    if let Some(items) = settings["recentProjects"].as_array() {
+        for item in items {
+            if let Some(path) = item.as_str() {
+                push_workspace(&mut workspaces, Path::new(path));
+            }
+        }
+    }
+    if let Some(items) = settings["lastWorkspaceSession"].as_array() {
+        for item in items {
+            if let Some(path) = item["workspacePath"].as_str() {
+                push_workspace(&mut workspaces, Path::new(path));
+            }
+        }
+    }
+    workspaces
+}
+
+fn read_settings_json() -> Option<Value> {
+    let home = if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+    } else {
+        std::env::var_os("HOME")
+    }?;
+    let path = PathBuf::from(home).join(".nibi/v2/setting.json");
+    let metadata = std::fs::metadata(&path).ok()?;
+    if metadata.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn push_workspace(workspaces: &mut Vec<PathBuf>, path: &Path) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if !absolute.is_dir() {
+        return;
+    }
+    if !workspaces.iter().any(|existing| existing == &absolute) {
+        workspaces.push(absolute);
     }
 }
 
