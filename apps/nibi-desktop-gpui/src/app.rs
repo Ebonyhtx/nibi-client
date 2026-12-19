@@ -329,6 +329,7 @@ pub struct NibiDesktopApp {
     rename_input: Entity<TextareaState>,
     reply_language_input: Entity<TextareaState>,
     session_search: Entity<TextareaState>,
+    model_search: Entity<TextareaState>,
     conversation: Entity<TextViewState>,
     plan_detail: Entity<TextViewState>,
     scroll_handle: ScrollHandle,
@@ -368,6 +369,11 @@ impl NibiDesktopApp {
         let session_search = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("搜索会话…")
+                .auto_grow(1, 1)
+        });
+        let model_search = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("搜索模型或 Provider…")
                 .auto_grow(1, 1)
         });
         let provider_key_input = cx.new(|cx| {
@@ -462,6 +468,12 @@ impl NibiDesktopApp {
                 cx.notify();
             }
         });
+        let model_search_subscription =
+            cx.subscribe_in(&model_search, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
 
         let workspace = default_workspace();
         let workspaces = recent_workspaces(&workspace);
@@ -704,6 +716,7 @@ impl NibiDesktopApp {
             rename_input,
             reply_language_input,
             session_search,
+            model_search,
             provider_key_input,
             conversation,
             plan_detail,
@@ -713,6 +726,7 @@ impl NibiDesktopApp {
                 reply_subscription,
                 rename_subscription,
                 search_subscription,
+                model_search_subscription,
             ],
         };
         app.ensure_countdown_timer(cx);
@@ -8294,9 +8308,23 @@ impl Render for NibiDesktopApp {
             self.conversation_state.model().to_owned()
         };
         let model_picker_panel: Option<AnyElement> = if self.model_menu_open {
+            let model_query = self.model_search.read(cx).value().trim().to_lowercase();
             let mut rows: Vec<AnyElement> = Vec::new();
             let mut last_provider: Option<String> = None;
             for (index, option) in self.models.iter().enumerate() {
+                if !model_query.is_empty()
+                    && !option.model.to_lowercase().contains(model_query.as_str())
+                    && !option
+                        .provider_name
+                        .to_lowercase()
+                        .contains(model_query.as_str())
+                    && !option
+                        .provider
+                        .to_lowercase()
+                        .contains(model_query.as_str())
+                {
+                    continue;
+                }
                 if last_provider.as_deref() != Some(option.provider.as_str()) {
                     rows.push(
                         div()
@@ -8341,22 +8369,45 @@ impl Render for NibiDesktopApp {
                         .px_1()
                         .text_size(px(12.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("未找到已配置的模型（provider_config.json）")
+                        .child(if self.models.is_empty() {
+                            "未找到已配置的模型（provider_config.json）"
+                        } else {
+                            "没有匹配的模型。"
+                        })
                         .into_any_element(),
                 );
             }
             Some(
                 v_flex()
-                    .id("model-picker-list")
-                    .max_h(px(240.))
-                    .overflow_y_scroll()
                     .gap_1()
                     .p_2()
                     .rounded(px(10.))
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.paper))
-                    .children(rows)
+                    .child(
+                        div()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.card))
+                            .px_2()
+                            .py_1()
+                            .child(
+                                Textarea::new(&self.model_search)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h(px(30.)),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .id("model-picker-list")
+                            .max_h(px(240.))
+                            .overflow_y_scroll()
+                            .gap_1()
+                            .children(rows),
+                    )
                     .into_any_element(),
             )
         } else {
@@ -17379,11 +17430,21 @@ impl Render for NibiDesktopApp {
                                                                 .tooltip("切换模型")
                                                                 .disabled(!model_picker_enabled)
                                                                 .on_click(cx.listener(
-                                                                    |this, _, _, cx| {
+                                                                    |this, _, window, cx| {
                                                                         this.models =
                                                                             load_model_catalog();
                                                                         this.model_menu_open =
                                                                             !this.model_menu_open;
+                                                                        if this.model_menu_open {
+                                                                            this.model_search.update(
+                                                                                cx,
+                                                                                |state, cx| {
+                                                                                    state.set_value(
+                                                                                        "", window, cx,
+                                                                                    )
+                                                                                },
+                                                                            );
+                                                                        }
                                                                         cx.notify();
                                                                     },
                                                                 )),
