@@ -3691,6 +3691,46 @@ impl NibiDesktopApp {
         }
     }
 
+    fn create_new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_new_path(&self.file_current_dir, Some("untitled.md"));
+        let workspace = self.workspace.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, window, cx| match result {
+                    Ok(Ok(Some(path))) => match files::create_text_file(&path, &workspace) {
+                        Ok(()) => {
+                            if let Some(parent) = path.parent() {
+                                app.file_current_dir = parent.to_path_buf();
+                            }
+                            app.file_error = None;
+                            app.file_notice = Some(format!(
+                                "已创建 {}",
+                                files::relative_label(&path, &workspace)
+                            ));
+                            app.refresh_file_directory(cx);
+                            app.select_file(path, window, cx);
+                        }
+                        Err(error) => {
+                            app.file_error = Some(error);
+                            cx.notify();
+                        }
+                    },
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => {
+                        app.file_error = Some(format!("打开保存对话框失败：{error}"));
+                        cx.notify();
+                    }
+                    Err(_) => {}
+                })
+                .ok();
+        })
+        .detach();
+    }
+
     fn select_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match files::read_file_preview(&path, &self.workspace) {
             Ok(preview) => {
@@ -11706,6 +11746,34 @@ impl Render for NibiDesktopApp {
                                                 this.begin_edit_file(window, cx);
                                             })),
                                     )
+                                })
+                                .when(!self.file_editing, |this| {
+                                    let path_for_copy = path.clone();
+                                    let path_for_open = path.clone();
+                                    this.child(
+                                        Button::new("file-copy-path")
+                                            .ghost()
+                                            .compact()
+                                            .label("复制路径")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    path_for_copy.to_string_lossy().into_owned(),
+                                                ));
+                                                this.file_notice =
+                                                    Some("已复制文件路径。".to_owned());
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("file-open-system")
+                                            .ghost()
+                                            .compact()
+                                            .label("系统打开")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let _ = this;
+                                                cx.open_with_system(&path_for_open);
+                                            })),
+                                    )
                                 }),
                         )
                         .children(preview_sections)
@@ -11730,6 +11798,15 @@ impl Render for NibiDesktopApp {
                                     .child(format!("工作区文件 · {relative_dir}")),
                             )
                             .child(div().flex_1())
+                            .child(
+                                Button::new("file-new")
+                                    .ghost()
+                                    .compact()
+                                    .label("新建文件")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_new_file(window, cx);
+                                    })),
+                            )
                             .child(
                                 Button::new("file-go-up")
                                     .ghost()

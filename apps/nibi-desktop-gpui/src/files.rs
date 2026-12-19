@@ -349,6 +349,29 @@ pub fn read_file_preview(path: &Path, root: &Path) -> Result<FilePreview, String
     })
 }
 
+pub fn create_text_file(path: &Path, root: &Path) -> Result<(), String> {
+    let Some(name) = path.file_name() else {
+        return Err("文件名不能为空。".to_owned());
+    };
+    if name.is_empty() {
+        return Err("文件名不能为空。".to_owned());
+    }
+    let parent = path.parent().ok_or_else(|| "缺少父目录。".to_owned())?;
+    let root_canon = fs::canonicalize(root).map_err(|error| format!("读取工作区失败：{error}"))?;
+    let parent_canon =
+        fs::canonicalize(parent).map_err(|error| format!("读取目录失败：{error}"))?;
+    if !parent_canon.starts_with(&root_canon) {
+        return Err("路径不在当前工作区内。".to_owned());
+    }
+    let target = parent_canon.join(name);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    options
+        .open(&target)
+        .map(|_| ())
+        .map_err(|error| format!("新建文件失败：{error}"))
+}
+
 pub fn save_text_file(path: &Path, root: &Path, content: &str) -> Result<(), String> {
     if !is_within_root(path, root) {
         return Err("路径不在当前工作区内。".to_owned());
@@ -363,8 +386,8 @@ pub fn save_text_file(path: &Path, root: &Path, content: &str) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_TEXT_PREVIEW_BYTES, is_within_root, list_directory, list_workspace_files,
-        parent_directory, read_file_preview, relative_label, save_text_file,
+        MAX_TEXT_PREVIEW_BYTES, create_text_file, is_within_root, list_directory,
+        list_workspace_files, parent_directory, read_file_preview, relative_label, save_text_file,
     };
     use crate::attachments::AttachmentPreview;
     use gpui_kit::ImageFormat;
@@ -407,6 +430,17 @@ mod tests {
         assert!(parent_directory(&root, &root).is_none());
         assert_eq!(relative_label(&root, &root), ".");
         assert_eq!(relative_label(&root.join("sub"), &root), "sub");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn creates_new_files_only_inside_root() {
+        let root = temp_root("create");
+        let target = root.join("new.md");
+        create_text_file(&target, &root).expect("create");
+        assert_eq!(fs::read_to_string(&target).expect("read"), "");
+        assert!(create_text_file(&target, &root).is_err());
+        assert!(create_text_file(&root.join("..").join("outside.txt"), &root).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 
