@@ -50,6 +50,9 @@ pub struct NibiDesktopApp {
     draft_mode: bool,
     sending: bool,
     stopping: bool,
+    deleting: bool,
+    rename_mode: bool,
+    delete_confirm: bool,
     config_busy: bool,
     interaction_busy: Option<String>,
     interaction_answers: BTreeMap<String, Vec<String>>,
@@ -58,6 +61,7 @@ pub struct NibiDesktopApp {
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
     interaction_reply: Entity<TextareaState>,
+    rename_input: Entity<TextareaState>,
     conversation: Entity<TextViewState>,
     scroll_handle: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -77,6 +81,12 @@ impl NibiDesktopApp {
                 .auto_grow(1, 3)
                 .submit_on_enter(true)
         });
+        let rename_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("输入新的会话标题…")
+                .auto_grow(1, 2)
+                .submit_on_enter(true)
+        });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
         let subscription = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
@@ -87,6 +97,12 @@ impl NibiDesktopApp {
             cx.subscribe_in(&interaction_reply, window, |this, _, event, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = event {
                     this.submit_interaction_reply(window, cx);
+                }
+            });
+        let rename_subscription =
+            cx.subscribe_in(&rename_input, window, |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_rename(window, cx);
                 }
             });
 
@@ -110,6 +126,9 @@ impl NibiDesktopApp {
             draft_mode: false,
             sending: false,
             stopping: false,
+            deleting: false,
+            rename_mode: false,
+            delete_confirm: false,
             config_busy: false,
             interaction_busy: None,
             interaction_answers: BTreeMap::new(),
@@ -118,9 +137,10 @@ impl NibiDesktopApp {
             status_notice: None,
             composer,
             interaction_reply,
+            rename_input,
             conversation,
             scroll_handle: ScrollHandle::new(),
-            _subscriptions: vec![subscription, reply_subscription],
+            _subscriptions: vec![subscription, reply_subscription, rename_subscription],
         };
         app.ensure_countdown_timer(cx);
         app.start_kernel(cx);
@@ -195,6 +215,9 @@ impl NibiDesktopApp {
         self.workspaces = recent_workspaces(&self.workspace);
         self.models = load_model_catalog();
         self.draft_model = None;
+        self.deleting = false;
+        self.rename_mode = false;
+        self.delete_confirm = false;
         self.sessions.clear();
         self.selected_session = None;
         self.draft_mode = false;
@@ -240,6 +263,8 @@ impl NibiDesktopApp {
         self.draft_mode = false;
         self.model_menu_open = false;
         self.draft_model = None;
+        self.rename_mode = false;
+        self.delete_confirm = false;
         self.selected_session = Some(session_id.clone());
         self.conversation_state.reset_for(&session_id);
         self.config_busy = false;
@@ -331,6 +356,9 @@ impl NibiDesktopApp {
     }
 
     fn select_session(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.deleting {
+            return;
+        }
         let Some(session) = self.sessions.get(index) else {
             return;
         };
@@ -342,12 +370,14 @@ impl NibiDesktopApp {
     }
 
     fn start_new_session(&mut self, cx: &mut Context<Self>) {
-        if self.sending {
+        if self.sending || self.deleting {
             return;
         }
         self.draft_mode = true;
         self.model_menu_open = false;
         self.draft_model = None;
+        self.rename_mode = false;
+        self.delete_confirm = false;
         self.selected_session = None;
         self.conversation_state = ConversationState::default();
         self.config_busy = false;
@@ -634,6 +664,143 @@ impl NibiDesktopApp {
                     app.stopping = false;
                     if let Err(error) = result {
                         app.status_notice = Some(format!("停止任务失败：{error}"));
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        if self.draft_mode {
+            return;
+        }
+        let title = self
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .map(|session| session.title.clone())
+            .unwrap_or_else(|| self.conversation_state.title.clone());
+        self.rename_input
+            .update(cx, |state, cx| state.set_value(title, window, cx));
+        self.rename_mode = true;
+        self.delete_confirm = false;
+        self.status_notice = None;
+        cx.notify();
+    }
+
+    fn submit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.rename_mode {
+            return;
+        }
+        let title = self.rename_input.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            self.status_notice = Some("会话标题不能为空。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.rename_mode = false;
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.rename_mode = false;
+        self.status_notice = None;
+        self.rename_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let title_for_call = title.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.rename_session(&session_for_call, &title_for_call) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    match result {
+                        Ok(_) => {
+                            if let Some(session) = app
+                                .sessions
+                                .iter_mut()
+                                .find(|session| session.id == session_id)
+                            {
+                                session.title = title.clone();
+                            }
+                            if app.selected_session.as_deref() == Some(session_id.as_str()) {
+                                app.conversation_state.title = title;
+                            }
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("重命名会话失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn delete_selected_session(&mut self, cx: &mut Context<Self>) {
+        if self.deleting || self.sending || self.stopping || self.draft_mode {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.delete_confirm = false;
+        self.rename_mode = false;
+        self.deleting = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.delete_session(&session_for_call) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.deleting = false;
+                    match result {
+                        Ok(_) => {
+                            app.sessions.retain(|session| session.id != session_id);
+                            if app.selected_session.as_deref() == Some(session_id.as_str()) {
+                                if let Some(next) =
+                                    app.sessions.first().map(|session| session.id.clone())
+                                {
+                                    app.activate_session(next, cx);
+                                } else {
+                                    app.start_new_session(cx);
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("删除会话失败：{error}"));
+                        }
                     }
                     cx.notify();
                 });
@@ -1000,9 +1167,16 @@ impl Render for NibiDesktopApp {
                 .map(|session| session.title.clone())
                 .unwrap_or_else(|| "未选择会话".to_owned())
         };
+        let delete_title = selected_title.clone();
         let status_notice = self.status_notice.clone();
         let sending = self.sending;
         let stopping = self.stopping;
+        let deleting = self.deleting;
+        let rename_mode = self.rename_mode;
+        let delete_confirm = self.delete_confirm;
+        let show_session_actions = self.selected_session.is_some() && !draft_mode;
+        let can_edit_session = show_session_actions && !deleting && !self.config_busy;
+        let can_delete_session = can_edit_session && !sending && !stopping;
         let can_stop =
             self.selected_session.is_some() && self.conversation_state.can_stop() && !stopping;
         let can_send = matches!(self.kernel_status, KernelStatus::Ready)
@@ -1658,6 +1832,30 @@ impl Render for NibiDesktopApp {
                                     ),
                             )
                             .child(div().flex_1())
+                            .when(show_session_actions, |this| {
+                                this.child(
+                                    Button::new("rename-session")
+                                        .ghost()
+                                        .compact()
+                                        .label("重命名")
+                                        .disabled(!can_edit_session)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.begin_rename(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("delete-session")
+                                        .ghost()
+                                        .compact()
+                                        .label(if deleting { "删除中…" } else { "删除" })
+                                        .disabled(!can_delete_session)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.rename_mode = false;
+                                            this.delete_confirm = !this.delete_confirm;
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new("theme-toggle")
                                     .ghost()
@@ -1691,6 +1889,98 @@ impl Render for NibiDesktopApp {
                                     ),
                             ),
                     )
+                    .when(rename_mode, |this| {
+                        this.child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_2()
+                                .px_5()
+                                .py_2()
+                                .bg(rgb(palette.accent))
+                                .border_b_1()
+                                .border_color(rgb(palette.border))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(rgb(palette.border))
+                                        .bg(rgb(palette.card))
+                                        .px_2()
+                                        .py_1()
+                                        .child(
+                                            Textarea::new(&self.rename_input)
+                                                .appearance(false)
+                                                .bordered(false)
+                                                .h(px(34.)),
+                                        ),
+                                )
+                                .child(
+                                    Button::new("rename-save")
+                                        .primary()
+                                        .compact()
+                                        .bg(rgb(palette.primary))
+                                        .text_color(rgb(palette.primary_foreground))
+                                        .label("保存")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.submit_rename(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("rename-cancel")
+                                        .secondary()
+                                        .compact()
+                                        .label("取消")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.rename_mode = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                    })
+                    .when(delete_confirm, |this| {
+                        this.child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_2()
+                                .px_5()
+                                .py_2()
+                                .bg(rgb(palette.error_bg))
+                                .border_b_1()
+                                .border_color(rgb(palette.border))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(palette.error))
+                                        .child(format!(
+                                            "确认删除会话「{delete_title}」？此操作会关闭会话并将其软删除。"
+                                        )),
+                                )
+                                .child(
+                                    Button::new("delete-cancel")
+                                        .secondary()
+                                        .compact()
+                                        .label("取消")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.delete_confirm = false;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("delete-confirm")
+                                        .secondary()
+                                        .compact()
+                                        .label("确认删除")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.delete_selected_session(cx);
+                                        })),
+                                ),
+                        )
+                    })
                     .when_some(status_notice, |this, notice| {
                         this.child(
                             div()

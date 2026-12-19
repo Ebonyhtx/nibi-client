@@ -241,6 +241,19 @@ impl KernelClient {
         self.session_command(session_id, "stop", json!({}), "停止任务")
     }
 
+    pub fn rename_session(&self, session_id: &str, title: &str) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "renameSession",
+            json!({"title": title}),
+            "重命名会话",
+        )
+    }
+
+    pub fn delete_session(&self, session_id: &str) -> Result<Value, String> {
+        self.session_command(session_id, "deleteSession", json!({}), "删除会话")
+    }
+
     pub fn resolve_interaction(
         &self,
         session_id: &str,
