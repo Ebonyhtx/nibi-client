@@ -8424,17 +8424,47 @@ impl Render for NibiDesktopApp {
 
         let mut workspace_items = Vec::new();
         if self.workspace_menu_open {
-            for workspace in &self.workspaces {
+            let entity = cx.entity();
+            workspace_items.push(
+                SidebarMenuItem::new("打开文件夹…")
+                    .id("workspace-open-folder")
+                    .icon(IconName::Folder)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.pick_workspace_directory(cx);
+                    })),
+            );
+            for (index, workspace) in self.workspaces.iter().enumerate() {
                 let active = workspace == &self.workspace;
                 let target = workspace.clone();
-                workspace_items.push(
-                    SidebarMenuItem::new(workspace_display_name(workspace))
-                        .icon(IconName::Folder)
-                        .active(active)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.switch_workspace(target.clone(), cx);
-                        })),
-                );
+                let mut item = SidebarMenuItem::new(workspace_display_name(workspace))
+                    .id(format!("workspace-item-{index}"))
+                    .icon(IconName::Folder)
+                    .active(active)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_workspace(target.clone(), cx);
+                    }));
+                if !active {
+                    let remove_target = workspace.clone();
+                    let entity = entity.clone();
+                    item = item.suffix(move |_window, _cx| {
+                        Button::new(format!("workspace-remove-{index}"))
+                            .ghost()
+                            .compact()
+                            .label("移除")
+                            .tooltip("从最近打开中移除")
+                            .on_click({
+                                let remove_target = remove_target.clone();
+                                let entity = entity.clone();
+                                move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    entity.update(cx, |this, cx| {
+                                        this.remove_recent_workspace(&remove_target, cx);
+                                    });
+                                }
+                            })
+                    });
+                }
+                workspace_items.push(item);
             }
         }
 
@@ -8632,7 +8662,62 @@ impl Render for NibiDesktopApp {
                 ),
             );
 
+        let onboarding_overlay: Option<AnyElement> = self.workspace_onboarding.then(|| {
+            let fallback_name = workspace_display_name(&self.workspace);
+            h_flex()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .bg(rgb(palette.paper))
+                .child(
+                    v_flex()
+                        .w(px(520.))
+                        .gap_3()
+                        .p_8()
+                        .rounded(px(16.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.card))
+                        .child(div().text_size(px(22.)).font_bold().child("欢迎使用 NIBI"))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("选择一个本地文件夹作为工作区，开始你的第一个任务。"),
+                        )
+                        .child(
+                            Button::new("onboarding-pick-folder")
+                                .primary()
+                                .bg(rgb(palette.primary))
+                                .text_color(rgb(palette.primary_foreground))
+                                .label("选择文件夹…")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.pick_workspace_directory(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("onboarding-use-default")
+                                .ghost()
+                                .compact()
+                                .label("暂不选择（本次使用默认目录）")
+                                .tooltip(format!("跳过引导，本次使用 {fallback_name}"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dismiss_workspace_onboarding(cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("之后可从左下角工作区菜单打开其他文件夹，或从最近项目中移除条目。"),
+                        ),
+                )
+                .into_any_element()
+        });
+
         h_flex()
+            .relative()
             .size_full()
             .bg(rgb(palette.paper))
             .text_color(rgb(palette.ink))
@@ -9775,6 +9860,7 @@ impl Render for NibiDesktopApp {
                         ),
                     ),
             )
+            .when_some(onboarding_overlay, |this, overlay| this.child(overlay))
     }
 }
 

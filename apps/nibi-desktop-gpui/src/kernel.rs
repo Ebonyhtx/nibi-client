@@ -1680,45 +1680,6 @@ impl KernelClient {
     }
 }
 
-pub fn recent_workspaces(current: &Path) -> Vec<PathBuf> {
-    let mut workspaces = vec![current.to_path_buf()];
-    let Some(settings) = read_settings_json() else {
-        return workspaces;
-    };
-    if let Some(items) = settings["recentProjects"].as_array() {
-        for item in items {
-            if let Some(path) = item.as_str() {
-                push_workspace(&mut workspaces, Path::new(path));
-            }
-        }
-    }
-    if let Some(items) = settings["lastWorkspaceSession"].as_array() {
-        for item in items {
-            if let Some(path) = item["workspacePath"].as_str() {
-                push_workspace(&mut workspaces, Path::new(path));
-            }
-        }
-    }
-    workspaces
-}
-
-fn read_settings_json() -> Option<Value> {
-    crate::settings::raw_json()
-}
-
-fn push_workspace(workspaces: &mut Vec<PathBuf>, path: &Path) {
-    if path.as_os_str().is_empty() {
-        return;
-    }
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    if !absolute.is_dir() {
-        return;
-    }
-    if !workspaces.iter().any(|existing| existing == &absolute) {
-        workspaces.push(absolute);
-    }
-}
-
 pub fn default_workspace() -> PathBuf {
     let raw = std::env::var_os("NIBI_WORKSPACE")
         .map(PathBuf::from)

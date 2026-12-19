@@ -91,12 +91,26 @@ pub(crate) fn raw_json() -> Option<Value> {
 }
 
 pub fn update_field(key: &str, value: Option<Value>) -> Result<(), String> {
+    update_if_changed(|root| {
+        let before = root.clone();
+        apply_field(root, key, value);
+        *root != before
+    })
+    .map(|_| ())
+}
+
+/// 读-改-写 `setting.json`；仅当 `mutate` 返回 `true` 时原子替换落盘。
+pub(crate) fn update_if_changed(mutate: impl FnOnce(&mut Value) -> bool) -> Result<bool, String> {
     let path = config_path().ok_or_else(|| "找不到用户目录".to_owned())?;
     let mut root = read_value(&path)
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
-    apply_field(&mut root, key, value);
-    write_value(&path, &root)
+    let changed = mutate(&mut root);
+    if !changed {
+        return Ok(false);
+    }
+    write_value(&path, &root)?;
+    Ok(true)
 }
 
 fn apply_field(root: &mut Value, key: &str, value: Option<Value>) {

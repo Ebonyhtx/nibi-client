@@ -48,7 +48,6 @@ use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace
 use crate::host::{Host, HostEvent};
 use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, SendTextExtras, default_workspace,
-    recent_workspaces,
 };
 use crate::launch::{DeepLinkRoute, LaunchRequest, LaunchRoute};
 use crate::mentions;
@@ -85,6 +84,7 @@ use crate::workflows::{
     parse_workflow_node_result, parse_workflow_run_events, parse_workflow_run_workspace,
     parse_workflow_runs, saved_workflow_args_to_json,
 };
+use crate::workspace;
 use smol::channel::Receiver;
 
 #[derive(Debug, Clone)]

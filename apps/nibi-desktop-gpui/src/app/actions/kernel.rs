@@ -448,8 +448,28 @@ impl NibiDesktopApp {
             cx.notify();
             return;
         }
+        let Some(workspace) = crate::workspace::valid_workspace(&workspace) else {
+            self.status_notice = Some(format!(
+                "无法打开工作区（需要本机存在的绝对目录）：{}",
+                workspace.display()
+            ));
+            cx.notify();
+            return;
+        };
         self.workspace = workspace;
-        self.workspaces = recent_workspaces(&self.workspace);
+        self.workspace_onboarding = false;
+        self.file_current_dir = self.workspace.clone();
+        let persistence_error = match crate::workspace::record_workspace_opened(&self.workspace) {
+            Ok(_) => None,
+            Err(error) => {
+                crate::logging::warn("workspace", &format!("保存工作区历史失败：{error}"));
+                Some(error)
+            }
+        };
+        self.workspaces = crate::workspace::recent_workspaces(
+            &self.workspace,
+            crate::settings::raw_json().as_ref(),
+        );
         self.models = load_model_catalog();
         self.draft_model = None;
         self.deleting = false;
@@ -483,7 +503,7 @@ impl NibiDesktopApp {
         self.feedback_busy = false;
         self.conversation_state = ConversationState::default();
         self.reset_conversation_render_queue(true);
-        self.status_notice = None;
+        self.status_notice = persistence_error.map(|error| format!("保存工作区历史失败：{error}"));
         self.resource_panel_open = false;
         self.resource_loading = false;
         self.resource_error = None;

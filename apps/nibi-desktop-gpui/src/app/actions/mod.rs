@@ -14,3 +14,4 @@ mod settings;
 mod subagents;
 mod turns;
 mod workflows;
+mod workspace;

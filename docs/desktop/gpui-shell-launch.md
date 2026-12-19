@@ -32,7 +32,7 @@
 | 分享导入 | 仅 `nibi://share/import?code=...`；`code` 为 1–512 位 `[A-Za-z0-9._~-]` | 加入 `pending_share_imports` 队列（去重、最多 8 条）并提示；待 H13 消费 |
 | 其他 | 其余 `nibi:` URL | 提示“无法识别的 NIBI 链接” |
 
-工作区校验（`is_valid_local_workspace_directory`）：非空、无 NUL、拒绝 UNC/网络路径（`\\`/`//`，在文件系统探测之前）、绝对路径、目录存在。GPUI 当前直接切换到校验通过的目录；Electron 在切换前的确认弹窗属于后续 UI 补全项（见迁移计划 W1-06）。
+工作区校验（`is_valid_local_workspace_directory`）：非空、无 NUL、拒绝 UNC/网络路径（`\\`/`//`，在文件系统探测之前）、绝对路径、目录存在。深链/`--open-workspace` 直接切换到校验通过的目录；原生目录选择、首次启动引导与最近项目持久化见 `docs/desktop/gpui-workspace.md`（W1-06）。
 
 ## 3. 安装器注册占位（尚未随 GPUI 打包实现）
 

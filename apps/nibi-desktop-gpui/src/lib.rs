@@ -36,3 +36,4 @@ mod task_index;
 mod theme;
 mod usage;
 mod workflows;
+mod workspace;

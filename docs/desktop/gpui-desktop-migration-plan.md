@@ -72,7 +72,7 @@
 | V4 命令 | 36 个全部有包装，10 个只发送部分可选字段 | `schema/nibi-commands.json`、`kernel.rs` |
 | 反向请求 | 基线 19 个中只应答 2 个；W1-01/W1-02 已由路由器统一应答或显式拒绝（pending/超时/取消） | `src/reverse.rs`、`src/credentials.rs` |
 | 出站通知 | 基线只处理 storageState/frame；W0-08 已补 lifecycle/telemetry；W1-01 增加反向取消通知消费 | `kernel.rs`、`notifications.rs`、`reverse.rs` |
-| 测试 | 92 个 `#[test]`（89 active、3 ignored） | 各模块测试；无 UI 状态/异步测试 |
+| 测试 | 142 个 `#[test]`（139 active、3 ignored）+ fake-kernel 契约 4 项 | 各模块测试；无 UI 状态/异步测试（W1-06 起含 workspace 持久化 6 项） |
 | CI | 基线仅 Windows；W0-11 已扩为 Windows/macOS/Linux `fmt/clippy/test/build --locked` + supply-chain（cargo deny/audit、test-support 门禁），path filter 纳入内核协议/共享契约 | `.github/workflows/gpui-desktop.yml` |
 | 原生壳 | 无单实例/深链/托盘/通知/菜单/快捷键/多窗口/日志/崩溃/更新器 | `main.rs` 仅一个窗口 |
 | Windows 形态 | 无 `windows_subsystem`、无图标/版本/AUMID、内核 spawn 未隐藏控制台 | `main.rs`、`kernel.rs` |
@@ -200,7 +200,7 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | W1-03 | AppControl 协议 | 7 个 `appControl/*` 请求路由：项目列表、打开会话、归档/置顶、sessionCreated/Archived、cancel；幂等/请求 ID | W1-01/W1-04 | [ ] |
 | W1-04 | 任务索引 SQLite 迁移 | `tasks-index.sqlite` 建表/迁移；`gpui-task-index.json` 导入；单实例单写者；元数据同步 | W0-02 | [ ] |
 | W1-05 | 项目/分组/未读/自动归档 | 项目 CRUD/多根、分组 CRUD/拖拽、置顶/归档、未读权威与查看态、自动归档含取消归档例外、删除全部归档、任务搜索 | W1-04 | [ ] |
-| W1-06 | 工作区选择与最近项目 | 原生目录选择、首次启动引导、最近项目/最后会话持久化、移除最近项目、写回 `setting.json` | W0-02 | [ ] |
+| W1-06 | 工作区选择与最近项目 | 原生目录选择、首次启动引导、最近项目/最后会话持久化、移除最近项目、写回 `setting.json` | W0-02 | [x] |
 | W1-07 | Composer 完整化 | 拖拽入窗；附件上传事务/状态机/进度/重试/取消/并发；PDF 分块与页引用；rich chips/@；提示历史；补齐 10 个命令缺失字段 | W1-01/W0-08 | [ ] |
 | W1-08 | 受管 Worktree | `createSession.cwd/worktreeCreation`、`forkAssistant.targetCwd`、创建失败重试/继续/忽略、worktree 面板/list/remove/prune、HostQuitBlocker、worktree_root | W1-04 | [ ] |
 | W1-09 | 终端 PTY | Windows ConPTY / Unix PTY；多 tab、resize、输入、退出清理、工作区隔离、Shell 探测、链接、主题 | W0-01 | [ ] |
@@ -436,3 +436,4 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 2026-12-20 | W0-11 CI 三平台与依赖门禁完成 | `gpui-desktop.yml` 扩为 windows/macos/ubuntu 矩阵（fmt/clippy/test/build --locked，Linux 安装桌面构建依赖），新增 supply-chain job（`cargo deny check` + `cargo audit` + 断言 `test-support` 不在 normal/build 依赖）；path filter 纳入 `kernel/crates/{protocol-nibi,protocol-core,kernel-api}/**`；新增 `apps/nibi-desktop-gpui/deny.toml`（与 kernel 同允许集合/来源策略，豁免 5 条无升级路径的 unmaintained 公告）；`build.rs`/winresource 改为 Windows 目标构建依赖 |
 | 2026-12-20 | W1-01 反向请求路由器完成 | 新增 `src/reverse.rs`：内核读取线程按 `id`+`method` 分发，统一 `-32601/-32602/-32603` 线形；Provider headers pending map（key=`workspaceKey+sessionId+requestId`）+ 170 s 超时 + `interaction/providerRuntimeHeadersCancelled` 取消，迟到结果丢弃；接入 runtime preferences/readReplyLanguage（参数校验）、`subagents/readRuntimeConfig` 内置回退、browser list 空列表/execute `backend_unavailable`、automation list/check 最小应答、topic/bot 不可用错误、AppControl 7 方法信封校验与 `cancel`/`sessionCreated` ack；见 `docs/desktop/gpui-reverse-requests.md`；fake-kernel 新增 8 条反向请求契约用例 |
 | 2026-12-20 | W1-02 Provider runtime headers 完成 | `interaction/requestProviderRuntimeHeaders` 严格校验（accountAccess/账号访问/64 位指纹）、后台解析并回 `headersApplied`/`requestAuth`；新增 `src/credentials.rs` 只读解密 `enc:v2`（machine/credential-v2.key 或 `NIBI_CREDENTIAL_SECRET`）、`enc:v1` 与明文，缺密钥 fail-closed 且不创建密钥文件；NIBI 4.3.0 内置模板已无账号型 Provider（套餐层下线），以真实 `enc:v2` 加密凭据 fixture 验证 `start-plan` 成功/失败；取消/超时/跨 workspace 隔离单测 6 项；`cargo fmt`/`clippy --all-targets -D warnings`/`test --locked` 通过（136 passed / 3 ignored；fake-kernel 4 passed） |
+| 2026-12-20 | W1-06 工作区选择与最近项目完成 | 新增 `src/workspace.rs`：启动解析（显式启动路径 > `lastActiveWorkspace` > 旧 `lastWorkspaceSession`/`lastActiveTabIndex` > `recentProjects`，均无有效目录时首次启动引导并落到 `<dataBaseDir>/.nibi/workspace/default`）；`rfd 0.18` 原生目录选择（Windows IFileOpenDialog / macOS NSOpenPanel / Linux XDG Portal）；`setting.json` 原子读改写 `update_if_changed`，打开/切换写入 `recentProjects`（去重、≤10）+ `lastWorkspaceSession`（保留远端条目）+ `lastActiveWorkspace`/`lastActiveTabIndex`；工作区菜单新增「打开文件夹…」与最近项目「移除」（只删历史、不删目录/会话）；新增首次启动欢迎浮层；见 `docs/desktop/gpui-workspace.md`；`cargo fmt`/`clippy --all-targets -D warnings`/`test --locked` 通过（142 passed / 3 ignored；fake-kernel 4 passed）；`cargo deny check` ok、`cargo audit` 5 条已允许警告 |

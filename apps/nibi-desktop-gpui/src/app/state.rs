@@ -9,6 +9,7 @@ pub struct NibiDesktopApp {
     pub(super) workspace: PathBuf,
     pub(super) workspaces: Vec<PathBuf>,
     pub(super) workspace_menu_open: bool,
+    pub(super) workspace_onboarding: bool,
     pub(super) models: Vec<ModelOption>,
     pub(super) model_menu_open: bool,
     pub(super) draft_model: Option<ModelOption>,
@@ -435,26 +436,40 @@ impl NibiDesktopApp {
             async {}
         });
 
-        let mut workspace = default_workspace();
-        let requested_workspace = match pending_launch.route() {
-            Some(LaunchRoute::OpenWorkspace(path)) => Some(path),
+        let mut requested_workspace = match pending_launch.route() {
+            Some(LaunchRoute::OpenWorkspace(path)) => Some(PathBuf::from(path)),
             Some(LaunchRoute::DeepLink(DeepLinkRoute::WorkspaceOpen {
                 path: Some(path), ..
-            })) => Some(path),
+            })) => Some(PathBuf::from(path)),
             _ => None,
         };
-        if let Some(path) = requested_workspace.as_deref()
-            && crate::launch::is_valid_local_workspace_directory(path)
-        {
-            workspace = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
+        if requested_workspace.is_none() {
+            requested_workspace = std::env::var_os("NIBI_WORKSPACE").map(PathBuf::from);
         }
+        let settings_json = settings::raw_json();
+        let startup = workspace::resolve_startup_workspace(
+            settings_json.as_ref(),
+            requested_workspace.as_deref(),
+            &default_workspace(),
+        );
+        let workspace_onboarding = startup.onboarding;
+        let workspace = if workspace_onboarding {
+            workspace::default_conversation_workspace().unwrap_or(startup.workspace)
+        } else {
+            startup.workspace
+        };
         let host = Host::new(workspace.clone());
-        let workspaces = recent_workspaces(&workspace);
+        if !workspace_onboarding && let Err(error) = workspace::record_workspace_opened(&workspace)
+        {
+            crate::logging::warn("workspace", &format!("保存工作区历史失败：{error}"));
+        }
+        let workspaces = workspace::recent_workspaces(&workspace, settings::raw_json().as_ref());
         let initial_file_dir = workspace.clone();
         let mut app = Self {
             workspace,
             workspaces,
             workspace_menu_open: false,
+            workspace_onboarding,
             models: load_model_catalog(),
             model_menu_open: false,
             draft_model: None,
