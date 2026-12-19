@@ -30,14 +30,18 @@ use crate::kernel::{
 };
 use crate::model::{
     BackgroundOutputView, ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView,
-    SessionFilter, SessionSummary, TurnChangeEntry, compact_tokens, format_elapsed,
-    parse_background_bash_output, parse_file_changes_report, parse_rewind_preview,
+    SessionFilter, SessionSummary, TurnChangeEntry, compact_tokens, format_attachment_bytes,
+    format_elapsed, parse_background_bash_output, parse_file_changes_report, parse_rewind_preview,
 };
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::plans::{PlanHistory, parse_plan_history};
 use crate::providers::{self, ProviderEntry, ProviderTemplate};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
+use crate::storage::{
+    StorageMeasure, StoragePurgeResult, default_storage_selection, parse_storage_measure,
+    parse_storage_purge,
+};
 use crate::subagents::{SubagentDirectory, parse_subagent_directory};
 use crate::theme;
 use crate::usage::{
@@ -90,6 +94,15 @@ pub struct NibiDesktopApp {
     debug_error: Option<String>,
     debug_snapshot: SessionDebug,
     debug_processes: Vec<ChildProcessEntry>,
+    storage_panel_open: bool,
+    storage_loading: bool,
+    storage_purging: bool,
+    storage_error: Option<String>,
+    storage_measure: Option<StorageMeasure>,
+    storage_selected_sessions: BTreeSet<String>,
+    storage_selected_directories: BTreeSet<String>,
+    storage_confirm: bool,
+    storage_result: Option<StoragePurgeResult>,
     artifact_panel_open: bool,
     subagent_panel_open: bool,
     subagent_loading: bool,
@@ -286,6 +299,15 @@ impl NibiDesktopApp {
             debug_error: None,
             debug_snapshot: SessionDebug::default(),
             debug_processes: Vec::new(),
+            storage_panel_open: false,
+            storage_loading: false,
+            storage_purging: false,
+            storage_error: None,
+            storage_measure: None,
+            storage_selected_sessions: BTreeSet::new(),
+            storage_selected_directories: BTreeSet::new(),
+            storage_confirm: false,
+            storage_result: None,
             artifact_panel_open: false,
             subagent_panel_open: false,
             subagent_loading: false,
@@ -431,6 +453,7 @@ impl NibiDesktopApp {
         self.workflow_scope = WorkflowScope::Project;
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
+        self.reset_storage_panel();
         self.subagent_panel_open = false;
         self.subagent_loading = false;
         self.subagent_loading_more = false;
@@ -2553,6 +2576,195 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn reset_storage_panel(&mut self) {
+        self.storage_panel_open = false;
+        self.storage_loading = false;
+        self.storage_purging = false;
+        self.storage_error = None;
+        self.storage_measure = None;
+        self.storage_selected_sessions.clear();
+        self.storage_selected_directories.clear();
+        self.storage_confirm = false;
+        self.storage_result = None;
+    }
+
+    fn toggle_storage_panel(&mut self, cx: &mut Context<Self>) {
+        self.storage_panel_open = !self.storage_panel_open;
+        if self.storage_panel_open {
+            self.storage_confirm = false;
+            self.storage_result = None;
+            self.storage_error = None;
+            self.refresh_storage(cx);
+        } else {
+            self.storage_confirm = false;
+        }
+        cx.notify();
+    }
+
+    fn refresh_storage(&mut self, cx: &mut Context<Self>) {
+        if self.storage_loading || self.storage_purging {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.storage_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let mut session_ids: Vec<String> = self
+            .sessions
+            .iter()
+            .map(|session| session.id.clone())
+            .collect();
+        if let Some(selected) = &self.selected_session
+            && !session_ids.contains(selected)
+        {
+            session_ids.push(selected.clone());
+        }
+        let running: BTreeSet<String> = self
+            .sessions
+            .iter()
+            .filter(|session| session.is_running())
+            .map(|session| session.id.clone())
+            .collect();
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        self.storage_loading = true;
+        self.storage_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.storage_measure(&session_ids, &workspace)?;
+                    Ok::<_, String>(parse_storage_measure(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.storage_loading = false;
+                    match result {
+                        Ok(measure) => {
+                            let (sessions, directories) =
+                                default_storage_selection(&measure, &running);
+                            app.storage_selected_sessions = sessions;
+                            app.storage_selected_directories = directories;
+                            app.storage_measure = Some(measure);
+                            app.storage_error = None;
+                            app.storage_confirm = false;
+                        }
+                        Err(error) => {
+                            app.storage_error = Some(format!("测量存储占用失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn storage_selection(&self) -> (Vec<String>, Vec<String>, u64) {
+        let sessions: Vec<String> = self.storage_selected_sessions.iter().cloned().collect();
+        let directories: Vec<String> = self.storage_selected_directories.iter().cloned().collect();
+        let bytes = self
+            .storage_measure
+            .as_ref()
+            .map(|measure| {
+                let session_bytes: u64 = measure
+                    .sessions
+                    .iter()
+                    .filter(|entry| self.storage_selected_sessions.contains(&entry.session_id))
+                    .map(|entry| entry.bytes)
+                    .sum();
+                let memory_bytes: u64 = measure
+                    .memory
+                    .iter()
+                    .filter(|entry| {
+                        self.storage_selected_directories
+                            .contains(&entry.workspace_path)
+                    })
+                    .map(|entry| entry.bytes)
+                    .sum();
+                session_bytes + memory_bytes
+            })
+            .unwrap_or(0);
+        (sessions, directories, bytes)
+    }
+
+    fn execute_storage_purge(&mut self, cx: &mut Context<Self>) {
+        if self.storage_purging || self.storage_loading {
+            return;
+        }
+        let (sessions, directories, _) = self.storage_selection();
+        if sessions.is_empty() && directories.is_empty() {
+            self.storage_confirm = false;
+            self.storage_error = Some("请先选择要清理的会话或目录。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.storage_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.storage_purging = true;
+        self.storage_confirm = false;
+        self.storage_error = None;
+        cx.spawn(async move |this, cx| {
+            let session_ids_for_call = sessions.clone();
+            let directories_for_call = directories.clone();
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        client.storage_purge(&session_ids_for_call, &directories_for_call)
+                    })
+                    .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.storage_purging = false;
+                    match result {
+                        Ok(value) => {
+                            let parsed = parse_storage_purge(&value);
+                            for deleted in &parsed.deleted {
+                                app.sessions
+                                    .retain(|session| session.id != deleted.session_id);
+                                app.storage_selected_sessions.remove(&deleted.session_id);
+                            }
+                            if let Some(selected) = app.selected_session.clone()
+                                && parsed
+                                    .deleted
+                                    .iter()
+                                    .any(|entry| entry.session_id == selected)
+                            {
+                                if let Some(next) = app.sessions.first().map(|s| s.id.clone()) {
+                                    app.activate_session(next, cx);
+                                } else {
+                                    app.start_new_session(cx);
+                                }
+                            }
+                            app.storage_result = Some(parsed);
+                            app.storage_error = None;
+                            app.refresh_storage(cx);
+                        }
+                        Err(error) => {
+                            app.storage_error = Some(format!("清理存储失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn toggle_account_panel(&mut self, cx: &mut Context<Self>) {
         self.account_panel_open = !self.account_panel_open;
         if self.account_panel_open {
@@ -4648,14 +4860,33 @@ impl Render for NibiDesktopApp {
                             .justify_between()
                             .child(div().font_bold().child("设置"))
                             .child(
-                                Button::new("settings-close")
-                                    .ghost()
-                                    .compact()
-                                    .label("收起")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.settings_menu_open = false;
-                                        cx.notify();
-                                    })),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        Button::new("settings-open-storage")
+                                            .secondary()
+                                            .compact()
+                                            .label("存储清理…")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.settings_menu_open = false;
+                                                if !this.storage_panel_open {
+                                                    this.toggle_storage_panel(cx);
+                                                } else {
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("settings-close")
+                                            .ghost()
+                                            .compact()
+                                            .label("收起")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.settings_menu_open = false;
+                                                cx.notify();
+                                            })),
+                                    ),
                             ),
                     )
                     .child(
@@ -6954,6 +7185,423 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let storage_panel: Option<AnyElement> = if self.storage_panel_open {
+            let busy = self.storage_loading || self.storage_purging;
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.storage_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if self.storage_loading && self.storage_measure.is_none() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在测量存储占用…")
+                        .into_any_element(),
+                );
+            }
+            if let Some(result) = self.storage_result.clone() {
+                let mut detail_lines = vec![format!(
+                    "已释放 {} · 删除 {} 个会话 · 清理 {} 个目录",
+                    result.freed_label(),
+                    result.deleted.len(),
+                    result.memory.len()
+                )];
+                if !result.kept.is_empty() {
+                    detail_lines.push(format!(
+                        "保留：{}",
+                        result
+                            .kept
+                            .iter()
+                            .map(|entry| format!(
+                                "{}（{}）",
+                                entry.session_id,
+                                entry.reason_label()
+                            ))
+                            .collect::<Vec<_>>()
+                            .join("；")
+                    ));
+                }
+                if !result.failed.is_empty() {
+                    detail_lines.push(format!(
+                        "失败：{}",
+                        result
+                            .failed
+                            .iter()
+                            .map(|entry| format!("{}（{}）", entry.target_label(), entry.code))
+                            .collect::<Vec<_>>()
+                            .join("；")
+                    ));
+                }
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.accent))
+                        .children(
+                            detail_lines.into_iter().map(|line| {
+                                div().text_size(px(11.)).child(line).into_any_element()
+                            }),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if let Some(measure) = self.storage_measure.as_ref() {
+                sections.push(
+                    div()
+                        .font_bold()
+                        .text_size(px(12.))
+                        .child(format!("会话存储 · {}", measure.sessions.len()))
+                        .into_any_element(),
+                );
+                if measure.sessions.is_empty() {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("未发现可清理的会话存储。")
+                            .into_any_element(),
+                    );
+                } else {
+                    let mut rows: Vec<AnyElement> = Vec::new();
+                    for entry in &measure.sessions {
+                        let session_id = entry.session_id.clone();
+                        let toggle_id = session_id.clone();
+                        let title = self
+                            .sessions
+                            .iter()
+                            .find(|session| session.id == session_id)
+                            .map(|session| session.title.clone())
+                            .unwrap_or_else(|| session_id.clone());
+                        let running = self
+                            .sessions
+                            .iter()
+                            .any(|session| session.id == session_id && session.is_running());
+                        let selected = self.storage_selected_sessions.contains(&session_id);
+                        rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(if selected {
+                                    palette.primary
+                                } else {
+                                    palette.border
+                                }))
+                                .when(selected, |this| this.bg(rgb(palette.accent)))
+                                .child(
+                                    Button::new(format!("storage-session-{session_id}"))
+                                        .ghost()
+                                        .compact()
+                                        .label(if selected { "☑" } else { "☐" })
+                                        .disabled(running || busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this.storage_selected_sessions.contains(&toggle_id) {
+                                                this.storage_selected_sessions.remove(&toggle_id);
+                                            } else {
+                                                this.storage_selected_sessions
+                                                    .insert(toggle_id.clone());
+                                            }
+                                            this.storage_confirm = false;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(12.))
+                                                .font_bold()
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    session_id,
+                                                    entry.size_label()
+                                                )),
+                                        ),
+                                )
+                                .when(running, |this| {
+                                    this.child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child("运行中，不可清理"),
+                                    )
+                                })
+                                .into_any_element(),
+                        );
+                    }
+                    sections.push(
+                        div()
+                            .id("storage-sessions-scroll")
+                            .max_h(px(180.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(rows))
+                            .into_any_element(),
+                    );
+                }
+                sections.push(
+                    div()
+                        .font_bold()
+                        .text_size(px(12.))
+                        .child(format!("工作区记忆 · {}", measure.memory.len()))
+                        .into_any_element(),
+                );
+                if measure.memory.is_empty() {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("未发现可清理的工作区记忆文件。")
+                            .into_any_element(),
+                    );
+                } else {
+                    let mut rows: Vec<AnyElement> = Vec::new();
+                    for (index, entry) in measure.memory.iter().enumerate() {
+                        let path = entry.workspace_path.clone();
+                        let toggle_path = path.clone();
+                        let selected = self
+                            .storage_selected_directories
+                            .contains(&entry.workspace_path);
+                        rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(if selected {
+                                    palette.primary
+                                } else {
+                                    palette.border
+                                }))
+                                .when(selected, |this| this.bg(rgb(palette.accent)))
+                                .child(
+                                    Button::new(format!("storage-dir-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label(if selected { "☑" } else { "☐" })
+                                        .disabled(busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this
+                                                .storage_selected_directories
+                                                .contains(&toggle_path)
+                                            {
+                                                this.storage_selected_directories
+                                                    .remove(&toggle_path);
+                                            } else {
+                                                this.storage_selected_directories
+                                                    .insert(toggle_path.clone());
+                                            }
+                                            this.storage_confirm = false;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(12.))
+                                                .child(path),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(entry.size_label()),
+                                        ),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    sections.push(
+                        div()
+                            .id("storage-directories-scroll")
+                            .max_h(px(120.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(rows))
+                            .into_any_element(),
+                    );
+                }
+                let (_, _, selected_bytes) = self.storage_selection();
+                let selected_count =
+                    self.storage_selected_sessions.len() + self.storage_selected_directories.len();
+                let has_selection = selected_count > 0;
+                if self.storage_purging {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("正在清理所选数据…")
+                            .into_any_element(),
+                    );
+                } else if self.storage_confirm {
+                    sections.push(
+                        v_flex()
+                            .gap_2()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.error))
+                            .bg(rgb(palette.error_bg))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(palette.error))
+                                    .child(format!(
+                                        "确认永久删除所选数据？共 {selected_count} 项、{}；此操作不可恢复。",
+                                        format_attachment_bytes(selected_bytes)
+                                    )),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("storage-confirm-execute")
+                                            .secondary()
+                                            .compact()
+                                            .label("确认清理")
+                                            .disabled(busy)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.execute_storage_purge(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("storage-confirm-cancel")
+                                            .ghost()
+                                            .compact()
+                                            .label("取消")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.storage_confirm = false;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            )
+                            .into_any_element(),
+                    );
+                } else {
+                    sections.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("storage-purge-request")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!(
+                                        "清理所选（{selected_count} 项 · {}）",
+                                        format_attachment_bytes(selected_bytes)
+                                    ))
+                                    .disabled(busy || !has_selection)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.storage_selected_sessions.is_empty()
+                                            && this.storage_selected_directories.is_empty()
+                                        {
+                                            return;
+                                        }
+                                        this.storage_confirm = true;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("运行中或被引用的会话由内核保留；清理不可恢复。"),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_bold()
+                                    .child(match self.storage_measure.as_ref() {
+                                        Some(measure) => format!(
+                                            "存储清理 · {}",
+                                            format_attachment_bytes(measure.total_bytes())
+                                        ),
+                                        None => "存储清理".to_owned(),
+                                    }),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("storage-refresh")
+                                    .ghost()
+                                    .compact()
+                                    .label(if self.storage_loading {
+                                        "测量中…"
+                                    } else {
+                                        "重新测量"
+                                    })
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_storage(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("storage-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .disabled(self.storage_purging)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.storage_panel_open = false;
+                                        this.storage_confirm = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("storage-panel-scroll")
+                            .max_h(px(420.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let plans_panel: Option<AnyElement> = if self.plans_panel_open {
             let plans = &self.plan_history;
             let selected = self
@@ -9154,6 +9802,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(attachment_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(storage_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()

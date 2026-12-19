@@ -466,6 +466,35 @@ impl KernelClient {
         self.request("process/childProcesses", json!({}))
     }
 
+    pub fn storage_measure(
+        &self,
+        session_ids: &[String],
+        workspace: &Path,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/storage/sessionData/measure",
+            json!({
+                "sessionIds": session_ids,
+                "directories": [{"workspacePath": workspace_key(workspace)}],
+            }),
+        )
+    }
+
+    pub fn storage_purge(
+        &self,
+        session_ids: &[String],
+        directories: &[String],
+    ) -> Result<Value, String> {
+        let directories: Vec<Value> = directories
+            .iter()
+            .map(|path| json!({"workspacePath": path}))
+            .collect();
+        self.request(
+            "v4/storage/sessionData/purge",
+            json!({"sessionIds": session_ids, "directories": directories}),
+        )
+    }
+
     pub fn conversation_plans(&self, session_id: &str) -> Result<Value, String> {
         self.request("v4/conversation/plans", json!({"sessionId": session_id}))
     }

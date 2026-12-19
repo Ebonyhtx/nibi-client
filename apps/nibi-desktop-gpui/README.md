@@ -37,6 +37,7 @@ cargo run
 - 输入框以 `/` 开头时展示 `workspace/readPresentation` 返回的斜杠命令目录（内置 `goal`/`workflow`/`compact`/`init` 与工作区自定义命令），按前缀过滤，点击填入命令名。
 - 顶栏「用量」面板在「本会话 / 近 7 天 / 近 30 天 / 全部」间切换，读取 `v4/conversation/usage` 与 `v4/usage/stats`，展示 Token / 缓存 / 请求 / 错误率 / 活跃天数以及模型与工具用量排行。
 - 顶栏「改动」面板汇总会话各轮的文件改动摘要（轮头 `fileChanges`），选中某一轮后读取 `v4/conversation/fileChanges` 展示逐文件增删行、写入次数/工具与补丁预览（长补丁截断提示）；可回退轮次同时读取 `v4/conversation/fileRewindPreview`，列出可安全回退 / 无法回退 / 将忽略的文件，并在二次确认后通过 `applyFileRewind` 仅回退文件（不改聊天记录）。
+- 设置面板的「存储清理…」打开存储清理面板：通过 `v4/storage/sessionData/measure` 测量当前工作区会话存储（含后代会话）与工作区记忆占用，默认勾选非运行中且有字节的会话与有字节的目录（运行中会话不可勾选）；经二次确认后调用 `v4/storage/sessionData/purge` 永久删除所选数据，并展示释放字节数、内核保留项（运行中/被引用）与失败项。
 - 内核进程退出或存储启动失败时，顶栏显示错误状态与「重连」按钮，重置本页会话状态并重新拉起内核。
 - 侧栏底部「NIBI 账号」按钮打开账号面板：通过 `nibi-rs login --no-browser --json` 的 Device Flow 登录（展示设备码与验证链接、可打开浏览器/复制设备码与链接/取消登录），登录结果展示账号名与会员状态并支持 `nibi-rs logout --json` 退出；重启后不显示密钥内容，只探测本机凭据文件是否存在。
 - 侧栏标题区「子代理」图标打开子代理目录面板：读取 `session/subagents` 展示运行中与已结束子代理（状态、类型/Agent、摘要、开始/结束相对时间），支持分页加载更多已结束项、打开子代理会话并返回上一个会话。

@@ -11,6 +11,7 @@ mod plans;
 mod providers;
 mod resources;
 mod settings;
+mod storage;
 mod subagents;
 mod theme;
 mod usage;
