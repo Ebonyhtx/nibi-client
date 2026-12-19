@@ -6,6 +6,7 @@ mod attachments;
 mod commands;
 mod debug;
 mod files;
+mod git;
 mod hooks;
 mod kernel;
 mod model;

@@ -34,6 +34,7 @@ use crate::commands::{
 };
 use crate::debug::{ChildProcessEntry, SessionDebug, parse_child_processes, parse_session_debug};
 use crate::files::{self, FileEntry, FilePreview};
+use crate::git;
 use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace_hook_admission};
 use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, default_workspace, recent_workspaces,
@@ -236,6 +237,19 @@ pub struct NibiDesktopApp {
     file_editing: bool,
     file_notice: Option<String>,
     file_editor: Entity<TextareaState>,
+    git_panel_open: bool,
+    git_loading: bool,
+    git_busy: bool,
+    git_error: Option<String>,
+    git_notice: Option<String>,
+    git_status: Option<git::GitStatus>,
+    git_branches: Vec<git::GitBranch>,
+    git_branch_menu_open: bool,
+    git_selected: Option<(String, bool)>,
+    git_diff_loading: bool,
+    git_diff_error: Option<String>,
+    git_diff: Option<String>,
+    git_commit_message: Entity<TextareaState>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -339,6 +353,11 @@ impl NibiDesktopApp {
             TextareaState::new(window, cx)
                 .placeholder("编辑文件内容…")
                 .auto_grow(1, 10)
+        });
+        let git_commit_message = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("提交信息…")
+                .auto_grow(1, 2)
         });
         let workflow_meta_description = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -554,6 +573,19 @@ impl NibiDesktopApp {
             file_editing: false,
             file_notice: None,
             file_editor,
+            git_panel_open: false,
+            git_loading: false,
+            git_busy: false,
+            git_error: None,
+            git_notice: None,
+            git_status: None,
+            git_branches: Vec::new(),
+            git_branch_menu_open: false,
+            git_selected: None,
+            git_diff_loading: false,
+            git_diff_error: None,
+            git_diff: None,
+            git_commit_message,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -674,6 +706,7 @@ impl NibiDesktopApp {
         self.reset_workflow_detail();
         self.reset_storage_panel();
         self.reset_file_panel();
+        self.reset_git_panel();
         self.subagent_panel_open = false;
         self.subagent_loading = false;
         self.subagent_loading_more = false;
@@ -805,6 +838,7 @@ impl NibiDesktopApp {
         self.rename_mode = false;
         self.delete_confirm = false;
         self.release_editing_queue_lock(cx);
+        self.reset_git_panel();
         self.sessions.clear();
         self.session_filter = SessionFilter::All;
         self.selected_session = None;
@@ -3073,6 +3107,277 @@ impl NibiDesktopApp {
         self.file_selected = None;
         self.file_editing = false;
         self.file_notice = None;
+    }
+
+    fn reset_git_panel(&mut self) {
+        self.git_panel_open = false;
+        self.git_loading = false;
+        self.git_busy = false;
+        self.git_error = None;
+        self.git_notice = None;
+        self.git_status = None;
+        self.git_branches.clear();
+        self.git_branch_menu_open = false;
+        self.git_selected = None;
+        self.git_diff_loading = false;
+        self.git_diff_error = None;
+        self.git_diff = None;
+    }
+
+    fn toggle_git_panel(&mut self, cx: &mut Context<Self>) {
+        self.git_panel_open = !self.git_panel_open;
+        if self.git_panel_open {
+            self.refresh_git(cx);
+        } else {
+            self.git_branch_menu_open = false;
+        }
+        cx.notify();
+    }
+
+    fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        if self.git_loading {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_loading = true;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let status = git::load_status(&workspace)?;
+                    let branches = git::load_branches(&workspace).unwrap_or_default();
+                    Ok::<_, String>((status, branches))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_loading = false;
+                    match result {
+                        Ok((status, branches)) => {
+                            let selected_still_exists =
+                                app.git_selected.as_ref().is_some_and(|(path, _)| {
+                                    status.changes.iter().any(|change| &change.path == path)
+                                });
+                            if !selected_still_exists {
+                                app.git_selected = None;
+                                app.git_diff = None;
+                                app.git_diff_error = None;
+                            }
+                            app.git_status = Some(status);
+                            app.git_branches = branches;
+                            app.git_error = None;
+                        }
+                        Err(error) => {
+                            app.git_status = None;
+                            app.git_branches.clear();
+                            app.git_error = Some(format!("读取 Git 状态失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn git_stage(&mut self, change: git::GitChange, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::stage(&workspace, &change) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(()) => app.refresh_git(cx),
+                        Err(error) => {
+                            app.git_error = Some(format!("暂存失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn git_unstage(&mut self, change: git::GitChange, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::unstage(&workspace, &change) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(()) => app.refresh_git(cx),
+                        Err(error) => {
+                            app.git_error = Some(format!("取消暂存失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn git_checkout(&mut self, branch: String, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let branch_for_call = branch.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::checkout_branch(&workspace, &branch_for_call) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(summary) => {
+                            app.git_branch_menu_open = false;
+                            app.git_notice = Some(summary);
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("切换分支失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn git_select_diff(&mut self, change: git::GitChange, staged: bool, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        let selected = (change.path.clone(), staged);
+        self.git_selected = Some(selected.clone());
+        self.git_diff = None;
+        self.git_diff_error = None;
+        self.git_diff_loading = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::load_diff(&workspace, &change, staged) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check
+                        || app.git_selected.as_ref() != Some(&selected)
+                    {
+                        return;
+                    }
+                    app.git_diff_loading = false;
+                    match result {
+                        Ok(diff) => {
+                            app.git_diff = Some(diff);
+                            app.git_diff_error = None;
+                        }
+                        Err(error) => {
+                            app.git_diff = None;
+                            app.git_diff_error = Some(format!("读取差异失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn submit_git_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let message = self.git_commit_message.read(cx).value().trim().to_owned();
+        if message.is_empty() {
+            self.git_error = Some("提交信息不能为空。".to_owned());
+            cx.notify();
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::commit(&workspace, &message) })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, window, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(summary) => {
+                            app.git_notice = Some(summary);
+                            app.git_commit_message
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("提交失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     fn toggle_file_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -10558,6 +10863,468 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let git_panel: Option<AnyElement> = if self.git_panel_open {
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.git_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if let Some(notice) = self.git_notice.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.success))
+                        .child(notice)
+                        .into_any_element(),
+                );
+            }
+            if let Some(status) = self.git_status.clone() {
+                let mut header_children: Vec<AnyElement> = vec![
+                    div()
+                        .font_bold()
+                        .text_size(px(12.))
+                        .child(format!("Git · {}", status.branch_label()))
+                        .into_any_element(),
+                ];
+                if let Some(sync) = status.sync_label() {
+                    header_children.push(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(sync)
+                            .into_any_element(),
+                    );
+                }
+                header_children.push(div().flex_1().into_any_element());
+                header_children.push(
+                    Button::new("git-branch-toggle")
+                        .ghost()
+                        .compact()
+                        .label(if self.git_branch_menu_open {
+                            "收起分支"
+                        } else {
+                            "分支"
+                        })
+                        .disabled(self.git_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.git_branch_menu_open = !this.git_branch_menu_open;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+                sections.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .children(header_children)
+                        .into_any_element(),
+                );
+                if self.git_branch_menu_open {
+                    let mut branch_rows: Vec<AnyElement> = Vec::new();
+                    if self.git_branches.is_empty() {
+                        branch_rows.push(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("没有可切换的分支。")
+                                .into_any_element(),
+                        );
+                    }
+                    for (index, branch) in self.git_branches.iter().enumerate() {
+                        let name = branch.name.clone();
+                        let current = branch.current;
+                        branch_rows.push(
+                            Button::new(format!("git-branch-{index}"))
+                                .ghost()
+                                .compact()
+                                .label(if current {
+                                    format!("✓ {}", branch.name)
+                                } else {
+                                    branch.name.clone()
+                                })
+                                .disabled(current || self.git_busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.git_checkout(name.clone(), cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    sections.push(
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("切换分支"),
+                            )
+                            .children(branch_rows)
+                            .into_any_element(),
+                    );
+                }
+                let staged_count = status.changes.iter().filter(|change| change.staged).count();
+                let has_staged = staged_count > 0;
+                if status.changes.is_empty() {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("工作区干净，没有待处理的更改。")
+                            .into_any_element(),
+                    );
+                } else {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!(
+                                "更改 · {} · 已暂存 {staged_count}",
+                                status.changes.len()
+                            ))
+                            .into_any_element(),
+                    );
+                    for (index, change) in status.changes.iter().enumerate() {
+                        let selected_path = self
+                            .git_selected
+                            .as_ref()
+                            .is_some_and(|(path, _)| path == &change.path);
+                        let mut actions: Vec<AnyElement> = Vec::new();
+                        if change.staged {
+                            let change_for_click = change.clone();
+                            let selected_staged = self
+                                .git_selected
+                                .as_ref()
+                                .is_some_and(|(path, staged)| path == &change.path && *staged);
+                            actions.push(
+                                Button::new(format!("git-diff-staged-{index}"))
+                                    .ghost()
+                                    .compact()
+                                    .label(if selected_staged {
+                                        "暂存差异 ✓"
+                                    } else {
+                                        "暂存差异"
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.git_select_diff(change_for_click.clone(), true, cx);
+                                    }))
+                                    .into_any_element(),
+                            );
+                        }
+                        if change.unstaged || change.untracked {
+                            let change_for_click = change.clone();
+                            let selected_unstaged = self
+                                .git_selected
+                                .as_ref()
+                                .is_some_and(|(path, staged)| path == &change.path && !*staged);
+                            actions.push(
+                                Button::new(format!("git-diff-unstaged-{index}"))
+                                    .ghost()
+                                    .compact()
+                                    .label(if selected_unstaged {
+                                        "差异 ✓"
+                                    } else {
+                                        "差异"
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.git_select_diff(change_for_click.clone(), false, cx);
+                                    }))
+                                    .into_any_element(),
+                            );
+                        }
+                        if change.can_stage() {
+                            let change_for_click = change.clone();
+                            actions.push(
+                                Button::new(format!("git-stage-{index}"))
+                                    .ghost()
+                                    .compact()
+                                    .label("暂存")
+                                    .disabled(self.git_busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.git_stage(change_for_click.clone(), cx);
+                                    }))
+                                    .into_any_element(),
+                            );
+                        }
+                        if change.can_unstage() {
+                            let change_for_click = change.clone();
+                            actions.push(
+                                Button::new(format!("git-unstage-{index}"))
+                                    .ghost()
+                                    .compact()
+                                    .label("取消暂存")
+                                    .disabled(self.git_busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.git_unstage(change_for_click.clone(), cx);
+                                    }))
+                                    .into_any_element(),
+                            );
+                        }
+                        sections.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(if selected_path {
+                                    palette.primary
+                                } else {
+                                    palette.border
+                                }))
+                                .when(selected_path, |this| this.bg(rgb(palette.accent)))
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(12.))
+                                                .font_bold()
+                                                .child(change.display_path()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(format!(
+                                                    "{} · {}{}",
+                                                    change.status_text(),
+                                                    change.index_status,
+                                                    change.worktree_status
+                                                )),
+                                        ),
+                                )
+                                .children(actions)
+                                .into_any_element(),
+                        );
+                    }
+                }
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("提交信息"),
+                        )
+                        .child(
+                            div()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.paper))
+                                .px_2()
+                                .py_1()
+                                .child(
+                                    Textarea::new(&self.git_commit_message)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .h(px(44.)),
+                                ),
+                        )
+                        .child(
+                            Button::new("git-commit")
+                                .primary()
+                                .compact()
+                                .label(if self.git_busy {
+                                    "处理中…"
+                                } else {
+                                    "提交"
+                                })
+                                .disabled(self.git_busy || !has_staged)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit_git_commit(window, cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            } else if self.git_loading {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在读取 Git 状态…")
+                        .into_any_element(),
+                );
+            } else if self.git_error.is_none() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("尚未读取 Git 状态，点击刷新重试。")
+                        .into_any_element(),
+                );
+            }
+            if let Some((path, staged)) = self.git_selected.clone() {
+                let mut diff_children: Vec<AnyElement> = vec![
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .font_bold()
+                                .text_size(px(12.))
+                                .child(path.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(if staged {
+                                    "暂存差异"
+                                } else {
+                                    "工作区差异"
+                                }),
+                        )
+                        .into_any_element(),
+                ];
+                if self.git_diff_loading {
+                    diff_children.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("正在读取差异…")
+                            .into_any_element(),
+                    );
+                } else if let Some(error) = self.git_diff_error.clone() {
+                    diff_children.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.error))
+                            .child(error)
+                            .into_any_element(),
+                    );
+                } else if let Some(diff) = self.git_diff.clone() {
+                    let mut rows: Vec<AnyElement> = Vec::new();
+                    let mut truncated = false;
+                    for (index, line) in diff.lines().enumerate() {
+                        if index >= 400 {
+                            truncated = true;
+                            break;
+                        }
+                        let color = if line.starts_with("+++") || line.starts_with("---") {
+                            palette.ink_subtle
+                        } else if line.starts_with('+') {
+                            palette.success
+                        } else if line.starts_with('-') {
+                            palette.error
+                        } else if line.starts_with("@@") {
+                            palette.brand
+                        } else {
+                            palette.ink
+                        };
+                        rows.push(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(color))
+                                .child(line.to_owned())
+                                .into_any_element(),
+                        );
+                    }
+                    if truncated {
+                        rows.push(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("… 其余差异未显示")
+                                .into_any_element(),
+                        );
+                    }
+                    diff_children.push(
+                        div()
+                            .id("git-diff-scroll")
+                            .max_h(px(260.))
+                            .overflow_y_scroll()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
+                            .p_2()
+                            .child(v_flex().gap_0().children(rows))
+                            .into_any_element(),
+                    );
+                }
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .children(diff_children)
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("Git"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("git-refresh")
+                                    .ghost()
+                                    .compact()
+                                    .label(if self.git_loading {
+                                        "刷新中…"
+                                    } else {
+                                        "刷新"
+                                    })
+                                    .disabled(self.git_loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_git(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("git-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.git_panel_open = false;
+                                        this.git_branch_menu_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("git-panel-scroll")
+                            .max_h(px(520.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let plans_panel: Option<AnyElement> = if self.plans_panel_open {
             let plans = &self.plan_history;
             let selected = self
@@ -14120,6 +14887,16 @@ impl Render for NibiDesktopApp {
                                     })),
                             )
                             .child(
+                                Button::new("git-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("Git")
+                                    .tooltip("工作区 Git 仓库")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_git_panel(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("changes-panel-toggle")
                                     .ghost()
                                     .compact()
@@ -14367,6 +15144,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(file_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(git_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()
