@@ -2,6 +2,8 @@
 
 > 2026-11-15 校正：桌面本地 Agent 是 `nibi-rs`（缺二进制 fail-closed）；文中 `nibi-cli` 指远端 Source Server、DWF sidecar 与插件宿主里的 Node bundle，不再是桌面本地 Agent。
 
+> 2026-12-20 范围说明：下文的窗口 / Window Host / Attachment / Electron Main 架构适用于旧 Electron/React 桌面主线；`feat/gpui-desktop` 的 GPUI 原生壳（`apps/nibi-desktop-gpui`）直接以 stdio 连接 `nibi-rs`，见「GPUI 原生壳」小节与 `docs/desktop/gpui-desktop-migration-plan.md`。
+
 > 本文是进程与分层架构的当前入口。历史方案和迁移计划不能覆盖本文口径。
 
 ## 一句话模型
@@ -47,9 +49,9 @@ Electron App
 
 真实窗口关闭、app quit 和 update install 只等待该窗口唯一 Host；Host 内部对 attachment、远端 registry 和本地 services 做有界释放。手机 attachment 断开只释放 attachment，不进入 Host shutdown 屏障。
 
-### nibi-cli
+### nibi-rs（Electron Host 路径）
 
-每个 workspaceKey 最多一个聊天 CLI 进程。CLI 承载 session/core runtime、V4 command inbox、幂等/CAS 裁决、ProductProjection reducer、conversation topic、queue、goal、interaction、tool 与模型运行态。
+每个 workspaceKey 最多一个聊天 `nibi-rs` 内核进程。内核承载 session/core runtime、V4 command inbox、幂等/CAS 裁决、ProductProjection reducer、conversation topic、queue、goal、interaction、tool 与模型运行态。`nibi-cli` 仅指远端 Source Server、DWF sidecar 与插件宿主中的 Node bundle，不承担桌面本地 Agent。
 
 ## Workspace Identity
 
@@ -72,12 +74,14 @@ workspaceKey = workspaceIdentity?.trim() || workspacePath
 | `packages/services`        | Host 业务服务接口和 Node 实现                                      |
 | `packages/client`          | service proxy 与客户端 transport 装配                              |
 | `packages/ui`              | 平台无关 React UI、hooks、V4 projection store                      |
-| `packages/desktop`         | Electron main/preload/renderer/host 壳                             |
+| `packages/desktop`         | Electron main/preload/renderer/host 壳（旧桌面主线）               |
 | `packages/web`             | 浏览器 Web 与手机远控前端                                          |
 | `packages/server`          | Web / 远控 HTTP 与 WebSocket 服务端                                |
 | `packages/computer-use`    | Computer Use 运行时（`@nibi/cua`：broker 协议、Helper 与动作台账） |
 | `packages/nibi-server-cli` | 远程桌面服务端 CLI 入口与远端资源打标（`@nibi/server-cli`）        |
-| `apps/nibi-cli`            | Agent core、command、projection 与 app-server                      |
+| `apps/nibi-cli`            | 远端 Source Server、DWF sidecar 与插件宿主的 Node bundle           |
+| `apps/nibi-desktop-gpui`   | GPUI 原生桌面壳（`feat/gpui-desktop`，迁移中）                     |
+| `kernel/`                  | Rust 内核 workspace（nibi-rs / app-server / protocol-nibi 等）     |
 
 ```text
 UI -> hooks/types -> service/protocol contracts
@@ -87,7 +91,23 @@ Desktop/Web shells -> dependency injection -> shared UI
 
 禁止 UI 直接调用 Repo、Service 引用 Runtime 具体实现、跨域导入非 Types 模块或形成循环依赖。
 
+## GPUI 原生壳（`apps/nibi-desktop-gpui`）
+
+- 当前 `feat/gpui-desktop` 分支的单窗口 GPUI 壳不经过 Electron Main / Window Host / AttachmentRegistry。
+- 启动时直接 spawn `nibi-rs app-server --stdio --surface desktop`（`current_dir` 为工作区），通过 `KernelClient` 收发 V4 NDJSON；`workspaceKey` 与 `workspacePath` 当前均为工作区路径。
+- 会话状态由 `nibi-rs` 持有，GPUI 侧 `model.rs` 投影快照/增量；原生壳的服务层迁移目标见 `docs/desktop/gpui-desktop-migration-plan.md`。
+
+```text
+GPUI command
+  -> KernelClient (stdio NDJSON, V4)
+  -> nibi-rs app-server
+  -> v4/conversation/frame (snapshot/delta)
+  -> GPUI ConversationState -> UI
+```
+
 ## Conversation 数据流
+
+> Electron/Host 主线数据流：
 
 ```text
 UI command

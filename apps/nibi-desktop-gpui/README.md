@@ -1,24 +1,26 @@
 # NIBI Desktop (GPUI)
 
-NIBI 桌面端的 GPUI + gpui-kit 原生壳，直接通过 stdio 连接 `nibi-rs app-server --stdio --surface desktop`（V4 NDJSON 协议）。
+NIBI 桌面端的 GPUI + gpui-kit 原生壳，直接通过 stdio 连接 `nibi-rs app-server --stdio --surface desktop`（V4 NDJSON 协议）。当前处于迁移中，完整功能域、协议覆盖缺口与分阶段实施计划见 [`docs/desktop/gpui-desktop-migration-plan.md`](../../docs/desktop/gpui-desktop-migration-plan.md)。
 
 ## 运行
 
 ```bash
-# 先在仓库根目录构建内核
-cargo build -p nibi-rs --release
-
-cd apps/nibi-desktop-gpui
+# 先在仓库根目录构建内核（kernel 是独立 Cargo workspace，二进制目标名为 nibi-rs）
+cd kernel
+cargo build --locked -p nibi-kernel-cli --bin nibi-rs --release
+cd ../apps/nibi-desktop-gpui
 cargo run
 ```
+
+构建产物位于 `kernel/target/release/nibi-rs[.exe]`。
 
 `rust-toolchain.toml` 固定在 Rust 1.100.0（GPUI Kit 1.0 要求），与 `kernel/` 的 1.95 工具链隔离。
 
 环境变量：
 
-- `NIBI_WORKSPACE`：要打开的工作区；未设置时从 `apps/nibi-desktop-gpui` 启动会回退到仓库根目录。
-- `NIBI_KERNEL_BIN`：指定 `nibi-rs` 可执行文件；未设置时在仓库内查找 `kernel/target/{release,debug}/nibi-rs[.exe]`，最后回退到 `PATH`。
-- 存储根沿用内核的 `NIBI_HOME` / `NIBI_STORAGE_DIR`。
+- `NIBI_WORKSPACE`：要打开的工作区；未设置时使用当前目录（从 `apps/nibi-desktop-gpui` 启动时回退到仓库根目录）。
+- `NIBI_KERNEL_BIN`：指定 `nibi-rs` 可执行文件；未设置时在仓库内按 `kernel/target/release` → `kernel/target/debug` 查找 `nibi-rs[.exe]`，最后回退到 `PATH`。
+- 内核路径由 `NIBI_DATA_BASE_DIR`（`<base>/.nibi/v2`：凭据、provider、settings）、`NIBI_STORAGE_DIR`（`<root>/cli`：会话库、插件、日志）和 `NIBI_SETTINGS_DIR`（单独覆盖 settings 目录）控制；内核不读取 `NIBI_HOME`。当前 GPUI 壳自身的主题/设置/任务索引/模型读取仍固定在用户家目录 `~/.nibi/v2`（账号凭据探测读取 `NIBI_DATA_BASE_DIR`），统一数据目录方案见迁移计划 `W0-02`。
 
 ## 当前范围
 
@@ -50,4 +52,4 @@ cargo run
 - 顶栏「Git」面板直接调用本机 `git`（隐藏控制台窗口，`core.quotepath=false` 支持中文路径），展示分支/分离 HEAD/上游领先落后与工作区更改（已暂存 / 未暂存 / 未跟踪 / 冲突 / 重命名），支持逐文件暂存与取消暂存、整体「全部暂存 / 全部取消暂存」、查看暂存或工作区文本差异（最多 64 KB / 400 行）、填写提交信息提交、从本地分支列表切换分支以及输入新分支名创建并切换分支；提交区可点击「生成提交信息」调用 `workspace/generateText`（使用当前会话模型或目录首个模型，基于已暂存差异生成 Conventional Commit 单行信息并清理后填入输入框），生成中按钮变为「取消生成」并调用 `workspace/cancelGenerateText`。
 - 侧栏标题区「本会话产物」图标打开产物面板，汇总会话 `artifact` 行的名称、类型、MIME、大小与引用。侧栏标题区「工作流」按钮打开工作流面板：按「项目 / 全局」范围读取 `workflows/list` 与 `workflows/runs`，展示已保存工作流（含无法解析条目）与最近 30 条运行历史（状态、停止原因、Token、产物数、相对时间），运行归属当前已列出的会话时可直接打开该会话；每条运行可展开读取 `v4/conversation/workflowRunEvents` 事件日志（序号、类型、截断的载荷预览，支持按游标加载更多）与 `v4/conversation/workflowRunArtifacts` 用户面产物清单（标题、类型、版本、数据条数、字节数、来源路径与交付物标记）；`file` / `markdown` 产物可按版本分块读取 `v4/conversation/workflowRunArtifactRead` 内嵌预览文本或图片（文本上限 128 KB、图片上限 16 MB，支持按来源扩展名猜测 MIME）；每条运行还可展开「脚本步骤」读取 `v4/conversation/workflowRunWorkspace` 的 `world-read` / `world-run` 节点（操作、参数预览、摘要、状态、错误与耗时），并对已结束节点按需调用 `v4/conversation/workflowRunNodeResult` 读取有界正文（展示截断与总字节数）；`chart` / `table` / `metrics` / `board` 预置看板可按 spec 声明字段调用 `v4/conversation/workflowRunArtifactData` 分页取数，原生渲染折线/柱状/散点图（Canvas 绘图、对数轴、参考线）、表格（按 key upsert）、指标瓦片（每字段取最后一条）与看板分列（含「其他」列）；已保存工作流可展开详情（`workflows/get`，展示路径、说明、适用场景、实参声明与脚本），编辑说明/适用场景/实参声明 JSON（`workflows/updateMeta`，实参声明在本地校验类型与字段后覆盖写回）、二次确认删除（`workflows/delete`）、全局工作流移到当前项目（`workflows/move`），并按声明的实参表单（string / number / boolean / json，含必填/默认值校验；全局工作流可选择运行项目）创建空会话后发送 `startSavedWorkflow` 启动并切到新会话（启动失败会回收刚建的空会话）；会话快照 `workflowRuns` 中被标记为 `resumable` 的运行显示「恢复」按钮，发送 `resumeWorkflowRun`（`workId` 与可选 `name`）后刷新运行历史并显示结果提示；同一工作区的运行可展开「保存」表单，按名称/说明/项目或全局范围调用 `workflows/save` 直接保存为已保存工作流（目标已存在时提示并二次确认覆盖，保存成功刷新列表与提示）；当前会话快照里可配置的运行（pending / running / errored，或未被替代的 stopped）可展开「配置」表单，按当前 `subagentModel` 与 `concurrency.limit` 预填，只提交改动项（留空回到默认/会话模型，也支持显式置空）调用 `amendWorkflowRunSettings`，成功后提示新 run 与替代关系并刷新历史。
 - 顶栏「Provider」面板读取 `nibi-rs provider list --json`（经本机 CLI 合并内置与个人规则），展示 Provider 状态/协议/模型清单；可从嵌入的内置模板目录（`config/provider/nibi-builtin.json`，37 个模板）按模板添加、通过 stdin 传递 API Key 更新密钥、设为默认（`provider use`）以及二段确认删除个人 Provider；个人 Provider 可用「测试」按首个模型调用 `provider/testModelConnectivity` 做一次 1 token 连通性探测。
-- 尚待迁移：手机远控等（账号登录/退出、产物面板、子代理目录与附件预览已落地）。
+- 迁移中：以上是已落地的本地会话主链路（账号登录/退出、产物面板、子代理目录与附件预览已落地）。尚待迁移包括原生壳平台能力（单实例/深链/托盘/通知/菜单/快捷键/多窗口/日志/崩溃/自动更新）、终端、受管 Worktree、自动化、会话分享、远程工作区、手机远控、插件市场与扩展宿主、嵌入浏览器/CUA、完整多语言与统一数据目录等；协议覆盖与阶段清单以 [`docs/desktop/gpui-desktop-migration-plan.md`](../../docs/desktop/gpui-desktop-migration-plan.md) §2/§4 为准。

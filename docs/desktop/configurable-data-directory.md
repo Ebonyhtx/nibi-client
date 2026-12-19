@@ -1,5 +1,7 @@
 # 可配置数据存储目录
 
+> 适用范围：仅适用于 Electron 桌面壳（`packages/desktop` + Host）。GPUI 原生壳尚未接入 `dataBaseDir` 迁移，主题/设置/任务索引/模型仍固定用户家目录 `~/.nibi/v2`，仅凭据探测读取 `NIBI_DATA_BASE_DIR`；统一方案见 `docs/desktop/gpui-desktop-migration-plan.md` W0-02。
+
 ## 概述
 
 应用数据默认存储在 `~/.nibi/v2/`，非项目对话工作区在 `~/.nibi/workspace/`（`~` 即 `os.homedir()`）。用户可在「设置 → 通用 → 数据存储路径」中更改 `~` 对应的根目录，`.nibi/v2` 与 `.nibi/workspace` 后缀不可更改。

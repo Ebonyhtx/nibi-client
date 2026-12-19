@@ -923,7 +923,7 @@ impl NibiDesktopApp {
             Err(error) => {
                 self.kernel_status = KernelStatus::Error(error.clone());
                 let markdown = format!(
-                    "# 无法启动 Rust 内核\n\n{error}\n\n请先构建内核二进制（`cargo build -p nibi-rs --release`），或设置 `NIBI_KERNEL_BIN` 与 `NIBI_WORKSPACE`。\n\n当前工作区：`{}`",
+                    "# 无法启动 Rust 内核\n\n{error}\n\n请先在 `kernel/` 目录构建内核二进制（`cargo build -p nibi-kernel-cli --bin nibi-rs --release`），或设置 `NIBI_KERNEL_BIN` 与 `NIBI_WORKSPACE`。\n\n当前工作区：`{}`",
                     workspace.display()
                 );
                 self.set_markdown(&markdown, cx);

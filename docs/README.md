@@ -17,8 +17,10 @@
 
 ## 桌面端
 
-- [开发运行](desktop/dev-runtime.md)
-- [可配置数据目录](desktop/configurable-data-directory.md)
+- [GPUI 原生壳（feat/gpui-desktop）](../apps/nibi-desktop-gpui/README.md)
+- [GPUI 桌面端迁移实施计划](desktop/gpui-desktop-migration-plan.md)：协议覆盖缺口、Host 服务清单、Phase 0–4 与验收矩阵
+- [开发运行（Electron）](desktop/dev-runtime.md)
+- [可配置数据目录（Electron）](desktop/configurable-data-directory.md)
 - [Deep link](desktop/dev-deep-link.md)
 - [自动更新](desktop/auto-update-service-manifest.md)
 - [Windows 安装器](desktop/windows-installer-overhaul-spec.md)
@@ -65,7 +67,7 @@
 
 ## 上游对齐
 
-- [NIBI vs ZCode 3.18.2 parity report](upstream-parity-report.md)：当前上游基线的对齐/偏差、证据与剩余项（2026-11-21 快照，2026-11-26 补注）
+- [NIBI vs ZCode 3.18.2 parity report](upstream-parity-report.md)：当前上游基线的对齐/偏差、证据与剩余项（2026-12-19，4.3.0 基线刷新；原始快照 2026-11-21）
 - [ZCode 3.16.2 → 3.17.2 吸收方案（历史归档）](archive/upstream-legacy/zcode-3.16.2-to-3.17.2-absorption-plan.md)
 
 ## Rust 内核

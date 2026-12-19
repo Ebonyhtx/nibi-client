@@ -1,8 +1,10 @@
 # Desktop Main Window Size
 
+> 适用范围：Electron 桌面壳。GPUI 原生壳当前由 `apps/nibi-desktop-gpui/src/main.rs` 创建 1180x760 主窗口，尚未持久化尺寸（见 `docs/desktop/gpui-desktop-migration-plan.md` W2-01）。
+
 ## Spec
 
-- 桌面主窗口由 `packages/desktop/src/main/desktopWindowChrome.ts` 的 `createBrowserWindow` 统一创建。
+- Electron 主窗口由 `packages/desktop/src/main/desktopWindowChrome.ts` 的 `createBrowserWindow` 统一创建。
 - 首次启动或没有合法历史状态时，默认窗口尺寸保持 `1200x800`。
 - 用户调整主窗口后，桌面端在短防抖结束时保存最近一次非最大化窗口的宽高；完整退出并重新启动后恢复最近一次已经完成持久化的尺寸。
 - 最大化状态与普通窗口尺寸分开保存：最大化退出后，下次启动先用最近一次普通尺寸创建窗口，再恢复最大化，避免把最大化后的屏幕尺寸污染普通窗口尺寸。

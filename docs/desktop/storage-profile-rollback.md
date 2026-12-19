@@ -1,5 +1,7 @@
 # Desktop storage profile 回滚
 
+> 适用范围：Electron 桌面壳 / Host 路径。GPUI 原生壳直接 spawn `nibi-rs`、不经过 Host，数据目录统一见 `docs/desktop/gpui-desktop-migration-plan.md` W0-02。
+
 ## 决策
 
 回滚 `2a9e692862` 引入、`8e3a2ded32` 调整的 Desktop storage profile 隔离，
@@ -31,7 +33,7 @@ helper 明确返回隔离 HOME 下的 `.zcode`。只恢复调用点而遗留 `ni
 
 | Case | 条件 | 期望 |
 | --- | --- | --- |
-| STORAGE-ROLLBACK-001 | 任意 Desktop 运行形态启动 Host | 不注入 storage profile、精确 storage root 或 `NIBI_HOME` |
+| STORAGE-ROLLBACK-001 | 任意 Electron Desktop 运行形态启动 Host | 不注入 storage profile、精确 storage root 或 `NIBI_HOME` |
 | STORAGE-ROLLBACK-002 | 用户配置 App 自定义 `dataBaseDir` | App 数据按既有逻辑迁移；CLI 用户资源仍从 `~/.nibi` 读取 |
 | STORAGE-ROLLBACK-003 | Stable/Preview/源码开发访问同一用户资源 | session、plugins、agents、commands、skills 均沿用 `~/.nibi` |
 | STORAGE-ROLLBACK-004 | 打开含 `.zcode` 配置的 workspace | 项目级 agents、commands、skills 路径不变 |

@@ -70,18 +70,29 @@ For you, the difference is simple: long tasks hold up better, interactions stay 
 
 ## Build from source
 
-Requirements: Node.js 24.22.1, pnpm 10.33.2, Rust 1.95.0 and Git.
+Requirements: Node.js 24.22.1, pnpm 10.33.2 and Git; the Electron desktop shell and Rust kernel use Rust 1.95.0, while the GPUI native shell pins Rust 1.100.0 in `apps/nibi-desktop-gpui/rust-toolchain.toml`.
 
 ```bash
 pnpm bootstrap
 pnpm dev:desktop
 ```
 
-To isolate application data:
+To isolate application data (Electron desktop shell only; unified data directories for the GPUI shell are still being migrated):
 
 ```bash
 NIBI_DATA_BASE_DIR="$HOME/.nibi-dev" pnpm dev:desktop
 ```
+
+GPUI native shell (migration in progress; CI currently covers Windows only):
+
+```bash
+cd kernel
+cargo build --locked -p nibi-kernel-cli --bin nibi-rs --release
+cd ../apps/nibi-desktop-gpui
+cargo run
+```
+
+See [apps/nibi-desktop-gpui/README.md](apps/nibi-desktop-gpui/README.md) and the [GPUI migration plan](docs/desktop/gpui-desktop-migration-plan.md).
 
 Other entry points:
 

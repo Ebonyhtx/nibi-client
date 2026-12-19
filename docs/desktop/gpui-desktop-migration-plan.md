@@ -1,0 +1,426 @@
+# NIBI 桌面端 GPUI 完整移植实施计划
+
+> 状态：执行中（跟踪文档）  
+> 分支：`feat/gpui-desktop`  
+> 审计基线提交：`fc06f8a6`（2026-12-20，CI 通过）  
+> 旧桌面功能基线：NIBI 4.3.0  
+> 最后更新：2026-12-20
+
+## 0. 跟踪约定
+
+- 状态标记：`[ ]` 待开始、`[~]` 进行中、`[x]` 已完成、`[!]` 阻塞或有前置决策。
+- 每个工作项在合入前必须补齐对应测试或验收证据；无证据不得勾选。
+- 任务编号：
+  - `W{阶段}-{序号}`：实施任务。
+  - `AC-P{优先级}-{序号}`：验收矩阵项。
+  - `H{序号}`：Host 服务/能力组。
+- 范围权威：协议以 `kernel/crates/protocol-nibi` 与 `schema/nibi-commands.json` 为准；会话回归以
+  `docs/conversation-session-case-catalog.md`、`docs/testing/*` 为准；旧桌面能力以 4.3.0 代码与
+  `docs/upstream-parity-report.md` 为准。
+- 发版节奏门禁（4.3.0 起）：主发布每次至少 8 个新功能 + 8 个修复，且距离上次发版至少 14 天
+  （`pnpm check:release-notes`）。
+- 不把仅设计/延期项纳入硬验收：语音输入、分享历史/TTL 管理、原生 Office 编辑/批注/PPTX 高保真、
+  CUA 接管/Linux、Chrome/Edge 扩展桥（待核实）、macOS 安装包与 Source Server mac/win 产物、Windows 代码签名购买。
+
+---
+
+## 1. 目标、不变量与架构决策
+
+### 1.1 目标
+
+1. 在 `apps/nibi-desktop-gpui` 上完成 NIBI 桌面端完整移植：GPUI + gpui-kit 原生壳，内核到前端 Rust 化。
+2. 功能不丢、体验只进不退；旧 Electron 桌面 4.3.0 在完成切换门禁前保持为功能基线与回滚路径。
+3. 补齐旧桌面 Host/平台能力：反向请求、任务索引 SQLite、文件/Git/终端/Worktree、附件事务、
+   插件/MCP/扩展管理、自动化、分享、远程工作区、手机远控、更新器、原生壳、反馈/诊断/存储。
+4. 建立可持续的测试、CI、打包、签名/更新与发布门禁。
+
+### 1.2 架构不变量
+
+1. **权威状态边界**
+   - `nibi-rs` 内核持有会话正文、turn、队列、交互、Projection、usage 的权威状态。
+   - Host 层只持有窗口级服务状态、平台 IO、凭据、进程监督、任务列表元数据、缓存与 UI projection。
+   - `Host` 与 `Relay` 不复制队列/会话/快照/usage 权威状态。
+2. **任务索引仅存元数据**
+   - `~/.nibi/v2/tasks-index.sqlite` 存任务列表元数据（项目、分组、未读、归档、置顶、worktree 根、
+     自动化绑定等），不存会话正文。
+   - 当前 `~/.nibi/v2/gpui-task-index.json` 只作为迁移输入，不再作为最终权威。
+3. **路径单一来源**
+   - 统一路径解析：优先 `NIBI_STORAGE_DIR` / `NIBI_DATA_BASE_DIR` / `NIBI_SETTINGS_DIR`（旧 Electron
+     `setting.json.dataBaseDir` bootstrap 由壳读取后映射为 `NIBI_DATA_BASE_DIR`），兼容旧 `~/.nibi/v2` 与 `~/.nibi/cli`；内核不读取 `NIBI_HOME`。
+   - `theme.rs`、`settings.rs`、`task_index.rs`、`models.rs`、`account.rs` 不得各自硬编码 `~/.nibi/v2`。
+4. **Rust 化与 Node sidecar 边界**
+   - 长期目标：Renderer（GPUI）、Host 服务层、内核全部 Rust。
+   - 过渡保留的 Node 运行时仅限：DWF sidecar、插件执行宿主、远端 Source Server（沿用既有决定）。
+   - 如要求“零 Node”，以 `W3-08` 独立交付，不在 P0/P1 中静默宣称完成。
+5. **安全与数据**
+   - 凭据/令牌/license/cookie 永不写入日志、对话或版本控制；日志导出必须脱敏。
+   - 遥测端点遵守 2026-11-05 决定：只允许 NIBI 自有或空，禁止上游端点。
+   - 数据目录、任务索引、插件信任/撤销、分享/反馈权限均 fail-closed。
+6. **发布策略**
+   - 沿用 2026-10-18 决策：预收入阶段不购买代码签名证书，保持 unsigned beta；签名脚本/证书只放本机或
+     CI Secret，购证触发条件（公开收费/大规模学生分发前）到达后接入。
+   - 更新包完整性校验（sha256/sha512、blockmap、manifest 签名位）不可省略。
+
+---
+
+## 2. 审计快照（2026-12-20）
+
+| 维度 | 现状 | 证据/说明 |
+|---|---|---|
+| GPUI 规模 | 约 32,459 行 Rust / 26 个源文件；`app.rs` 18,787 行 | `apps/nibi-desktop-gpui/src` |
+| 前向协议 | 95 个 dispatch endpoint 中调用 42 个（44%） | `kernel/crates/protocol-nibi/src/server.rs:725-1127` |
+| V4 命令 | 36 个全部有包装，10 个只发送部分可选字段 | `schema/nibi-commands.json`、`kernel.rs` |
+| 反向请求 | 19 个中只应答 2 个 | `kernel.rs::answer_reverse_request` |
+| 出站通知 | 只处理 `startup/storageState` 与 `v4/conversation/frame` | `kernel.rs` |
+| 测试 | 92 个 `#[test]`（89 active、3 ignored） | 各模块测试；无 UI 状态/异步测试 |
+| CI | 仅 Windows：`fmt/clippy/test/build`；path filter 只含 GPUI 目录 | `.github/workflows/gpui-desktop.yml` |
+| 原生壳 | 无单实例/深链/托盘/通知/菜单/快捷键/多窗口/日志/崩溃/更新器 | `main.rs` 仅一个窗口 |
+| Windows 形态 | 无 `windows_subsystem`、无图标/版本/AUMID、内核 spawn 未隐藏控制台 | `main.rs`、`kernel.rs` |
+| 数据目录 | 主题/设置/任务索引/模型与反向请求读取硬编码 `~/.nibi/v2`；账号凭据探测已读 `NIBI_DATA_BASE_DIR` | 与内核 `NIBI_DATA_BASE_DIR`/`NIBI_STORAGE_DIR`/`NIBI_SETTINGS_DIR` 未统一 |
+| 内核发现 | 只查 `NIBI_KERNEL_BIN`、源码树 target、PATH | 无 exe 旁 `resources/rust-kernel` |
+| WebView | GPUI 0.3 `NativeView` 仅 macOS；Windows 无 WebView2/wry | 阻塞浏览器/MCP Apps/插件 UI/会员 WebView |
+| 性能 | 流式每 delta 全量重建 Markdown + `set_text` + 强制滚底 | `model.rs`/`app.rs` |
+| 协议/API 风险 | `generateText` 固定 30s 超时，超时后内核任务可能继续、UI 误报失败；未传 `sessionId` | `kernel.rs` |
+
+### 2.1 主要阻塞与优先级
+
+1. **P0 阻塞**：Host 服务层与反向请求路由缺失；任务索引/项目/分组/未读无法落地；Windows 可执行形态/单实例/深链/退出清理空白；WebView 宿主未验证。
+2. **P1 缺口**：完整设置/多语言、插件市场与扩展宿主、MCP Apps、自动化调度、会话分享、终端、受管 Worktree、PDF/Office 预览、自动更新/安装器。
+3. **P2 缺口**：远程工作区（SSH/WSL/Docker/Source Server）、手机远控 Relay V2、Bot 渠道、云内容/场景、多窗口/性能遥测。
+4. **高风险决策**：WebView2 集成方案；Node sidecar 过渡范围与零 Node 目标；数据目录/任务索引与旧桌面兼容；流式渲染性能；unsigned beta 下的更新信任。
+
+---
+
+## 3. 目标架构
+
+```text
+GPUI Native Renderer（apps/nibi-desktop-gpui）
+  窗口 / 视图 / 侧栏 / Composer / 设置 / 侧边面板 / 快捷键 / 主题 / i18n / 无障碍
+                    │ Host façade + 事件总线
+                    ▼
+Rust Host Layer（新增 host 模块或独立 crate）
+  原生壳：单实例、深链、托盘、通知、菜单、多窗口、退出屏障、更新器
+  本地服务：tasks-index.sqlite、设置、文件/Git/Worktree/终端、附件传输、媒体预览
+  协议路由：V4 生命周期、反向请求 pending map、订阅恢复、通知消费
+  平台服务：插件/MCP/自动化/分享/远程连接/Relay/反馈/日志
+                    │ V4 stdio NDJSON
+                    ▼
+nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
+                    │
+                    ├── Node DWF sidecar / 插件执行宿主（过渡）
+                    └── 远端 Source Server（当前 Node，远程阶段处理）
+```
+
+### 3.1 代码组织目标
+
+- `apps/nibi-desktop-gpui/src/app.rs` 拆分为：
+  - `app/state.rs`：应用/窗口状态与事件处理；
+  - `app/actions/*`：会话、队列、Composer、设置、面板动作；
+  - `app/render/*`：三栏、面板、设置、侧边栏等视图；
+  - `host/*`：Host façade、反向请求路由、任务索引、路径、原生壳服务；
+  - `kernel/*`：V4 客户端、帧重组、请求超时/取消、订阅生命周期；
+  - `domain/*`：协议投影、设置、插件/自动化/远程等领域模型。
+- 多窗口共享状态以 application-level services 承载，避免每个窗口复制内核客户端或订阅。
+
+---
+
+## 4. Host 服务清单（H01–H24）
+
+| 编号 | 服务组 | 范围与验收要点 | 状态 |
+|---|---|---|---|
+| H01 | Window Host 与服务装配 | 窗口级 Host façade、服务注册、事件总线、typed request/response | [ ] |
+| H02 | 服务通道全集 | file、media-preview、system、terminal、git、git-checkpoint、managed-worktrees、setting、credential、nibi-task、window-controller、nibi-agent、project、task-groups、remote-*、conversation-share、project-sync、file-watcher、oauth、provider-*、usage-stats、client-config/scenes、skills/mcp/plugin sync、plugins、subagents、commands、hooks、memory、output-style、bots、feedback、prompt-attachment-transfer、onboarding-record 等等价能力 | [ ] |
+| H03 | V4/CLI 桥接与帧分发 | 进程管理/健康检查/重启、订阅/取消订阅、分片重组、rowsRange、ACK、CAS、断线重连、水位续传 | [~] |
+| H04 | 反向请求路由 | runtime prefs、reply language、subagents runtime config、provider runtime headers(+cancel)、browser list/execute、topic resource、bot reply、appControl 7 项、automation 5 项 | [~] |
+| H05 | session-control / appControl | 12 个 session-control + 4 个 app-control 工具语义、幂等 requestId/retryOf、权限 scope、pending map/timeout | [ ] |
+| H06 | 任务索引/项目/分组/未读 | `tasks-index.sqlite`、项目 CRUD/多根、分组、置顶/归档/未读/自动归档、搜索、元数据同步 | [ ] |
+| H07 | 文件/媒体/Watcher/预览 | 文件树懒加载、`.nibiignore` 搜索、Git 装饰、路径边界/符号链接防护、预览 512KB、Office/PDF/媒体、外部打开/另存/在文件夹显示 | [~] |
+| H08 | Git 与 Checkpoint | 状态/diff/暂存/丢弃/分支/比较/提交图/推送/拉取/checkpoint/逐轮回退边界 | [~] |
+| H09 | Worktree 管理 | 新建任务 worktree、分叉、失败重试/继续/忽略、列表/清理/prune/reaper、HostQuitBlocker、DB worktree_root | [ ] |
+| H10 | 终端 | PTY（Windows ConPTY + Unix PTY）、多 tab、resize、退出清理、工作区隔离、Shell 探测、链接、主题 | [ ] |
+| H11 | 自动化调度 | Cron 规则、automation repo、调度循环、Run Now、20 上限事务、派发重试、目标 session、Bot 投递 | [ ] |
+| H12 | 附件上传与传输 | begin/chunk/commit/abort、attachmentStat/previewSource、本地零拷贝、远端暂存、PDF 分页、进度/重试/并发 2 | [~] |
+| H13 | 会话分享 | 预检/发布/上传/权限/完整性/产物发现/内联图片/工具输出精简/`.nibi-share` 导入/继续对话/Web 落地页 | [ ] |
+| H14 | Bot 服务 | 飞书/Lark、Telegram、微信、Webhook、群协作、topic、卡片、附件、自动化投递 | [ ] |
+| H15 | 远程工作区/Source Server | SSH/WSL/Docker/Source Server 连接、安装/升级/重装/停止、远端项目/会话/文件/终端/Git、重连、Provider Provisioning | [ ] |
+| H16 | R2 Server CLI/daemon | `nibi serve`、`--daemon`、supervisor/daemon、平台服务注册、崩溃退避、compat manifest、linux x64/arm64 | [ ] |
+| H17 | 手机远控 Relay V2 | 配对/二维码、设备 token、`/api/v1/remote/ws2`、分片/CRC/ACK、app bridge、移动 Web、重连、JWT 门禁 | [ ] |
+| H18 | 账号/会员/许可/OAuth | Device Flow、会员状态/WebView 购买桥、License 验签/绑定/刷新、付费插件门禁、JWT 401、回调深链 | [~] |
+| H19 | 扩展管理与沙箱 | 插件市场/安装/更新/卸载/恢复内置/审计/信任、MCP CRUD/OAuth/Apps、Skills/Commands/Subagents/Hooks/Memory/Output Style、数据同步、外部导入、插件沙箱/UI bridge | [~] |
+| H20 | 浏览器与 CUA | 嵌入浏览器 tabs/权限/站点权限/证书/视口/Chrome 数据/设计模式；CUA helper/权限 onboarding/PiP/操作横幅/后台输入 | [ ] |
+| H21 | 预装工具 | 检测/安装/更新/版本、Python/LibreOffice/PDF/转换、Windows entry shim、license 清单、数学建模插件识别 | [ ] |
+| H22 | 反馈/日志/诊断/遥测/资源/存储 | 反馈中心、日志导出/脱敏/保留、崩溃捕获、资源管理器、模型轨迹、存储全 catalog 扫描/清理；遥测仅 NIBI/空 | [~] |
+| H23 | 客户端配置/场景/云内容/云同步 | client-config、client-scenes、cloud-content、marketing-touch、onboarding、project-sync | [ ] |
+| H24 | 后台进程监督与生命周期 | Host/CLI 崩溃恢复、退出屏障/关停阶段、worktree-creating blocker、数据库启动恢复、idle 回收、进程树回收 | [~] |
+
+> 状态含义：`[~]` 表示已有部分基础或仅限本地会话子集，不代表完整 H 服务已交付。
+
+---
+
+## 5. 分阶段实施任务
+
+### Phase 0：基线与架构收口
+
+**目标**：解决结构性债务与原生壳硬伤，让 GPUI 壳“可发布地运行”，为后续功能移植建立稳定底座。
+
+| 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
+|---|---|---|---|---|
+| W0-01 | 拆分 `app.rs` 与 Host façade | `app/`、`host/` 模块落地；应用状态/动作/渲染分离；Host facade 与事件总线可测 | — | [ ] |
+| W0-02 | 统一数据目录与路径解析 | 新增路径模块；主题/设置/任务索引/模型/账号探测统一遵守 `NIBI_STORAGE_DIR`/`NIBI_DATA_BASE_DIR`/`NIBI_SETTINGS_DIR`（兼容 Electron `dataBaseDir` bootstrap 映射）；含迁移/回退测试 | W0-01 | [ ] |
+| W0-03 | 内核随包发现与布局 | 优先解析 exe 旁 `resources/rust-kernel/nibi-rs[.exe]`；开发模式回退源码树/PATH；发布布局文档化 | — | [ ] |
+| W0-04 | Windows GUI 形态与进程隐藏 | `windows_subsystem="windows"`；嵌入图标/版本资源；`set_app_identity`/AUMID；所有子进程 `CREATE_NO_WINDOW`（含内核） | — | [ ] |
+| W0-05 | 单实例、deep link、文件关联 | 命名互斥量/本地 IPC 第二实例转交；`nibi://` 冷/热启动路由；打开文件夹/文件 argv 解析；安装器注册占位 | W0-04 | [ ] |
+| W0-06 | 优雅退出与进程清理 | `on_app_quit` 异步清理；协议关闭/等待子进程/超时 kill；覆盖 Windows 关机、macOS Cmd+Q、Linux 退出路径 | W0-04 | [ ] |
+| W0-07 | 日志与崩溃基础 | 内核 stderr 落日志文件；日志目录/保留/脱敏；panic/崩溃捕获钩子；导出日志入口 | W0-02 | [ ] |
+| W0-08 | 协议稳定性修复 | `generateText` 独立长超时/取消清理/补 `sessionId`；切换会话 `unsubscribe`；记录 `logEpoch/seq` 并接入 `resync`/`reconcile`；补 lifecycle/telemetry 通知消费 | — | [ ] |
+| W0-09 | 流式渲染与滚动性能 | 每帧合并增量渲染；长会话不全量重建；用户上翻时保持位置；性能基准入 CI | — | [ ] |
+| W0-10 | fake-kernel 契约测试 | fake `nibi-rs app-server --stdio` fixture：帧/分片/增量/分页/反向请求/CAS/取消/崩溃重连 | W0-01 | [ ] |
+| W0-11 | CI 三平台与依赖门禁 | Windows/macOS/Linux `fmt/clippy/test --locked`；`cargo deny/audit`；GPUI CI path filter 加入 kernel 协议/共享契约；`test-support` 仅 dev-dependency | — | [ ] |
+| W0-12 | WebView2 可行性 spike | 时间盒验证 GPUI + WebView2：z-order/尺寸/焦点/DPI/IME/IPC 隔离；输出可集成或替代方案结论 | — | [ ] |
+
+**Phase 0 退出门禁 G0**
+
+- release 构建无控制台窗口，含产品图标/AUMID/版本信息；
+- 单实例、深链冷/热启动、退出清理、内核随包发现通过自动化测试；
+- 设置/任务索引/主题使用统一数据目录；
+- 三平台 CI 通过；fake-kernel 覆盖核心协议/反向请求/重连；
+- 长会话流式基准达标且不抢滚动；
+- WebView2 spike 有书面结论并更新本计划。
+
+---
+
+### Phase 1：核心 P0 闭环（可替代旧桌面日常使用）
+
+**目标**：补齐旧桌面 4.3.0 的 P0 日常能力，满足 `AC-P0-01`–`AC-P0-16`。
+
+| 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
+|---|---|---|---|---|
+| W1-01 | 反向请求路由器 | pending map/超时/取消；Provider headers、AppControl、Automation 最小协议、Browser list/execute、Topic/Bot 基础应答 | W0-01/W0-08 | [ ] |
+| W1-02 | Provider runtime headers | `interaction/requestProviderRuntimeHeaders` 应答 + `providerRuntimeHeadersCancelled`；账号型 Provider 真实验证 | W1-01 | [ ] |
+| W1-03 | AppControl 协议 | 7 个 `appControl/*` 请求路由：项目列表、打开会话、归档/置顶、sessionCreated/Archived、cancel；幂等/请求 ID | W1-01/W1-04 | [ ] |
+| W1-04 | 任务索引 SQLite 迁移 | `tasks-index.sqlite` 建表/迁移；`gpui-task-index.json` 导入；单实例单写者；元数据同步 | W0-02 | [ ] |
+| W1-05 | 项目/分组/未读/自动归档 | 项目 CRUD/多根、分组 CRUD/拖拽、置顶/归档、未读权威与查看态、自动归档含取消归档例外、删除全部归档、任务搜索 | W1-04 | [ ] |
+| W1-06 | 工作区选择与最近项目 | 原生目录选择、首次启动引导、最近项目/最后会话持久化、移除最近项目、写回 `setting.json` | W0-02 | [ ] |
+| W1-07 | Composer 完整化 | 拖拽入窗；附件上传事务/状态机/进度/重试/取消/并发；PDF 分块与页引用；rich chips/@；提示历史；补齐 10 个命令缺失字段 | W1-01/W0-08 | [ ] |
+| W1-08 | 受管 Worktree | `createSession.cwd/worktreeCreation`、`forkAssistant.targetCwd`、创建失败重试/继续/忽略、worktree 面板/list/remove/prune、HostQuitBlocker、worktree_root | W1-04 | [ ] |
+| W1-09 | 终端 PTY | Windows ConPTY / Unix PTY；多 tab、resize、输入、退出清理、工作区隔离、Shell 探测、链接、主题 | W0-01 | [ ] |
+| W1-10 | 文件/Git/预览深化 | 文件重命名/删除/搜索；Git 丢弃/推送/拉取/日志/checkpoint；PDF/DOCX/XLSX/图片/媒体基础预览；文件链接行号 | W0-01 | [ ] |
+| W1-11 | 会话生命周期与订阅可靠性 | `session/lifecycle/getState/ensureReady/stop`；idle 回收；会话来源；未读联动；重连后水位恢复 | W0-08/W1-04 | [ ] |
+| W1-12 | 设置/i18n/无障碍基础 | 完整设置数据结构与持久化；数据目录迁移确认/回滚；四主题+system；字体；zh-CN/en-US 消息目录与键检查；AccessKit role/name 基础 | W0-01 | [ ] |
+
+**Phase 1 退出门禁 G1**
+
+`AC-P0-01` 至 `AC-P0-16` 全部通过，具体见第 7 节验收矩阵；其中：
+- V4 会话主链路（A–G、HF01–03）与队列/CAS 用例通过；
+- 权限/审批/Provider headers 无悬挂；
+- 任务/项目/分组/未读/归档与旧桌面数据迁移兼容；
+- Composer 附件/引用/拖拽/上传事务通过；
+- 文件/Git/终端基础可用；
+- 启动/升级/数据兼容满足预算。
+
+---
+
+### Phase 2：完整桌面能力与平台壳（P1）
+
+**目标**：补齐旧桌面 4.3.0 可见功能，达到可并行发布/可切默认的完整度。
+
+| 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
+|---|---|---|---|---|
+| W2-01 | 原生壳完整 | 托盘/菜单、关闭到托盘、系统通知/声音路由、Dock/Taskbar 未读角标、应用菜单、快捷键自定义与冲突检测、多窗口协调、窗口状态/缩放、`powerSaveBlocker`、帮助/关于/检查更新 | W0-04/05/06 | [ ] |
+| W2-02 | 完整设置与系统集成 | 全部分区/搜索/跳转、AppSettings 全量、代理/CA、硬件加速、保活、自动归档、窗口尺寸/缩放、设置同步、Onboarding、数据目录迁移体验 | W1-12 | [ ] |
+| W2-03 | 扩展管理 CRUD/市场 | 插件市场源/安装/启停/更新/卸载/恢复内置/市场增删/风险确认/权限声明/审计；MCP CRUD/OAuth/trust/共享开关；Skills/Commands/Subagents/Hooks/Memory/Output Style CRUD | W0-01 | [ ] |
+| W2-04 | 插件沙箱与付费门禁 | 插件执行宿主/UI bridge/sampling/app tools、签名/撤销、License `plugins`、Rust/Node 双门禁、工作区信任 | W2-03 | [ ] |
+| W2-05 | 动态工作流完整 | 会话内 DWF 作者/运行/呈现/transcript/通知、`/workflow` 真实执行、authoring 工具、debugger、Node DWF sidecar 监督 | W1-01 | [ ] |
+| W2-06 | 自动化/Cron 完整 | 定时任务主视图、调度规则/时区/锚点、Run Now、编辑/历史/结算、20 上限、目标会话与 Bot 投递、调度器崩溃恢复 | W1-04/W1-01 | [ ] |
+| W2-07 | 分享/同步/导入 | 会话分享创建/预检/上传/权限/完整性/Web 落地页/导入；项目云同步；六类数据同步；外部 Agent 导入；插件创建器；Onboarding Record | W1-01 | [ ] |
+| W2-08 | 嵌入浏览器与设计模式 | 基于 WebView2/等价方案实现 tabs、权限/站点权限/证书/视口、Chrome 数据导入、本地预览、下载保护、导出/PDF/截图、设计模式 | W0-12 | [ ] |
+| W2-09 | CUA 与预装工具 | CUA helper/权限 onboarding/PiP/操作横幅/后台输入/operation-event/子代理边界；预装工具检测/安装/更新/shim/license | W0-01/W0-12 | [ ] |
+| W2-10 | 观测/反馈/存储/资源 | 模型轨迹查看器、完整诊断、资源管理器、存储全 catalog 扫描/清理、反馈中心（草稿/列表/评论/附件/日志/设备快照）、日志导出/保留/脱敏 | W0-07 | [ ] |
+| W2-11 | 自动更新与打包流程 | manifest/stable-preview/跳过/下载安装/强制更新/LKG/发布后说明/Windows 交接；NSIS/AppImage/deb/rpm/pacman 配置；自动更新状态机 | W0-03/05/06 | [ ] |
+| W2-12 | 多语言与外观深化 | ja/ko/ru/es/pt/hi/id/tr 懒加载与回退；快捷键录制/系统缩放；系统外观跟随/减少动效/高对比；菜单/托盘/通知本地化 | W1-12 | [ ] |
+
+**Phase 2 退出门禁 G2**
+
+- `AC-P1-01` 至 `AC-P1-19` 通过；
+- 原生 E2E：托盘/通知点击/未读清除、单实例、深链、拖放、文件对话框、剪贴板、多显示器 DPI；
+- 无障碍树快照与 zh/en 关键路径校验；
+- 插件/市场供应链安全评审通过；
+- 安装包 smoke 与更新状态机在 Windows/Linux 通过（macOS 按既定范围）。
+
+---
+
+### Phase 3：远程工作区、手机远控与高级能力（P2）
+
+| 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
+|---|---|---|---|---|
+| W3-01 | 远程工作区（SSH/WSL/Docker/Source Server） | 连接向导、设备/profile、身份校验、远端安装/更新/重装/停止、远端项目浏览、远端会话/文件/附件/终端/Git、Provider Provisioning、自动重连/Renderer 重挂、迁移报告 | W1-01/W1-04 | [ ] |
+| W3-02 | R2 Server CLI/daemon | `nibi serve`/`--daemon`/status/stop/restart/update/uninstall、Supervisor/Server Core/Agent CLI、launchd/systemd/schtasks、崩溃退避、compat manifest | W3-01 | [ ] |
+| W3-03 | 手机远控 Relay V2 | 配对/二维码、设备/终端 token、ws2 分片/CRC/ACK、app bridge attachment、移动 Web、任务列表/时间线/队列/交互/主题/窄屏/历史栈/PWA、JWT 门禁 | W1-01 | [ ] |
+| W3-04 | Bot 与群协作 | 飞书/Lark、Telegram、微信、Webhook；私聊/群协作/topic/@/卡片/流式可靠性/附件/自动化投递/过期回退/Webhook ingress | W2-06 | [ ] |
+| W3-05 | 云内容/场景/客户端配置 | client-config（TTL/timeout/无凭据）、client-scenes（SWR）、cloud-content、marketing-touch、推荐位 | W2-07 | [ ] |
+| W3-06 | 多窗口/多 workspace 与韧性 | 窗口聚合控制器、多 tab、窗口隐藏暂停、窄窗口/DPI、崩溃恢复/进程韧性、退出屏障、Source Server 恢复策略 | W2-01/W0-06 | [ ] |
+| W3-07 | 完整性能/遥测边界 | 启动关键路径、资源采样角色、TTFT/heap/action trace、性能预算门禁、长会话虚拟化；遥测端点遵守 NIBI/空规则 | W2-10 | [ ] |
+| W3-08 | 零 Node 替代（可选硬目标） | DWF 运行时、插件执行宿主、Source Server 的 Rust 替代；未完成前不得宣称零 Node | W3-01/W2-04/W2-05 | [ ] |
+
+**Phase 3 退出门禁 G3**
+
+- `AC-P2-01`–`AC-P2-12` 通过或经产品确认延期；
+- 远程工作区 RDUX 用例、Relay 配对/弱网/重连 E2E、Bot 渠道用例通过；
+- 安全评审：WebView/插件沙箱/IPC 白名单/路径遍历/凭据脱敏/分享完整性；
+- 未核实项（白板/树图启用状态、Chrome/Edge 扩展桥、R3 实现子集、parity 残留项）已逐项核实并记录结论。
+
+---
+
+### Phase 4：发布切换与 Electron 退役
+
+| 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
+|---|---|---|---|---|
+| W4-01 | 安装包流水线 | Windows NSIS（unsigned beta，预留签名钩子）；Linux AppImage/deb/rpm/pacman + `.desktop`/图标/协议；macOS 打包策略确认；CI 分平台打包 | W2-11 | [ ] |
+| W4-02 | 更新器与发布服务 | manifest/渠道/灰度/强制更新/LKG、sha512/blockmap 完整性、Windows 安装交接、失败回滚/提示、更新后说明 | W2-11/W4-01 | [ ] |
+| W4-03 | 安装/升级 E2E | 安装、覆盖安装、卸载、升级、快捷方式/AUMID、保留用户文件、更新下载/校验/取消/重启安装 | W4-01 | [ ] |
+| W4-04 | 签名接入（可用时） | `signtool` 两段签、`verify`、macOS 公证/硬运行占位；证书只放本机/CI Secret；购证触发条件记录 | W4-01 | [ ] |
+| W4-05 | 合规与产物门禁 | 产物哈希、SBOM、THIRD-PARTY-NOTICES、第三方许可、发布说明三层同源门禁 | W4-01 | [ ] |
+| W4-06 | 并行发布与回滚 | Electron 4.3.0 保持可用；GPUI 灰度/beta；回滚脚本/数据兼容验证；崩溃与更新指标观测 | W4-02 | [ ] |
+| W4-07 | 默认切换与退役 | 满足全部门禁后切换默认分发；旧 Electron 壳退役清单；迁移/升级说明与用户沟通 | W4-03/05/06 | [ ] |
+
+**Phase 4 退出门禁 G4**
+
+- 三平台（按范围）安装/升级/卸载 E2E 通过；
+- 更新包哈希/完整性/回滚通过；unsigned beta 交接文案与 SmartScreen 说明齐备；
+- P0 + P1 + 约定 P2 子集全绿；
+- 发版节奏门禁满足（≥8 新功能、≥8 修复、≥14 天）。
+
+---
+
+## 6. 代码与工作流规范（实施约束）
+
+1. **分支**：继续在 `feat/gpui-desktop` 开发；验证后按既有流程合入 `main` 再发版。
+2. **本地验证**：不跑旧仓库全量/受影响测试（避免黑框控制台）；在 GitHub Actions 跑 CI。
+   GPUI 本地验证命令：`cd apps/nibi-desktop-gpui && cargo fmt && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked`。
+3. **提交前**：pre-push hook 会跑检查与 `test:unit:affected`；等待上一次 push 的 CI 完成后再 push。
+4. **GPUI 模式**：沿用现有 `cx.spawn`/`cx.listener`/`TextareaState`/`cx.notify()` 约定；新模块配单元测试。
+5. **数据兼容**：任何 `tasks-index.sqlite`/`setting.json`/数据目录迁移必须可回滚，先读后写，原子替换，失败不破坏旧数据。
+6. **错误处理**：取消/超时/重连路径必须清理 pending map、编辑锁、临时文件、子进程；禁止泄漏锁与监听器。
+7. **文档同步**：改变协议/行为时同步 `docs/`、`apps/nibi-desktop-gpui/README.md` 与本计划状态；不保留过期“已完成”声明。
+
+---
+
+## 7. 验收矩阵
+
+### 7.1 P0（16 项，核心日常）
+
+| 编号 | 模块 | 验收标准 | 关键依赖 |
+|---|---|---|---|
+| AC-P0-01 | 应用壳、单实例、深链、窗口 | 单实例锁/二开转交；`nibi://` 路由（OAuth/支付/分享/打开文件夹）；窗口尺寸恢复/最小尺寸/关闭退出/`powerSaveBlocker`/崩溃重启；基础菜单/快捷键；RDUX 与 desktop-auth-config 用例通过 | H01/H24 |
+| AC-P0-02 | V4 会话主链路 | 新建/发送/流式/停止/重试/编辑已发送（含文件回退）/分叉/重命名/删除/重启/压缩/目标/计划/侧聊/分页；断线重订阅、分片、幂等；A–G、HF01–03 通过 | H03/nibi-rs |
+| AC-P0-03 | 队列与多端一致性 | 锁/编辑/重排/立即发送/删除/自动续跑/held queue 确认/followup/CAS stale；BGV/队列用例通过 | H03/H06 |
+| AC-P0-04 | 权限、审批与交互 | 权限四选项+freeText+切自主/完全访问二次确认；项目级审批；AskUser 自动结束/暂停（5min/60s/300s/snooze）；ExitPlanMode；Hook 审核/信任/撤销；Provider headers 及取消不悬挂 | H04 |
+| AC-P0-05 | 模型与 Provider 核心 | 37 模板添加/更新密钥/默认/删除/连通性；模型搜索/切换/思考档位/模式/followup/草稿模型；错误/重试/上下文/缓存/breakdown；Gemini/OpenRouter/Anthropic 元数据不丢 | H04/H18 |
+| AC-P0-06 | 任务/项目/分组/未读/归档 | 项目 CRUD 与多根、项目/分组/最近列表、分组 CRUD/拖拽、置顶/归档/取消归档/删除全部归档/永久删除预览、来源标记、未读与查看态、自动归档（取消归档不被自动归档）；GRP/PD/unread 用例通过 | H06 |
+| AC-P0-07 | Composer 输入与上下文 | 附件状态机（选择/粘贴/拖拽/路径/进度/重试/取消/并发 2）、附加目录 ≤256、草稿恢复、@ 提及、选区引用/批注、增强提示、slash、提示历史、回复语言、记忆开关、共享会话导入 | H12 |
+| AC-P0-08 | 文件树、文件操作与基础预览 | 懒加载/Watcher/搜索/Git 状态/sticky/拖拽/右键；读写/新建/重命名/删除/另存/在文件夹显示/系统打开；文本 ≤512KB、图片/媒体、行号；越界/符号链接防护 | H07 |
+| AC-P0-09 | Git 基础与变更审查 | 状态分类/diff/暂存/取消/提交/branch 切换与新建/提交图/比较/丢弃/推送/生成提交信息/checkpoint/逐轮回退边界 | H08 |
+| AC-P0-10 | 终端 | 底部多 tab、侧栏终端、PTY 创建/输入/resize/关闭/退出、工作区隔离、Shell 探测、链接、主题 | H10 |
+| AC-P0-11 | 设置与持久化基础 | P0 字段读写、原子写/锁、默认/迁移、数据目录迁移确认/失败回滚；4 主题+system、字体、排版 token；设置即时生效 | H02 |
+| AC-P0-12 | 多语言基础（zh-CN/en-US） | zh/en 完整键、无硬编码中文、运行时切换、日期/数字、菜单中英；其他语言回退英文 | i18n 资源 |
+| AC-P0-13 | 账号登录与凭据 | Device Flow 登录/取消/登出、凭据加密保存（`credential-v2.key`）、重启凭据探测、JWT 过期/401 处理；`desktop-auth-config-e2e-cases.md` 通过 | H18 |
+| AC-P0-14 | 用量、诊断与恢复 | 本会话/7/30/全部用量、模型/工具排行、上下文 breakdown/cache、session debug、子进程、网络事件、逐轮用量、日志导出（脱敏）、内核崩溃重启/存储失败/根错误页、界面崩溃重启 | H22 |
+| AC-P0-15 | 存储清理与会话永久删除 | `storage/sessionData/measure|purge`、`deletionPreview|Execute`、保护白名单、运行中不可删、失败项、释放字节；存储管理最小入口 | H06/H22 |
+| AC-P0-16 | 启动/升级/数据兼容 | 冷启动预算（无白屏、首屏先历史 HF01–03）；旧数据迁移成功、失败可见不损坏；升级后数据根不变；`desktop-e2e-runtime-performance.md`/`startup-critical-path.md` 通过 | H01/H02/H24 |
+
+### 7.2 P1（19 项，完整功能）
+
+| 编号 | 模块 | 验收标准 |
+|---|---|---|
+| AC-P1-01 | 完整多语言（10 语言） | ja/ko/ru/es/pt/hi/id/tr 懒加载、键完整与回退、切换持久化、登录/分享/远控文案同步；键校验门禁 |
+| AC-P1-02 | 完整设置页与 AppSettings | 全部分区/搜索/分组/跳转、快捷键自定义/录制/冲突、代理/CA、硬件加速、保活、关闭托盘、自动归档、通知、窗口尺寸/缩放、设置同步 |
+| AC-P1-03 | 插件/MCP/Skills/Commands/Subagents/Hooks/Memory 管理 | 插件列表/详情/启停/配置/校验/卸载/恢复内置/市场增删/全部更新/风险确认/权限声明/审计/工作区同意；MCP CRUD/授权/OAuth/状态/资源/采样/共享开关/trust；Skills/Commands/Subagents/Hooks/Memory CRUD 与同步；外部导入/插件创建器 |
+| AC-P1-04 | 插件扩展宿主、UI 沙箱与付费门禁 | 插件隔离宿主、扩展面板/UI bridge/sampling/app tools、市场安装后运行、付费门禁与刷新、升级/降级/撤销 |
+| AC-P1-05 | 动态工作流完整 | 会话内 DWF 作者/运行/呈现/transcript/通知、`/workflow`、authoring 工具、保存/恢复/修订/删除/移动、历史、事件/产物/节点/看板、debugger |
+| AC-P1-06 | 自动化/Cron 完整 | 主视图/入口、全部调度规则、20 上限与错误码、Run Now、编辑/历史/结算、目标任务与 Bot 投递、生命周期、派发重试/失败、调度器崩溃恢复 |
+| AC-P1-07 | 附件全流程与产物 | begin/chunk/commit/abort/read、本地零拷贝、SSH/WSL/Docker 暂存、PDF 20MiB/512KiB 与页引用、粘贴缓存、重试/取消/并发、topic 附件、产物面板与工作流产物 |
+| AC-P1-08 | 侧边面板与完整预览 | Side pane 全 tab、完整视图 ⇧⌘F、侧栏终端、PDF/DOCX/DOC/XLSX 预览、图片操作条、共享图片对话框、文件链接行号、预览 512KB/外部打开、独立工作区面板 |
+| AC-P1-09 | 受管 Worktree 完整 | 新任务 worktree/起始版本、分叉、失败重试/继续/忽略、面板/list/remove/prune、reaper、移除门禁、HostQuitBlocker、DB worktree_root、文件回退边界、不支持环境降级 |
+| AC-P1-10 | 会话分享 | 预检/发布/上传进度/权限/完整性/产物发现/内联图片/工具输出精简/`.nibi-share` 导入/继续对话/深链/Web 落地页 |
+| AC-P1-11 | 模型轨迹/诊断/资源/存储/反馈 | 模型轨迹查看器、完整诊断、资源管理器（CPU/内存/网络/存储/终止）、存储全 catalog 扫描清理、日志导出/保留/脱敏/归档/本地工单、反馈中心 |
+| AC-P1-12 | 自动更新与安装器 | manifest/渠道/跳过/显式下载安装/自动下载安装/强制更新/LKG/发布后说明/悬停说明/15min+2min 复查/Windows 交接/Linux 包更新 |
+| AC-P1-13 | 桌面外壳完整 | 托盘/托盘菜单、关闭到托盘、Dock/Taskbar 未读角标、通知/声音路由、应用菜单全项、系统打开/另存/多编辑器/在文件夹显示/复制路径、聚焦清除未读 |
+| AC-P1-14 | 嵌入浏览器与设计模式 | Side pane 浏览器 tabs、权限/站点权限/证书/视口、Chrome 数据导入、本地预览、下载保护、导出/PDF/截图、New Tab、设计模式（变体/元素截图/导出/热更新/撤销重做） |
+| AC-P1-15 | 电脑操作（CUA） | Helper 安装/权限 onboarding/PiP/Windows DevHelper、操作横幅与光标旁提示、后台输入、operation-event、子代理 CUA 边界、CUA 设置 |
+| AC-P1-16 | 预装工具 | 帮助菜单入口、检测/安装/更新/版本、Windows entry shim、Python/LibreOffice/PDF/转换、license 清单、数学建模插件识别、会话内可用 |
+| AC-P1-17 | 数据同步/项目同步/外部导入 | 六类数据同步导出/导入、Project Sync 创建/加入/上传/拉取/冲突/50MB/备份、外部 Skills/Commands/MCP/Plugins 导入、Onboarding Record |
+| AC-P1-18 | 远程工作区基础（SSH/WSL/Docker/Source Server） | 连接向导、设备/profile、身份校验、远端安装/更新/重装/停止、远端项目/会话/文件/附件/终端/Git、Provider Provisioning、自动重连/Renderer 重挂、迁移报告 |
+| AC-P1-19 | Provider 完整设置、轨迹与许可展示 | 设置页模型与 Provider 双栏、family/domain、默认模型、模型 I/O 保留、账号 Provider 鉴权、上下文/输出 token、模型轨迹、许可/会员入口与付费插件覆盖提示 |
+
+### 7.3 P2（12 项，生态/高级）
+
+| 编号 | 模块 | 验收标准 |
+|---|---|---|
+| AC-P2-01 | 手机远控（Relay V2 + 移动 Web） | 桌面配对二维码、设备/终端 token、`/api/v1/remote/ws2`、分片/CRC/ACK、app bridge attachment、workspace-list/实时同步/队列/交互/主题/窄屏/历史栈/PWA、弱网重连、JWT 门禁 |
+| AC-P2-02 | Bot 与群协作渠道 | 飞书/Lark、Telegram、微信、Webhook 配置绑定、私聊/群协作/topic/@/命令/卡片/流式可靠性/附件/投递/过期回退/ingress |
+| AC-P2-03 | 云内容/场景/客户端配置 | Client Config（TTL/timeout/无凭据）、Client Scenes（SWR）、Cloud Content、Marketing Touch、推荐位 |
+| AC-P2-04 | R2 Server CLI/daemon | `nibi serve`/`--daemon`/status/stop/restart/update/uninstall、Supervisor/Server Core、平台服务管理、崩溃退避、data root、ingress token、compat manifest、linux x64/arm64 |
+| AC-P2-05 | Source Server 高级 | 迁移报告导出/放弃/重试、ControllerProjection 多窗口/多 tab 聚合、tabs/unread/active session 同步、单 owner 流渲染与快照预算、远端不支持项显式降级 |
+| AC-P2-06 | 插件市场生态完整 | 官方 CDN 市场/个人市场/Claude marketplace 兼容/插件目录/签名与撤销/来源失败停用/审计/全部更新/风险确认/配置校验/插件 UI 能力 |
+| AC-P2-07 | 项目云协作完整 | 创建/加入/成员/权限、上传/拉取/版本/冲突、备份恢复、50MB/断点、状态/活动 |
+| AC-P2-08 | 多窗口/多 workspace 与平台深度 | 多 workspace tab、窗口聚合控制器、独立面板、窗口隐藏暂停、窄窗口/移动布局、高 DPI、Windows caption/Linux DE 适配 |
+| AC-P2-09 | 性能与可观测性完整 | 启动关键路径、资源采样、TTFT/heap/action trace、性能预算门禁、长会话虚拟化、窗口隐藏暂停 |
+| AC-P2-10 | 崩溃恢复与进程韧性 | 崩溃恢复/重启、Host/CLI 检测/重启、子进程清理、退出屏障、数据库启动恢复、更新中断恢复、Source Server 恢复策略 |
+| AC-P2-11 | 工程与发布/质量基线 | Win/Linux 安装包与 Source Server 产物、更新 manifest、单测/集成/E2E/case 对齐/性能回归、可选能力、bundle 体积、日志/崩溃符号 |
+| AC-P2-12 | 仅设计/延期项（不纳入硬验收） | 语音输入、分享历史/撤销/TTL、原生 Office 编辑/批注/PPTX、CUA 接管/Linux、Chrome/Edge 扩展桥、常驻插件 UI、macOS 安装包与 Source Server mac/win、Windows Authenticode——需产品确认后立项 |
+
+### 7.4 通用验收门禁
+
+- 所有 `v4/command` 带 `commandId/clientId`；会话命令带 `baseRevision/baseLogEpoch`；ACK 状态正确消费；未知方法 `-32601` 不崩溃。
+- 每个 CLI 反向请求被应答或显式拒绝；取消/超时后无 pending 泄漏；`providerRuntimeHeadersCancelled` 有测试。
+- 路径 canonicalize 限根、符号链接不越界；凭据不落明文 UI/日志/导出；分享/反馈/日志保留符合文档；插件/市场/Hook/MCP 信任先于执行。
+- Windows 优先、Linux 次之；原生集成逐平台验证；数据目录/中文路径/控制台隐藏必须实测。
+- 每个模块附对应 case 编号与测试证据；未核实旧项在 `docs/upstream-parity-report.md` 状态表更新。
+
+---
+
+## 8. 测试、CI 与发布门禁
+
+### 8.1 测试分层
+
+1. **纯逻辑单测**：现有 89 active 测试保留并扩展；新增解析/状态机/路径安全用例。
+2. **协议契约测试**：fake `nibi-rs app-server --stdio` fixture 驱动 `KernelClient`，覆盖完整帧/分片帧/CRC/增量/分页/反向请求/CAS/取消/崩溃重连。
+3. **Host 契约测试**：tasks-index SQLite 迁移、设置原子写/锁、数据目录迁移、路径边界、权限/信任/撤销、自动化解算。
+4. **无头 GPUI 测试**：启用 `gpui-kit/test-support`（仅 dev-dependency），`TestAppContext`/`VisualTestContext` 覆盖主界面、侧栏筛选、Composer Enter/Shift+Enter/IME/mention、审批卡、主题切换、错误重连；关键画面截图快照。
+5. **无障碍测试**：AccessKit 树断言 role/name/state/focus/action；键盘遍历、对话框焦点陷阱、输入/菜单/通知可读。
+6. **原生 E2E**：Windows 必跑；macOS/Linux 发布前跑；覆盖冷启动到首帧、单实例、深链冷/热启动、OAuth 回跳、打开文件夹、拖文件入窗、原生文件对话框、剪贴板、通知点击、托盘/close-to-tray/退出、多显示器 DPI、睡眠唤醒。
+7. **打包/升级 E2E**：安装、覆盖安装、卸载、升级、更新下载/校验/取消/重启安装、强制更新、保留文件、快捷方式/AUMID 一致性。
+8. **性能基准**：启动到内核 Ready、首帧、10k 行会话渲染、每秒 50–100 delta 流式 CPU/frame time/内存、Markdown 解析、输入延迟、图片解码内存、GPU 设备丢失恢复。
+
+### 8.2 CI 门禁
+
+- PR 静态：Windows/macOS/Linux 三平台 `fmt`、`clippy -D warnings`、`test --locked`、`cargo deny check`、`cargo audit`。
+- 禁止同时解析出两套 GPUI 后端（`gpui` + `gpui-fast`）的依赖检查。
+- GPUI CI 路径过滤加入 `kernel/crates/protocol-nibi/**`、共享 V4 schema、`packages/shared` 协议相关文件。
+- 独立 `gpui-desktop-package.yml` / release workflow：分平台打包、签名（可用时）、更新 manifest、安装器 smoke、产物哈希/SBOM/许可。
+- 上传安装包与测试报告；不依赖本机跑旧仓库全量测试。
+
+---
+
+## 9. 风险、决策与未核实项
+
+| 风险/决策 | 影响 | 应对/状态 |
+|---|---|---|
+| WebView2/WebView 缺失 | 阻塞浏览器、MCP Apps、插件 UI、会员 WebView | `W0-12` 先 spike；若不可行，评估独立 WebView2 子窗口/wry/CEF 混合架构 |
+| Node sidecar 边界 | DWF/插件宿主/Source Server 仍非 Rust | 过渡保留并显式记录；零 Node 以 `W3-08` 独立交付 |
+| 数据目录/任务索引分叉 | 与 Electron/内核并发写冲突 | `W0-02`+`W1-04`；单实例保护；禁止 `gpui-task-index.json` 作为最终权威 |
+| 流式全量重渲染 | 长会话卡顿、抢滚动 | `W0-09` 增量/帧合并/保持滚动位置 + 基准 |
+| `app.rs` 单体 | 多窗口/测试/并行开发困难 | `W0-01` 模块化；先抽状态/动作/Host façade |
+| 托盘/深链/菜单平台缺口 | 原生集成无法只靠 GPUI 核心 | 原生 crate/平台 API；Windows `register_url_scheme` 未实现，需自建协议注册与 IPC |
+| GPUI 版本锁定 | 升级 0.3.0/kit 1.0.0 或切 `gpui-fast` 可能回归 | 固定版本 + 升级回归门禁；`gpui-fast` 当前未启用，不当作现有能力 |
+| unsigned beta | SmartScreen/AppLocker 限制，签名脚本缺失 | 沿用 2026-10-18 决策；购证触发后接入两段签；更新包必须做完整性校验 |
+| 未核实项 | 白板/树图启用状态、Chrome/Edge 扩展桥、R3 Source Server 实现子集、parity 残留项 | Phase 1/2 开始前逐项核实并更新 parity 状态表，不纳入首轮硬验收 |
+
+---
+
+## 10. 执行记录
+
+| 日期 | 事件 | 备注 |
+|---|---|---|
+| 2026-12-20 | 完成三路只读审计并落盘本计划 | 基线 `fc06f8a6`；详见第 2 节 |
+| 2026-12-20 | 同步文档与记忆漂移审计 | 修正 README/架构/parity/desktop 文档中的过期声明（Build 命令、数据目录、范围说明、parity 事实）；文档死链 0；记忆 335 条断链 0 |

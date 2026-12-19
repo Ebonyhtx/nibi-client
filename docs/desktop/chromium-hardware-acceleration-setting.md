@@ -2,7 +2,7 @@
 
 ## 背景
 
-ZCode 桌面端运行在 Electron/Chromium 上。部分显卡或驱动环境可能在 GPU 初始化、页面合成或 WebGL 路径上出现白屏、闪退、渲染异常。Electron 只允许在 `app.ready` 之前调用 `app.disableHardwareAcceleration()`，因此产品开关必须保存为启动期配置，并在下次启动生效。
+Electron 桌面壳运行在 Electron/Chromium 上；GPUI 原生壳不使用 Electron/Chromium，不适用本开关。部分显卡或驱动环境可能在 GPU 初始化、页面合成或 WebGL 路径上出现白屏、闪退、渲染异常。Electron 只允许在 `app.ready` 之前调用 `app.disableHardwareAcceleration()`，因此产品开关必须保存为启动期配置，并在下次启动生效。
 
 ## 产品语义
 
