@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{ConversationState, SessionSummary};
+use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::theme;
 
 #[derive(Debug, Clone)]
@@ -35,6 +36,9 @@ pub struct NibiDesktopApp {
     workspace: PathBuf,
     workspaces: Vec<PathBuf>,
     workspace_menu_open: bool,
+    models: Vec<ModelOption>,
+    model_menu_open: bool,
+    draft_model: Option<ModelOption>,
     kernel: Option<Arc<KernelClient>>,
     kernel_generation: u64,
     kernel_status: KernelStatus,
@@ -92,6 +96,9 @@ impl NibiDesktopApp {
             workspace,
             workspaces,
             workspace_menu_open: false,
+            models: load_model_catalog(),
+            model_menu_open: false,
+            draft_model: None,
             kernel: None,
             kernel_generation: 0,
             kernel_status: KernelStatus::Starting,
@@ -179,12 +186,15 @@ impl NibiDesktopApp {
 
     fn switch_workspace(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
         self.workspace_menu_open = false;
+        self.model_menu_open = false;
         if workspace == self.workspace {
             cx.notify();
             return;
         }
         self.workspace = workspace;
         self.workspaces = recent_workspaces(&self.workspace);
+        self.models = load_model_catalog();
+        self.draft_model = None;
         self.sessions.clear();
         self.selected_session = None;
         self.draft_mode = false;
@@ -228,6 +238,8 @@ impl NibiDesktopApp {
 
     fn activate_session(&mut self, session_id: String, cx: &mut Context<Self>) {
         self.draft_mode = false;
+        self.model_menu_open = false;
+        self.draft_model = None;
         self.selected_session = Some(session_id.clone());
         self.conversation_state.reset_for(&session_id);
         self.config_busy = false;
@@ -334,6 +346,8 @@ impl NibiDesktopApp {
             return;
         }
         self.draft_mode = true;
+        self.model_menu_open = false;
+        self.draft_model = None;
         self.selected_session = None;
         self.conversation_state = ConversationState::default();
         self.config_busy = false;
@@ -695,6 +709,31 @@ impl NibiDesktopApp {
         );
     }
 
+    fn select_model(&mut self, option: ModelOption, cx: &mut Context<Self>) {
+        self.model_menu_open = false;
+        if self.draft_mode || self.selected_session.is_none() {
+            if self.draft_mode {
+                self.draft_model = Some(option);
+            }
+            cx.notify();
+            return;
+        }
+        let current_provider = self.conversation_state.provider().to_owned();
+        let current_model = self.conversation_state.model().to_owned();
+        if current_provider == option.provider && current_model == option.model {
+            cx.notify();
+            return;
+        }
+        let thought =
+            default_thought_for(&option.thought_levels, self.conversation_state.thought());
+        let provider = option.provider.clone();
+        let model = option.model.clone();
+        self.run_config_command("切换模型", cx, move |client, session_id, revision| {
+            client.switch_model_config(&session_id, &provider, &model, &thought, revision)
+        });
+        cx.notify();
+    }
+
     fn sync_selected_title(&mut self) {
         let Some(session_id) = self.selected_session.clone() else {
             return;
@@ -750,6 +789,17 @@ impl NibiDesktopApp {
         self.status_notice = None;
         let text_for_clear = text.clone();
         let workspace = self.workspace.clone();
+        let draft_model = if target_session.is_none() {
+            self.draft_model.as_ref().map(|option| {
+                (
+                    option.provider.clone(),
+                    option.model.clone(),
+                    default_thought_for(&option.thought_levels, "medium"),
+                )
+            })
+        } else {
+            None
+        };
         cx.spawn_in(window, async move |this, cx| {
             let text_for_call = text;
             let workspace_for_call = workspace;
@@ -760,9 +810,15 @@ impl NibiDesktopApp {
                         Some(session_id) => {
                             client.send_text(&session_id, &text_for_call).map(|_| None)
                         }
-                        None => client
-                            .create_session(&workspace_for_call, &text_for_call)
-                            .map(Some),
+                        None => {
+                            let selection =
+                                draft_model.as_ref().map(|(provider, model, thought)| {
+                                    (provider.as_str(), model.as_str(), thought.as_str())
+                                });
+                            client
+                                .create_session(&workspace_for_call, &text_for_call, selection)
+                                .map(Some)
+                        }
                     }
                 })
                 .await;
@@ -992,7 +1048,104 @@ impl Render for NibiDesktopApp {
             && !self.config_busy
             && !sending
             && !stopping;
-        let model_label = self.conversation_state.model_label();
+        let model_picker_enabled = matches!(self.kernel_status, KernelStatus::Ready)
+            && (self.selected_session.is_some() || draft_mode)
+            && !self.config_busy
+            && !sending
+            && !stopping;
+        let model_label = if draft_mode {
+            self.draft_model
+                .as_ref()
+                .map(|option| format!("{}/{}", option.provider, option.model))
+                .unwrap_or_else(|| "跟随默认模型".to_owned())
+        } else {
+            self.conversation_state.model_label()
+        };
+        let current_provider = if draft_mode {
+            self.draft_model
+                .as_ref()
+                .map(|option| option.provider.clone())
+                .unwrap_or_default()
+        } else {
+            self.conversation_state.provider().to_owned()
+        };
+        let current_model = if draft_mode {
+            self.draft_model
+                .as_ref()
+                .map(|option| option.model.clone())
+                .unwrap_or_default()
+        } else {
+            self.conversation_state.model().to_owned()
+        };
+        let model_picker_panel: Option<AnyElement> = if self.model_menu_open {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            let mut last_provider: Option<String> = None;
+            for (index, option) in self.models.iter().enumerate() {
+                if last_provider.as_deref() != Some(option.provider.as_str()) {
+                    rows.push(
+                        div()
+                            .px_1()
+                            .pt_1()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(option.provider_name.clone())
+                            .into_any_element(),
+                    );
+                    last_provider = Some(option.provider.clone());
+                }
+                let active = option.provider == current_provider && option.model == current_model;
+                let label = if active {
+                    format!("✓ {}", option.model)
+                } else {
+                    option.model.clone()
+                };
+                let option_for_click = option.clone();
+                let button = Button::new(format!("model-option-{index}"))
+                    .compact()
+                    .label(label);
+                let button = if active {
+                    button
+                        .secondary()
+                        .bg(rgb(palette.accent))
+                        .text_color(rgb(palette.ink))
+                } else {
+                    button.ghost()
+                };
+                rows.push(
+                    div()
+                        .child(button.on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_model(option_for_click.clone(), cx);
+                        })))
+                        .into_any_element(),
+                );
+            }
+            if rows.is_empty() {
+                rows.push(
+                    div()
+                        .px_1()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("未找到已配置的模型（provider_config.json）")
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .id("model-picker-list")
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .children(rows)
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let thought_levels = self.conversation_state.thought_levels();
         let current_thought = self.conversation_state.thought().to_owned();
         let current_mode = self.conversation_state.collaboration_mode();
@@ -1602,6 +1755,9 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_2()
+                                        .when_some(model_picker_panel, |this, panel| {
+                                            this.child(panel)
+                                        })
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -1613,14 +1769,22 @@ impl Render for NibiDesktopApp {
                                                         .items_center()
                                                         .min_w_0()
                                                         .child(
-                                                            div()
-                                                                .max_w(px(200.))
-                                                                .overflow_hidden()
-                                                                .text_ellipsis()
-                                                                .text_size(px(11.))
-                                                                .text_color(rgb(palette.ink_subtle))
-                                                                .child(format!(
+                                                            Button::new("model-picker")
+                                                                .ghost()
+                                                                .compact()
+                                                                .label(format!(
                                                                     "模型 · {model_label}"
+                                                                ))
+                                                                .tooltip("切换模型")
+                                                                .disabled(!model_picker_enabled)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.models =
+                                                                            load_model_catalog();
+                                                                        this.model_menu_open =
+                                                                            !this.model_menu_open;
+                                                                        cx.notify();
+                                                                    },
                                                                 )),
                                                         )
                                                         .when(

@@ -192,7 +192,20 @@ impl KernelClient {
         }
     }
 
-    pub fn create_session(&self, workspace: &Path, first_text: &str) -> Result<String, String> {
+    pub fn create_session(
+        &self,
+        workspace: &Path,
+        first_text: &str,
+        model: Option<(&str, &str, &str)>,
+    ) -> Result<String, String> {
+        let mut first_input = json!({"text": first_text});
+        if let Some((provider, model, thought)) = model {
+            first_input["modelSelection"] = json!({
+                "providerId": provider,
+                "modelId": model,
+                "options": {"reasoningLevel": thought},
+            });
+        }
         let command = json!({
             "commandId": fresh_command_id(),
             "clientId": CLIENT_ID,
@@ -200,7 +213,7 @@ impl KernelClient {
             "type": "createSession",
             "payload": {
                 "workspaceId": workspace_key(workspace),
-                "firstInput": {"text": first_text},
+                "firstInput": first_input,
             },
             "issuedAt": now_millis(),
         });
