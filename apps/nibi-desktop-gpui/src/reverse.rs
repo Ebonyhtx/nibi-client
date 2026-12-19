@@ -1164,8 +1164,11 @@ mod tests {
     #[test]
     fn provider_headers_timeout_replies_once_and_ignores_late_result() {
         let settings_loader: SettingsLoader = Arc::new(|| Some(provider_settings()));
-        let resolver: ProviderResolver = Arc::new(|_| {
-            thread::sleep(Duration::from_millis(120));
+        let (started_tx, started_rx) = unbounded();
+        let (release_tx, release_rx) = unbounded::<()>();
+        let resolver: ProviderResolver = Arc::new(move |_| {
+            let _ = started_tx.try_send(());
+            let _ = release_rx.recv_blocking();
             Ok(json!({"headersApplied": true, "requestAuth": {"apiKey": "late"}}))
         });
         let router =
@@ -1177,6 +1180,9 @@ mod tests {
             &provider_params("/w", "req-timeout"),
             respond.clone(),
         );
+        started_rx
+            .recv_blocking()
+            .expect("resolver worker should start");
         assert_eq!(router.pending_provider_count(), 1);
         thread::sleep(Duration::from_millis(60));
         router.expire_pending(&respond);
@@ -1189,7 +1195,8 @@ mod tests {
             "Requesting the account credentials timed out"
         );
         assert_eq!(router.pending_provider_count(), 0);
-        thread::sleep(Duration::from_millis(140));
+        let _ = release_tx.try_send(());
+        thread::sleep(Duration::from_millis(80));
         assert!(
             receiver.try_recv().is_err(),
             "timed out provider request must not reply twice"
