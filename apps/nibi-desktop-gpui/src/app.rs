@@ -2047,7 +2047,6 @@ impl NibiDesktopApp {
         };
         let workspace = self.workspace.clone();
         let generation = self.kernel_generation;
-        let request_id = self.deletion_request_seq;
         let operation_id = format!("gpui-delete-{}", now_millis());
         self.deletion_busy = true;
         self.deletion_error = None;
@@ -2068,10 +2067,7 @@ impl NibiDesktopApp {
                 .await;
             if let Some(entity) = this.upgrade() {
                 entity.update(cx, |app, cx| {
-                    if app.kernel_generation != generation
-                        || app.deletion_request_seq != request_id
-                        || app.workspace != workspace
-                    {
+                    if app.kernel_generation != generation || app.workspace != workspace {
                         return;
                     }
                     app.deletion_busy = false;
