@@ -1,7 +1,7 @@
 # NIBI vs ZCode 3.18.2 parity report
 
 - Date: 2026-12-19 (4.2.0 absorption refresh; original snapshot 2026-11-21).
-- NIBI baseline for the current refresh: product version `4.1.8` (tag `v4.1.8`); `dev` carries the post-4.1.8 absorption work and is synced to `origin/dev` on 2026-12-19. The 2026-11-21 historical baseline was `981bbc51` at product version `4.1.4` (tag `v4.1.4` = `8a1a1de7`).
+- NIBI baseline for the current refresh: product version `4.2.0` (tag `v4.2.0`); `dev` carries the post-4.2.0 work and is synced to `origin/dev` on 2026-12-19. The previous 4.1.8 baseline was tag `v4.1.8` = `c5e4c675`; the historical 2026-11-21 baseline was `981bbc51` at product version `4.1.4` (tag `v4.1.4` = `8a1a1de7`).
 - Upstream baseline: unchanged — ZCode `3.18.2` = `fec97590` (Source-Commit `7535935d`, per `<workspace>\ZCODE3.17.2到3.18.2\README.md` "版本坐标").
 - Upstream reference clone: `<workspace>\.ref-zcode` (read-only; plan README "版本坐标").
 - Planning sources: `<workspace>\ZCODE3.17.2到3.18.2\04-NIBI-ABSORPTION-PLAN.md` (hereafter **04**), `05-NIBI-UPSTREAM-FOLLOWUP-PLAN.md` (**05**), `06-POST-BRANDING-REAUDIT-CHECKLIST.md` (**06**), and `README.md` in the same directory.
@@ -9,7 +9,7 @@
 
 ### 2026-12-19 current status
 
-- **4.1.8 baseline:** released as `v4.1.8`; `dev` contains the 4.2.0 (`82a618d4`) absorption batches listed below. The next version bump/release notes have not been cut in this refresh.
+- **4.2.0 baseline:** released as `v4.2.0` on 2026-12-19 (`main` at `e93c0891`); the 4.2.0 (`82a618d4`) absorption batches are listed below.
 - **4.2.0 absorbed since 2026-11-26:**
   - Subagent background work stays parked with `parked: true` until its own background work notifies; built-in agent names are rejected case-insensitively (`7c2a1bc8`).
   - Format changed-file gate covers nested `.oxfmtrc.json` config roots and ignored-only batches (`9ac7340b`).
@@ -21,7 +21,7 @@
   - Skill discovery resilience: non-plugin skill roots isolate unreadable direct child entries with per-entry `skill_scan_failed` warnings while plugin roots keep whole-root failure; long descriptions truncate on a safe UTF-16 boundary with a warning instead of dropping the skill in both the adapter and services (`19b8e790`; spec in `docs/skills-discovery-resilience.md`). The command schema baseline is regenerated after the quote-count cap removal (`241c186c`).
   - Dependency advisory cleanup: pnpm overrides for `semver`, `css-what`, `unzipper`, `protobufjs` (`4c09e760`) and Cargo lockfile updates for `serde_json` / `serde` (`10a88026`). `tar` stays at 7.5.24 for `node-gyp` / `app-builder-lib`; desktop runtime uses the separate 8.1.3 override.
 - **Current locales:** ten locales ship — `zh-CN`, `en-US`, `ja-JP`, `ko-KR`, `ru-RU`, `es-ES`, `pt-BR`, `hi-IN`, `id-ID`, `tr-TR`. `zh-CN` / `en-US` are synchronous; the other eight are lazy chunks. Each translated locale intentionally omits six NIBI-only keys and falls back to English.
-- **Still open / deferred after 4.2.0 absorption:** SQLite data-root relocation P2/P3/P6 (NIBI has its own relocation model), file-menu layout-shift guard (touches the protected `packages/ui/src/components/ui/` baseline), task reveal chain (sidebar diverged), attachment side-pane preview / `browser-local-preview` / `PreviewPane`, latest file-change review summary and unpushed stats including uncommitted files, remote worktrees and the Worktrees settings page, Chrome/Edge extension bridge, `GitActionMenu` workspace-context integration and `GitBranchComparisonNotices`, share management TTL reminder (no share management page), and Rust `read_pdf` attachment `pageCount` parity. Upstream default-model combinations such as `GLM-5.4` / `GLM-5.3-Flash` and login-region plugin gating remain deliberately excluded.
+- **Still open / deferred after 4.2.0 absorption:** SQLite data-root relocation P2/P3/P6 (NIBI has its own relocation model), file-menu layout-shift guard (touches the protected `packages/ui/src/components/ui/` baseline), task reveal chain (sidebar diverged), attachment side-pane preview / `browser-local-preview` / `PreviewPane`, latest file-change review summary and unpushed stats including uncommitted files, remote worktrees and the Worktrees settings page, Chrome/Edge extension bridge, `GitActionMenu` workspace-context integration and `GitBranchComparisonNotices`, share management TTL reminder (no share management page), Rust `read_pdf` attachment `pageCount` parity, and the `chokidar` 4.0.3 closed-error patch. Upstream default-model combinations such as `GLM-5.4` / `GLM-5.3-Flash` and login-region plugin gating remain deliberately excluded.
 
 ### 2026-11-21 current status
 
