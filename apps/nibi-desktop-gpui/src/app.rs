@@ -259,6 +259,9 @@ pub struct NibiDesktopApp {
     git_generating_message: bool,
     git_generate_operation_id: Option<String>,
     git_generate_cancelled: Option<String>,
+    prompt_enhancing: bool,
+    prompt_enhance_operation_id: Option<String>,
+    prompt_enhance_cancelled: Option<String>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -625,6 +628,9 @@ impl NibiDesktopApp {
             git_generating_message: false,
             git_generate_operation_id: None,
             git_generate_cancelled: None,
+            prompt_enhancing: false,
+            prompt_enhance_operation_id: None,
+            prompt_enhance_cancelled: None,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -3415,6 +3421,186 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn utility_model_selection(&self) -> Option<(String, String, Option<String>)> {
+        if self.selected_session.is_some()
+            && !self.draft_mode
+            && !self.conversation_state.provider().is_empty()
+            && !self.conversation_state.model().is_empty()
+        {
+            let thought = self.conversation_state.thought().to_owned();
+            Some((
+                self.conversation_state.provider().to_owned(),
+                self.conversation_state.model().to_owned(),
+                (!thought.is_empty()).then_some(thought),
+            ))
+        } else {
+            self.models.first().map(|option| {
+                (
+                    option.provider.clone(),
+                    option.model.clone(),
+                    Some(default_thought_for(&option.thought_levels, "medium")),
+                )
+            })
+        }
+    }
+
+    fn start_prompt_enhance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prompt_enhancing || self.sending || self.stopping {
+            return;
+        }
+        let draft = self.composer.read(cx).value().trim().to_owned();
+        if draft.is_empty() {
+            self.status_notice = Some("请先输入要增强的提示词。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some((provider, model, thought)) = self.utility_model_selection() else {
+            self.status_notice = Some("没有可用模型，请先配置 Provider。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        let context_session = if self.draft_mode {
+            None
+        } else {
+            self.selected_session.clone()
+        };
+        let operation_id = format!("gpui-prompt-enhance-{}", now_millis());
+        self.prompt_enhancing = true;
+        self.prompt_enhance_operation_id = Some(operation_id.clone());
+        self.prompt_enhance_cancelled = None;
+        self.status_notice = Some("正在增强提示词…".to_owned());
+        let operation_for_update = operation_id.clone();
+        let draft_for_compare = draft.clone();
+        let prompt = format!(
+            "Rewrite the user's draft prompt so it is clearer, more specific and actionable, \
+             while preserving its original intent and language. Do not add new requirements, \
+             do not answer the task, and return only the rewritten prompt text without quotes \
+             or explanations.\n\nUser draft:\n{draft}"
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let operation_id = operation_for_update;
+            let operation_for_compare = operation_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.generate_text(
+                        &workspace,
+                        (&provider, &model, thought.as_deref()),
+                        &prompt,
+                        "prompt_enhance",
+                        &operation_id,
+                    )
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, window, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    let current_session = if app.draft_mode {
+                        None
+                    } else {
+                        app.selected_session.clone()
+                    };
+                    if current_session != context_session {
+                        if app.prompt_enhance_operation_id.as_deref()
+                            == Some(operation_for_compare.as_str())
+                        {
+                            app.prompt_enhancing = false;
+                            app.prompt_enhance_operation_id = None;
+                            app.prompt_enhance_cancelled = None;
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    if app.prompt_enhance_operation_id.as_deref()
+                        != Some(operation_for_compare.as_str())
+                    {
+                        return;
+                    }
+                    app.prompt_enhancing = false;
+                    app.prompt_enhance_operation_id = None;
+                    let cancelled = app.prompt_enhance_cancelled.as_deref()
+                        == Some(operation_for_compare.as_str());
+                    if cancelled {
+                        app.prompt_enhance_cancelled = None;
+                    }
+                    if cancelled {
+                        app.status_notice = Some("已取消增强提示词。".to_owned());
+                    } else {
+                        match result {
+                            Ok(raw) => {
+                                let enhanced = raw.trim().to_owned();
+                                if enhanced.is_empty() {
+                                    app.status_notice =
+                                        Some("模型没有返回可用的提示词。".to_owned());
+                                } else {
+                                    let current = app.composer.read(cx).value().trim().to_owned();
+                                    if current == draft_for_compare {
+                                        app.composer.update(cx, |state, cx| {
+                                            let cursor = enhanced.len();
+                                            state.set_value(enhanced, window, cx);
+                                            state.set_selected_range(cursor..cursor, cx);
+                                        });
+                                        app.status_notice =
+                                            Some("已增强提示词，可继续编辑后发送。".to_owned());
+                                    } else {
+                                        app.status_notice =
+                                            Some("草稿已修改，未覆盖当前输入。".to_owned());
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                app.status_notice = Some(format!("增强提示词失败：{error}"));
+                            }
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn cancel_prompt_enhance(&mut self, cx: &mut Context<Self>) {
+        let Some(operation_id) = self.prompt_enhance_operation_id.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        self.prompt_enhance_cancelled = Some(operation_id.clone());
+        self.status_notice = Some("正在取消增强提示词…".to_owned());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.cancel_generate_text(&operation_id) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if result.is_err() && app.prompt_enhancing {
+                        app.prompt_enhance_cancelled = None;
+                        app.status_notice = Some("取消增强提示词失败。".to_owned());
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn generate_git_commit_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.git_busy || self.git_generating_message {
             return;
@@ -3436,27 +3622,7 @@ impl NibiDesktopApp {
             cx.notify();
             return;
         }
-        let selection = if self.selected_session.is_some()
-            && !self.draft_mode
-            && !self.conversation_state.provider().is_empty()
-            && !self.conversation_state.model().is_empty()
-        {
-            let thought = self.conversation_state.thought().to_owned();
-            Some((
-                self.conversation_state.provider().to_owned(),
-                self.conversation_state.model().to_owned(),
-                (!thought.is_empty()).then_some(thought),
-            ))
-        } else {
-            self.models.first().map(|option| {
-                (
-                    option.provider.clone(),
-                    option.model.clone(),
-                    Some(default_thought_for(&option.thought_levels, "medium")),
-                )
-            })
-        };
-        let Some((provider, model, thought)) = selection else {
+        let Some((provider, model, thought)) = self.utility_model_selection() else {
             self.git_error = Some("没有可用模型，请先配置 Provider。".to_owned());
             cx.notify();
             return;
@@ -14905,6 +15071,7 @@ impl Render for NibiDesktopApp {
             None
         };
         let composer_value = self.composer.read(cx).value().to_string();
+        let prompt_enhancing = self.prompt_enhancing;
         let slash_panel: Option<AnyElement> = if let Some(query) = slash_query(&composer_value) {
             let mut available_slash_commands = self.slash_commands.clone();
             if self.selected_session.is_some() && !self.draft_mode {
@@ -16853,6 +17020,36 @@ impl Render for NibiDesktopApp {
                                                                     )),
                                                             )
                                                         })
+                                                        .child(
+                                                            Button::new("prompt-enhance")
+                                                                .ghost()
+                                                                .compact()
+                                                                .label(if prompt_enhancing {
+                                                                    "停止增强"
+                                                                } else {
+                                                                    "增强提示"
+                                                                })
+                                                                .tooltip("用模型润色当前草稿")
+                                                                .disabled(
+                                                                    sending
+                                                                        || stopping
+                                                                        || (!prompt_enhancing
+                                                                            && composer_value
+                                                                                .trim()
+                                                                                .is_empty()),
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |this, _, window, cx| {
+                                                                        if this.prompt_enhancing {
+                                                                            this.cancel_prompt_enhance(cx);
+                                                                        } else {
+                                                                            this.start_prompt_enhance(
+                                                                                window, cx,
+                                                                            );
+                                                                        }
+                                                                    },
+                                                                )),
+                                                        )
                                                         .child(
                                                             Button::new("model-picker")
                                                                 .ghost()
