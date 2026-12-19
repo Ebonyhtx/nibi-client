@@ -1461,6 +1461,21 @@ impl ConversationState {
                     }
                     out.push('\n');
                 }
+                "turnHeader" => {
+                    let changes = &row["fileChanges"];
+                    let files = changes["files"].as_u64().unwrap_or(0);
+                    if files > 0 {
+                        let additions = changes["additions"].as_u64().unwrap_or(0);
+                        let deletions = changes["deletions"].as_u64().unwrap_or(0);
+                        let reverted = changes["state"].as_str() == Some("reverted");
+                        let suffix = if reverted { " · 已回退" } else { "" };
+                        let _ = writeln!(
+                            out,
+                            "> **改动** · {files} 个文件 · +{additions} −{deletions}{suffix}
+"
+                        );
+                    }
+                }
                 "artifact" => {
                     let name = row["displayName"].as_str().unwrap_or("未命名产物");
                     let kind = row["artifactType"].as_str().unwrap_or("file");
@@ -2160,6 +2175,10 @@ mod tests {
         assert_eq!(entries[1].row_id, 2);
         assert_eq!(entries[1].summary(), "2 个文件 · +7 −1");
         assert!(entries[1].can_rewind);
+        let markdown = state.markdown();
+        assert!(markdown.contains("改动"));
+        assert!(markdown.contains("2 个文件 · +7 −1"));
+        assert!(markdown.contains("1 个文件 · +3 −0 · 已回退"));
 
         let details = parse_file_changes_report(&json!({
             "files": 2,
