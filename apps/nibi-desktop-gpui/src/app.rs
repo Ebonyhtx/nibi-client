@@ -1177,6 +1177,16 @@ impl NibiDesktopApp {
         );
     }
 
+    fn cancel_background_work(&mut self, work_id: String, cx: &mut Context<Self>) {
+        self.run_config_command(
+            "取消后台任务",
+            cx,
+            move |client, session_id, _revision| {
+                client.cancel_background_work(&session_id, &work_id)
+            },
+        );
+    }
+
     fn toggle_settings_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_menu_open = !self.settings_menu_open;
         if self.settings_menu_open {
@@ -2093,6 +2103,122 @@ impl Render for NibiDesktopApp {
                     .into_any_element(),
             )
         };
+        let background_works = self.conversation_state.background_works();
+        let background_panel: Option<AnyElement> = if background_works.is_empty() {
+            None
+        } else {
+            let busy = self.config_busy;
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for (index, work) in background_works.iter().enumerate() {
+                let work_id = work.work_id.clone();
+                let title = if work.title.is_empty() {
+                    work.kind_label().to_owned()
+                } else {
+                    format!("{} · {}", work.kind_label(), work.title)
+                };
+                let status_color = match work.status.as_str() {
+                    "running" => palette.brand,
+                    "failed" => palette.error,
+                    _ => palette.ink_subtle,
+                };
+                let status_text = if work.stalled {
+                    format!("{} · 无进展", work.status_label())
+                } else {
+                    work.status_label().to_owned()
+                };
+                let row = h_flex()
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(12.))
+                            .child(format!("{}. {title}", index + 1)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(status_color))
+                                    .child(status_text),
+                            )
+                            .when(work.cancellable, |this| {
+                                this.child(
+                                    Button::new(format!("background-cancel-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("取消")
+                                        .disabled(busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.cancel_background_work(work_id.clone(), cx);
+                                        })),
+                                )
+                            }),
+                    )
+                    .into_any_element();
+                rows.push(row);
+            }
+            Some(
+                v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("后台任务 · {}", background_works.len())),
+                    )
+                    .children(rows)
+                    .into_any_element(),
+            )
+        };
+        let conversation_error = self.conversation_state.last_error();
+        let api_retry_label = self.conversation_state.api_retry_label();
+        let mut status_banners: Vec<AnyElement> = Vec::new();
+        if let Some((message, code)) = conversation_error {
+            let text = if code.is_empty() {
+                format!("会话错误：{message}")
+            } else {
+                format!("会话错误：{message}（{code}）")
+            };
+            status_banners.push(
+                div()
+                    .p_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.error_bg))
+                    .text_size(px(12.))
+                    .text_color(rgb(palette.error))
+                    .child(text)
+                    .into_any_element(),
+            );
+        }
+        if let Some(label) = api_retry_label {
+            status_banners.push(
+                div()
+                    .p_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.accent))
+                    .text_size(px(12.))
+                    .text_color(rgb(palette.ink))
+                    .child(label)
+                    .into_any_element(),
+            );
+        }
         let settings_panel: Option<AnyElement> = if self.settings_menu_open {
             let ask_auto = self.settings.ask_auto_resolution;
             let memory = self.settings.memory_enabled;
@@ -3414,6 +3540,29 @@ impl Render for NibiDesktopApp {
                                     .max_w(px(820.))
                                     .mx_auto()
                                     .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(background_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when(!status_banners.is_empty(), |this| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                v_flex()
+                                    .gap_2()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .children(status_banners),
                             ),
                         )
                     })

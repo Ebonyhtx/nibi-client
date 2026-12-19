@@ -60,6 +60,40 @@ impl SessionSummary {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackgroundWork {
+    pub work_id: String,
+    pub kind: String,
+    pub title: String,
+    pub status: String,
+    pub stalled: bool,
+    pub cancellable: bool,
+    pub child_session_id: Option<String>,
+}
+
+impl BackgroundWork {
+    pub fn status_label(&self) -> &str {
+        match self.status.as_str() {
+            "running" => "运行中",
+            "resultPending" => "等待结果投递",
+            "failed" => "失败",
+            "cancelled" => "已取消",
+            other if !other.is_empty() => other,
+            _ => "未知",
+        }
+    }
+
+    pub fn kind_label(&self) -> &str {
+        match self.kind.as_str() {
+            "bash" => "命令",
+            "subagent" => "子代理",
+            "workflow" => "工作流",
+            other if !other.is_empty() => other,
+            _ => "后台任务",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ConversationState {
     pub session_id: Option<String>,
@@ -76,6 +110,7 @@ pub struct ConversationState {
     pub goal: Value,
     pub plan: Value,
     pub pending_interactions: Vec<Value>,
+    pub background_works: Vec<Value>,
     pub rows: BTreeMap<u64, Value>,
 }
 
@@ -112,6 +147,10 @@ impl ConversationState {
         self.goal = snapshot["goal"].clone();
         self.plan = snapshot["plan"].clone();
         self.pending_interactions = snapshot["pendingInteractions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.background_works = snapshot["backgroundWorks"]
             .as_array()
             .cloned()
             .unwrap_or_default();
@@ -196,6 +235,10 @@ impl ConversationState {
                     }
                     if let Some(pending) = patch.get("pendingInteractions") {
                         self.pending_interactions = pending.as_array().cloned().unwrap_or_default();
+                        changed = true;
+                    }
+                    if let Some(works) = patch.get("backgroundWorks") {
+                        self.background_works = works.as_array().cloned().unwrap_or_default();
                         changed = true;
                     }
                     if let Some(title) = patch["meta"]["title"].as_str()
@@ -319,6 +362,56 @@ impl ConversationState {
 
     pub fn auto_drain_enabled(&self) -> bool {
         self.queue["autoDrain"].as_bool().unwrap_or(true)
+    }
+
+    pub fn background_works(&self) -> Vec<BackgroundWork> {
+        self.background_works
+            .iter()
+            .filter_map(|work| {
+                let work_id = work["workId"].as_str()?.trim();
+                if work_id.is_empty() {
+                    return None;
+                }
+                let status = work["status"].as_str().unwrap_or_default().to_owned();
+                Some(BackgroundWork {
+                    work_id: work_id.to_owned(),
+                    kind: work["kind"].as_str().unwrap_or_default().to_owned(),
+                    title: work["title"].as_str().unwrap_or_default().trim().to_owned(),
+                    cancellable: work["cancellable"].as_bool().unwrap_or(status == "running")
+                        && status == "running",
+                    stalled: work["stalled"].as_bool().unwrap_or(false),
+                    status,
+                    child_session_id: work["childSessionId"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned),
+                })
+            })
+            .collect()
+    }
+
+    pub fn last_error(&self) -> Option<(String, String)> {
+        let error = &self.control["lastError"];
+        if error.is_null() {
+            return None;
+        }
+        let message = error["message"].as_str()?.trim();
+        if message.is_empty() {
+            return None;
+        }
+        let code = error["code"].as_str().unwrap_or_default().to_owned();
+        Some((message.to_owned(), code))
+    }
+
+    pub fn api_retry_label(&self) -> Option<String> {
+        let retry = &self.control["apiRetry"];
+        if retry.is_null() {
+            return None;
+        }
+        let attempt = retry["attempt"].as_u64()?;
+        let max_attempts = retry["maxAttempts"].as_u64()?;
+        Some(format!("模型接口重试中 · 第 {attempt}/{max_attempts} 次"))
     }
 
     pub fn phase_label(&self) -> &'static str {
@@ -588,7 +681,24 @@ mod tests {
             "seq": 4,
             "revision": 2,
             "logEpoch": "epoch-1",
-            "control": {"phase": "completedSuccess", "canStop": false},
+            "control": {
+                "phase": "completedSuccess",
+                "canStop": false,
+                "lastError": {"code": "fault.turn.failed", "message": " 请求失败 "},
+                "apiRetry": {"attempt": 2, "maxAttempts": 3, "nextRetryAt": 10, "reasonCode": "rateLimit"}
+            },
+            "backgroundWorks": [
+                {
+                    "workId": "agent_1",
+                    "kind": "subagent",
+                    "title": "调研协议",
+                    "status": "running",
+                    "startedAt": 1,
+                    "anchorRowId": 1,
+                    "childSessionId": "child-1",
+                    "stalled": true
+                }
+            ],
             "meta": {"title": "测试会话"},
             "config": {
                 "provider": "nibi",
@@ -652,6 +762,21 @@ mod tests {
         assert!(state.auto_drain_enabled());
         assert!(state.can_compact());
         assert!(state.can_switch_model_config());
+        assert_eq!(
+            state.last_error(),
+            Some(("请求失败".to_owned(), "fault.turn.failed".to_owned()))
+        );
+        assert_eq!(
+            state.api_retry_label().as_deref(),
+            Some("模型接口重试中 · 第 2/3 次")
+        );
+        let works = state.background_works();
+        assert_eq!(works.len(), 1);
+        assert_eq!(works[0].kind_label(), "子代理");
+        assert_eq!(works[0].status_label(), "运行中");
+        assert!(works[0].cancellable);
+        assert!(works[0].stalled);
+        assert_eq!(works[0].child_session_id.as_deref(), Some("child-1"));
         let markdown = state.markdown();
         assert!(markdown.contains("### 你"));
         assert!(markdown.contains("你好，我是 NIBI。"));
@@ -678,6 +803,7 @@ mod tests {
                 "queue": {"items": [], "autoDrain": false},
                 "usage": {"contextWindow": {"usedTokens": 125_000, "maxTokens": 1_000_000}},
                 "goal": null,
+                "backgroundWorks": [],
                 "plan": {"items": [
                     {"id": "1", "content": "读取协议", "status": "completed"},
                     {"id": "2", "content": "接入界面", "status": "completed"}
@@ -700,6 +826,9 @@ mod tests {
         );
         assert!(state.goal_label().is_none());
         assert_eq!(state.goal_status(), None);
+        assert!(state.last_error().is_none());
+        assert!(state.api_retry_label().is_none());
+        assert!(state.background_works().is_empty());
         assert!(!state.can_compact());
         assert!(state.queued_items().is_empty());
         assert!(!state.auto_drain_enabled());

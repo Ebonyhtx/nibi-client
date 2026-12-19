@@ -329,6 +329,15 @@ impl KernelClient {
         )
     }
 
+    pub fn cancel_background_work(&self, session_id: &str, work_id: &str) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "cancelBackgroundWork",
+            json!({"workId": work_id}),
+            "取消后台任务",
+        )
+    }
+
     pub fn update_interaction_preferences(
         &self,
         workspace: &Path,
