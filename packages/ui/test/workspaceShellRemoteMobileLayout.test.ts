@@ -191,6 +191,7 @@ vi.mock("@/store/TabStoreProvider.js", () => ({
   // 这里给出最小状态，避免真实侧栏在窄屏分支挂载时缺少 useTabStore。
   useTabStore: (select: (state: any) => unknown) =>
     select({ tabs: [], activeWorkspaceIdentity: undefined }),
+  useOptionalTabStore: (select: (state: any) => unknown) => select({ tabs: [], activeTabId: null }),
   useTabStoreApi: () => ({
     getState: () => ({
       activateTabByPath: vi.fn(() => true),
