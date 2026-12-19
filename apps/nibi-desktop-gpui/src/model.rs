@@ -122,6 +122,63 @@ impl BackgroundWork {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundOutputView {
+    pub work_id: String,
+    pub kind: String,
+    pub status: Option<String>,
+    pub output: String,
+    pub truncated: bool,
+    pub output_path: Option<String>,
+    pub code: Option<String>,
+}
+
+impl BackgroundOutputView {
+    pub fn status_label(&self) -> Option<String> {
+        let status = self.status.as_deref()?;
+        Some(
+            match status {
+                "running" => "运行中",
+                "completed" => "已完成",
+                "failed" => "失败",
+                "cancelled" => "已取消",
+                "timed_out" => "已超时",
+                "spawn_error" => "启动失败",
+                other => other,
+            }
+            .to_owned(),
+        )
+    }
+
+    pub fn message(&self) -> Option<String> {
+        match self.kind.as_str() {
+            "unavailable" => Some("后台任务输出不可用（任务可能已结束或不存在）。".to_owned()),
+            "unsupported" => Some("当前环境不支持读取后台任务输出。".to_owned()),
+            "read_failed" => Some(match self.code.as_deref() {
+                Some(code) if !code.is_empty() => format!("读取后台任务输出失败（{code}）。"),
+                _ => "读取后台任务输出失败。".to_owned(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+pub fn parse_background_bash_output(value: &Value) -> BackgroundOutputView {
+    BackgroundOutputView {
+        work_id: value["workId"].as_str().unwrap_or_default().to_owned(),
+        kind: value["kind"]
+            .as_str()
+            .filter(|kind| !kind.is_empty())
+            .unwrap_or("unavailable")
+            .to_owned(),
+        status: value["status"].as_str().map(str::to_owned),
+        output: value["output"].as_str().unwrap_or_default().to_owned(),
+        truncated: value["truncated"].as_bool().unwrap_or(false),
+        output_path: value["outputPath"].as_str().map(str::to_owned),
+        code: value["code"].as_str().map(str::to_owned),
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EditableQuery {
     pub row_id: u64,
@@ -1540,5 +1597,40 @@ mod tests {
             Some("Shell 写入，未跟踪检查点")
         );
         assert!(parse_rewind_preview(&json!({})).safe_files.is_empty());
+    }
+
+    #[test]
+    fn parses_background_bash_output_shapes() {
+        let output = parse_background_bash_output(&json!({
+            "kind": "output",
+            "workId": "w1",
+            "status": "timed_out",
+            "output": "line 1\nline 2",
+            "truncated": true,
+            "outputPath": "/tmp/out.log"
+        }));
+        assert_eq!(output.kind, "output");
+        assert_eq!(output.status_label().as_deref(), Some("已超时"));
+        assert_eq!(output.output, "line 1\nline 2");
+        assert!(output.truncated);
+        assert_eq!(output.output_path.as_deref(), Some("/tmp/out.log"));
+        assert!(output.message().is_none());
+
+        let unavailable = parse_background_bash_output(&json!({
+            "kind": "unavailable",
+            "workId": "w2"
+        }));
+        assert!(unavailable.message().unwrap().contains("不可用"));
+        let unsupported = parse_background_bash_output(&json!({
+            "kind": "unsupported",
+            "workId": "w3"
+        }));
+        assert!(unsupported.message().unwrap().contains("不支持"));
+        let failed = parse_background_bash_output(&json!({
+            "kind": "read_failed",
+            "workId": "w4",
+            "code": "io"
+        }));
+        assert!(failed.message().unwrap().contains("io"));
     }
 }

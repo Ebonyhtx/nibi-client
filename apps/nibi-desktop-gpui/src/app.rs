@@ -23,9 +23,9 @@ use serde_json::{Value, json};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{
-    ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView, SessionFilter,
-    SessionSummary, TurnChangeEntry, format_elapsed, parse_file_changes_report,
-    parse_rewind_preview,
+    BackgroundOutputView, ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView,
+    SessionFilter, SessionSummary, TurnChangeEntry, format_elapsed, parse_background_bash_output,
+    parse_file_changes_report, parse_rewind_preview,
 };
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::providers::{self, ProviderEntry, ProviderTemplate};
@@ -70,6 +70,10 @@ pub struct NibiDesktopApp {
     rewind_confirm: bool,
     rewinding: bool,
     rewind_notice: Option<String>,
+    background_output_work_id: Option<String>,
+    background_output_loading: bool,
+    background_output_error: Option<String>,
+    background_output: Option<BackgroundOutputView>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -218,6 +222,10 @@ impl NibiDesktopApp {
             rewind_confirm: false,
             rewinding: false,
             rewind_notice: None,
+            background_output_work_id: None,
+            background_output_loading: false,
+            background_output_error: None,
+            background_output: None,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -312,6 +320,10 @@ impl NibiDesktopApp {
         self.rewind_confirm = false;
         self.rewinding = false;
         self.rewind_notice = None;
+        self.background_output_work_id = None;
+        self.background_output_loading = false;
+        self.background_output_error = None;
+        self.background_output = None;
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -472,6 +484,10 @@ impl NibiDesktopApp {
         self.rewind_confirm = false;
         self.rewinding = false;
         self.rewind_notice = None;
+        self.background_output_work_id = None;
+        self.background_output_loading = false;
+        self.background_output_error = None;
+        self.background_output = None;
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -554,6 +570,10 @@ impl NibiDesktopApp {
         self.rewind_confirm = false;
         self.rewinding = false;
         self.rewind_notice = None;
+        self.background_output_work_id = None;
+        self.background_output_loading = false;
+        self.background_output_error = None;
+        self.background_output = None;
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
             self.status_notice = Some("Rust 内核未连接。".to_owned());
@@ -768,6 +788,10 @@ impl NibiDesktopApp {
         self.rewind_confirm = false;
         self.rewinding = false;
         self.rewind_notice = None;
+        self.background_output_work_id = None;
+        self.background_output_loading = false;
+        self.background_output_error = None;
+        self.background_output = None;
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
             self.workspace.display()
@@ -1378,6 +1402,72 @@ impl NibiDesktopApp {
                 client.cancel_background_work(&session_id, &work_id)
             },
         );
+    }
+
+    fn load_background_output(&mut self, work_id: String, cx: &mut Context<Self>) {
+        let same_work = self.background_output_work_id.as_deref() == Some(work_id.as_str());
+        if same_work && self.background_output.is_some() {
+            self.background_output = None;
+            self.background_output_work_id = None;
+            self.background_output_error = None;
+            self.background_output_loading = false;
+            cx.notify();
+            return;
+        }
+        if self.draft_mode {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.background_output_error = Some("Rust 内核未连接。".to_owned());
+            self.background_output_loading = false;
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let selected_work = work_id.clone();
+        let work_for_call = work_id.clone();
+        let selected_session = session_id.clone();
+        self.background_output_work_id = Some(work_id);
+        self.background_output = None;
+        self.background_output_error = None;
+        self.background_output_loading = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.background_bash_output(&session_id, &work_for_call)?;
+                    Ok::<_, String>(parse_background_bash_output(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session != Some(selected_session)
+                        || app.background_output_work_id.as_deref() != Some(selected_work.as_str())
+                    {
+                        return;
+                    }
+                    app.background_output_loading = false;
+                    match result {
+                        Ok(view) => {
+                            app.background_output = Some(view);
+                            app.background_output_error = None;
+                        }
+                        Err(error) => {
+                            app.background_output = None;
+                            app.background_output_error =
+                                Some(format!("读取后台输出失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn toggle_settings_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3314,6 +3404,10 @@ impl Render for NibiDesktopApp {
                 } else {
                     work.status_label().to_owned()
                 };
+                let showing_output = self.background_output_work_id.as_deref()
+                    == Some(work.work_id.as_str())
+                    && self.background_output.is_some();
+                let output_work_id = work.work_id.clone();
                 let row = h_flex()
                     .gap_2()
                     .items_center()
@@ -3337,6 +3431,21 @@ impl Render for NibiDesktopApp {
                                     .text_color(rgb(status_color))
                                     .child(status_text),
                             )
+                            .when(work.kind == "bash", |this| {
+                                this.child(
+                                    Button::new(format!("background-output-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label(if showing_output {
+                                            "收起输出"
+                                        } else {
+                                            "输出"
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.load_background_output(output_work_id.clone(), cx);
+                                        })),
+                                )
+                            })
                             .when(work.cancellable, |this| {
                                 this.child(
                                     Button::new(format!("background-cancel-{index}"))
@@ -3353,6 +3462,78 @@ impl Render for NibiDesktopApp {
                     .into_any_element();
                 rows.push(row);
             }
+            let mut output_rows: Vec<AnyElement> = Vec::new();
+            if self.background_output_work_id.is_some() {
+                if self.background_output_loading {
+                    output_rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("正在读取后台输出…")
+                            .into_any_element(),
+                    );
+                }
+                if let Some(error) = self.background_output_error.clone() {
+                    output_rows.push(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(palette.error))
+                            .child(error)
+                            .into_any_element(),
+                    );
+                }
+                if let Some(view) = &self.background_output {
+                    if let Some(message) = view.message() {
+                        output_rows.push(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(message)
+                                .into_any_element(),
+                        );
+                    } else {
+                        let mut heading = "后台输出".to_owned();
+                        if let Some(status) = view.status_label() {
+                            heading = format!("{heading} · {status}");
+                        }
+                        if view.truncated {
+                            heading = format!("{heading} · 仅显示尾部");
+                        }
+                        output_rows.push(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(heading)
+                                .into_any_element(),
+                        );
+                        let output_text = if view.output.trim().is_empty() {
+                            "（暂无输出）".to_owned()
+                        } else {
+                            view.output.clone()
+                        };
+                        output_rows.push(
+                            div()
+                                .id("background-output-scroll")
+                                .max_h(px(200.))
+                                .overflow_y_scroll()
+                                .p_2()
+                                .rounded(px(6.))
+                                .bg(rgb(palette.sidebar))
+                                .child(div().text_size(px(11.)).child(output_text))
+                                .into_any_element(),
+                        );
+                        if let Some(path) = &view.output_path {
+                            output_rows.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!("输出文件：{path}"))
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                }
+            }
             Some(
                 v_flex()
                     .gap_1()
@@ -3368,6 +3549,7 @@ impl Render for NibiDesktopApp {
                             .child(format!("后台任务 · {}", background_works.len())),
                     )
                     .children(rows)
+                    .children(output_rows)
                     .into_any_element(),
             )
         };

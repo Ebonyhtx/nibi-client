@@ -416,6 +416,13 @@ impl KernelClient {
         Ok(ack["result"].clone())
     }
 
+    pub fn background_bash_output(&self, session_id: &str, work_id: &str) -> Result<Value, String> {
+        self.request(
+            "v4/conversation/backgroundBashOutput",
+            json!({"sessionId": session_id, "workId": work_id}),
+        )
+    }
+
     pub fn pause_goal(&self, session_id: &str) -> Result<Value, String> {
         self.session_command(session_id, "pauseGoal", json!({}), "暂停目标")
     }
