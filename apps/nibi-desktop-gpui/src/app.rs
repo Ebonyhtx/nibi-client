@@ -20,6 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{ConversationState, SessionSummary};
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
@@ -47,6 +48,7 @@ pub struct NibiDesktopApp {
     resource_loading: bool,
     resource_error: Option<String>,
     resources: ResourceSnapshot,
+    slash_commands: Vec<SlashCommand>,
     kernel: Option<Arc<KernelClient>>,
     kernel_generation: u64,
     kernel_status: KernelStatus,
@@ -115,11 +117,16 @@ impl NibiDesktopApp {
                 .auto_grow(1, 1)
         });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
-        let subscription = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                this.send_message(window, cx);
-            }
-        });
+        let subscription =
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, event, window, cx| match event {
+                    InputEvent::PressEnter { shift: false, .. } => this.send_message(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            );
         let reply_subscription =
             cx.subscribe_in(&interaction_reply, window, |this, _, event, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = event {
@@ -153,6 +160,7 @@ impl NibiDesktopApp {
             resource_loading: false,
             resource_error: None,
             resources: ResourceSnapshot::default(),
+            slash_commands: Vec::new(),
             kernel: None,
             kernel_generation: 0,
             kernel_status: KernelStatus::Starting,
@@ -198,6 +206,7 @@ impl NibiDesktopApp {
         if let Some(previous) = self.kernel.take() {
             previous.shutdown();
         }
+        self.slash_commands.clear();
         self.kernel_generation = self.kernel_generation.wrapping_add(1);
         let generation = self.kernel_generation;
         let workspace = self.workspace.clone();
@@ -238,6 +247,28 @@ impl NibiDesktopApp {
                         entity.update(cx, |app, cx| {
                             if app.kernel_generation == generation {
                                 app.status_notice = Some(format!("订阅会话列表失败：{error}"));
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+
+                let commands_client = client.clone();
+                let commands_workspace = workspace.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            commands_client.read_workspace_presentation(&commands_workspace)
+                        })
+                        .await;
+                    if let Ok(presentation) = result
+                        && let Some(entity) = this.upgrade()
+                    {
+                        entity.update(cx, |app, cx| {
+                            if app.kernel_generation == generation {
+                                app.slash_commands = parse_slash_commands(&presentation);
                                 cx.notify();
                             }
                         });
@@ -1359,6 +1390,15 @@ impl NibiDesktopApp {
         self.set_markdown(&markdown, cx);
     }
 
+    fn apply_slash_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = format!("/{name} ");
+        self.composer
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        let handle = self.composer.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        cx.notify();
+    }
+
     fn attach_files(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -2469,6 +2509,53 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let composer_value = self.composer.read(cx).value().to_string();
+        let slash_panel: Option<AnyElement> = if let Some(query) = slash_query(&composer_value) {
+            let matches = filter_slash_commands(&self.slash_commands, query);
+            if matches.is_empty() {
+                None
+            } else {
+                let mut rows: Vec<AnyElement> = Vec::new();
+                for (index, command) in matches.iter().enumerate() {
+                    let name_for_click = command.name.clone();
+                    let button = Button::new(format!("slash-command-{index}"))
+                        .ghost()
+                        .compact()
+                        .label(format!("/{}", command.name))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.apply_slash_command(&name_for_click, window, cx);
+                        }));
+                    let button = if let Some(hint) = &command.input_hint {
+                        button.tooltip(hint.clone())
+                    } else {
+                        button
+                    };
+                    let mut row = h_flex().gap_2().items_center().child(button);
+                    if !command.description.is_empty() {
+                        row = row.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(command.description.clone()),
+                        );
+                    }
+                    rows.push(row.into_any_element());
+                }
+                Some(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.paper))
+                        .children(rows)
+                        .into_any_element(),
+                )
+            }
+        } else {
+            None
+        };
         let mut thought_buttons: Vec<AnyElement> = Vec::new();
         for (index, level) in thought_levels.iter().enumerate() {
             let active = level == &current_thought;
@@ -3344,6 +3431,9 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_2()
+                                        .when_some(slash_panel, |this, panel| {
+                                            this.child(panel)
+                                        })
                                         .when_some(model_picker_panel, |this, panel| {
                                             this.child(panel)
                                         })

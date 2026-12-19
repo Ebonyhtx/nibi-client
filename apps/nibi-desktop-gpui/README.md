@@ -33,4 +33,5 @@ cargo run
 - 输入区底部显示上下文占用、目标状态/轮次与计划完成度（读取快照 `usage` / `goal` / `plan` 并随 `state.updated` 增量更新）。
 - 运行中产生的发送队列显示在输入区上方：逐项立即发送（`sendQueuedNow`）、删除（`deleteQueueItem`）以及暂停/恢复自动发送（`setAutoDrain`）。
 - 顶栏「插件/MCP」面板读取 `mcp/list`（状态快照与「连接 MCP」）、`plugins/referenceCatalogWithCategory` 与 `skills/referenceCatalog`，展示 MCP 服务器状态/错误、插件启用态与能力数量、以及技能列表。
+- 输入框以 `/` 开头时展示 `workspace/readPresentation` 返回的斜杠命令目录（内置 `goal`/`workflow`/`compact`/`init` 与工作区自定义命令），按前缀过滤，点击填入命令名。
 - 尚待迁移：账号 overlay / 模板 Provider 目录、产物面板、登录与远控。

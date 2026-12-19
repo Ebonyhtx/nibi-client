@@ -345,6 +345,13 @@ impl KernelClient {
         )
     }
 
+    pub fn read_workspace_presentation(&self, workspace: &Path) -> Result<Value, String> {
+        self.request(
+            "workspace/readPresentation",
+            json!({"workspace": workspace_ref(workspace)}),
+        )
+    }
+
     pub fn mcp_list(&self, workspace: &Path, connect: bool) -> Result<Value, String> {
         self.request(
             "mcp/list",
@@ -1074,5 +1081,15 @@ mod tests {
             .skill_reference_catalog(&workspace, None)
             .expect("skills/referenceCatalog");
         assert!(skills["skills"].is_array(), "unexpected skills: {skills}");
+        let presentation = client
+            .read_workspace_presentation(&workspace)
+            .expect("workspace/readPresentation");
+        let commands = presentation["slashCommands"]
+            .as_array()
+            .expect("slashCommands array");
+        assert!(
+            commands.iter().any(|command| command["name"] == "compact"),
+            "expected builtin compact command: {presentation}"
+        );
     }
 }
