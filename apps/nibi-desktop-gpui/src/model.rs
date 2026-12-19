@@ -44,6 +44,9 @@ pub struct ConversationState {
     pub title: String,
     pub control: Value,
     pub config: Value,
+    pub usage: Value,
+    pub goal: Value,
+    pub plan: Value,
     pub pending_interactions: Vec<Value>,
     pub rows: BTreeMap<u64, Value>,
 }
@@ -75,6 +78,9 @@ impl ConversationState {
         }
         self.control = snapshot["control"].clone();
         self.config = snapshot["config"].clone();
+        self.usage = snapshot["usage"].clone();
+        self.goal = snapshot["goal"].clone();
+        self.plan = snapshot["plan"].clone();
         self.pending_interactions = snapshot["pendingInteractions"]
             .as_array()
             .cloned()
@@ -136,6 +142,18 @@ impl ConversationState {
                     }
                     if let Some(config) = patch.get("config") {
                         self.config = config.clone();
+                        changed = true;
+                    }
+                    if let Some(usage) = patch.get("usage") {
+                        self.usage = usage.clone();
+                        changed = true;
+                    }
+                    if let Some(goal) = patch.get("goal") {
+                        self.goal = goal.clone();
+                        changed = true;
+                    }
+                    if let Some(plan) = patch.get("plan") {
+                        self.plan = plan.clone();
                         changed = true;
                     }
                     if let Some(pending) = patch.get("pendingInteractions") {
@@ -212,6 +230,74 @@ impl ConversationState {
             "error" => "出错",
             _ => "空闲",
         }
+    }
+
+    pub fn context_usage_label(&self) -> Option<String> {
+        let context = &self.usage["contextWindow"];
+        if context.is_null() {
+            return None;
+        }
+        let used = context["usedTokens"].as_u64()?;
+        let max = context["maxTokens"].as_u64()?;
+        if max == 0 {
+            return None;
+        }
+        let percent = (used as f64 / max as f64 * 100.0).clamp(0.0, 100.0);
+        let percent_text = if percent.fract() < 0.05 {
+            format!("{percent:.0}%")
+        } else {
+            format!("{percent:.1}%")
+        };
+        Some(format!(
+            "上下文 {percent_text} · {}/{}",
+            compact_tokens(used),
+            compact_tokens(max)
+        ))
+    }
+
+    pub fn goal_label(&self) -> Option<String> {
+        if self.goal.is_null() {
+            return None;
+        }
+        let full_objective = self.goal["objective"].as_str()?.trim();
+        if full_objective.is_empty() {
+            return None;
+        }
+        let status = match self.goal["status"].as_str().unwrap_or_default() {
+            "active" => "进行中",
+            "paused" => "已暂停",
+            "verifying" => "验证中",
+            "verified" => "已验证",
+            "notSatisfied" => "未满足",
+            "failed" => "失败",
+            _ => "进行中",
+        };
+        let iteration = self.goal["iteration"].as_u64().unwrap_or(0);
+        let objective: String = full_objective.chars().take(18).collect();
+        let suffix = if objective.chars().count() < full_objective.chars().count() {
+            "…"
+        } else {
+            ""
+        };
+        if iteration > 0 {
+            Some(format!(
+                "目标 · {status} · 第 {iteration} 轮 · {objective}{suffix}"
+            ))
+        } else {
+            Some(format!("目标 · {status} · {objective}{suffix}"))
+        }
+    }
+
+    pub fn plan_progress_label(&self) -> Option<String> {
+        let items = self.plan["items"].as_array()?;
+        if items.is_empty() {
+            return None;
+        }
+        let completed = items
+            .iter()
+            .filter(|item| item["status"].as_str() == Some("completed"))
+            .count();
+        Some(format!("计划 {completed}/{}", items.len()))
     }
 
     pub fn markdown(&self) -> String {
@@ -340,6 +426,26 @@ fn truncate_chars(text: &str, max: usize) -> String {
     }
 }
 
+fn compact_tokens(value: u64) -> String {
+    if value >= 1_000_000 {
+        let scaled = value as f64 / 1_000_000.0;
+        if (scaled.fract() * 10.0).round() == 0.0 {
+            format!("{scaled:.0}M")
+        } else {
+            format!("{scaled:.1}M")
+        }
+    } else if value >= 1_000 {
+        let scaled = value as f64 / 1_000.0;
+        if scaled >= 100.0 || (scaled.fract() * 10.0).round() == 0.0 {
+            format!("{scaled:.0}k")
+        } else {
+            format!("{scaled:.1}k")
+        }
+    } else {
+        value.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,6 +471,16 @@ mod tests {
                 "planEnabled": false
             },
             "pendingInteractions": [{"interactionId": "int_1", "kind": "permission"}],
+            "usage": {
+                "contextWindow": {"usedTokens": 60_000, "maxTokens": 500_000}
+            },
+            "goal": {"objective": "完成原生壳", "status": "active", "iteration": 2},
+            "plan": {
+                "items": [
+                    {"id": "1", "content": "读取协议", "status": "completed"},
+                    {"id": "2", "content": "接入界面", "status": "inProgress"}
+                ]
+            },
             "rows": {
                 "window": [
                     {"rowId": 1, "kind": "turnHeader", "state": "completedSuccess"},
@@ -380,6 +496,15 @@ mod tests {
         assert_eq!(state.thought_levels(), vec!["low", "high"]);
         assert_eq!(state.collaboration_mode(), "build");
         assert_eq!(state.pending_interactions.len(), 1);
+        assert_eq!(
+            state.context_usage_label().as_deref(),
+            Some("上下文 12% · 60k/500k")
+        );
+        assert_eq!(
+            state.goal_label().as_deref(),
+            Some("目标 · 进行中 · 第 2 轮 · 完成原生壳")
+        );
+        assert_eq!(state.plan_progress_label().as_deref(), Some("计划 1/2"));
         let markdown = state.markdown();
         assert!(markdown.contains("### 你"));
         assert!(markdown.contains("你好，我是 NIBI。"));
@@ -398,6 +523,12 @@ mod tests {
                     "planEnabled": true
                 },
                 "pendingInteractions": [],
+                "usage": {"contextWindow": {"usedTokens": 125_000, "maxTokens": 1_000_000}},
+                "goal": null,
+                "plan": {"items": [
+                    {"id": "1", "content": "读取协议", "status": "completed"},
+                    {"id": "2", "content": "接入界面", "status": "completed"}
+                ]},
                 "meta": {"title": "新标题"}
             }},
             {"op": "row.appended", "row": {"rowId": 4, "kind": "userInput", "text": "第二条"}}
@@ -410,6 +541,12 @@ mod tests {
         assert_eq!(state.collaboration_mode(), "plan");
         assert!(state.can_stop());
         assert!(state.pending_interactions.is_empty());
+        assert_eq!(
+            state.context_usage_label().as_deref(),
+            Some("上下文 12.5% · 125k/1M")
+        );
+        assert!(state.goal_label().is_none());
+        assert_eq!(state.plan_progress_label().as_deref(), Some("计划 2/2"));
         let markdown = state.markdown();
         assert!(markdown.contains("你好，我是 NIBI。\n\n继续"));
         assert!(markdown.contains("第二条"));

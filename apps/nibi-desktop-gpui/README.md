@@ -30,4 +30,5 @@ cargo run
 - 侧栏支持新建任务、切换会话与切换工作区（读取 `setting.json` 的 `recentProjects` / `lastWorkspaceSession`）；运行中可发送 `stop`；顶栏支持重命名会话（`renameSession`）与确认后删除会话（`deleteSession`）。
 - 交互卡片：权限请求（允许一次/始终允许/拒绝/完全访问）、AskUserQuestion / ExitPlanMode 单选与多选选项、自由文本回答（`resolveInteraction`），以及自动结束倒计时展示与首次操作暂停（`snoozeInteractionAutoResolution`）。
 - 输入区配置条：显示当前模型，支持从个人 `provider_config.json` 读取 Provider/模型目录并跨模型切换（`switchModelConfig`），以及切换权限/协作模式（`switchCollaborationMode`）与思考档位；草稿态可选模型并随首条输入生效。
+- 输入区底部显示上下文占用、目标状态/轮次与计划完成度（读取快照 `usage` / `goal` / `plan` 并随 `state.updated` 增量更新）。
 - 尚待迁移：账号 overlay / 模板 Provider 目录、附件与产物面板、设置页与主题持久化。

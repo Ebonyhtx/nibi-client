@@ -1323,6 +1323,9 @@ impl Render for NibiDesktopApp {
         let thought_levels = self.conversation_state.thought_levels();
         let current_thought = self.conversation_state.thought().to_owned();
         let current_mode = self.conversation_state.collaboration_mode();
+        let usage_label = self.conversation_state.context_usage_label();
+        let goal_label = self.conversation_state.goal_label();
+        let plan_label = self.conversation_state.plan_progress_label();
         let mut thought_buttons: Vec<AnyElement> = Vec::new();
         for (index, level) in thought_levels.iter().enumerate() {
             let active = level == &current_thought;
@@ -2110,13 +2113,54 @@ impl Render for NibiDesktopApp {
                                                 .items_center()
                                                 .justify_between()
                                                 .child(
-                                                    div()
-                                                        .text_size(px(11.))
-                                                        .text_color(rgb(palette.ink_subtle))
-                                                        .child(if sending {
-                                                            "正在发送…"
-                                                        } else {
-                                                            "Enter 发送 · Shift+Enter 换行"
+                                                    h_flex()
+                                                        .gap_3()
+                                                        .items_center()
+                                                        .min_w_0()
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(11.))
+                                                                .text_color(rgb(
+                                                                    palette.ink_subtle,
+                                                                ))
+                                                                .child(if sending {
+                                                                    "正在发送…"
+                                                                } else {
+                                                                    "Enter 发送 · Shift+Enter 换行"
+                                                                }),
+                                                        )
+                                                        .when_some(goal_label, |this, label| {
+                                                            this.child(
+                                                                div()
+                                                                    .max_w(px(240.))
+                                                                    .overflow_hidden()
+                                                                    .text_ellipsis()
+                                                                    .text_size(px(11.))
+                                                                    .text_color(rgb(
+                                                                        palette.ink_subtle,
+                                                                    ))
+                                                                    .child(label),
+                                                            )
+                                                        })
+                                                        .when_some(plan_label, |this, label| {
+                                                            this.child(
+                                                                div()
+                                                                    .text_size(px(11.))
+                                                                    .text_color(rgb(
+                                                                        palette.ink_subtle,
+                                                                    ))
+                                                                    .child(label),
+                                                            )
+                                                        })
+                                                        .when_some(usage_label, |this, label| {
+                                                            this.child(
+                                                                div()
+                                                                    .text_size(px(11.))
+                                                                    .text_color(rgb(
+                                                                        palette.ink_subtle,
+                                                                    ))
+                                                                    .child(label),
+                                                            )
                                                         }),
                                                 )
                                                 .child(
