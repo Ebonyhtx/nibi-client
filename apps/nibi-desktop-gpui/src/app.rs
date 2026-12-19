@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
-use crate::model::{ConversationState, EditableQuery, SessionSummary};
+use crate::model::{ConversationState, EditableQuery, SessionSummary, format_elapsed};
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
@@ -2259,6 +2259,33 @@ impl Render for NibiDesktopApp {
         let usage_label = self.conversation_state.context_usage_label();
         let goal_label = self.conversation_state.goal_label();
         let plan_label = self.conversation_state.plan_progress_label();
+        let goal_panel: Option<AnyElement> = self.conversation_state.goal_summary().map(|goal| {
+            let mut meta = format!("目标 · {}", goal.status_label);
+            if goal.iteration > 0 {
+                meta.push_str(&format!(" · 第 {} 轮", goal.iteration));
+            }
+            if goal.time_used_seconds > 0 {
+                meta.push_str(&format!(
+                    " · 用时 {}",
+                    format_elapsed(goal.time_used_seconds)
+                ));
+            }
+            v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(px(10.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.card))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(meta),
+                )
+                .child(div().text_size(px(12.)).child(goal.objective))
+                .into_any_element()
+        });
         let plan_items = self.conversation_state.plan_items();
         let plan_panel: Option<AnyElement> = if plan_items.is_empty() {
             None
@@ -4075,6 +4102,17 @@ impl Render for NibiDesktopApp {
                                     .max_w(px(820.))
                                     .mx_auto()
                                     .children(interaction_panels),
+                            ),
+                        )
+                    })
+                    .when_some(goal_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
                             ),
                         )
                     })

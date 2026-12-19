@@ -103,6 +103,14 @@ pub struct EditableQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalSummary {
+    pub objective: String,
+    pub status_label: String,
+    pub iteration: u64,
+    pub time_used_seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanItem {
     pub content: String,
     pub status: String,
@@ -525,36 +533,41 @@ impl ConversationState {
         ))
     }
 
-    pub fn goal_label(&self) -> Option<String> {
+    pub fn goal_summary(&self) -> Option<GoalSummary> {
         if self.goal.is_null() {
             return None;
         }
-        let full_objective = self.goal["objective"].as_str()?.trim();
-        if full_objective.is_empty() {
+        let objective = self.goal["objective"].as_str()?.trim();
+        if objective.is_empty() {
             return None;
         }
-        let status = match self.goal["status"].as_str().unwrap_or_default() {
-            "active" => "进行中",
-            "paused" => "已暂停",
-            "verifying" => "验证中",
-            "verified" => "已验证",
-            "notSatisfied" => "未满足",
-            "failed" => "失败",
-            _ => "进行中",
-        };
-        let iteration = self.goal["iteration"].as_u64().unwrap_or(0);
-        let objective: String = full_objective.chars().take(18).collect();
-        let suffix = if objective.chars().count() < full_objective.chars().count() {
+        Some(GoalSummary {
+            objective: objective.to_owned(),
+            status_label: goal_status_label(self.goal["status"].as_str().unwrap_or_default())
+                .to_owned(),
+            iteration: self.goal["iteration"].as_u64().unwrap_or(0),
+            time_used_seconds: self.goal["timeUsedSeconds"].as_u64().unwrap_or(0),
+        })
+    }
+
+    pub fn goal_label(&self) -> Option<String> {
+        let goal = self.goal_summary()?;
+        let objective: String = goal.objective.chars().take(18).collect();
+        let suffix = if objective.chars().count() < goal.objective.chars().count() {
             "…"
         } else {
             ""
         };
-        if iteration > 0 {
+        if goal.iteration > 0 {
             Some(format!(
-                "目标 · {status} · 第 {iteration} 轮 · {objective}{suffix}"
+                "目标 · {} · 第 {} 轮 · {objective}{suffix}",
+                goal.status_label, goal.iteration
             ))
         } else {
-            Some(format!("目标 · {status} · {objective}{suffix}"))
+            Some(format!(
+                "目标 · {} · {objective}{suffix}",
+                goal.status_label
+            ))
         }
     }
 
@@ -714,6 +727,28 @@ fn truncate_chars(text: &str, max: usize) -> String {
         format!("{collected}…")
     } else {
         collected
+    }
+}
+
+fn goal_status_label(status: &str) -> &'static str {
+    match status {
+        "active" => "进行中",
+        "paused" => "已暂停",
+        "verifying" => "验证中",
+        "verified" => "已验证",
+        "notSatisfied" => "未满足",
+        "failed" => "失败",
+        _ => "进行中",
+    }
+}
+
+pub(crate) fn format_elapsed(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else if seconds < 3_600 {
+        format!("{}m{:02}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{}h{:02}m", seconds / 3_600, (seconds % 3_600) / 60)
     }
 }
 
@@ -923,6 +958,13 @@ mod tests {
         assert_eq!(plan_items[1].status_label(), "进行中");
         assert_eq!(plan_items[1].content, "接入界面");
         assert_eq!(state.goal_status(), Some("active"));
+        let goal = state.goal_summary().expect("goal summary");
+        assert_eq!(goal.objective, "完成原生壳");
+        assert_eq!(goal.status_label, "进行中");
+        assert_eq!(goal.iteration, 2);
+        assert_eq!(format_elapsed(42), "42s");
+        assert_eq!(format_elapsed(125), "2m05s");
+        assert_eq!(format_elapsed(7_320), "2h02m");
         assert_eq!(
             state.queued_items(),
             vec![("q1".to_owned(), "下一条排队输入".to_owned())]
@@ -993,6 +1035,7 @@ mod tests {
             Some("上下文 12.5% · 125k/1M")
         );
         assert!(state.goal_label().is_none());
+        assert!(state.goal_summary().is_none());
         assert_eq!(state.goal_status(), None);
         assert!(state.last_error().is_none());
         assert!(state.api_retry_label().is_none());
