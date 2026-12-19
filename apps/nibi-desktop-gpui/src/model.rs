@@ -1198,6 +1198,62 @@ impl ConversationState {
                     }
                     out.push('\n');
                 }
+                "timelineMarker" => {
+                    if let Some(line) = timeline_marker_text(row) {
+                        let _ = writeln!(out, "> {line}\n");
+                    }
+                }
+                "hookInvocation" => {
+                    let event = row["hookEventName"].as_str().unwrap_or("Hook");
+                    let state = match row["state"].as_str().unwrap_or_default() {
+                        "running" => "运行中",
+                        "completed" => "完成",
+                        "failed" => "失败",
+                        _ => "未知",
+                    };
+                    let count = row["hookCount"].as_u64().unwrap_or(0);
+                    let _ = writeln!(out, "> **钩子 · {event}** · {state} · {count} 项");
+                    if let Some(executions) = row["executions"].as_array() {
+                        for execution in executions {
+                            let name = execution["displayName"]
+                                .as_str()
+                                .or_else(|| execution["toolName"].as_str())
+                                .unwrap_or("钩子");
+                            let exec_state = match execution["state"].as_str().unwrap_or_default() {
+                                "running" => "运行中",
+                                "completed" => "完成",
+                                "failed" => "失败",
+                                _ => "未知",
+                            };
+                            let mut line = format!("> - {name} · {exec_state}");
+                            if let Some(outcome) = execution["outcome"].as_str() {
+                                let label = match outcome {
+                                    "success" => "成功",
+                                    "blocked" => "已阻止",
+                                    "failed" => "失败",
+                                    "cancelled" => "已取消",
+                                    "timed_out" => "已超时",
+                                    _ => "",
+                                };
+                                if !label.is_empty() {
+                                    line.push_str(&format!(" · {label}"));
+                                }
+                            }
+                            if let Some(reason) = execution["blockReason"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|reason| !reason.is_empty())
+                            {
+                                line.push_str(&format!(" · {}", truncate_chars(reason, 120)));
+                            }
+                            if let Some(duration) = execution["durationMs"].as_u64() {
+                                line.push_str(&format!(" · {duration}ms"));
+                            }
+                            let _ = writeln!(out, "{line}");
+                        }
+                    }
+                    out.push('\n');
+                }
                 "unreadable" => {
                     let _ = writeln!(out, "> 有一条消息无法解析。\n");
                 }
@@ -1208,6 +1264,120 @@ impl ConversationState {
             return "这个会话还没有消息。在下方输入第一条任务开始对话。".to_owned();
         }
         out.trim_end().to_owned()
+    }
+}
+
+fn timeline_marker_text(row: &Value) -> Option<String> {
+    let marker = &row["marker"];
+    match marker["type"].as_str()? {
+        "compact" => {
+            let origin = match marker["origin"].as_str() {
+                Some("auto") => "自动",
+                Some("manual") => "手动",
+                _ => "",
+            };
+            let status = match marker["status"].as_str() {
+                Some("running") => "进行中",
+                Some("success") => "已完成",
+                Some("failed") => "失败",
+                Some("noop") => "无需压缩",
+                Some("cancelled") => "已取消",
+                _ => "未知",
+            };
+            let mut text = String::from("**上下文压缩**");
+            if !origin.is_empty() {
+                text.push_str(" · ");
+                text.push_str(origin);
+            }
+            text.push_str(" · ");
+            text.push_str(status);
+            if let (Some(before), Some(after)) = (
+                marker["tokensBefore"].as_u64(),
+                marker["tokensAfter"].as_u64(),
+            ) {
+                text.push_str(&format!(
+                    " · {} → {}",
+                    compact_tokens(before),
+                    compact_tokens(after)
+                ));
+            }
+            Some(text)
+        }
+        "modelChange" => {
+            let from = match (
+                marker["fromProvider"].as_str(),
+                marker["fromModel"].as_str(),
+            ) {
+                (Some(provider), Some(model)) if !provider.is_empty() && !model.is_empty() => {
+                    format!("{provider}/{model}")
+                }
+                (_, Some(model)) if !model.is_empty() => model.to_owned(),
+                _ => "∅".to_owned(),
+            };
+            let to_model = marker["toModel"].as_str().unwrap_or("未知模型");
+            let to_provider = marker["toProvider"].as_str().unwrap_or_default();
+            let to = if to_provider.is_empty() {
+                to_model.to_owned()
+            } else {
+                format!("{to_provider}/{to_model}")
+            };
+            let thought = marker["toThought"]
+                .as_str()
+                .filter(|thought| !thought.is_empty())
+                .map(|thought| format!("（思考 {thought}）"))
+                .unwrap_or_default();
+            Some(format!("**切换模型** · {from} → {to}{thought}"))
+        }
+        "goalSet" => Some(format!(
+            "**目标设置** · {}",
+            marker["objective"].as_str().unwrap_or("").trim()
+        )),
+        "goalVerify" => {
+            let outcome = match marker["outcome"].as_str() {
+                Some("running") => "验证中",
+                Some("pass") => "通过",
+                Some("notSatisfied") => "未满足",
+                Some("failed") => "失败",
+                _ => "未知",
+            };
+            let iteration = marker["iteration"].as_u64().unwrap_or(0);
+            let detail = marker["detail"]
+                .as_str()
+                .map(str::trim)
+                .filter(|detail| !detail.is_empty())
+                .map(|detail| format!(" · {}", truncate_chars(detail, 120)))
+                .unwrap_or_default();
+            Some(format!(
+                "**目标验证 · 第 {iteration} 次** · {outcome}{detail}"
+            ))
+        }
+        "retryNotice" => Some(format!(
+            "**重试** · 第 {} 次（{}）",
+            marker["attempt"].as_u64().unwrap_or(0),
+            marker["reasonCode"].as_str().unwrap_or("未知原因")
+        )),
+        "forkNotice" => Some(format!(
+            "**分叉自会话** · {}",
+            marker["parentSessionId"].as_str().unwrap_or("")
+        )),
+        "forkCreated" => Some(format!(
+            "**已分叉子会话** · {}",
+            marker["childSessionId"].as_str().unwrap_or("")
+        )),
+        "checkpointRestored" => Some(format!(
+            "**已恢复检查点** · {}",
+            marker["checkpointId"].as_str().unwrap_or("")
+        )),
+        "worktreeCreated" => {
+            let path = marker["path"].as_str().unwrap_or("");
+            let reference = marker["ref"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(|value| format!("（{value}）"))
+                .unwrap_or_default();
+            Some(format!("**已创建工作树** · {path}{reference}"))
+        }
+        _ => None,
     }
 }
 
@@ -1873,5 +2043,77 @@ mod tests {
         assert!(markdown.contains("> **产物** · 结果表（table · text/csv）"));
         assert!(markdown.contains("> **子代理** · explore · 运行中"));
         assert!(markdown.contains("> 正在检查协议"));
+    }
+
+    #[test]
+    fn renders_timeline_markers_and_hook_invocations() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.rows.insert(
+            1,
+            json!({
+                "rowId": 1,
+                "kind": "timelineMarker",
+                "marker": {
+                    "type": "compact",
+                    "origin": "auto",
+                    "status": "success",
+                    "tokensBefore": 125_000,
+                    "tokensAfter": 42_000
+                }
+            }),
+        );
+        state.rows.insert(
+            2,
+            json!({
+                "rowId": 2,
+                "kind": "timelineMarker",
+                "marker": {
+                    "type": "modelChange",
+                    "fromProvider": "nibi",
+                    "fromModel": "glm-5",
+                    "toProvider": "deepseek",
+                    "toModel": "deepseek-chat",
+                    "toThought": "max"
+                }
+            }),
+        );
+        state.rows.insert(
+            3,
+            json!({
+                "rowId": 3,
+                "kind": "timelineMarker",
+                "marker": {"type": "goalVerify", "iteration": 2, "outcome": "notSatisfied", "detail": "缺少测试"}
+            }),
+        );
+        state.rows.insert(
+            4,
+            json!({
+                "rowId": 4,
+                "kind": "hookInvocation",
+                "hookEventName": "PreToolUse",
+                "hookCount": 2,
+                "state": "completed",
+                "executions": [
+                    {
+                        "displayName": "格式检查",
+                        "state": "completed",
+                        "outcome": "blocked",
+                        "blockReason": "文件不符合规范",
+                        "durationMs": 42
+                    },
+                    {"toolName": "lint", "state": "failed", "outcome": "failed"}
+                ]
+            }),
+        );
+        let markdown = state.markdown();
+        assert!(markdown.contains("> **上下文压缩** · 自动 · 已完成 · 125k → 42k"));
+        assert!(
+            markdown.contains("> **切换模型** · nibi/glm-5 → deepseek/deepseek-chat（思考 max）")
+        );
+        assert!(markdown.contains("> **目标验证 · 第 2 次** · 未满足 · 缺少测试"));
+        assert!(markdown.contains("> **钩子 · PreToolUse** · 完成 · 2 项"));
+        assert!(markdown.contains("> - 格式检查 · 完成 · 已阻止 · 文件不符合规范 · 42ms"));
+        assert!(markdown.contains("> - lint · 失败 · 失败"));
     }
 }
