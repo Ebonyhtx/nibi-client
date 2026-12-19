@@ -1,0 +1,45 @@
+name: gpui-desktop
+
+# GPUI 原生桌面壳的独立门禁；与 Electron/React 主线的 client-gates、rust-gates 隔离。
+# 所有 action 必须钉到完整 commit SHA（public-repo-policy 要求）。
+
+on:
+  push:
+    paths:
+      - "apps/nibi-desktop-gpui/**"
+      - ".github/workflows/gpui-desktop.yml"
+  pull_request:
+    paths:
+      - "apps/nibi-desktop-gpui/**"
+      - ".github/workflows/gpui-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: gpui-desktop-check
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/nibi-desktop-gpui
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+          components: clippy,rustfmt
+      - name: cargo fmt --check
+        run: cargo fmt --check
+      - name: cargo clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo build
+        run: cargo build --locked
