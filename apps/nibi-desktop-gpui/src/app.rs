@@ -257,6 +257,8 @@ pub struct NibiDesktopApp {
     git_diff: Option<String>,
     git_commit_message: Entity<TextareaState>,
     git_generating_message: bool,
+    git_generate_operation_id: Option<String>,
+    git_generate_cancelled: Option<String>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -621,6 +623,8 @@ impl NibiDesktopApp {
             git_diff: None,
             git_commit_message,
             git_generating_message: false,
+            git_generate_operation_id: None,
+            git_generate_cancelled: None,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -3199,6 +3203,8 @@ impl NibiDesktopApp {
         self.git_diff_error = None;
         self.git_diff = None;
         self.git_generating_message = false;
+        self.git_generate_operation_id = None;
+        self.git_generate_cancelled = None;
     }
 
     fn toggle_git_panel(&mut self, cx: &mut Context<Self>) {
@@ -3465,9 +3471,14 @@ impl NibiDesktopApp {
         let branch = status.branch_label();
         let operation_id = format!("gpui-git-commit-{}", now_millis());
         self.git_generating_message = true;
+        self.git_generate_operation_id = Some(operation_id.clone());
+        self.git_generate_cancelled = None;
         self.git_error = None;
         self.git_notice = None;
+        let operation_for_update = operation_id.clone();
         cx.spawn_in(window, async move |this, cx| {
+            let operation_id = operation_for_update;
+            let operation_for_compare = operation_id.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
@@ -3498,24 +3509,74 @@ impl NibiDesktopApp {
                         return;
                     }
                     app.git_generating_message = false;
-                    match result {
-                        Ok(raw) => {
-                            let message = git::clean_generated_commit_message(&raw);
-                            if message.is_empty() {
-                                app.git_error = Some("模型没有返回可用的提交信息。".to_owned());
-                            } else {
-                                app.git_commit_message
-                                    .update(cx, |state, cx| state.set_value(message, window, cx));
-                                app.git_error = None;
+                    if app.git_generate_operation_id.as_deref()
+                        == Some(operation_for_compare.as_str())
+                    {
+                        app.git_generate_operation_id = None;
+                    }
+                    let cancelled = app.git_generate_cancelled.as_deref()
+                        == Some(operation_for_compare.as_str());
+                    if cancelled {
+                        app.git_generate_cancelled = None;
+                    }
+                    if cancelled {
+                        app.git_notice = Some("已取消生成提交信息。".to_owned());
+                    } else {
+                        match result {
+                            Ok(raw) => {
+                                let message = git::clean_generated_commit_message(&raw);
+                                if message.is_empty() {
+                                    app.git_error = Some("模型没有返回可用的提交信息。".to_owned());
+                                } else {
+                                    app.git_commit_message.update(cx, |state, cx| {
+                                        state.set_value(message, window, cx)
+                                    });
+                                    app.git_error = None;
+                                }
                             }
-                        }
-                        Err(error) => {
-                            app.git_error = Some(format!("生成提交信息失败：{error}"));
+                            Err(error) => {
+                                app.git_error = Some(format!("生成提交信息失败：{error}"));
+                            }
                         }
                     }
                     cx.notify();
                 })
                 .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn cancel_git_commit_message(&mut self, cx: &mut Context<Self>) {
+        let Some(operation_id) = self.git_generate_operation_id.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        self.git_generate_cancelled = Some(operation_id.clone());
+        self.git_notice = Some("正在取消生成提交信息…".to_owned());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.cancel_generate_text(&operation_id) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    match result {
+                        Ok(value) if value["cancelled"].as_bool() == Some(true) => {
+                            app.git_notice = Some("已取消生成提交信息。".to_owned());
+                        }
+                        Ok(_) => {
+                            app.git_notice = Some("生成已结束，无需取消。".to_owned());
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("取消生成提交信息失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -12002,17 +12063,20 @@ impl Render for NibiDesktopApp {
                                         .ghost()
                                         .compact()
                                         .label(if self.git_generating_message {
-                                            "生成中…"
+                                            "取消生成"
                                         } else {
                                             "生成提交信息"
                                         })
                                         .disabled(
                                             self.git_busy
-                                                || self.git_generating_message
-                                                || !has_staged,
+                                                || (!self.git_generating_message && !has_staged),
                                         )
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.generate_git_commit_message(window, cx);
+                                            if this.git_generating_message {
+                                                this.cancel_git_commit_message(cx);
+                                            } else {
+                                                this.generate_git_commit_message(window, cx);
+                                            }
                                         })),
                                 ),
                         )

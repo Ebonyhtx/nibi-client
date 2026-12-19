@@ -317,6 +317,13 @@ impl KernelClient {
         }
     }
 
+    pub fn cancel_generate_text(&self, operation_id: &str) -> Result<Value, String> {
+        self.request(
+            "workspace/cancelGenerateText",
+            json!({"operationId": operation_id}),
+        )
+    }
+
     pub fn create_session(
         &self,
         workspace: &Path,
