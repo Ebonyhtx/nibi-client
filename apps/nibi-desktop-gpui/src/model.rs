@@ -260,6 +260,55 @@ impl ArtifactEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentEntry {
+    pub row_id: u64,
+    pub entity_id: String,
+    pub index: usize,
+    pub file_name: String,
+    pub mime: String,
+    pub size_bytes: u64,
+    pub reference: String,
+    pub source_kind: Option<String>,
+}
+
+impl AttachmentEntry {
+    pub fn key(&self) -> (u64, usize) {
+        (self.row_id, self.index)
+    }
+
+    pub fn normalized_mime(&self) -> String {
+        self.mime
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase()
+    }
+
+    pub fn supports_text_preview(&self) -> bool {
+        self.normalized_mime() == "text/plain"
+            && matches!(
+                self.source_kind.as_deref(),
+                Some("topic-history" | "clipboard-text")
+            )
+    }
+
+    pub fn meta_label(&self) -> String {
+        let mut parts = Vec::new();
+        let mime = self.normalized_mime();
+        parts.push(if mime.is_empty() {
+            "未知类型".to_owned()
+        } else {
+            mime
+        });
+        if self.size_bytes > 0 {
+            parts.push(format_attachment_bytes(self.size_bytes));
+        }
+        parts.join(" · ")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanItem {
     pub content: String,
     pub status: String,
@@ -954,6 +1003,64 @@ impl ConversationState {
         entries
     }
 
+    pub fn user_attachments(&self) -> Vec<AttachmentEntry> {
+        let mut entries = Vec::new();
+        for row in self.rows.values() {
+            if row["kind"].as_str() != Some("userInput") {
+                continue;
+            }
+            let Some(row_id) = row["rowId"].as_u64() else {
+                continue;
+            };
+            let entity_id = row["entityId"].as_str().unwrap_or_default().trim();
+            if entity_id.is_empty() {
+                continue;
+            }
+            let Some(attachments) = row["attachments"].as_array() else {
+                continue;
+            };
+            for (index, attachment) in attachments.iter().enumerate() {
+                let raw_ref = attachment["ref"].as_str().unwrap_or_default().trim();
+                let preview_ref = attachment["previewRef"].as_str().unwrap_or_default().trim();
+                let reference = if preview_ref.is_empty() {
+                    raw_ref
+                } else {
+                    preview_ref
+                };
+                if reference.is_empty() {
+                    continue;
+                }
+                let file_name = attachment["fileName"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("附件 {}", index + 1));
+                entries.push(AttachmentEntry {
+                    row_id,
+                    entity_id: entity_id.to_owned(),
+                    index,
+                    file_name,
+                    mime: attachment["mime"].as_str().unwrap_or_default().to_owned(),
+                    size_bytes: attachment["bytes"].as_u64().unwrap_or(0),
+                    reference: reference.to_owned(),
+                    source_kind: attachment["sourceKind"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|kind| !kind.is_empty())
+                        .map(str::to_owned),
+                });
+            }
+        }
+        entries.sort_by(|left, right| {
+            right
+                .row_id
+                .cmp(&left.row_id)
+                .then_with(|| left.index.cmp(&right.index))
+        });
+        entries
+    }
+
     pub fn turn_change_entries(&self) -> Vec<TurnChangeEntry> {
         let mut entries: Vec<TurnChangeEntry> = self
             .rows
@@ -1381,7 +1488,7 @@ fn timeline_marker_text(row: &Value) -> Option<String> {
     }
 }
 
-fn format_attachment_bytes(bytes: u64) -> String {
+pub(crate) fn format_attachment_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     } else if bytes >= 1024 {
@@ -1984,6 +2091,60 @@ mod tests {
         assert!(markdown.contains("- 附件：note.txt（12 B）"));
         assert!(markdown.contains("- 附件：photo.png（image/png · 3.0 MB）"));
         assert_eq!(markdown.matches("### 你").count(), 2);
+    }
+
+    #[test]
+    fn collects_user_attachments_with_durable_reference() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.rows.insert(
+            2,
+            json!({
+                "rowId": 2,
+                "entityId": "ent_2",
+                "kind": "userInput",
+                "text": "看这个",
+                "attachments": [{
+                    "ref": "C:/tmp/a.png",
+                    "previewRef": "nibi-artifact://s/a.png",
+                    "fileName": "a.png",
+                    "mime": "image/png; charset=binary",
+                    "bytes": 2048
+                }]
+            }),
+        );
+        state.rows.insert(
+            4,
+            json!({
+                "rowId": 4,
+                "entityId": "ent_4",
+                "kind": "userInput",
+                "text": "剪贴板的文本",
+                "attachments": [
+                    {
+                        "ref": "clip.txt",
+                        "fileName": "note.txt",
+                        "mime": "text/plain",
+                        "sourceKind": "clipboard-text",
+                        "bytes": 12
+                    },
+                    {"ref": "", "fileName": "ignored.bin", "mime": "application/octet-stream"},
+                    {"ref": "doc.pdf", "mime": "application/pdf"}
+                ]
+            }),
+        );
+        let attachments = state.user_attachments();
+        assert_eq!(attachments.len(), 3);
+        assert_eq!(attachments[0].key(), (4, 0));
+        assert_eq!(attachments[0].file_name, "note.txt");
+        assert!(attachments[0].supports_text_preview());
+        assert_eq!(attachments[0].meta_label(), "text/plain · 12 B");
+        assert_eq!(attachments[1].file_name, "附件 3");
+        assert_eq!(attachments[1].meta_label(), "application/pdf");
+        assert_eq!(attachments[2].key(), (2, 0));
+        assert_eq!(attachments[2].reference, "nibi-artifact://s/a.png");
+        assert_eq!(attachments[2].normalized_mime(), "image/png");
+        assert!(!attachments[2].supports_text_preview());
     }
 
     #[test]

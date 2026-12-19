@@ -21,6 +21,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::account::{self, LoginOutcome};
+use crate::attachments::{AttachmentPreview, load_preview as load_attachment_preview};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, default_workspace, recent_workspaces,
@@ -68,6 +69,12 @@ pub struct NibiDesktopApp {
     usage_range: UsageRange,
     usage_view: Option<UsageView>,
     context_panel_open: bool,
+    attachment_panel_open: bool,
+    attachment_selected: Option<(u64, usize)>,
+    attachment_request_id: u64,
+    attachment_loading: bool,
+    attachment_error: Option<String>,
+    attachment_preview: Option<AttachmentPreview>,
     artifact_panel_open: bool,
     subagent_panel_open: bool,
     subagent_loading: bool,
@@ -244,6 +251,12 @@ impl NibiDesktopApp {
             usage_range: UsageRange::Session,
             usage_view: None,
             context_panel_open: false,
+            attachment_panel_open: false,
+            attachment_selected: None,
+            attachment_request_id: 0,
+            attachment_loading: false,
+            attachment_error: None,
+            attachment_preview: None,
             artifact_panel_open: false,
             subagent_panel_open: false,
             subagent_loading: false,
@@ -545,6 +558,8 @@ impl NibiDesktopApp {
         self.usage_view = None;
         self.context_panel_open = false;
         self.account_panel_open = false;
+        self.attachment_panel_open = false;
+        self.reset_attachment_preview();
         self.artifact_panel_open = false;
         self.subagent_panel_open = false;
         self.subagent_loading = false;
@@ -662,6 +677,7 @@ impl NibiDesktopApp {
         self.background_output = None;
         self.subagent_return_session = None;
         self.subagent_loading_more = false;
+        self.reset_attachment_preview();
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
             self.status_notice = Some("Rust 内核未连接。".to_owned());
@@ -888,6 +904,7 @@ impl NibiDesktopApp {
         self.subagent_error = None;
         self.subagent_directory = SubagentDirectory::default();
         self.subagent_return_session = None;
+        self.reset_attachment_preview();
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
             self.workspace.display()
@@ -2070,6 +2087,80 @@ impl NibiDesktopApp {
 
     fn toggle_artifact_panel(&mut self, cx: &mut Context<Self>) {
         self.artifact_panel_open = !self.artifact_panel_open;
+        cx.notify();
+    }
+
+    fn reset_attachment_preview(&mut self) {
+        self.attachment_request_id = self.attachment_request_id.wrapping_add(1);
+        self.attachment_selected = None;
+        self.attachment_loading = false;
+        self.attachment_error = None;
+        self.attachment_preview = None;
+    }
+
+    fn toggle_attachment_panel(&mut self, cx: &mut Context<Self>) {
+        self.attachment_panel_open = !self.attachment_panel_open;
+        cx.notify();
+    }
+
+    fn select_attachment(&mut self, key: (u64, usize), cx: &mut Context<Self>) {
+        let Some(entry) = self
+            .conversation_state
+            .user_attachments()
+            .into_iter()
+            .find(|entry| entry.key() == key)
+        else {
+            return;
+        };
+        self.attachment_request_id = self.attachment_request_id.wrapping_add(1);
+        let request_id = self.attachment_request_id;
+        self.attachment_selected = Some(key);
+        self.attachment_loading = true;
+        self.attachment_error = None;
+        self.attachment_preview = None;
+        let Some(session_id) = self.selected_session.clone() else {
+            self.attachment_loading = false;
+            self.attachment_error = Some("请先打开一个会话查看附件。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.attachment_loading = false;
+            self.attachment_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { load_attachment_preview(&client, &session_for_call, &entry) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.attachment_request_id != request_id
+                        || app.selected_session.as_deref() != Some(session_id.as_str())
+                    {
+                        return;
+                    }
+                    app.attachment_loading = false;
+                    match result {
+                        Ok(preview) => {
+                            app.attachment_preview = Some(preview);
+                            app.attachment_error = None;
+                        }
+                        Err(error) => {
+                            app.attachment_preview = None;
+                            app.attachment_error = Some(error);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -5839,6 +5930,186 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let attachment_panel: Option<AnyElement> = if self.attachment_panel_open {
+            let attachments = self.conversation_state.user_attachments();
+            let selected = self.attachment_selected;
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if attachments.is_empty() {
+                rows.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前会话还没有用户附件。")
+                        .into_any_element(),
+                );
+            } else {
+                for attachment in &attachments {
+                    let key = attachment.key();
+                    let is_selected = selected == Some(key);
+                    rows.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(if is_selected {
+                                palette.primary
+                            } else {
+                                palette.border
+                            }))
+                            .when(is_selected, |this| this.bg(rgb(palette.accent)))
+                            .child(
+                                Icon::new(IconName::FileText)
+                                    .size_4()
+                                    .text_color(rgb(palette.ink_subtle)),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .text_size(px(12.))
+                                            .font_bold()
+                                            .child(attachment.file_name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(attachment.meta_label()),
+                                    ),
+                            )
+                            .child(
+                                Button::new(format!(
+                                    "attachment-select-{}-{}",
+                                    attachment.row_id, attachment.index
+                                ))
+                                .ghost()
+                                .compact()
+                                .label(if is_selected { "已选" } else { "预览" })
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.select_attachment(key, cx);
+                                    },
+                                )),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+            let mut preview_sections: Vec<AnyElement> = Vec::new();
+            if self.attachment_loading {
+                preview_sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在读取附件…")
+                        .into_any_element(),
+                );
+            }
+            if let Some(error) = self.attachment_error.clone() {
+                preview_sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if let Some(preview) = self.attachment_preview.clone() {
+                if let Some(caption) = preview.caption() {
+                    preview_sections.push(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(caption)
+                            .into_any_element(),
+                    );
+                }
+                match preview {
+                    AttachmentPreview::Image { image, .. } => {
+                        preview_sections.push(
+                            img(image)
+                                .w_full()
+                                .max_h(px(320.))
+                                .rounded(px(8.))
+                                .into_any_element(),
+                        );
+                    }
+                    AttachmentPreview::Text { text, .. } => {
+                        preview_sections.push(
+                            div()
+                                .id("attachment-text-preview")
+                                .max_h(px(260.))
+                                .overflow_y_scroll()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.paper))
+                                .p_2()
+                                .child(div().text_size(px(11.)).child(text))
+                                .into_any_element(),
+                        );
+                    }
+                    AttachmentPreview::Unsupported { .. } => {}
+                }
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_bold()
+                                    .child(format!("附件 · {}", attachments.len())),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("attachment-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.attachment_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("attachment-panel-scroll")
+                            .max_h(px(220.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(rows)),
+                    )
+                    .when(!preview_sections.is_empty(), |this| {
+                        this.child(
+                            v_flex()
+                                .gap_2()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(rgb(palette.border))
+                                .children(preview_sections),
+                        )
+                    })
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let artifact_panel: Option<AnyElement> = if self.artifact_panel_open {
             let artifacts = self.conversation_state.artifacts();
             let mut rows: Vec<AnyElement> = Vec::new();
@@ -7176,6 +7447,15 @@ impl Render for NibiDesktopApp {
                                             })),
                                     )
                                     .child(
+                                        Button::new("attachment-panel-toggle")
+                                            .ghost()
+                                            .icon(IconName::FileText)
+                                            .tooltip("会话附件")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_attachment_panel(cx);
+                                            })),
+                                    )
+                                    .child(
                                         Button::new("artifact-panel-toggle")
                                             .ghost()
                                             .icon(IconName::File)
@@ -7643,6 +7923,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(subagent_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(attachment_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()

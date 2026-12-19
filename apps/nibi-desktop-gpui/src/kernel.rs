@@ -458,6 +458,29 @@ impl KernelClient {
         )
     }
 
+    pub fn conversation_attachment_read(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        attachment_index: usize,
+        reference: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, String> {
+        let (row_id, entity_id) = target;
+        self.request(
+            "v4/conversation/attachmentRead",
+            json!({
+                "sessionId": session_id,
+                "ref": reference,
+                "target": {"rowId": row_id, "entityId": entity_id},
+                "attachmentIndex": attachment_index,
+                "offset": offset,
+                "limit": limit,
+            }),
+        )
+    }
+
     pub fn pause_goal(&self, session_id: &str) -> Result<Value, String> {
         self.session_command(session_id, "pauseGoal", json!({}), "暂停目标")
     }
