@@ -363,6 +363,31 @@ impl KernelClient {
         Ok(result.clone())
     }
 
+    pub fn set_assistant_feedback(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        feedback: Option<&str>,
+        base_revision: u64,
+        base_log_epoch: &str,
+    ) -> Result<Value, String> {
+        let (row_id, entity_id) = target;
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "baseRevision": base_revision,
+            "baseLogEpoch": base_log_epoch,
+            "type": "setAssistantFeedback",
+            "payload": {
+                "target": {"rowId": row_id, "entityId": entity_id},
+                "feedback": feedback.map(Value::from).unwrap_or(Value::Null),
+            },
+            "issuedAt": now_millis(),
+        });
+        self.command_ack(command, "提交助手反馈")
+    }
+
     pub fn discard_shared_context(
         &self,
         session_id: &str,

@@ -967,6 +967,30 @@ impl ConversationState {
         })
     }
 
+    pub fn latest_assistant_feedback_target(&self) -> Option<(ForkTarget, Option<String>)> {
+        self.rows.values().rev().find_map(|row| {
+            if row["kind"].as_str() != Some("assistantText") {
+                return None;
+            }
+            let row_id = row["rowId"].as_u64()?;
+            let entity_id = row["entityId"].as_str()?.trim();
+            if entity_id.is_empty() {
+                return None;
+            }
+            let feedback = row["feedback"]
+                .as_str()
+                .filter(|feedback| matches!(*feedback, "like" | "dislike"))
+                .map(str::to_owned);
+            Some((
+                ForkTarget {
+                    row_id,
+                    entity_id: entity_id.to_owned(),
+                },
+                feedback,
+            ))
+        })
+    }
+
     pub fn last_error(&self) -> Option<(String, String)> {
         let error = &self.control["lastError"];
         if error.is_null() {
@@ -2398,5 +2422,32 @@ mod tests {
         assert!(parse_shared_context_import(&json!({"title": "旧格式"})).is_none());
         state.apply_snapshot(&json!({"sharedContextImport": {"title": "旧格式"}}));
         assert!(state.shared_context_import.is_none());
+    }
+
+    #[test]
+    fn selects_latest_assistant_feedback_target() {
+        let mut state = ConversationState::default();
+        state.apply_snapshot(&json!({
+            "rows": {"window": [
+                {"rowId": 1, "kind": "assistantText", "entityId": "m1", "text": "旧"},
+                {"rowId": 2, "kind": "assistantText", "entityId": "m2", "text": "新", "feedback": "like"}
+            ]}
+        }));
+        let (target, feedback) = state.latest_assistant_feedback_target().expect("target");
+        assert_eq!(target.row_id, 2);
+        assert_eq!(target.entity_id, "m2");
+        assert_eq!(feedback.as_deref(), Some("like"));
+        state.apply_deltas(&json!([
+            {"op": "row.upserted", "row": {"rowId": 2, "kind": "assistantText", "entityId": "m2", "feedback": "dislike"}}
+        ]));
+        assert_eq!(
+            state
+                .latest_assistant_feedback_target()
+                .and_then(|(_, feedback)| feedback)
+                .as_deref(),
+            Some("dislike")
+        );
+        let empty = ConversationState::default();
+        assert!(empty.latest_assistant_feedback_target().is_none());
     }
 }

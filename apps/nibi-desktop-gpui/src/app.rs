@@ -246,6 +246,7 @@ pub struct NibiDesktopApp {
     deleting: bool,
     loading_older: bool,
     forking: bool,
+    feedback_busy: bool,
     editing_query: Option<EditableQuery>,
     editing_queue_item: Option<String>,
     rename_mode: bool,
@@ -524,6 +525,7 @@ impl NibiDesktopApp {
             deleting: false,
             loading_older: false,
             forking: false,
+            feedback_busy: false,
             editing_query: None,
             editing_queue_item: None,
             rename_mode: false,
@@ -574,6 +576,7 @@ impl NibiDesktopApp {
         self.deleting = false;
         self.loading_older = false;
         self.forking = false;
+        self.feedback_busy = false;
         self.editing_query = None;
         self.editing_queue_item = None;
         self.config_busy = false;
@@ -759,6 +762,7 @@ impl NibiDesktopApp {
         self.editing_query = None;
         self.editing_queue_item = None;
         self.forking = false;
+        self.feedback_busy = false;
         self.conversation_state = ConversationState::default();
         self.status_notice = None;
         self.resource_panel_open = false;
@@ -879,6 +883,7 @@ impl NibiDesktopApp {
         self.editing_query = None;
         self.editing_queue_item = None;
         self.forking = false;
+        self.feedback_busy = false;
         self.status_notice = None;
         self.shared_context_busy = false;
         self.shared_context_error = None;
@@ -1113,6 +1118,7 @@ impl NibiDesktopApp {
         self.editing_query = None;
         self.editing_queue_item = None;
         self.forking = false;
+        self.feedback_busy = false;
         self.status_notice = None;
         self.shared_context_busy = false;
         self.shared_context_error = None;
@@ -4837,6 +4843,89 @@ impl NibiDesktopApp {
         self.set_markdown(&markdown, cx);
     }
 
+    fn set_assistant_feedback(&mut self, next: &str, cx: &mut Context<Self>) {
+        if self.feedback_busy {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some((target, current)) = self.conversation_state.latest_assistant_feedback_target()
+        else {
+            self.status_notice = Some("当前没有可反馈的助手回复。".to_owned());
+            cx.notify();
+            return;
+        };
+        let log_epoch = self
+            .conversation_state
+            .log_epoch
+            .clone()
+            .unwrap_or_default();
+        if log_epoch.is_empty() {
+            self.status_notice = Some("会话日志代际未知，请刷新后再反馈。".to_owned());
+            cx.notify();
+            return;
+        }
+        let desired = if current.as_deref() == Some(next) {
+            None
+        } else {
+            Some(next.to_owned())
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let base_revision = self.conversation_state.revision;
+        let row_id = target.row_id;
+        let entity_id = target.entity_id;
+        let desired_for_call = desired.clone();
+        self.feedback_busy = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client
+                        .set_assistant_feedback(
+                            &session_for_call,
+                            (row_id, &entity_id),
+                            desired_for_call.as_deref(),
+                            base_revision,
+                            &log_epoch,
+                        )
+                        .map(|_| ())
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session.as_deref() != Some(session_id.as_str())
+                    {
+                        return;
+                    }
+                    app.feedback_busy = false;
+                    match result {
+                        Ok(()) => {
+                            if let Some(row) = app.conversation_state.rows.get_mut(&row_id) {
+                                row["feedback"] = desired.map(Value::String).unwrap_or(Value::Null);
+                            }
+                            app.status_notice = None;
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("提交反馈失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn fork_session(&mut self, cx: &mut Context<Self>) {
         if self.forking || self.config_busy || self.draft_mode {
             return;
@@ -5728,6 +5817,20 @@ impl Render for NibiDesktopApp {
             && !stopping
             && !forking
             && self.conversation_state.latest_assistant_target().is_some();
+        let feedback_target = if show_session_actions {
+            self.conversation_state.latest_assistant_feedback_target()
+        } else {
+            None
+        };
+        let has_feedback_target = feedback_target.is_some();
+        let feedback_current = feedback_target.and_then(|(_, feedback)| feedback);
+        let feedback_busy = self.feedback_busy;
+        let can_feedback = can_edit_session
+            && !sending
+            && !stopping
+            && !feedback_busy
+            && !self.conversation_state.can_stop()
+            && has_feedback_target;
         let can_stop =
             self.selected_session.is_some() && self.conversation_state.can_stop() && !stopping;
         let can_send = matches!(self.kernel_status, KernelStatus::Ready)
@@ -12633,6 +12736,33 @@ impl Render for NibiDesktopApp {
                                             this.fork_session(cx);
                                         })),
                                 )
+                                .when(has_feedback_target, |this| {
+                                    let liked = feedback_current.as_deref() == Some("like");
+                                    let disliked =
+                                        feedback_current.as_deref() == Some("dislike");
+                                    this.child(
+                                        Button::new("assistant-feedback-like")
+                                            .ghost()
+                                            .compact()
+                                            .label(if liked { "已赞" } else { "赞" })
+                                            .tooltip("赞这条助手回复")
+                                            .disabled(!can_feedback)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.set_assistant_feedback("like", cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("assistant-feedback-dislike")
+                                            .ghost()
+                                            .compact()
+                                            .label(if disliked { "已踩" } else { "踩" })
+                                            .tooltip("踩这条助手回复")
+                                            .disabled(!can_feedback)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.set_assistant_feedback("dislike", cx);
+                                            })),
+                                    )
+                                })
                                 .when_some(goal_action, |this, (id, label, allowed)| {
                                     let toggle_goal = can_edit_session
                                         && allowed
