@@ -184,6 +184,101 @@ impl PlanItem {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnChangeEntry {
+    pub row_id: u64,
+    pub entity_id: String,
+    pub files: u64,
+    pub additions: u64,
+    pub deletions: u64,
+    pub reverted: bool,
+}
+
+impl TurnChangeEntry {
+    pub fn summary(&self) -> String {
+        let base = format!(
+            "{} 个文件 · +{} −{}",
+            self.files, self.additions, self.deletions
+        );
+        if self.reverted {
+            format!("{base} · 已回退")
+        } else {
+            base
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileChangeDetail {
+    pub path: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub write_count: u32,
+    pub tool_names: Vec<String>,
+    pub patch_lines: Vec<String>,
+}
+
+impl FileChangeDetail {
+    pub fn tools_label(&self) -> String {
+        if self.tool_names.is_empty() {
+            format!("写入 {} 次", self.write_count)
+        } else {
+            format!(
+                "写入 {} 次 · {}",
+                self.write_count,
+                self.tool_names.join(" / ")
+            )
+        }
+    }
+}
+
+pub fn parse_file_changes_report(value: &Value) -> Vec<FileChangeDetail> {
+    value["items"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let path = item["path"].as_str()?.trim();
+                    if path.is_empty() {
+                        return None;
+                    }
+                    let tool_names = item["toolNames"]
+                        .as_array()
+                        .map(|names| {
+                            names
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .filter(|name| !name.trim().is_empty())
+                                .map(|name| name.trim().to_owned())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let patch_lines = item["patches"]
+                        .as_array()
+                        .map(|patches| {
+                            patches
+                                .iter()
+                                .filter_map(|patch| patch["lines"].as_array())
+                                .flat_map(|lines| lines.iter().filter_map(Value::as_str))
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Some(FileChangeDetail {
+                        path: path.to_owned(),
+                        additions: item["additions"].as_u64().unwrap_or(0),
+                        deletions: item["deletions"].as_u64().unwrap_or(0),
+                        write_count: item["writeCount"].as_u64().unwrap_or(0) as u32,
+                        tool_names,
+                        patch_lines,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Default)]
 pub struct ConversationState {
     pub session_id: Option<String>,
@@ -654,6 +749,35 @@ impl ConversationState {
         self.usage["contextWindow"]["cache"]["hitRate"]
             .as_f64()
             .filter(|rate| rate.is_finite() && *rate >= 0.0)
+    }
+
+    pub fn turn_change_entries(&self) -> Vec<TurnChangeEntry> {
+        let mut entries: Vec<TurnChangeEntry> = self
+            .rows
+            .values()
+            .filter(|row| row["kind"].as_str() == Some("turnHeader"))
+            .filter_map(|row| {
+                let changes = &row["fileChanges"];
+                let files = changes["files"].as_u64()?;
+                if files == 0 {
+                    return None;
+                }
+                let entity_id = row["entityId"].as_str()?.trim();
+                if entity_id.is_empty() {
+                    return None;
+                }
+                Some(TurnChangeEntry {
+                    row_id: row["rowId"].as_u64()?,
+                    entity_id: entity_id.to_owned(),
+                    files,
+                    additions: changes["additions"].as_u64().unwrap_or(0),
+                    deletions: changes["deletions"].as_u64().unwrap_or(0),
+                    reverted: changes["state"].as_str() == Some("reverted"),
+                })
+            })
+            .collect();
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.row_id));
+        entries
     }
 
     pub fn goal_summary(&self) -> Option<GoalSummary> {
@@ -1227,5 +1351,72 @@ mod tests {
         state.apply_deltas(&json!([{"op": "row.removed", "fromRowId": 4}]));
         assert_eq!(state.rows.len(), 3);
         assert!(!state.markdown().contains("第二条"));
+    }
+
+    #[test]
+    fn collects_turn_file_changes_and_parses_report() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.rows.insert(
+            2,
+            json!({
+                "rowId": 2,
+                "kind": "turnHeader",
+                "entityId": "turn-1",
+                "fileChanges": {"files": 2, "additions": 7, "deletions": 1}
+            }),
+        );
+        state.rows.insert(
+            4,
+            json!({
+                "rowId": 4,
+                "kind": "turnHeader",
+                "entityId": "turn-2",
+                "fileChanges": {"files": 1, "additions": 3, "deletions": 0, "state": "reverted"}
+            }),
+        );
+        state.rows.insert(
+            5,
+            json!({
+                "rowId": 5,
+                "kind": "turnHeader",
+                "fileChanges": {"files": 0, "additions": 0, "deletions": 0}
+            }),
+        );
+        let entries = state.turn_change_entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].row_id, 4);
+        assert_eq!(entries[0].entity_id, "turn-2");
+        assert!(entries[0].reverted);
+        assert_eq!(entries[0].summary(), "1 个文件 · +3 −0 · 已回退");
+        assert_eq!(entries[1].row_id, 2);
+        assert_eq!(entries[1].summary(), "2 个文件 · +7 −1");
+
+        let details = parse_file_changes_report(&json!({
+            "files": 2,
+            "additions": 7,
+            "deletions": 1,
+            "items": [
+                {
+                    "path": "src/app.rs",
+                    "additions": 6,
+                    "deletions": 1,
+                    "writeCount": 3,
+                    "toolNames": ["Edit", "Write"],
+                    "patches": [{"lines": [" ctx", "-old", "+new"]}]
+                },
+                {"path": "  ", "additions": 1, "deletions": 0},
+                {"path": "README.md", "additions": 1, "deletions": 0, "writeCount": 1}
+            ]
+        }));
+        assert_eq!(details.len(), 2);
+        assert_eq!(details[0].path, "src/app.rs");
+        assert_eq!(details[0].write_count, 3);
+        assert_eq!(details[0].tools_label(), "写入 3 次 · Edit / Write");
+        assert_eq!(details[0].patch_lines, vec![" ctx", "-old", "+new"]);
+        assert_eq!(details[1].path, "README.md");
+        assert!(details[1].tool_names.is_empty());
+        assert_eq!(details[1].tools_label(), "写入 1 次");
+        assert!(parse_file_changes_report(&json!({})).is_empty());
     }
 }

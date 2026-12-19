@@ -356,6 +356,25 @@ impl KernelClient {
         self.session_command(session_id, "compact", json!({}), "压缩上下文")
     }
 
+    pub fn conversation_file_changes(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        base_revision: u64,
+        base_log_epoch: &str,
+    ) -> Result<Value, String> {
+        let (row_id, entity_id) = target;
+        self.request(
+            "v4/conversation/fileChanges",
+            json!({
+                "sessionId": session_id,
+                "target": {"rowId": row_id, "entityId": entity_id},
+                "baseRevision": base_revision,
+                "baseLogEpoch": base_log_epoch,
+            }),
+        )
+    }
+
     pub fn pause_goal(&self, session_id: &str) -> Result<Value, String> {
         self.session_command(session_id, "pauseGoal", json!({}), "暂停目标")
     }

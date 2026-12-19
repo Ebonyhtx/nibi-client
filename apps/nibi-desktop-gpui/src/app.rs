@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{
-    ConversationState, EditableQuery, SessionFilter, SessionSummary, format_elapsed,
+    ConversationState, EditableQuery, FileChangeDetail, SessionFilter, SessionSummary,
+    format_elapsed, parse_file_changes_report,
 };
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::providers::{self, ProviderEntry, ProviderTemplate};
@@ -58,6 +59,11 @@ pub struct NibiDesktopApp {
     usage_range: UsageRange,
     usage_view: Option<UsageView>,
     context_panel_open: bool,
+    changes_panel_open: bool,
+    changes_loading: bool,
+    changes_error: Option<String>,
+    changes_selected: Option<u64>,
+    changes_report: Vec<FileChangeDetail>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -196,6 +202,11 @@ impl NibiDesktopApp {
             usage_range: UsageRange::Session,
             usage_view: None,
             context_panel_open: false,
+            changes_panel_open: false,
+            changes_loading: false,
+            changes_error: None,
+            changes_selected: None,
+            changes_report: Vec::new(),
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -280,6 +291,11 @@ impl NibiDesktopApp {
         self.usage_loading = false;
         self.usage_error = None;
         self.usage_view = None;
+        self.changes_panel_open = false;
+        self.changes_loading = false;
+        self.changes_error = None;
+        self.changes_selected = None;
+        self.changes_report.clear();
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -430,6 +446,11 @@ impl NibiDesktopApp {
         self.usage_error = None;
         self.usage_view = None;
         self.context_panel_open = false;
+        self.changes_panel_open = false;
+        self.changes_loading = false;
+        self.changes_error = None;
+        self.changes_selected = None;
+        self.changes_report.clear();
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -502,6 +523,11 @@ impl NibiDesktopApp {
         self.editing_queue_item = None;
         self.forking = false;
         self.status_notice = None;
+        self.changes_panel_open = false;
+        self.changes_loading = false;
+        self.changes_error = None;
+        self.changes_selected = None;
+        self.changes_report.clear();
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
             self.status_notice = Some("Rust 内核未连接。".to_owned());
@@ -706,6 +732,11 @@ impl NibiDesktopApp {
         self.editing_queue_item = None;
         self.forking = false;
         self.status_notice = None;
+        self.changes_panel_open = false;
+        self.changes_loading = false;
+        self.changes_error = None;
+        self.changes_selected = None;
+        self.changes_report.clear();
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
             self.workspace.display()
@@ -1755,6 +1786,112 @@ impl NibiDesktopApp {
                         }
                         Err(error) => {
                             app.usage_error = Some(format!("读取用量失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toggle_changes_panel(&mut self, cx: &mut Context<Self>) {
+        self.changes_panel_open = !self.changes_panel_open;
+        if self.changes_panel_open {
+            self.changes_error = None;
+            self.refresh_changes(None, cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_changes(&mut self, row_id: Option<u64>, cx: &mut Context<Self>) {
+        if self.draft_mode {
+            self.changes_loading = false;
+            self.changes_selected = None;
+            self.changes_report.clear();
+            self.changes_error = Some("请先打开一个会话查看文件改动。".to_owned());
+            cx.notify();
+            return;
+        }
+        let entries = self.conversation_state.turn_change_entries();
+        let desired = row_id
+            .or(self.changes_selected)
+            .and_then(|row_id| entries.iter().find(|entry| entry.row_id == row_id).cloned())
+            .or_else(|| entries.first().cloned());
+        let Some(entry) = desired else {
+            self.changes_loading = false;
+            self.changes_selected = None;
+            self.changes_report.clear();
+            self.changes_error = None;
+            cx.notify();
+            return;
+        };
+        let Some(session_id) = self.selected_session.clone() else {
+            self.changes_loading = false;
+            self.changes_report.clear();
+            self.changes_error = Some("请先打开一个会话查看文件改动。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.changes_loading = false;
+            self.changes_report.clear();
+            self.changes_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let epoch = self
+            .conversation_state
+            .log_epoch
+            .clone()
+            .unwrap_or_default();
+        if epoch.is_empty() {
+            self.changes_loading = false;
+            self.changes_report.clear();
+            self.changes_error = Some("会话日志代际未知，请刷新后再查看改动。".to_owned());
+            cx.notify();
+            return;
+        }
+        let revision = self.conversation_state.revision;
+        let generation = self.kernel_generation;
+        let target_row_id = entry.row_id;
+        let target_entity_id = entry.entity_id.clone();
+        let selected_session = session_id.clone();
+        self.changes_selected = Some(target_row_id);
+        self.changes_loading = true;
+        self.changes_error = None;
+        self.changes_report.clear();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.conversation_file_changes(
+                        &session_id,
+                        (target_row_id, target_entity_id.as_str()),
+                        revision,
+                        &epoch,
+                    )?;
+                    Ok::<_, String>(parse_file_changes_report(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session != Some(selected_session)
+                        || app.changes_selected != Some(target_row_id)
+                    {
+                        return;
+                    }
+                    app.changes_loading = false;
+                    match result {
+                        Ok(report) => {
+                            app.changes_report = report;
+                            app.changes_error = None;
+                        }
+                        Err(error) => {
+                            app.changes_report.clear();
+                            app.changes_error = Some(format!("读取文件改动失败：{error}"));
                         }
                     }
                     cx.notify();
@@ -4159,6 +4296,202 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let changes_panel: Option<AnyElement> = if self.changes_panel_open {
+            let turn_changes = self.conversation_state.turn_change_entries();
+            let selected = self.changes_selected;
+            let loading = self.changes_loading;
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.changes_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if self.draft_mode || turn_changes.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前会话还没有可展示的文件改动。")
+                        .into_any_element(),
+                );
+            } else {
+                let mut turn_buttons: Vec<AnyElement> = Vec::new();
+                for entry in &turn_changes {
+                    let active = selected == Some(entry.row_id);
+                    let row_id = entry.row_id;
+                    let label = format!("#{} · {}", entry.row_id, entry.summary());
+                    let button = Button::new(format!("changes-turn-{row_id}"))
+                        .compact()
+                        .label(label);
+                    let button = if active {
+                        button
+                            .secondary()
+                            .bg(rgb(palette.accent))
+                            .text_color(rgb(palette.ink))
+                    } else {
+                        button.ghost()
+                    };
+                    turn_buttons.push(
+                        button
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.refresh_changes(Some(row_id), cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                sections.push(
+                    h_flex()
+                        .gap_1()
+                        .flex_wrap()
+                        .children(turn_buttons)
+                        .into_any_element(),
+                );
+            }
+            if loading {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在读取改动明细…")
+                        .into_any_element(),
+                );
+            }
+            for file in &self.changes_report {
+                let mut lines: Vec<AnyElement> = Vec::new();
+                lines.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .text_size(px(12.))
+                                .font_bold()
+                                .child(file.path.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.success))
+                                .child(format!("+{}", file.additions)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.error))
+                                .child(format!("−{}", file.deletions)),
+                        )
+                        .into_any_element(),
+                );
+                lines.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(file.tools_label())
+                        .into_any_element(),
+                );
+                if !file.patch_lines.is_empty() {
+                    let mut diff_rows: Vec<AnyElement> = Vec::new();
+                    for line in file.patch_lines.iter().take(80) {
+                        let color = if line.starts_with('+') {
+                            palette.success
+                        } else if line.starts_with('-') {
+                            palette.error
+                        } else {
+                            palette.ink_subtle
+                        };
+                        diff_rows.push(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(color))
+                                .child(line.clone())
+                                .into_any_element(),
+                        );
+                    }
+                    if file.patch_lines.len() > 80 {
+                        diff_rows.push(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format!("… 其余 {} 行未显示", file.patch_lines.len() - 80))
+                                .into_any_element(),
+                        );
+                    }
+                    lines.push(
+                        div()
+                            .id(format!("changes-diff-{}", file.path))
+                            .p_2()
+                            .rounded(px(6.))
+                            .bg(rgb(palette.sidebar))
+                            .child(v_flex().gap_0().children(diff_rows))
+                            .into_any_element(),
+                    );
+                }
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .children(lines)
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("改动"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("changes-refresh")
+                                    .secondary()
+                                    .compact()
+                                    .label("刷新")
+                                    .disabled(loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_changes(None, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("changes-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.changes_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("changes-panel-scroll")
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let composer_value = self.composer.read(cx).value().to_string();
         let slash_panel: Option<AnyElement> = if let Some(query) = slash_query(&composer_value) {
             let matches = filter_slash_commands(&self.slash_commands, query);
@@ -4915,6 +5248,15 @@ impl Render for NibiDesktopApp {
                                     })),
                             )
                             .child(
+                                Button::new("changes-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("改动")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_changes_panel(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("resource-panel-toggle")
                                     .ghost()
                                     .compact()
@@ -5109,6 +5451,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(usage_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(changes_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()
