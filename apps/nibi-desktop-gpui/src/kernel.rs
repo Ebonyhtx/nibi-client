@@ -298,6 +298,37 @@ impl KernelClient {
         self.session_command(session_id, "resumeGoal", json!({}), "恢复目标")
     }
 
+    pub fn send_queued_now(&self, session_id: &str, queue_item_id: &str) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "sendQueuedNow",
+            json!({"queueItemId": queue_item_id}),
+            "立即发送队列项",
+        )
+    }
+
+    pub fn delete_queue_item(
+        &self,
+        session_id: &str,
+        queue_item_id: &str,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "deleteQueueItem",
+            json!({"queueItemId": queue_item_id}),
+            "删除队列项",
+        )
+    }
+
+    pub fn set_auto_drain(&self, session_id: &str, auto_drain: bool) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "setAutoDrain",
+            json!({"autoDrain": auto_drain}),
+            "切换自动发送",
+        )
+    }
+
     pub fn resolve_interaction(
         &self,
         session_id: &str,

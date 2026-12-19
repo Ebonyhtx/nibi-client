@@ -1076,6 +1076,34 @@ impl NibiDesktopApp {
         });
     }
 
+    fn send_queued_now(&mut self, queue_item_id: String, cx: &mut Context<Self>) {
+        self.run_config_command(
+            "立即发送队列项",
+            cx,
+            move |client, session_id, _revision| {
+                client.send_queued_now(&session_id, &queue_item_id)
+            },
+        );
+    }
+
+    fn delete_queue_item(&mut self, queue_item_id: String, cx: &mut Context<Self>) {
+        self.run_config_command(
+            "删除队列项",
+            cx,
+            move |client, session_id, _revision| {
+                client.delete_queue_item(&session_id, &queue_item_id)
+            },
+        );
+    }
+
+    fn set_auto_drain(&mut self, auto_drain: bool, cx: &mut Context<Self>) {
+        self.run_config_command(
+            "切换自动发送",
+            cx,
+            move |client, session_id, _revision| client.set_auto_drain(&session_id, auto_drain),
+        );
+    }
+
     fn sync_selected_title(&mut self) {
         let Some(session_id) = self.selected_session.clone() else {
             return;
@@ -1705,6 +1733,99 @@ impl Render for NibiDesktopApp {
         let usage_label = self.conversation_state.context_usage_label();
         let goal_label = self.conversation_state.goal_label();
         let plan_label = self.conversation_state.plan_progress_label();
+        let queued_items = self.conversation_state.queued_items();
+        let auto_drain = self.conversation_state.auto_drain_enabled();
+        let queue_panel: Option<AnyElement> = if queued_items.is_empty() {
+            None
+        } else {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for (index, (queue_item_id, text)) in queued_items.iter().enumerate() {
+                let send_id = queue_item_id.clone();
+                let delete_id = queue_item_id.clone();
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .text_size(px(12.))
+                                .child(format!("{}. {text}", index + 1)),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .child(
+                                    Button::new(format!("queue-send-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("立即发送")
+                                        .disabled(self.config_busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_queued_now(send_id.clone(), cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new(format!("queue-delete-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("删除")
+                                        .disabled(self.config_busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.delete_queue_item(delete_id.clone(), cx);
+                                        })),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
+            let header = if auto_drain {
+                format!("发送队列 · {}", queued_items.len())
+            } else {
+                format!("发送队列 · {} · 自动发送已暂停", queued_items.len())
+            };
+            Some(
+                v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(header),
+                            )
+                            .child(
+                                Button::new("queue-toggle-drain")
+                                    .ghost()
+                                    .compact()
+                                    .label(if auto_drain {
+                                        "暂停自动发送"
+                                    } else {
+                                        "恢复自动发送"
+                                    })
+                                    .disabled(self.config_busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_auto_drain(!auto_drain, cx);
+                                    })),
+                            ),
+                    )
+                    .children(rows)
+                    .into_any_element(),
+            )
+        };
         let mut thought_buttons: Vec<AnyElement> = Vec::new();
         for (index, level) in thought_levels.iter().enumerate() {
             let active = level == &current_thought;
@@ -2478,6 +2599,17 @@ impl Render for NibiDesktopApp {
                                     .max_w(px(820.))
                                     .mx_auto()
                                     .children(interaction_panels),
+                            ),
+                        )
+                    })
+                    .when_some(queue_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
                             ),
                         )
                     })

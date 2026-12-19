@@ -72,6 +72,7 @@ pub struct ConversationState {
     pub config: Value,
     pub availability: Value,
     pub usage: Value,
+    pub queue: Value,
     pub goal: Value,
     pub plan: Value,
     pub pending_interactions: Vec<Value>,
@@ -107,6 +108,7 @@ impl ConversationState {
         self.config = snapshot["config"].clone();
         self.availability = snapshot["availability"].clone();
         self.usage = snapshot["usage"].clone();
+        self.queue = snapshot["queue"].clone();
         self.goal = snapshot["goal"].clone();
         self.plan = snapshot["plan"].clone();
         self.pending_interactions = snapshot["pendingInteractions"]
@@ -178,6 +180,10 @@ impl ConversationState {
                     }
                     if let Some(usage) = patch.get("usage") {
                         self.usage = usage.clone();
+                        changed = true;
+                    }
+                    if let Some(queue) = patch.get("queue") {
+                        self.queue = queue.clone();
                         changed = true;
                     }
                     if let Some(goal) = patch.get("goal") {
@@ -279,6 +285,40 @@ impl ConversationState {
         } else {
             self.goal["status"].as_str()
         }
+    }
+
+    pub fn queued_items(&self) -> Vec<(String, String)> {
+        self.queue["items"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let id = item["queueItemId"].as_str()?.to_owned();
+                        let state = item["dispatch"]["state"].as_str().unwrap_or("queued");
+                        if !matches!(state, "queued" | "reserved" | "promoting") {
+                            return None;
+                        }
+                        let text = item["text"].as_str().unwrap_or_default().trim();
+                        let label = if text.is_empty() {
+                            item["kind"].as_str().unwrap_or("输入").to_owned()
+                        } else {
+                            let preview: String = text.chars().take(80).collect();
+                            if preview.chars().count() < text.chars().count() {
+                                format!("{preview}…")
+                            } else {
+                                preview
+                            }
+                        };
+                        Some((id, label))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn auto_drain_enabled(&self) -> bool {
+        self.queue["autoDrain"].as_bool().unwrap_or(true)
     }
 
     pub fn phase_label(&self) -> &'static str {
@@ -559,6 +599,17 @@ mod tests {
                 "planEnabled": false
             },
             "pendingInteractions": [{"interactionId": "int_1", "kind": "permission"}],
+            "queue": {
+                "items": [
+                    {
+                        "queueItemId": "q1",
+                        "kind": "sendText",
+                        "text": "下一条排队输入",
+                        "dispatch": {"state": "queued"}
+                    }
+                ],
+                "autoDrain": true
+            },
             "usage": {
                 "contextWindow": {"usedTokens": 60_000, "maxTokens": 500_000}
             },
@@ -594,6 +645,11 @@ mod tests {
         );
         assert_eq!(state.plan_progress_label().as_deref(), Some("计划 1/2"));
         assert_eq!(state.goal_status(), Some("active"));
+        assert_eq!(
+            state.queued_items(),
+            vec![("q1".to_owned(), "下一条排队输入".to_owned())]
+        );
+        assert!(state.auto_drain_enabled());
         assert!(state.can_compact());
         assert!(state.can_switch_model_config());
         let markdown = state.markdown();
@@ -619,6 +675,7 @@ mod tests {
                     "switchModelConfig": {"allowed": true},
                     "pauseGoal": {"allowed": true}
                 },
+                "queue": {"items": [], "autoDrain": false},
                 "usage": {"contextWindow": {"usedTokens": 125_000, "maxTokens": 1_000_000}},
                 "goal": null,
                 "plan": {"items": [
@@ -644,6 +701,8 @@ mod tests {
         assert!(state.goal_label().is_none());
         assert_eq!(state.goal_status(), None);
         assert!(!state.can_compact());
+        assert!(state.queued_items().is_empty());
+        assert!(!state.auto_drain_enabled());
         assert!(state.can_resume_goal());
         assert_eq!(state.plan_progress_label().as_deref(), Some("计划 2/2"));
         let markdown = state.markdown();

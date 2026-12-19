@@ -31,4 +31,5 @@ cargo run
 - 交互卡片：权限请求（允许一次/始终允许/拒绝/完全访问，展示 detail 并支持 `freeText` 补充反馈）、AskUserQuestion / ExitPlanMode 单选与多选选项、自由文本回答（`resolveInteraction`），以及自动结束倒计时展示与首次操作暂停（`snoozeInteractionAutoResolution`）。
 - 输入区配置条：显示当前模型，支持从个人 `provider_config.json` 读取 Provider/模型目录并跨模型切换（`switchModelConfig`），以及切换权限/协作模式（`switchCollaborationMode`）与思考档位；草稿态可选模型并随首条输入生效。
 - 输入区底部显示上下文占用、目标状态/轮次与计划完成度（读取快照 `usage` / `goal` / `plan` 并随 `state.updated` 增量更新）。
+- 运行中产生的发送队列显示在输入区上方：逐项立即发送（`sendQueuedNow`）、删除（`deleteQueueItem`）以及暂停/恢复自动发送（`setAutoDrain`）。
 - 尚待迁移：账号 overlay / 模板 Provider 目录、产物面板、设置页。
