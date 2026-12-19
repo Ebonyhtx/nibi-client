@@ -102,6 +102,24 @@ pub struct EditableQuery {
     pub attachments: Vec<Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanItem {
+    pub content: String,
+    pub status: String,
+}
+
+impl PlanItem {
+    pub fn status_label(&self) -> &str {
+        match self.status.as_str() {
+            "completed" => "已完成",
+            "inProgress" => "进行中",
+            "pending" => "待办",
+            other if !other.is_empty() => other,
+            _ => "待办",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ConversationState {
     pub session_id: Option<String>,
@@ -552,6 +570,27 @@ impl ConversationState {
         Some(format!("计划 {completed}/{}", items.len()))
     }
 
+    pub fn plan_items(&self) -> Vec<PlanItem> {
+        self.plan["items"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let content = item["content"].as_str()?.trim();
+                        if content.is_empty() {
+                            return None;
+                        }
+                        Some(PlanItem {
+                            content: content.to_owned(),
+                            status: item["status"].as_str().unwrap_or("pending").to_owned(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn markdown(&self) -> String {
         let mut out = String::new();
         for row in self.rows.values() {
@@ -878,6 +917,11 @@ mod tests {
             Some("目标 · 进行中 · 第 2 轮 · 完成原生壳")
         );
         assert_eq!(state.plan_progress_label().as_deref(), Some("计划 1/2"));
+        let plan_items = state.plan_items();
+        assert_eq!(plan_items.len(), 2);
+        assert_eq!(plan_items[0].status_label(), "已完成");
+        assert_eq!(plan_items[1].status_label(), "进行中");
+        assert_eq!(plan_items[1].content, "接入界面");
         assert_eq!(state.goal_status(), Some("active"));
         assert_eq!(
             state.queued_items(),

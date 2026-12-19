@@ -2259,6 +2259,61 @@ impl Render for NibiDesktopApp {
         let usage_label = self.conversation_state.context_usage_label();
         let goal_label = self.conversation_state.goal_label();
         let plan_label = self.conversation_state.plan_progress_label();
+        let plan_items = self.conversation_state.plan_items();
+        let plan_panel: Option<AnyElement> = if plan_items.is_empty() {
+            None
+        } else {
+            let completed = plan_items
+                .iter()
+                .filter(|item| item.status == "completed")
+                .count();
+            let rows: Vec<AnyElement> = plan_items
+                .iter()
+                .map(|item| {
+                    let color = match item.status.as_str() {
+                        "completed" => palette.success,
+                        "inProgress" => palette.brand,
+                        _ => palette.ink_subtle,
+                    };
+                    h_flex()
+                        .gap_2()
+                        .items_start()
+                        .child(
+                            div()
+                                .w(px(44.))
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .text_color(rgb(color))
+                                .child(item.status_label().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.))
+                                .child(item.content.clone()),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+            Some(
+                v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("计划 · {completed}/{}", plan_items.len())),
+                    )
+                    .children(rows)
+                    .into_any_element(),
+            )
+        };
         let queued_items = self.conversation_state.queued_items();
         let auto_drain = self.conversation_state.auto_drain_enabled();
         let queue_panel: Option<AnyElement> = if queued_items.is_empty() {
@@ -4020,6 +4075,17 @@ impl Render for NibiDesktopApp {
                                     .max_w(px(820.))
                                     .mx_auto()
                                     .children(interaction_panels),
+                            ),
+                        )
+                    })
+                    .when_some(plan_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
                             ),
                         )
                     })
