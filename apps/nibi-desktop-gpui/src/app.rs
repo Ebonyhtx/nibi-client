@@ -3589,9 +3589,19 @@ impl NibiDesktopApp {
                 .await;
             if let Some(entity) = this.upgrade() {
                 entity.update(cx, |app, cx| {
-                    if result.is_err() && app.prompt_enhancing {
-                        app.prompt_enhance_cancelled = None;
-                        app.status_notice = Some("取消增强提示词失败。".to_owned());
+                    match result {
+                        Ok(value) if value["cancelled"].as_bool() == Some(true) => {}
+                        Ok(_) => {
+                            if app.prompt_enhancing {
+                                app.prompt_enhance_cancelled = None;
+                            }
+                        }
+                        Err(_) => {
+                            if app.prompt_enhancing {
+                                app.prompt_enhance_cancelled = None;
+                                app.status_notice = Some("取消增强提示词失败。".to_owned());
+                            }
+                        }
                     }
                     cx.notify();
                 });
