@@ -23,13 +23,14 @@ use serde_json::{Value, json};
 use crate::account::{self, LoginOutcome};
 use crate::attachments::{AttachmentPreview, load_preview as load_attachment_preview};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
+use crate::debug::{SessionDebug, parse_session_debug};
 use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, default_workspace, recent_workspaces,
 };
 use crate::model::{
     BackgroundOutputView, ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView,
-    SessionFilter, SessionSummary, TurnChangeEntry, format_elapsed, parse_background_bash_output,
-    parse_file_changes_report, parse_rewind_preview,
+    SessionFilter, SessionSummary, TurnChangeEntry, compact_tokens, format_elapsed,
+    parse_background_bash_output, parse_file_changes_report, parse_rewind_preview,
 };
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::plans::{PlanHistory, parse_plan_history};
@@ -38,7 +39,9 @@ use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse
 use crate::settings::{self, NativeSettings};
 use crate::subagents::{SubagentDirectory, parse_subagent_directory};
 use crate::theme;
-use crate::usage::{UsageRange, UsageView, format_app_usage, format_rate, format_session_usage};
+use crate::usage::{
+    UsageRange, UsageView, format_app_usage, format_duration_ms, format_rate, format_session_usage,
+};
 use crate::workflows::{
     WorkflowList, WorkflowRuns, WorkflowScope, format_relative_time, parse_workflow_list,
     parse_workflow_runs,
@@ -81,6 +84,10 @@ pub struct NibiDesktopApp {
     plans_error: Option<String>,
     plan_history: PlanHistory,
     plan_history_selected: Option<u64>,
+    debug_panel_open: bool,
+    debug_loading: bool,
+    debug_error: Option<String>,
+    debug_snapshot: SessionDebug,
     artifact_panel_open: bool,
     subagent_panel_open: bool,
     subagent_loading: bool,
@@ -270,6 +277,10 @@ impl NibiDesktopApp {
             plans_error: None,
             plan_history: PlanHistory::default(),
             plan_history_selected: None,
+            debug_panel_open: false,
+            debug_loading: false,
+            debug_error: None,
+            debug_snapshot: SessionDebug::default(),
             artifact_panel_open: false,
             subagent_panel_open: false,
             subagent_loading: false,
@@ -576,6 +587,8 @@ impl NibiDesktopApp {
         self.reset_attachment_preview();
         self.plans_panel_open = false;
         self.reset_plan_history(cx);
+        self.debug_panel_open = false;
+        self.reset_debug();
         self.artifact_panel_open = false;
         self.subagent_panel_open = false;
         self.subagent_loading = false;
@@ -695,6 +708,7 @@ impl NibiDesktopApp {
         self.subagent_loading_more = false;
         self.reset_attachment_preview();
         self.reset_plan_history(cx);
+        self.reset_debug();
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
             self.status_notice = Some("Rust 内核未连接。".to_owned());
@@ -732,6 +746,9 @@ impl NibiDesktopApp {
         }
         if self.plans_panel_open {
             self.refresh_plans(cx);
+        }
+        if self.debug_panel_open {
+            self.refresh_debug(cx);
         }
         cx.notify();
     }
@@ -926,6 +943,7 @@ impl NibiDesktopApp {
         self.subagent_return_session = None;
         self.reset_attachment_preview();
         self.reset_plan_history(cx);
+        self.reset_debug();
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
             self.workspace.display()
@@ -2288,6 +2306,78 @@ impl NibiDesktopApp {
         self.plan_history_selected = Some(row_id);
         self.plan_detail
             .update(cx, |state, cx| state.set_text(&markdown, cx));
+        cx.notify();
+    }
+
+    fn reset_debug(&mut self) {
+        self.debug_loading = false;
+        self.debug_error = None;
+        self.debug_snapshot = SessionDebug::default();
+    }
+
+    fn toggle_debug_panel(&mut self, cx: &mut Context<Self>) {
+        self.debug_panel_open = !self.debug_panel_open;
+        if self.debug_panel_open {
+            self.refresh_debug(cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_debug(&mut self, cx: &mut Context<Self>) {
+        if self.debug_loading {
+            return;
+        }
+        if self.draft_mode {
+            self.reset_debug();
+            self.debug_error = Some("请先打开一个会话查看诊断。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.debug_error = Some("请先打开一个会话查看诊断。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.debug_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let selected_session = session_id.clone();
+        self.debug_loading = true;
+        self.debug_error = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.session_debug(&session_for_call)?;
+                    Ok::<_, String>(parse_session_debug(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session.as_deref() != Some(selected_session.as_str())
+                    {
+                        return;
+                    }
+                    app.debug_loading = false;
+                    match result {
+                        Ok(snapshot) => {
+                            app.debug_snapshot = snapshot;
+                            app.debug_error = None;
+                        }
+                        Err(error) => {
+                            app.debug_error = Some(format!("读取会话诊断失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -6237,6 +6327,353 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let debug_panel: Option<AnyElement> = if self.debug_panel_open {
+            let snapshot = &self.debug_snapshot;
+            let now = now_millis();
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.debug_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if self.debug_loading
+                && snapshot.rounds.is_empty()
+                && snapshot.network_entries.is_empty()
+                && self.debug_error.is_none()
+            {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在读取会话诊断…")
+                        .into_any_element(),
+                );
+            }
+            let cache = snapshot.cache.as_ref();
+            let metrics = [
+                (
+                    "请求轮次",
+                    cache
+                        .map(|cache| cache.request_count.to_string())
+                        .unwrap_or_else(|| "-".to_owned()),
+                ),
+                (
+                    "平均缓存命中",
+                    cache
+                        .and_then(|cache| cache.hit_rate)
+                        .map(format_rate)
+                        .unwrap_or_else(|| "-".to_owned()),
+                ),
+                (
+                    "输入 Token",
+                    cache
+                        .map(|cache| compact_tokens(cache.total_input_tokens))
+                        .unwrap_or_else(|| "-".to_owned()),
+                ),
+                (
+                    "缓存读取 Token",
+                    cache
+                        .map(|cache| compact_tokens(cache.total_cache_read_tokens))
+                        .unwrap_or_else(|| "-".to_owned()),
+                ),
+            ];
+            sections.push(
+                h_flex()
+                    .gap_4()
+                    .children(metrics.into_iter().map(|(label, value)| {
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(label),
+                            )
+                            .child(div().text_size(px(12.)).font_bold().child(value))
+                            .into_any_element()
+                    }))
+                    .into_any_element(),
+            );
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!("轮次 · {}", snapshot.rounds.len()))
+                    .into_any_element(),
+            );
+            if snapshot.rounds.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("暂无轮次记录。")
+                        .into_any_element(),
+                );
+            } else {
+                let round_rows: Vec<AnyElement> = snapshot
+                    .rounds
+                    .iter()
+                    .rev()
+                    .map(|round| {
+                        let usage = &round.usage;
+                        let mut parts = vec![
+                            format!(
+                                "输入 {}",
+                                usage
+                                    .input_tokens
+                                    .map(compact_tokens)
+                                    .unwrap_or_else(|| "-".to_owned())
+                            ),
+                            format!(
+                                "输出 {}",
+                                usage
+                                    .output_tokens
+                                    .map(compact_tokens)
+                                    .unwrap_or_else(|| "-".to_owned())
+                            ),
+                            format!(
+                                "总 {}",
+                                usage
+                                    .total_tokens
+                                    .map(compact_tokens)
+                                    .unwrap_or_else(|| "-".to_owned())
+                            ),
+                        ];
+                        if let Some(reasoning) = usage.reasoning_tokens {
+                            parts.push(format!("思考 {}", compact_tokens(reasoning)));
+                        }
+                        if let Some(cached) = usage.cached_input_tokens {
+                            parts.push(format!("缓存读 {}", compact_tokens(cached)));
+                        }
+                        if let Some(write) = usage.cached_write_input_tokens {
+                            parts.push(format!("缓存写 {}", compact_tokens(write)));
+                        }
+                        if let Some(rate) = round.hit_rate {
+                            parts.push(format!("命中 {}", format_rate(rate)));
+                        }
+                        if let Some(tps) = round.tokens_per_second {
+                            parts.push(format!("{tps:.1} t/s"));
+                        }
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("#{}  {}", round.request_index, parts.join(" · ")))
+                            .into_any_element()
+                    })
+                    .collect();
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .children(round_rows)
+                        .into_any_element(),
+                );
+            }
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!("网络事件 · {}", snapshot.network_entries.len()))
+                    .into_any_element(),
+            );
+            if snapshot.network_entries.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("暂无模型请求事件。")
+                        .into_any_element(),
+                );
+            } else {
+                let cards: Vec<AnyElement> = snapshot
+                    .network_entries
+                    .iter()
+                    .rev()
+                    .map(|entry| {
+                        let mut detail = Vec::new();
+                        if let Some(model) = &entry.model_id {
+                            detail.push(format!("模型 {model}"));
+                        }
+                        if let Some(provider) = entry.provider() {
+                            detail.push(format!("Provider {provider}"));
+                        }
+                        if let Some(transport) = &entry.transport {
+                            detail.push(format!("传输 {transport}"));
+                        }
+                        if let Some(attempt) = entry.attempt_label() {
+                            detail.push(format!("尝试 {attempt}"));
+                        }
+                        if let Some(code) = entry.status_code {
+                            detail.push(format!("HTTP {code}"));
+                        }
+                        if let Some(duration) = entry.duration_ms() {
+                            detail.push(format!("耗时 {}", format_duration_ms(duration)));
+                        }
+                        if let Some(delay) = entry.delay_ms {
+                            detail.push(format!("重试延迟 {}", format_duration_ms(delay)));
+                        }
+                        if let Some(timeout) = entry.timeout_ms {
+                            detail.push(format!("超时 {}", format_duration_ms(timeout)));
+                        }
+                        if let Some(retryable) = entry.retryable {
+                            detail.push(format!("可重试 {}", if retryable { "是" } else { "否" }));
+                        }
+                        if let Some(source) = &entry.query_source {
+                            detail.push(format!("来源 {source}"));
+                        }
+                        let mut lines: Vec<AnyElement> = vec![
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_bold()
+                                        .child(entry.status_label().to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(entry.identity().to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format_relative_time(entry.recorded_at, now)),
+                                )
+                                .into_any_element(),
+                        ];
+                        if !detail.is_empty() {
+                            lines.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(detail.join(" · "))
+                                    .into_any_element(),
+                            );
+                        }
+                        if let Some(reason) = &entry.reason {
+                            lines.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!("原因：{reason}"))
+                                    .into_any_element(),
+                            );
+                        }
+                        if let Some(message) = &entry.message {
+                            lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .child(message.clone())
+                                    .into_any_element(),
+                            );
+                        }
+                        let mut header_lines: Vec<String> = Vec::new();
+                        for (key, value) in &entry.request_headers {
+                            header_lines.push(format!("请求头 {key}: {value}"));
+                        }
+                        for (key, value) in &entry.response_headers {
+                            header_lines.push(format!("响应头 {key}: {value}"));
+                        }
+                        if header_lines.is_empty() {
+                            lines.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!(
+                                        "请求头 {} · 响应头 {}",
+                                        entry.request_header_count, entry.response_header_count
+                                    ))
+                                    .into_any_element(),
+                            );
+                        } else {
+                            for line in header_lines {
+                                lines.push(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(line)
+                                        .into_any_element(),
+                                );
+                            }
+                        }
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .children(lines)
+                            .into_any_element()
+                    })
+                    .collect();
+                sections.push(v_flex().gap_2().children(cards).into_any_element());
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("会话诊断"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("debug-refresh")
+                                    .ghost()
+                                    .compact()
+                                    .label(if self.debug_loading {
+                                        "刷新中…"
+                                    } else {
+                                        "刷新"
+                                    })
+                                    .disabled(self.debug_loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_debug(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("debug-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.debug_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("debug-panel-scroll")
+                            .max_h(px(420.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let plans_panel: Option<AnyElement> = if self.plans_panel_open {
             let plans = &self.plan_history;
             let selected = self
@@ -7992,6 +8429,16 @@ impl Render for NibiDesktopApp {
                                     })),
                             )
                             .child(
+                                Button::new("debug-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("诊断")
+                                    .tooltip("会话诊断")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_debug_panel(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("plans-panel-toggle")
                                     .ghost()
                                     .compact()
@@ -8238,6 +8685,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(attachment_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(debug_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()

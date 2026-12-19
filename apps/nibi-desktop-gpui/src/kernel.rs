@@ -458,6 +458,10 @@ impl KernelClient {
         )
     }
 
+    pub fn session_debug(&self, session_id: &str) -> Result<Value, String> {
+        self.request("session/debug", json!({"sessionId": session_id}))
+    }
+
     pub fn conversation_plans(&self, session_id: &str) -> Result<Value, String> {
         self.request("v4/conversation/plans", json!({"sessionId": session_id}))
     }
