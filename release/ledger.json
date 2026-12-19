@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-19T01:20:54.349Z",
+  "updatedAt": "2026-12-19T04:17:44.911Z",
   "releases": {
     "4.1.0": {
       "createdAt": "2026-11-14T08:15:37.944Z",
@@ -1150,6 +1150,133 @@
           "verified": {
             "at": "2026-12-19T01:20:54.349Z",
             "version": "4.2.0",
+            "revision": 6,
+            "pluginVersion": "0.13.3",
+            "note": "release:verify --record",
+            "checks": [
+              "plugin-market",
+              "remote"
+            ]
+          }
+        }
+      }
+    },
+    "4.3.0": {
+      "createdAt": "2026-12-19T04:17:44.911Z",
+      "artifacts": {
+        "npm": {
+          "published": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "npm",
+              "remote"
+            ]
+          },
+          "verified": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "npm",
+              "remote"
+            ]
+          }
+        },
+        "source-server": {
+          "published": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "source-server",
+              "remote"
+            ]
+          },
+          "verified": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "source-server",
+              "remote"
+            ]
+          }
+        },
+        "desktop": {
+          "published": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "desktop",
+              "remote"
+            ]
+          },
+          "verified": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "desktop",
+              "remote"
+            ]
+          }
+        },
+        "web-remote": {
+          "published": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "web-release",
+              "remote"
+            ]
+          },
+          "verified": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "web-release",
+              "remote"
+            ]
+          }
+        },
+        "web-share": {
+          "published": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "web-release",
+              "remote"
+            ]
+          },
+          "verified": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "web-release",
+              "remote"
+            ]
+          }
+        },
+        "plugin-market": {
+          "published": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
+            "note": "release:verify --record",
+            "checks": [
+              "plugin-market",
+              "remote"
+            ]
+          },
+          "verified": {
+            "at": "2026-12-19T04:17:44.911Z",
+            "version": "4.3.0",
             "revision": 6,
             "pluginVersion": "0.13.3",
             "note": "release:verify --record",
