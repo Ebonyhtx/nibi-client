@@ -118,7 +118,19 @@ pub struct WorkspaceMentionFile {
 /// 递归列出工作区内的文件与目录（相对路径、`/` 分隔），用于 composer `@` 文件提及。
 /// 限制条目数并跳过常见的大目录；目录条目不影响扫描其后代。
 pub fn list_workspace_files(root: &Path, limit: usize) -> Vec<WorkspaceMentionFile> {
-    const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".next", "dist", "build"];
+    const SKIP_DIRS: &[&str] = &[
+        ".git",
+        ".nibi",
+        ".cache",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "node_modules",
+        "target",
+        ".next",
+        "dist",
+        "build",
+    ];
     let root_canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut out = Vec::new();
     let mut stack = vec![(root_canon.clone(), String::new(), 0usize)];
