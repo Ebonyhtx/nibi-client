@@ -191,6 +191,38 @@ impl KernelClient {
             None => Err(format!("无法识别的内核响应：{ack}")),
         }
     }
+
+    pub fn create_session(&self, workspace: &Path, first_text: &str) -> Result<String, String> {
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": null,
+            "type": "createSession",
+            "payload": {
+                "workspaceId": workspace_key(workspace),
+                "firstInput": {"text": first_text},
+            },
+            "issuedAt": now_millis(),
+        });
+        let ack = self.request("v4/command", command)?;
+        match ack["status"].as_str() {
+            Some("accepted" | "duplicate") => {
+                let session_id = ack["result"]["sessionId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| "createSession 响应缺少 sessionId".to_owned())?;
+                Ok(session_id.to_owned())
+            }
+            Some(status) => {
+                let detail = ack["message"]
+                    .as_str()
+                    .or_else(|| ack["reasonCode"].as_str())
+                    .unwrap_or("未知原因");
+                Err(format!("内核拒绝了新建任务（{status}）：{detail}"))
+            }
+            None => Err(format!("无法识别的内核响应：{ack}")),
+        }
+    }
 }
 
 impl Drop for KernelClient {
@@ -222,8 +254,12 @@ pub fn default_workspace() -> PathBuf {
     std::path::absolute(&raw).unwrap_or(raw)
 }
 
+fn workspace_key(workspace: &Path) -> String {
+    workspace.to_string_lossy().into_owned()
+}
+
 fn workspace_ref(workspace: &Path) -> Value {
-    let path = workspace.to_string_lossy().into_owned();
+    let path = workspace_key(workspace);
     json!({"workspacePath": path, "workspaceKey": path})
 }
 

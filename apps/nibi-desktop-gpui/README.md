@@ -26,5 +26,6 @@ cargo run
 - 通过 `session/list` 读取当前工作区的真实会话列表。
 - 通过 `v4/conversation/subscribe` 订阅会话，处理 `v4/conversation/frame` 的完整帧与分片帧，渲染快照并应用行增量。
 - 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`）。
-- 输入框通过 `v4/command` 发送 `sendText`。
-- 尚待迁移：新建任务/工作区切换、模型与权限选择、交互审批、附件与面板、设置与主题切换。
+- 输入框通过 `v4/command` 发送 `sendText`；草稿态首条输入走 `createSession.firstInput` 创建会话并订阅。
+- 侧栏支持新建任务与切换会话。
+- 尚待迁移：工作区切换、模型与权限选择、交互审批、附件与面板、设置与主题切换。

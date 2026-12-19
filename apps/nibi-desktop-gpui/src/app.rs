@@ -36,6 +36,7 @@ pub struct NibiDesktopApp {
     selected_session: Option<String>,
     conversation_state: ConversationState,
     sidebar_collapsed: bool,
+    draft_mode: bool,
     sending: bool,
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
@@ -67,6 +68,7 @@ impl NibiDesktopApp {
             selected_session: None,
             conversation_state: ConversationState::default(),
             sidebar_collapsed: false,
+            draft_mode: false,
             sending: false,
             status_notice: None,
             composer,
@@ -136,14 +138,7 @@ impl NibiDesktopApp {
                     let session_id = first.id.clone();
                     self.activate_session(session_id, cx);
                 } else {
-                    self.selected_session = None;
-                    self.conversation_state = ConversationState::default();
-                    let markdown = format!(
-                        "当前工作区 `{}` 还没有会话。\n\n原生壳的新建任务入口还在迁移中；可以设置 `NIBI_WORKSPACE` 指向已有会话的工作区。",
-                        self.workspace.display()
-                    );
-                    self.set_markdown(&markdown, cx);
-                    cx.notify();
+                    self.start_new_session(cx);
                 }
             }
             Err(error) => {
@@ -155,6 +150,7 @@ impl NibiDesktopApp {
     }
 
     fn activate_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        self.draft_mode = false;
         self.selected_session = Some(session_id.clone());
         self.conversation_state.reset_for(&session_id);
         self.status_notice = None;
@@ -241,10 +237,26 @@ impl NibiDesktopApp {
             return;
         };
         let session_id = session.id.clone();
-        if self.selected_session.as_deref() == Some(session_id.as_str()) {
+        if self.selected_session.as_deref() == Some(session_id.as_str()) && !self.draft_mode {
             return;
         }
         self.activate_session(session_id, cx);
+    }
+
+    fn start_new_session(&mut self, cx: &mut Context<Self>) {
+        if self.sending {
+            return;
+        }
+        self.draft_mode = true;
+        self.selected_session = None;
+        self.conversation_state = ConversationState::default();
+        self.status_notice = None;
+        let markdown = format!(
+            "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
+            self.workspace.display()
+        );
+        self.set_markdown(&markdown, cx);
+        cx.notify();
     }
 
     fn sync_selected_title(&mut self) {
@@ -280,11 +292,12 @@ impl NibiDesktopApp {
         if text.is_empty() || self.sending {
             return;
         }
-        let Some(session_id) = self.selected_session.clone() else {
-            self.status_notice = Some("请先选择一个会话。".to_owned());
+        let target_session = self.selected_session.clone();
+        if target_session.is_none() && !self.draft_mode {
+            self.status_notice = Some("请先选择一个会话，或新建任务。".to_owned());
             cx.notify();
             return;
-        };
+        }
         let Some(client) = self.kernel.clone() else {
             self.status_notice = Some("Rust 内核未连接。".to_owned());
             cx.notify();
@@ -299,12 +312,22 @@ impl NibiDesktopApp {
         self.sending = true;
         self.status_notice = None;
         let text_for_clear = text.clone();
+        let workspace = self.workspace.clone();
         cx.spawn_in(window, async move |this, cx| {
             let text_for_call = text;
-            let session_for_call = session_id;
+            let workspace_for_call = workspace;
             let result = cx
                 .background_executor()
-                .spawn(async move { client.send_text(&session_for_call, &text_for_call) })
+                .spawn(async move {
+                    match target_session {
+                        Some(session_id) => {
+                            client.send_text(&session_id, &text_for_call).map(|_| None)
+                        }
+                        None => client
+                            .create_session(&workspace_for_call, &text_for_call)
+                            .map(Some),
+                    }
+                })
                 .await;
             let Some(entity) = this.upgrade() else {
                 return;
@@ -313,13 +336,26 @@ impl NibiDesktopApp {
                 .update_in(cx, |app, window, cx| {
                     app.sending = false;
                     match result {
-                        Ok(_ack) => {
+                        Ok(created_session) => {
                             let current = app.composer.read(cx).value().trim().to_string();
                             if current == text_for_clear {
                                 app.composer
                                     .update(cx, |state, cx| state.set_value("", window, cx));
                             }
                             app.status_notice = None;
+                            if let Some(session_id) = created_session {
+                                let title = session_title_from_input(&text_for_clear);
+                                if !app.sessions.iter().any(|session| session.id == session_id) {
+                                    app.sessions.insert(
+                                        0,
+                                        SessionSummary {
+                                            id: session_id.clone(),
+                                            title,
+                                        },
+                                    );
+                                }
+                                app.activate_session(session_id, cx);
+                            }
                         }
                         Err(error) => {
                             app.status_notice = Some(format!("发送失败：{error}"));
@@ -334,26 +370,46 @@ impl NibiDesktopApp {
     }
 }
 
+fn session_title_from_input(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default().trim();
+    if line.is_empty() {
+        return "新任务".to_owned();
+    }
+    let mut chars = line.chars();
+    let title: String = chars.by_ref().take(32).collect();
+    if chars.next().is_some() {
+        format!("{title}…")
+    } else {
+        title
+    }
+}
+
 impl Render for NibiDesktopApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar_collapsed = self.sidebar_collapsed;
-        let selected_title = self
-            .selected_session
-            .as_ref()
-            .and_then(|id| self.sessions.iter().find(|session| &session.id == id))
-            .map(|session| session.title.clone())
-            .unwrap_or_else(|| "未选择会话".to_owned());
+        let draft_mode = self.draft_mode;
+        let selected_title = if draft_mode {
+            "新任务".to_owned()
+        } else {
+            self.selected_session
+                .as_ref()
+                .and_then(|id| self.sessions.iter().find(|session| &session.id == id))
+                .map(|session| session.title.clone())
+                .unwrap_or_else(|| "未选择会话".to_owned())
+        };
         let status_notice = self.status_notice.clone();
         let sending = self.sending;
         let can_send = matches!(self.kernel_status, KernelStatus::Ready)
-            && self.selected_session.is_some()
+            && (self.selected_session.is_some() || draft_mode)
             && !sending;
 
         let (dot_color, status_text) = match &self.kernel_status {
             KernelStatus::Starting => (theme::BRAND, "正在连接 Rust 内核…".to_owned()),
             KernelStatus::Error(reason) => (theme::ERROR, format!("内核未连接：{reason}")),
             KernelStatus::Ready => {
-                if self.selected_session.is_some() {
+                if draft_mode {
+                    (theme::BRAND, "新任务 · 草稿".to_owned())
+                } else if self.selected_session.is_some() {
                     let color = if self.conversation_state.phase == "running" {
                         theme::BRAND
                     } else {
@@ -402,6 +458,7 @@ impl Render for NibiDesktopApp {
             .header(
                 SidebarHeader::new().child(
                     h_flex()
+                        .w_full()
                         .gap_2()
                         .items_center()
                         .child(
@@ -428,6 +485,15 @@ impl Render for NibiDesktopApp {
                                             .text_color(rgb(theme::INK_SUBTLE))
                                             .child("原生桌面壳"),
                                     ),
+                            )
+                            .child(
+                                Button::new("new-session")
+                                    .ghost()
+                                    .icon(IconName::Plus)
+                                    .tooltip("新建任务")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start_new_session(cx);
+                                    })),
                             )
                         }),
                 ),
