@@ -723,6 +723,53 @@ fn fresh_command_id() -> String {
     format!("gpui-{}-{sequence}", now_millis())
 }
 
+/// 运行 `nibi-rs provider …` 子命令（只走本机文件，不出网）。API Key 只经 stdin 传递，不进参数。
+pub(crate) fn run_provider_cli(args: &[&str], stdin_line: Option<&str>) -> Result<String, String> {
+    let binary = find_kernel_binary();
+    let mut command = Command::new(&binary);
+    command.arg("provider").args(args);
+    command.stdin(if stdin_line.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("启动 provider CLI 失败：{error}"))?;
+    if let Some(line) = stdin_line
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| stdin.write_all(b"\n"))
+            .map_err(|error| format!("写入 provider CLI 标准输入失败：{error}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("等待 provider CLI 失败：{error}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let message = stderr
+            .trim()
+            .strip_prefix("Error:")
+            .unwrap_or(stderr.trim())
+            .trim();
+        Err(if message.is_empty() {
+            format!("provider CLI 退出状态：{}", output.status)
+        } else {
+            message.to_owned()
+        })
+    }
+}
+
 fn find_kernel_binary() -> PathBuf {
     if let Some(configured) = std::env::var_os("NIBI_KERNEL_BIN") {
         return PathBuf::from(configured);

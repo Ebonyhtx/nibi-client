@@ -8,7 +8,7 @@ use gpui_kit::component::{
     Disableable as _, Icon, IconName,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{InputEvent, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     sidebar::{
         Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
         SidebarMenuItem, SidebarToggleButton,
@@ -24,6 +24,7 @@ use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands,
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{ConversationState, EditableQuery, SessionSummary, format_elapsed};
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
+use crate::providers::{self, ProviderEntry, ProviderTemplate};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
 use crate::theme;
@@ -54,6 +55,16 @@ pub struct NibiDesktopApp {
     usage_error: Option<String>,
     usage_range: UsageRange,
     usage_view: Option<UsageView>,
+    provider_panel_open: bool,
+    provider_loading: bool,
+    provider_mutating: bool,
+    provider_error: Option<String>,
+    provider_notice: Option<String>,
+    providers: Vec<ProviderEntry>,
+    provider_templates: Vec<ProviderTemplate>,
+    provider_template_selected: Option<String>,
+    provider_confirm_remove: Option<String>,
+    provider_key_input: Entity<InputState>,
     slash_commands: Vec<SlashCommand>,
     kernel: Option<Arc<KernelClient>>,
     kernel_generation: u64,
@@ -125,6 +136,11 @@ impl NibiDesktopApp {
                 .placeholder("搜索会话…")
                 .auto_grow(1, 1)
         });
+        let provider_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("粘贴 API Key（仅通过 stdin 传给 provider CLI）…")
+                .masked(true)
+        });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
         let subscription =
             cx.subscribe_in(
@@ -174,6 +190,15 @@ impl NibiDesktopApp {
             usage_error: None,
             usage_range: UsageRange::Session,
             usage_view: None,
+            provider_panel_open: false,
+            provider_loading: false,
+            provider_mutating: false,
+            provider_error: None,
+            provider_notice: None,
+            providers: Vec::new(),
+            provider_templates: providers::load_provider_templates(),
+            provider_template_selected: None,
+            provider_confirm_remove: None,
             slash_commands: Vec::new(),
             kernel: None,
             kernel_generation: 0,
@@ -205,6 +230,7 @@ impl NibiDesktopApp {
             rename_input,
             reply_language_input,
             session_search,
+            provider_key_input,
             conversation,
             scroll_handle: ScrollHandle::new(),
             _subscriptions: vec![
@@ -244,6 +270,8 @@ impl NibiDesktopApp {
         self.usage_loading = false;
         self.usage_error = None;
         self.usage_view = None;
+        self.provider_loading = false;
+        self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
         self.set_markdown("正在重新连接 Rust 内核…", cx);
         self.start_kernel(cx);
@@ -389,6 +417,8 @@ impl NibiDesktopApp {
         self.usage_loading = false;
         self.usage_error = None;
         self.usage_view = None;
+        self.provider_loading = false;
+        self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
         self.set_markdown("正在连接 Rust 内核…", cx);
         self.start_kernel(cx);
@@ -1381,6 +1411,252 @@ impl NibiDesktopApp {
                 self.status_notice = Some(format!("保存回复语言失败：{error}"));
             }
         }
+        cx.notify();
+    }
+
+    fn toggle_provider_panel(&mut self, cx: &mut Context<Self>) {
+        self.provider_panel_open = !self.provider_panel_open;
+        if self.provider_panel_open {
+            self.refresh_providers(cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_providers(&mut self, cx: &mut Context<Self>) {
+        if self.provider_loading || self.provider_mutating {
+            return;
+        }
+        let generation = self.kernel_generation;
+        self.provider_loading = true;
+        self.provider_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { providers::fetch_providers() })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.provider_loading = false;
+                    match result {
+                        Ok(items) => {
+                            app.providers = items;
+                            app.provider_error = None;
+                        }
+                        Err(error) => {
+                            app.provider_error = Some(format!("读取 Provider 列表失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn select_provider_template(&mut self, id: String, cx: &mut Context<Self>) {
+        self.provider_template_selected = Some(id);
+        self.provider_notice = None;
+        cx.notify();
+    }
+
+    fn add_selected_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.provider_loading || self.provider_mutating {
+            return;
+        }
+        let Some(template) = self.provider_template_selected.as_deref().and_then(|id| {
+            self.provider_templates
+                .iter()
+                .find(|template| template.id == id)
+                .cloned()
+        }) else {
+            self.provider_error = Some("请先选择一个内置模板。".to_owned());
+            cx.notify();
+            return;
+        };
+        let key = self.provider_key_input.read(cx).value().trim().to_owned();
+        let template_name = template.name.clone();
+        let generation = self.kernel_generation;
+        self.provider_mutating = true;
+        self.provider_error = None;
+        self.provider_notice = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let key_for_call = if key.is_empty() { None } else { Some(key) };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    providers::add_provider_from_template(
+                        &template,
+                        &template.name,
+                        key_for_call.as_deref(),
+                    )
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, window, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.provider_mutating = false;
+                    match result {
+                        Ok(_) => {
+                            app.provider_key_input
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            app.provider_notice = Some(format!("已添加 Provider：{template_name}"));
+                            app.provider_error = None;
+                            app.models = load_model_catalog();
+                            app.refresh_providers(cx);
+                        }
+                        Err(error) => {
+                            app.provider_error = Some(format!("添加 Provider 失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn update_provider_key(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.provider_loading || self.provider_mutating {
+            return;
+        }
+        let key = self.provider_key_input.read(cx).value().trim().to_owned();
+        if key.is_empty() {
+            self.provider_error = Some("请先在 API Key 输入框填入密钥。".to_owned());
+            cx.notify();
+            return;
+        }
+        let generation = self.kernel_generation;
+        self.provider_mutating = true;
+        self.provider_error = None;
+        self.provider_notice = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let id_for_call = id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { providers::set_provider_key(&id_for_call, &key) })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, window, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.provider_mutating = false;
+                    match result {
+                        Ok(_) => {
+                            app.provider_key_input
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            app.provider_notice = Some(format!("已更新密钥：{id}"));
+                            app.provider_error = None;
+                            app.models = load_model_catalog();
+                            app.refresh_providers(cx);
+                        }
+                        Err(error) => {
+                            app.provider_error = Some(format!("更新密钥失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn set_default_provider(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.provider_loading || self.provider_mutating {
+            return;
+        }
+        let generation = self.kernel_generation;
+        self.provider_mutating = true;
+        self.provider_error = None;
+        self.provider_notice = None;
+        cx.spawn(async move |this, cx| {
+            let id_for_call = id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { providers::use_provider(&id_for_call) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.provider_mutating = false;
+                    match result {
+                        Ok(_) => {
+                            app.provider_notice = Some(format!("已设为默认 Provider：{id}"));
+                            app.provider_error = None;
+                            app.models = load_model_catalog();
+                            app.refresh_providers(cx);
+                        }
+                        Err(error) => {
+                            app.provider_error = Some(format!("设为默认失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn request_remove_provider(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.provider_loading || self.provider_mutating {
+            return;
+        }
+        if self.provider_confirm_remove.as_deref() != Some(id.as_str()) {
+            self.provider_confirm_remove = Some(id);
+            self.provider_notice = None;
+            cx.notify();
+            return;
+        }
+        self.provider_confirm_remove = None;
+        let generation = self.kernel_generation;
+        self.provider_mutating = true;
+        self.provider_error = None;
+        self.provider_notice = None;
+        cx.spawn(async move |this, cx| {
+            let id_for_call = id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { providers::remove_provider(&id_for_call) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.provider_mutating = false;
+                    match result {
+                        Ok(_) => {
+                            app.provider_notice = Some(format!("已删除 Provider：{id}"));
+                            app.provider_error = None;
+                            app.models = load_model_catalog();
+                            app.refresh_providers(cx);
+                        }
+                        Err(error) => {
+                            app.provider_error = Some(format!("删除 Provider 失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -3339,6 +3615,376 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let provider_panel: Option<AnyElement> = if self.provider_panel_open {
+            let loading = self.provider_loading;
+            let mutating = self.provider_mutating;
+            let busy = loading || mutating;
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.provider_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if let Some(notice) = self.provider_notice.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.success))
+                        .child(notice)
+                        .into_any_element(),
+                );
+            }
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!("已配置 Provider · {}", self.providers.len()))
+                    .into_any_element(),
+            );
+            if loading {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在读取 Provider 列表…")
+                        .into_any_element(),
+                );
+            }
+            if self.providers.is_empty() && !loading {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("尚未配置 Provider，可从下方内置模板添加。")
+                        .into_any_element(),
+                );
+            }
+            for provider in &self.providers {
+                let use_id = provider.id.clone();
+                let key_id = provider.id.clone();
+                let remove_id = provider.id.clone();
+                let confirming =
+                    self.provider_confirm_remove.as_deref() == Some(provider.id.as_str());
+                let title = if provider.name.is_empty() {
+                    provider.id.clone()
+                } else {
+                    provider.name.clone()
+                };
+                let meta = format!(
+                    "{} · {} · {}",
+                    if provider.enabled {
+                        "已启用"
+                    } else {
+                        "已停用"
+                    },
+                    provider.key_label(),
+                    provider.protocol_label()
+                );
+                let models_preview = if provider.models.is_empty() {
+                    "未配置模型".to_owned()
+                } else {
+                    let joined = provider
+                        .models
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if provider.models.len() > 3 {
+                        format!("{joined} 等 {} 个模型", provider.models.len())
+                    } else {
+                        joined
+                    }
+                };
+                let mut row = v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_start()
+                            .gap_2()
+                            .child(
+                                v_flex()
+                                    .gap_0()
+                                    .min_w_0()
+                                    .child(div().font_bold().child(title))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(format!(
+                                                "{} · {}",
+                                                provider.id, provider.base_url
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(meta),
+                                    )
+                                    .when(provider.personal && !provider.account, |this| {
+                                        this.child(
+                                            Button::new(format!("provider-use-{}", provider.id))
+                                                .ghost()
+                                                .compact()
+                                                .label("设为默认")
+                                                .disabled(busy)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.set_default_provider(use_id.clone(), cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new(format!("provider-key-{}", provider.id))
+                                                .ghost()
+                                                .compact()
+                                                .label("更新密钥")
+                                                .disabled(busy)
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.update_provider_key(
+                                                            key_id.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new(format!("provider-remove-{}", provider.id))
+                                                .ghost()
+                                                .compact()
+                                                .label(if confirming {
+                                                    "确认删除"
+                                                } else {
+                                                    "删除"
+                                                })
+                                                .disabled(busy)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.request_remove_provider(
+                                                        remove_id.clone(),
+                                                        cx,
+                                                    );
+                                                })),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(models_preview),
+                    );
+                if let Some(template) = &provider.template {
+                    row = row.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("模板：{template}")),
+                    );
+                }
+                sections.push(row.into_any_element());
+            }
+            sections.push(
+                div()
+                    .pt_1()
+                    .text_size(px(11.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child("API Key（仅经 stdin 传给 provider CLI，不进入命令行参数）")
+                    .into_any_element(),
+            );
+            sections.push(
+                div()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .px_2()
+                    .py_1()
+                    .child(
+                        Input::new(&self.provider_key_input)
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(34.)),
+                    )
+                    .into_any_element(),
+            );
+            let selected_template = self.provider_template_selected.as_deref().and_then(|id| {
+                self.provider_templates
+                    .iter()
+                    .find(|template| template.id == id)
+            });
+            if let Some(template) = selected_template {
+                let mut info = format!(
+                    "{} · {} · {} 个模型",
+                    template.id,
+                    template.protocol_label(),
+                    template.models.len()
+                );
+                if let Some(url) = &template.api_key_url {
+                    info.push_str(&format!(" · 密钥页：{url}"));
+                }
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.accent))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .font_bold()
+                                        .child(format!("已选模板：{}", template.name)),
+                                )
+                                .child(
+                                    Button::new("provider-add-template")
+                                        .primary()
+                                        .compact()
+                                        .bg(rgb(palette.primary))
+                                        .text_color(rgb(palette.primary_foreground))
+                                        .label(if mutating {
+                                            "处理中…"
+                                        } else {
+                                            "添加所选模板"
+                                        })
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.add_selected_provider(window, cx);
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink))
+                                .child(info),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink))
+                                .child(format!("默认地址：{}", template.base_url)),
+                        )
+                        .into_any_element(),
+                );
+            }
+            sections.push(
+                div()
+                    .pt_1()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!("内置模板 · {}", self.provider_templates.len()))
+                    .into_any_element(),
+            );
+            for template in &self.provider_templates {
+                let select_id = template.id.clone();
+                let selected_here =
+                    self.provider_template_selected.as_deref() == Some(template.id.as_str());
+                sections.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            v_flex()
+                                .gap_0()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .child(format!("{} · {}", template.name, template.id)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format!(
+                                            "{} · {} 个模型",
+                                            template.protocol_label(),
+                                            template.models.len()
+                                        )),
+                                ),
+                        )
+                        .child(
+                            Button::new(format!("provider-template-{}", template.id))
+                                .ghost()
+                                .compact()
+                                .label(if selected_here { "已选" } else { "选择" })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_provider_template(select_id.clone(), cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("Provider"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("provider-refresh")
+                                    .secondary()
+                                    .compact()
+                                    .label(if loading { "读取中…" } else { "刷新" })
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_providers(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("provider-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.provider_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("provider-panel-scroll")
+                            .max_h(px(360.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let composer_value = self.composer.read(cx).value().to_string();
         let slash_panel: Option<AnyElement> = if let Some(query) = slash_query(&composer_value) {
             let matches = filter_slash_commands(&self.slash_commands, query);
@@ -4043,6 +4689,15 @@ impl Render for NibiDesktopApp {
                                 )
                             })
                             .child(
+                                Button::new("provider-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("Provider")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_provider_panel(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("usage-panel-toggle")
                                     .ghost()
                                     .compact()
@@ -4246,6 +4901,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(usage_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(provider_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()
