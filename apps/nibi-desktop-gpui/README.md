@@ -35,4 +35,5 @@ cargo run
 - 顶栏「插件/MCP」面板读取 `mcp/list`（状态快照与「连接 MCP」）、`plugins/referenceCatalogWithCategory` 与 `skills/referenceCatalog`，展示 MCP 服务器状态/错误、插件启用态与能力数量、以及技能列表。
 - 输入框以 `/` 开头时展示 `workspace/readPresentation` 返回的斜杠命令目录（内置 `goal`/`workflow`/`compact`/`init` 与工作区自定义命令），按前缀过滤，点击填入命令名。
 - 顶栏「用量」面板在「本会话 / 近 7 天 / 近 30 天 / 全部」间切换，读取 `v4/conversation/usage` 与 `v4/usage/stats`，展示 Token / 缓存 / 请求 / 错误率 / 活跃天数以及模型与工具用量排行。
+- 内核进程退出或存储启动失败时，顶栏显示错误状态与「重连」按钮，重置本页会话状态并重新拉起内核。
 - 尚待迁移：账号 overlay / 模板 Provider 目录、产物面板、登录与远控。

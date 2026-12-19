@@ -219,6 +219,37 @@ impl NibiDesktopApp {
         app
     }
 
+    fn reconnect_kernel(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.kernel_status, KernelStatus::Error(_)) {
+            return;
+        }
+        self.sessions.clear();
+        self.selected_session = None;
+        self.draft_mode = false;
+        self.sending = false;
+        self.stopping = false;
+        self.deleting = false;
+        self.loading_older = false;
+        self.forking = false;
+        self.editing_query = None;
+        self.config_busy = false;
+        self.interaction_busy = None;
+        self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
+        self.attachments.clear();
+        self.conversation_state = ConversationState::default();
+        self.status_notice = None;
+        self.resource_loading = false;
+        self.resource_error = None;
+        self.usage_loading = false;
+        self.usage_error = None;
+        self.usage_view = None;
+        self.kernel_status = KernelStatus::Starting;
+        self.set_markdown("正在重新连接 Rust 内核…", cx);
+        self.start_kernel(cx);
+        cx.notify();
+    }
+
     fn start_kernel(&mut self, cx: &mut Context<Self>) {
         if let Some(previous) = self.kernel.take() {
             previous.shutdown();
@@ -2170,6 +2201,7 @@ impl Render for NibiDesktopApp {
             && (self.selected_session.is_some() || draft_mode)
             && !sending
             && !stopping;
+        let kernel_failed = matches!(self.kernel_status, KernelStatus::Error(_));
 
         let (dot_color, status_text) = match &self.kernel_status {
             KernelStatus::Starting => (palette.brand, "正在连接 Rust 内核…".to_owned()),
@@ -4037,6 +4069,17 @@ impl Render for NibiDesktopApp {
                                         this.toggle_settings_menu(window, cx);
                                     })),
                             )
+                            .when(kernel_failed, |this| {
+                                this.child(
+                                    Button::new("reconnect-kernel")
+                                        .secondary()
+                                        .compact()
+                                        .label("重连")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.reconnect_kernel(cx);
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new("theme-toggle")
                                     .ghost()
