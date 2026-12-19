@@ -1074,6 +1074,37 @@ impl KernelClient {
         self.session_command(session_id, "resumeWorkflowRun", payload, "恢复工作流运行")
     }
 
+    pub fn amend_workflow_run_settings(
+        &self,
+        session_id: &str,
+        work_id: &str,
+        subagent_model: Option<&Value>,
+        max_concurrency: Option<&Value>,
+    ) -> Result<Value, String> {
+        let mut payload = json!({"workId": work_id});
+        if let Some(model) = subagent_model {
+            payload["subagentModel"] = model.clone();
+        }
+        if let Some(concurrency) = max_concurrency {
+            payload["maxConcurrency"] = concurrency.clone();
+        }
+        let ack = self.session_command(
+            session_id,
+            "amendWorkflowRunSettings",
+            payload,
+            "配置工作流运行",
+        )?;
+        let result = &ack["result"];
+        if result["type"].as_str() != Some("amendWorkflowRunSettings") {
+            let detail = ack["message"]
+                .as_str()
+                .or_else(|| ack["reasonCode"].as_str())
+                .unwrap_or("未知原因");
+            return Err(format!("内核拒绝了配置工作流运行：{detail}"));
+        }
+        Ok(result.clone())
+    }
+
     pub fn list_workflow_runs(
         &self,
         workspace: &Path,

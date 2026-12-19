@@ -173,6 +173,13 @@ pub struct NibiDesktopApp {
     workflow_save_error: Option<String>,
     workflow_save_name: Entity<TextareaState>,
     workflow_save_description: Entity<TextareaState>,
+    workflow_amend_run_id: Option<String>,
+    workflow_amend_initial_model: String,
+    workflow_amend_initial_bound: String,
+    workflow_amend_busy: bool,
+    workflow_amend_error: Option<String>,
+    workflow_amend_model: Entity<TextareaState>,
+    workflow_amend_concurrency: Entity<TextareaState>,
     workflow_events_run_id: Option<String>,
     workflow_events_session_id: Option<String>,
     workflow_events: WorkflowRunEvents,
@@ -353,6 +360,16 @@ impl NibiDesktopApp {
                 .placeholder("工作流说明（留空则使用名称）…")
                 .auto_grow(1, 2)
         });
+        let workflow_amend_model = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("provider/model[$level]（留空 = 会话模型）…")
+                .auto_grow(1, 1)
+        });
+        let workflow_amend_concurrency = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("并发上限（留空 = 默认）…")
+                .auto_grow(1, 1)
+        });
         let subscription =
             cx.subscribe_in(
                 &composer,
@@ -474,6 +491,13 @@ impl NibiDesktopApp {
             workflow_save_error: None,
             workflow_save_name,
             workflow_save_description,
+            workflow_amend_run_id: None,
+            workflow_amend_initial_model: String::new(),
+            workflow_amend_initial_bound: String::new(),
+            workflow_amend_busy: false,
+            workflow_amend_error: None,
+            workflow_amend_model,
+            workflow_amend_concurrency,
             workflow_events_run_id: None,
             workflow_events_session_id: None,
             workflow_events: WorkflowRunEvents::default(),
@@ -3503,7 +3527,150 @@ impl NibiDesktopApp {
         self.workflow_run_busy = false;
         self.workflow_run_notice = None;
         self.reset_workflow_save();
+        self.reset_workflow_amend();
         self.reset_workflow_launch();
+    }
+
+    fn reset_workflow_amend(&mut self) {
+        self.workflow_amend_run_id = None;
+        self.workflow_amend_initial_model.clear();
+        self.workflow_amend_initial_bound.clear();
+        self.workflow_amend_busy = false;
+        self.workflow_amend_error = None;
+    }
+
+    fn open_workflow_amend(
+        &mut self,
+        run: &WorkflowRunEntry,
+        live: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workflow_amend_run_id.as_deref() == Some(run.run_id.as_str()) {
+            self.reset_workflow_amend();
+            cx.notify();
+            return;
+        }
+        self.reset_workflow_amend();
+        let initial_model = live["subagentModel"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let initial_bound = live["concurrency"]["limit"]
+            .as_u64()
+            .map(|limit| limit.to_string())
+            .unwrap_or_default();
+        self.workflow_amend_run_id = Some(run.run_id.clone());
+        self.workflow_amend_initial_model = initial_model.clone();
+        self.workflow_amend_initial_bound = initial_bound.clone();
+        self.workflow_amend_model.update(cx, |state, cx| {
+            state.set_value(initial_model, window, cx);
+        });
+        self.workflow_amend_concurrency.update(cx, |state, cx| {
+            state.set_value(initial_bound, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn submit_workflow_amend(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_amend_busy {
+            return;
+        }
+        let Some(run_id) = self.workflow_amend_run_id.clone() else {
+            return;
+        };
+        let model_text = self.workflow_amend_model.read(cx).value().trim().to_owned();
+        let bound_text = self
+            .workflow_amend_concurrency
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let mut subagent_model: Option<Value> = None;
+        if model_text != self.workflow_amend_initial_model {
+            subagent_model = Some(if model_text.is_empty() {
+                Value::Null
+            } else {
+                json!(model_text)
+            });
+        }
+        let mut max_concurrency: Option<Value> = None;
+        if bound_text != self.workflow_amend_initial_bound {
+            if bound_text.is_empty() {
+                max_concurrency = Some(Value::Null);
+            } else {
+                match bound_text.parse::<u64>() {
+                    Ok(limit) if limit >= 1 => max_concurrency = Some(json!(limit)),
+                    _ => {
+                        self.workflow_amend_error =
+                            Some("并发上限必须是大于等于 1 的整数。".to_owned());
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        }
+        if subagent_model.is_none() && max_concurrency.is_none() {
+            self.workflow_amend_error = Some("没有修改设置。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.workflow_amend_error = Some("请先选择一个会话。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_amend_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.workflow_amend_busy = true;
+        self.workflow_amend_error = None;
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.amend_workflow_run_settings(
+                        &session_id,
+                        &run_for_call,
+                        subagent_model.as_ref(),
+                        max_concurrency.as_ref(),
+                    )
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.workflow_amend_busy = false;
+                    match result {
+                        Ok(value) => {
+                            let new_run = value["runId"]
+                                .as_str()
+                                .unwrap_or(run_id.as_str())
+                                .to_owned();
+                            let mut notice = format!("已配置工作流运行：{new_run}");
+                            if let Some(superseded) = value["supersededRunId"].as_str() {
+                                notice.push_str(&format!("（替代 {superseded}）"));
+                            }
+                            app.workflow_run_notice = Some(notice);
+                            app.reset_workflow_amend();
+                            app.refresh_workflows(cx);
+                        }
+                        Err(error) => {
+                            app.workflow_amend_error = Some(format!("配置工作流运行失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn reset_workflow_save(&mut self) {
@@ -11428,6 +11595,24 @@ impl Render for NibiDesktopApp {
                         .cwd
                         .as_deref()
                         .is_none_or(|cwd| Path::new(cwd) == self.workspace.as_path());
+                    let live_run = self
+                        .conversation_state
+                        .workflow_run_live(&run.run_id)
+                        .cloned();
+                    let configurable = live_run.as_ref().is_some_and(|live| {
+                        match live["status"].as_str().unwrap_or_default() {
+                            "pending" | "running" | "errored" => true,
+                            "stopped" => {
+                                live.get("supersededBy").is_none()
+                                    && live["stopReason"].as_str() != Some("superseded")
+                            }
+                            _ => false,
+                        }
+                    });
+                    let showing_amend =
+                        self.workflow_amend_run_id.as_deref() == Some(run.run_id.as_str());
+                    let amend_run = run.clone();
+                    let amend_live = live_run.clone().unwrap_or(Value::Null);
                     let mut head: Vec<AnyElement> = vec![
                         div()
                             .flex_1()
@@ -11477,6 +11662,27 @@ impl Render for NibiDesktopApp {
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_workflow_save(&save_run.clone(), window, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    if configurable {
+                        head.push(
+                            Button::new(format!("workflow-run-configure-{}", run.run_id))
+                                .ghost()
+                                .compact()
+                                .label(if showing_amend {
+                                    "收起配置"
+                                } else {
+                                    "配置"
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_workflow_amend(
+                                        &amend_run.clone(),
+                                        &amend_live,
+                                        window,
+                                        cx,
+                                    );
                                 }))
                                 .into_any_element(),
                         );
@@ -11699,6 +11905,99 @@ impl Render for NibiDesktopApp {
                                 ),
                         );
                         sections.push(save_form.into_any_element());
+                    }
+                    if showing_amend {
+                        let mut amend_form = v_flex()
+                            .gap_2()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
+                            .child(div().font_bold().text_size(px(11.)).child("配置工作流运行"))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(
+                                        "子代理模型（provider/model[$level]，留空回到会话模型）",
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.card))
+                                    .px_2()
+                                    .py_1()
+                                    .child(
+                                        Textarea::new(&self.workflow_amend_model)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .h(px(34.)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("并发上限（留空回到默认）"),
+                            )
+                            .child(
+                                div()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.card))
+                                    .px_2()
+                                    .py_1()
+                                    .child(
+                                        Textarea::new(&self.workflow_amend_concurrency)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .h(px(34.)),
+                                    ),
+                            );
+                        if let Some(error) = self.workflow_amend_error.clone() {
+                            amend_form = amend_form.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.error))
+                                    .child(error),
+                            );
+                        }
+                        amend_form = amend_form.child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new(format!("workflow-amend-submit-{}", run.run_id))
+                                        .primary()
+                                        .compact()
+                                        .label(if self.workflow_amend_busy {
+                                            "应用中…"
+                                        } else {
+                                            "应用"
+                                        })
+                                        .disabled(self.workflow_amend_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.submit_workflow_amend(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("workflow-amend-cancel")
+                                        .ghost()
+                                        .compact()
+                                        .label("取消")
+                                        .disabled(self.workflow_amend_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.reset_workflow_amend();
+                                            cx.notify();
+                                        })),
+                                ),
+                        );
+                        sections.push(amend_form.into_any_element());
                     }
                     if showing_artifacts {
                         let mut artifact_lines: Vec<AnyElement> = Vec::new();
