@@ -60,6 +60,34 @@ impl SessionSummary {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionFilter {
+    #[default]
+    All,
+    Running,
+    Pending,
+}
+
+impl SessionFilter {
+    pub const ALL: [Self; 3] = [Self::All, Self::Running, Self::Pending];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Running => "运行中",
+            Self::Pending => "待交互",
+        }
+    }
+
+    pub fn matches(self, session: &SessionSummary) -> bool {
+        match self {
+            Self::All => true,
+            Self::Running => session.is_running(),
+            Self::Pending => session.pending_kind.is_some(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackgroundWork {
     pub work_id: String,
@@ -898,6 +926,22 @@ mod tests {
         assert_eq!(indexed.pending_kind.as_deref(), Some("permission"));
         assert_eq!(indexed.pending_tool.as_deref(), Some("Bash"));
         assert_eq!(indexed.last_activity_at, 900);
+
+        assert!(SessionFilter::All.matches(&listed));
+        assert!(SessionFilter::All.matches(&indexed));
+        assert!(!SessionFilter::Running.matches(&listed));
+        assert!(SessionFilter::Running.matches(&indexed));
+        assert!(!SessionFilter::Pending.matches(&listed));
+        assert!(SessionFilter::Pending.matches(&indexed));
+        let waiting = SessionSummary::from_value(&json!({
+            "sessionId": "s3",
+            "title": "等待确认",
+            "phase": "completedSuccess",
+            "pendingInteraction": {"kind": "userInput"}
+        }))
+        .expect("summary");
+        assert!(SessionFilter::Pending.matches(&waiting));
+        assert!(!SessionFilter::Running.matches(&waiting));
     }
 
     #[test]

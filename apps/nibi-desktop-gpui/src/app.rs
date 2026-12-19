@@ -22,7 +22,9 @@ use serde_json::{Value, json};
 
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
-use crate::model::{ConversationState, EditableQuery, SessionSummary, format_elapsed};
+use crate::model::{
+    ConversationState, EditableQuery, SessionFilter, SessionSummary, format_elapsed,
+};
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::providers::{self, ProviderEntry, ProviderTemplate};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
@@ -71,6 +73,7 @@ pub struct NibiDesktopApp {
     kernel_generation: u64,
     kernel_status: KernelStatus,
     sessions: Vec<SessionSummary>,
+    session_filter: SessionFilter,
     selected_session: Option<String>,
     conversation_state: ConversationState,
     sidebar_collapsed: bool,
@@ -207,6 +210,7 @@ impl NibiDesktopApp {
             kernel_generation: 0,
             kernel_status: KernelStatus::Starting,
             sessions: Vec::new(),
+            session_filter: SessionFilter::All,
             selected_session: None,
             conversation_state: ConversationState::default(),
             sidebar_collapsed: false,
@@ -254,6 +258,7 @@ impl NibiDesktopApp {
             return;
         }
         self.sessions.clear();
+        self.session_filter = SessionFilter::All;
         self.selected_session = None;
         self.draft_mode = false;
         self.sending = false;
@@ -401,6 +406,7 @@ impl NibiDesktopApp {
         self.rename_mode = false;
         self.delete_confirm = false;
         self.sessions.clear();
+        self.session_filter = SessionFilter::All;
         self.selected_session = None;
         self.draft_mode = false;
         self.sending = false;
@@ -4577,6 +4583,9 @@ impl Render for NibiDesktopApp {
         let mut session_items = Vec::with_capacity(self.sessions.len());
         let mut visible_session_count = 0;
         for (index, session) in self.sessions.iter().enumerate() {
+            if !self.session_filter.matches(session) {
+                continue;
+            }
             if !search_query.is_empty()
                 && !session.title.to_lowercase().contains(search_query.as_str())
             {
@@ -4615,6 +4624,30 @@ impl Render for NibiDesktopApp {
                         })),
                 );
             }
+        }
+
+        let mut filter_buttons: Vec<AnyElement> = Vec::new();
+        for filter in SessionFilter::ALL {
+            let active = self.session_filter == filter;
+            let button = Button::new(format!("session-filter-{}", filter.label()))
+                .compact()
+                .label(filter.label());
+            let button = if active {
+                button
+                    .secondary()
+                    .bg(rgb(palette.accent))
+                    .text_color(rgb(palette.ink))
+            } else {
+                button.ghost()
+            };
+            filter_buttons.push(
+                button
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.session_filter = filter;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
         }
 
         let mut sidebar = Sidebar::new("nibi-sidebar")
@@ -4684,6 +4717,7 @@ impl Render for NibiDesktopApp {
                                             .h(px(30.)),
                                     ),
                             )
+                            .child(h_flex().w_full().gap_1().children(filter_buttons))
                         }),
                 ),
             );
@@ -4692,7 +4726,13 @@ impl Render for NibiDesktopApp {
                 SidebarGroup::new("工作区").child(SidebarMenu::new().children(workspace_items)),
             );
         }
-        let session_header = if search_query.is_empty() {
+        let session_header = if self.session_filter != SessionFilter::All {
+            format!(
+                "会话 · {} · {visible_session_count}/{}",
+                self.session_filter.label(),
+                self.sessions.len()
+            )
+        } else if search_query.is_empty() {
             format!("会话 · {}", self.sessions.len())
         } else {
             format!("会话 · {visible_session_count}/{}", self.sessions.len())
