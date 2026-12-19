@@ -1,7 +1,7 @@
 # NIBI vs ZCode 3.18.2 parity report
 
-- Date: 2026-12-19 (4.2.0 absorption refresh; original snapshot 2026-11-21).
-- NIBI baseline for the current refresh: product version `4.2.0` (tag `v4.2.0`); `dev` carries the post-4.2.0 work and is synced to `origin/dev` on 2026-12-19. The previous 4.1.8 baseline was tag `v4.1.8` = `c5e4c675`; the historical 2026-11-21 baseline was `981bbc51` at product version `4.1.4` (tag `v4.1.4` = `8a1a1de7`).
+- Date: 2026-12-19 (4.3.0 release refresh; original snapshot 2026-11-21).
+- NIBI baseline for the current refresh: product version `4.3.0` (tag `v4.3.0` = `5271e375`); `dev` and `main` are synced to `origin` on 2026-12-19. The previous 4.2.0 baseline was tag `v4.2.0` = `e93c0891`; the older 4.1.8 baseline was tag `v4.1.8` = `c5e4c675`; the historical 2026-11-21 baseline was `981bbc51` at product version `4.1.4` (tag `v4.1.4` = `8a1a1de7`).
 - Upstream baseline: unchanged — ZCode `3.18.2` = `fec97590` (Source-Commit `7535935d`, per `<workspace>\ZCODE3.17.2到3.18.2\README.md` "版本坐标").
 - Upstream reference clone: `<workspace>\.ref-zcode` (read-only; plan README "版本坐标").
 - Planning sources: `<workspace>\ZCODE3.17.2到3.18.2\04-NIBI-ABSORPTION-PLAN.md` (hereafter **04**), `05-NIBI-UPSTREAM-FOLLOWUP-PLAN.md` (**05**), `06-POST-BRANDING-REAUDIT-CHECKLIST.md` (**06**), and `README.md` in the same directory.
@@ -9,7 +9,7 @@
 
 ### 2026-12-19 current status
 
-- **4.2.0 baseline:** released as `v4.2.0` on 2026-12-19 (`main` at `e93c0891`); the 4.2.0 (`82a618d4`) absorption batches are listed below.
+- **4.3.0 baseline:** released as `v4.3.0` on 2026-12-19 (`main` at `5271e375`); contains the 4.2.0 (`82a618d4`) absorption batches below plus the post-4.2.0 items listed in this section.
 - **4.2.0 absorbed since 2026-11-26:**
   - Subagent background work stays parked with `parked: true` until its own background work notifies; built-in agent names are rejected case-insensitively (`7c2a1bc8`).
   - Format changed-file gate covers nested `.oxfmtrc.json` config roots and ignored-only batches (`9ac7340b`).
