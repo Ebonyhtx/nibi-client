@@ -3568,9 +3568,15 @@ impl NibiDesktopApp {
                             app.git_notice = Some("已取消生成提交信息。".to_owned());
                         }
                         Ok(_) => {
+                            if app.git_generating_message {
+                                app.git_generate_cancelled = None;
+                            }
                             app.git_notice = Some("生成已结束，无需取消。".to_owned());
                         }
                         Err(error) => {
+                            if app.git_generating_message {
+                                app.git_generate_cancelled = None;
+                            }
                             app.git_error = Some(format!("取消生成提交信息失败：{error}"));
                         }
                     }
