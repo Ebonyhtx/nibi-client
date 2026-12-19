@@ -14,6 +14,7 @@ pub struct NativeSettings {
     pub full_retention_enabled: bool,
     pub native_search: bool,
     pub tool_search_mode: String,
+    pub dynamic_workflow_mode: String,
     pub reply_language: String,
 }
 
@@ -25,6 +26,7 @@ impl Default for NativeSettings {
             full_retention_enabled: false,
             native_search: true,
             tool_search_mode: "off".to_owned(),
+            dynamic_workflow_mode: "alwaysOn".to_owned(),
             reply_language: String::new(),
         }
     }
@@ -47,6 +49,10 @@ impl NativeSettings {
                 Some(mode @ ("auto" | "local" | "off")) => mode.to_owned(),
                 _ => "off".to_owned(),
             },
+            dynamic_workflow_mode: match value["dynamicWorkflowMode"].as_str() {
+                Some(mode @ ("disabled" | "onDemand" | "alwaysOn")) => mode.to_owned(),
+                _ => "alwaysOn".to_owned(),
+            },
             reply_language: value["replyLanguage"]
                 .as_str()
                 .unwrap_or_default()
@@ -60,6 +66,14 @@ impl NativeSettings {
             "off" => "local",
             "local" => "auto",
             _ => "off",
+        }
+    }
+
+    pub fn next_dynamic_workflow_mode(&self) -> &'static str {
+        match self.dynamic_workflow_mode.as_str() {
+            "alwaysOn" => "onDemand",
+            "onDemand" => "disabled",
+            _ => "alwaysOn",
         }
     }
 }
@@ -140,6 +154,7 @@ mod tests {
             "askUserQuestionAutoResolutionEnabled": false,
             "modelIoFullRetentionEnabled": true,
             "toolSearchMode": "local",
+            "dynamicWorkflowMode": "onDemand",
             "replyLanguage": " 简体中文 "
         }));
         assert!(settings.memory_enabled);
@@ -149,7 +164,15 @@ mod tests {
         assert_eq!(settings.tool_search_mode, "local");
         assert_eq!(settings.reply_language, "简体中文");
         assert_eq!(settings.next_tool_search_mode(), "auto");
+        assert_eq!(settings.dynamic_workflow_mode, "onDemand");
+        assert_eq!(settings.next_dynamic_workflow_mode(), "disabled");
         assert_eq!(NativeSettings::default().next_tool_search_mode(), "local");
+        assert_eq!(NativeSettings::default().dynamic_workflow_mode, "alwaysOn");
+        assert_eq!(
+            NativeSettings::from_value(&json!({"dynamicWorkflowMode": "bogus"}))
+                .dynamic_workflow_mode,
+            "alwaysOn"
+        );
         assert_eq!(
             NativeSettings::from_value(&json!({})),
             NativeSettings::default()

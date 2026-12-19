@@ -83,6 +83,7 @@ pub struct KernelClient {
     pending: PendingResponses,
     events: Receiver<KernelEvent>,
     connection_id: String,
+    dynamic_workflow_mode: Mutex<String>,
 }
 
 impl KernelClient {
@@ -126,11 +127,49 @@ impl KernelClient {
             pending,
             events: event_rx,
             connection_id: CONNECTION_ID.to_owned(),
+            dynamic_workflow_mode: Mutex::new("alwaysOn".to_owned()),
         }))
     }
 
     pub fn events(&self) -> Receiver<KernelEvent> {
         self.events.clone()
+    }
+
+    pub fn set_dynamic_workflow_mode(&self, mode: &str) {
+        let mode = normalize_dynamic_workflow_mode(mode);
+        *self
+            .dynamic_workflow_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = mode.to_owned();
+    }
+
+    fn apply_dynamic_workflow_flags(&self, payload: &mut Value) {
+        let mode = self
+            .dynamic_workflow_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if mode != "disabled" {
+            payload["dynamicWorkflowEnabled"] = json!(true);
+            payload["dynamicWorkflowMode"] = json!(mode);
+        }
+    }
+
+    pub fn update_dynamic_workflow_policy(
+        &self,
+        workspace: &Path,
+        mode: &str,
+    ) -> Result<Value, String> {
+        let mode = normalize_dynamic_workflow_mode(mode);
+        let enabled = mode != "disabled";
+        let mut params = json!({
+            "workspace": workspace_ref(workspace),
+            "enabled": enabled,
+        });
+        if enabled {
+            params["mode"] = json!(mode);
+        }
+        self.request("workspace/updateDynamicWorkflowPolicy", params)
     }
 
     pub fn request(&self, method: &str, params: Value) -> Result<Value, String> {
@@ -288,15 +327,17 @@ impl KernelClient {
         if !attachments.is_empty() {
             first_input["attachments"] = json!(attachments);
         }
+        let mut payload = json!({
+            "workspaceId": workspace_key(workspace),
+            "firstInput": first_input,
+        });
+        self.apply_dynamic_workflow_flags(&mut payload);
         let command = json!({
             "commandId": fresh_command_id(),
             "clientId": CLIENT_ID,
             "sessionId": null,
             "type": "createSession",
-            "payload": {
-                "workspaceId": workspace_key(workspace),
-                "firstInput": first_input,
-            },
+            "payload": payload,
             "issuedAt": now_millis(),
         });
         let ack = self.request("v4/command", command)?;
@@ -320,12 +361,14 @@ impl KernelClient {
     }
 
     pub fn create_empty_session(&self, workspace: &Path) -> Result<String, String> {
+        let mut payload = json!({"workspaceId": workspace_key(workspace)});
+        self.apply_dynamic_workflow_flags(&mut payload);
         let command = json!({
             "commandId": fresh_command_id(),
             "clientId": CLIENT_ID,
             "sessionId": null,
             "type": "createSession",
-            "payload": {"workspaceId": workspace_key(workspace)},
+            "payload": payload,
             "issuedAt": now_millis(),
         });
         let ack = self.request("v4/command", command)?;
@@ -1353,6 +1396,13 @@ pub fn default_workspace() -> PathBuf {
 
 fn workspace_key(workspace: &Path) -> String {
     workspace.to_string_lossy().into_owned()
+}
+
+fn normalize_dynamic_workflow_mode(mode: &str) -> &str {
+    match mode {
+        "disabled" | "onDemand" | "alwaysOn" => mode,
+        _ => "alwaysOn",
+    }
 }
 
 fn workspace_ref(workspace: &Path) -> Value {

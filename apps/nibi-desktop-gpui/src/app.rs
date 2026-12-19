@@ -650,8 +650,10 @@ impl NibiDesktopApp {
         self.kernel_generation = self.kernel_generation.wrapping_add(1);
         let generation = self.kernel_generation;
         let workspace = self.workspace.clone();
+        let dynamic_workflow_mode = self.settings.dynamic_workflow_mode.clone();
         match KernelClient::spawn(&workspace) {
             Ok(client) => {
+                client.set_dynamic_workflow_mode(&dynamic_workflow_mode);
                 self.kernel = Some(client.clone());
                 let events = client.events();
                 cx.spawn(async move |this, cx| {
@@ -694,40 +696,35 @@ impl NibiDesktopApp {
                 })
                 .detach();
 
-                let commands_client = client.clone();
-                let commands_workspace = workspace.clone();
+                let startup_client = client.clone();
+                let startup_workspace = workspace.clone();
+                let startup_mode = dynamic_workflow_mode;
                 cx.spawn(async move |this, cx| {
-                    let result = cx
+                    let (policy, presentation, sessions) = cx
                         .background_executor()
                         .spawn(async move {
-                            commands_client.read_workspace_presentation(&commands_workspace)
+                            let policy = startup_client
+                                .update_dynamic_workflow_policy(&startup_workspace, &startup_mode);
+                            let presentation =
+                                startup_client.read_workspace_presentation(&startup_workspace);
+                            let sessions = startup_client.list_sessions(&startup_workspace);
+                            (policy, presentation, sessions)
                         })
-                        .await;
-                    if let Ok(presentation) = result
-                        && let Some(entity) = this.upgrade()
-                    {
-                        entity.update(cx, |app, cx| {
-                            if app.kernel_generation == generation {
-                                app.slash_commands = parse_slash_commands(&presentation);
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-                .detach();
-
-                let list_workspace = workspace.clone();
-                cx.spawn(async move |this, cx| {
-                    let workspace = list_workspace;
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move { client.list_sessions(&workspace) })
                         .await;
                     if let Some(entity) = this.upgrade() {
                         entity.update(cx, |app, cx| {
-                            if app.kernel_generation == generation {
-                                app.handle_sessions_loaded(result, cx);
+                            if app.kernel_generation != generation {
+                                return;
                             }
+                            if let Ok(presentation) = presentation {
+                                app.slash_commands = parse_slash_commands(&presentation);
+                            }
+                            app.handle_sessions_loaded(sessions, cx);
+                            if let Err(error) = policy {
+                                app.status_notice =
+                                    Some(format!("同步动态工作流策略失败：{error}"));
+                            }
+                            cx.notify();
                         });
                     }
                 })
@@ -2096,6 +2093,58 @@ impl NibiDesktopApp {
             Ok(()) => {
                 self.settings.tool_search_mode = next.to_owned();
                 self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("保存设置失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn cycle_dynamic_workflow_mode(&mut self, cx: &mut Context<Self>) {
+        let next = self.settings.next_dynamic_workflow_mode();
+        match settings::update_field("dynamicWorkflowMode", Some(json!(next))) {
+            Ok(()) => {
+                self.settings.dynamic_workflow_mode = next.to_owned();
+                self.status_notice = None;
+                if let Some(client) = self.kernel.clone() {
+                    client.set_dynamic_workflow_mode(next);
+                    let workspace = self.workspace.clone();
+                    let mode = next.to_owned();
+                    let generation = self.kernel_generation;
+                    cx.spawn(async move |this, cx| {
+                        let result = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let policy =
+                                    client.update_dynamic_workflow_policy(&workspace, &mode);
+                                let presentation = client.read_workspace_presentation(&workspace);
+                                (policy, presentation)
+                            })
+                            .await;
+                        if let Some(entity) = this.upgrade() {
+                            entity.update(cx, |app, cx| {
+                                if app.kernel_generation != generation {
+                                    return;
+                                }
+                                match result {
+                                    (Ok(_), presentation) => {
+                                        if let Ok(presentation) = presentation {
+                                            app.slash_commands =
+                                                parse_slash_commands(&presentation);
+                                        }
+                                    }
+                                    (Err(error), _) => {
+                                        app.status_notice =
+                                            Some(format!("同步动态工作流策略失败：{error}"));
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                }
             }
             Err(error) => {
                 self.status_notice = Some(format!("保存设置失败：{error}"));
@@ -7096,6 +7145,11 @@ impl Render for NibiDesktopApp {
                 "local" => "本地",
                 _ => "关闭",
             };
+            let dynamic_workflow_label = match self.settings.dynamic_workflow_mode.as_str() {
+                "alwaysOn" => "始终开启",
+                "onDemand" => "按需",
+                _ => "关闭",
+            };
             Some(
                 v_flex()
                     .gap_2()
@@ -7200,6 +7254,16 @@ impl Render for NibiDesktopApp {
                                     .label(format!("工具搜索：{tool_search_label}"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cycle_tool_search_mode(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-dynamic-workflow")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!("动态工作流：{dynamic_workflow_label}"))
+                                    .tooltip("控制 /workflow 与动态工作流工具；对新会话生效")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_dynamic_workflow_mode(cx);
                                     })),
                             ),
                     )
