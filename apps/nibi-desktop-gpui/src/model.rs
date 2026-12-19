@@ -508,6 +508,23 @@ pub fn parse_rewind_preview(value: &Value) -> RewindPreviewView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueEditLock {
+    pub editor_id: String,
+    pub client_id: String,
+    pub input_origin: Option<String>,
+}
+
+impl QueueEditLock {
+    pub fn origin_label(&self) -> &'static str {
+        match self.input_origin.as_deref() {
+            Some("mobile") => "移动端",
+            Some("desktop") => "桌面端",
+            _ => "其他端",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedContextImport {
     pub context_id: String,
     pub title: String,
@@ -897,6 +914,31 @@ impl ConversationState {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    pub fn queue_item_edit_lock(&self, queue_item_id: &str) -> Option<QueueEditLock> {
+        let item = self.queue["items"]
+            .as_array()?
+            .iter()
+            .find(|item| item["queueItemId"].as_str() == Some(queue_item_id))?;
+        let lock = item.get("editLock")?;
+        let editor_id = lock["editorId"].as_str()?.trim();
+        if editor_id.is_empty() {
+            return None;
+        }
+        Some(QueueEditLock {
+            editor_id: editor_id.to_owned(),
+            client_id: lock["clientId"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+            input_origin: lock["inputOrigin"]
+                .as_str()
+                .map(str::trim)
+                .filter(|origin| !origin.is_empty())
+                .map(str::to_owned),
+        })
     }
 
     pub fn queue_item_text(&self, queue_item_id: &str) -> Option<String> {
@@ -2521,5 +2563,38 @@ mod tests {
         ]));
         assert_eq!(state.followup_mode(), "queue");
         assert!(state.can_set_followup_mode());
+    }
+
+    #[test]
+    fn parses_queue_item_edit_locks() {
+        let mut state = ConversationState::default();
+        state.apply_snapshot(&json!({
+            "queue": {"items": [
+                {"queueItemId": "q1", "editLock": {
+                    "editorId": "ed-1", "clientId": "client-a", "inputOrigin": "mobile"
+                }},
+                {"queueItemId": "q2", "editLock": {"editorId": "", "clientId": "client-b"}},
+                {"queueItemId": "q3"}
+            ]}
+        }));
+        let lock = state.queue_item_edit_lock("q1").expect("lock");
+        assert_eq!(lock.editor_id, "ed-1");
+        assert_eq!(lock.client_id, "client-a");
+        assert_eq!(lock.origin_label(), "移动端");
+        assert!(state.queue_item_edit_lock("q2").is_none());
+        assert!(state.queue_item_edit_lock("q3").is_none());
+        assert!(state.queue_item_edit_lock("missing").is_none());
+        let desktop = super::QueueEditLock {
+            editor_id: "ed-2".to_owned(),
+            client_id: String::new(),
+            input_origin: Some("desktop".to_owned()),
+        };
+        assert_eq!(desktop.origin_label(), "桌面端");
+        let unknown = super::QueueEditLock {
+            editor_id: "ed-3".to_owned(),
+            client_id: String::new(),
+            input_origin: None,
+        };
+        assert_eq!(unknown.origin_label(), "其他端");
     }
 }

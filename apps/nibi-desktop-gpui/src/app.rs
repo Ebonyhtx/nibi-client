@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::StyledExt as _;
@@ -249,6 +250,7 @@ pub struct NibiDesktopApp {
     feedback_busy: bool,
     editing_query: Option<EditableQuery>,
     editing_queue_item: Option<String>,
+    editor_id: String,
     held_queue_confirm: Option<Vec<String>>,
     rename_mode: bool,
     delete_confirm: bool,
@@ -529,6 +531,7 @@ impl NibiDesktopApp {
             feedback_busy: false,
             editing_query: None,
             editing_queue_item: None,
+            editor_id: new_editor_id(),
             held_queue_confirm: None,
             rename_mode: false,
             delete_confirm: false,
@@ -569,6 +572,7 @@ impl NibiDesktopApp {
         if !matches!(self.kernel_status, KernelStatus::Error(_)) {
             return;
         }
+        self.release_editing_queue_lock(cx);
         self.sessions.clear();
         self.session_filter = SessionFilter::All;
         self.selected_session = None;
@@ -751,6 +755,7 @@ impl NibiDesktopApp {
         self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
+        self.release_editing_queue_lock(cx);
         self.sessions.clear();
         self.session_filter = SessionFilter::All;
         self.selected_session = None;
@@ -871,6 +876,9 @@ impl NibiDesktopApp {
     }
 
     fn activate_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        if self.selected_session.as_deref() != Some(session_id.as_str()) {
+            self.release_editing_queue_lock(cx);
+        }
         self.draft_mode = false;
         self.model_menu_open = false;
         self.draft_model = None;
@@ -1107,6 +1115,7 @@ impl NibiDesktopApp {
         if self.sending || self.deleting {
             return;
         }
+        self.release_editing_queue_lock(cx);
         self.draft_mode = true;
         self.model_menu_open = false;
         self.draft_model = None;
@@ -5036,11 +5045,58 @@ impl NibiDesktopApp {
         let handle = self.composer.read(cx).focus_handle(cx);
         handle.focus(window, cx);
         self.attachments.clear();
+        self.release_editing_queue_lock(cx);
         self.editing_query = Some(query);
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
         self.status_notice = None;
         cx.notify();
+    }
+
+    fn enter_queue_item_edit(
+        &mut self,
+        queue_item_id: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        let handle = self.composer.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        self.attachments.clear();
+        self.editing_query = None;
+        self.editing_queue_item = Some(queue_item_id);
+        self.held_queue_confirm = None;
+        self.status_notice = None;
+        cx.notify();
+    }
+
+    fn release_queue_lock_request(
+        &self,
+        session_id: String,
+        queue_item_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        cx.spawn(async move |_this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = client.release_queue_item_edit(&session_id, &queue_item_id);
+                })
+                .await;
+        })
+        .detach();
+    }
+
+    fn release_editing_queue_lock(&mut self, cx: &mut Context<Self>) {
+        if let Some(queue_item_id) = self.editing_queue_item.clone()
+            && let Some(session_id) = self.selected_session.clone()
+        {
+            self.release_queue_lock_request(session_id, queue_item_id, cx);
+        }
     }
 
     fn begin_edit_queue_item(
@@ -5049,23 +5105,154 @@ impl NibiDesktopApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.config_busy {
+            return;
+        }
         let Some(text) = self.conversation_state.queue_item_text(&queue_item_id) else {
             self.status_notice = Some("队列项已不在队列中。".to_owned());
             cx.notify();
             return;
         };
-        self.composer
-            .update(cx, |state, cx| state.set_value(text, window, cx));
-        let handle = self.composer.read(cx).focus_handle(cx);
-        handle.focus(window, cx);
-        self.attachments.clear();
-        self.editing_query = None;
-        self.editing_queue_item = Some(queue_item_id);
+        let Some(session_id) = self.selected_session.clone() else {
+            self.status_notice = Some("请先选择一个会话，再编辑队列项。".to_owned());
+            cx.notify();
+            return;
+        };
+        let existing_lock = self.conversation_state.queue_item_edit_lock(&queue_item_id);
+        if let Some(lock) = &existing_lock
+            && lock.editor_id != self.editor_id
+        {
+            self.status_notice = Some(format!(
+                "该队列项正在由{}编辑，无法锁定。",
+                lock.origin_label()
+            ));
+            cx.notify();
+            return;
+        }
+        if self.editing_queue_item.as_deref() == Some(queue_item_id.as_str()) {
+            let handle = self.composer.read(cx).focus_handle(cx);
+            handle.focus(window, cx);
+            cx.notify();
+            return;
+        }
+        if existing_lock.is_some() {
+            if let Some(previous) = self.editing_queue_item.clone()
+                && previous != queue_item_id
+            {
+                self.release_queue_lock_request(session_id, previous, cx);
+            }
+            self.enter_queue_item_edit(queue_item_id, text, window, cx);
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let previous_for_call = self
+            .editing_queue_item
+            .clone()
+            .filter(|previous| previous != &queue_item_id);
+        let editor_id = self.editor_id.clone();
+        let generation = self.kernel_generation;
+        let session_for_call = session_id.clone();
+        let session_for_check = session_id;
+        let item_for_call = queue_item_id.clone();
+        self.config_busy = true;
         self.status_notice = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.lock_queue_item_edit(&session_for_call, &item_for_call, &editor_id)
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, window, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.config_busy = false;
+                    match result {
+                        Ok(_) => {
+                            if app.selected_session.as_deref() != Some(session_for_check.as_str()) {
+                                app.release_queue_lock_request(
+                                    session_for_check,
+                                    queue_item_id,
+                                    cx,
+                                );
+                            } else {
+                                if let Some(previous) = previous_for_call {
+                                    app.release_queue_lock_request(session_for_check, previous, cx);
+                                }
+                                let text = app
+                                    .conversation_state
+                                    .queue_item_text(&queue_item_id)
+                                    .unwrap_or(text);
+                                app.enter_queue_item_edit(queue_item_id, text, window, cx);
+                                return;
+                            }
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("锁定队列项编辑失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn release_queue_item_edit_lock(&mut self, queue_item_id: String, cx: &mut Context<Self>) {
+        if self.config_busy {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        let generation = self.kernel_generation;
+        let item_for_check = queue_item_id.clone();
+        self.config_busy = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.release_queue_item_edit(&session_id, &queue_item_id) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.config_busy = false;
+                    match result {
+                        Ok(_) => {
+                            if app.editing_queue_item.as_deref() == Some(item_for_check.as_str()) {
+                                app.editing_queue_item = None;
+                            }
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("释放队列项编辑锁失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
     fn cancel_edit_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.release_editing_queue_lock(cx);
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -5481,6 +5668,7 @@ impl NibiDesktopApp {
             .map(str::to_owned);
         let held_disposition_for_call = held_queue_disposition.clone();
         let expected_ids_for_call = expected_held_queue_ids.clone();
+        let editor_id_for_call = self.editor_id.clone();
         let draft_model = if target_session.is_none() {
             self.draft_model.as_ref().map(|option| {
                 (
@@ -5500,7 +5688,12 @@ impl NibiDesktopApp {
                 .spawn(async move {
                     match (queue_edit_id, edit_target, target_session) {
                         (Some(queue_item_id), _, Some(session_id)) => client
-                            .edit_queue_item(&session_id, &queue_item_id, &text_for_call)
+                            .edit_queue_item(
+                                &session_id,
+                                &queue_item_id,
+                                &text_for_call,
+                                &editor_id_for_call,
+                            )
                             .map(|_| None),
                         (Some(_), _, None) => Err("编辑队列项缺少会话".to_owned()),
                         (None, Some(target), Some(session_id)) => client
@@ -5834,6 +6027,17 @@ fn workspace_display_name(workspace: &Path) -> String {
         .and_then(|name| name.to_str())
         .map(str::to_owned)
         .unwrap_or_else(|| workspace.display().to_string())
+}
+
+static EDITOR_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn new_editor_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let sequence = EDITOR_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("gpui-{}-{nanos}-{sequence}", std::process::id())
 }
 
 const FOLLOWUP_MODES: [(&str, &str); 2] = [("queue", "排队"), ("guide", "插话")];
@@ -6248,6 +6452,24 @@ impl Render for NibiDesktopApp {
                 };
                 let can_move_up = index > 0;
                 let can_move_down = index + 1 < queued_items.len();
+                let lock = self.conversation_state.queue_item_edit_lock(queue_item_id);
+                let locked_by_self = lock
+                    .as_ref()
+                    .is_some_and(|lock| lock.editor_id == self.editor_id)
+                    || (lock.is_none()
+                        && self.editing_queue_item.as_deref() == Some(queue_item_id.as_str()));
+                let locked_by_other = lock
+                    .as_ref()
+                    .is_some_and(|lock| lock.editor_id != self.editor_id);
+                let locked = locked_by_self || locked_by_other;
+                let lock_suffix = if locked_by_self {
+                    " · 编辑中".to_owned()
+                } else if let Some(lock) = &lock {
+                    format!(" · {}编辑中", lock.origin_label())
+                } else {
+                    String::new()
+                };
+                let release_id = queue_item_id.clone();
                 rows.push(
                     h_flex()
                         .gap_2()
@@ -6260,7 +6482,7 @@ impl Render for NibiDesktopApp {
                                 .overflow_hidden()
                                 .text_ellipsis()
                                 .text_size(px(12.))
-                                .child(format!("{}. {text}", index + 1)),
+                                .child(format!("{}. {text}{lock_suffix}", index + 1)),
                         )
                         .child(
                             h_flex()
@@ -6271,7 +6493,7 @@ impl Render for NibiDesktopApp {
                                         .ghost()
                                         .compact()
                                         .label("编辑")
-                                        .disabled(self.config_busy)
+                                        .disabled(self.config_busy || locked_by_other)
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.begin_edit_queue_item(edit_id.clone(), window, cx);
                                         })),
@@ -6281,7 +6503,7 @@ impl Render for NibiDesktopApp {
                                         .ghost()
                                         .compact()
                                         .label("上移")
-                                        .disabled(self.config_busy || !can_move_up)
+                                        .disabled(self.config_busy || !can_move_up || locked)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.reorder_queue_item(
                                                 up_id.clone(),
@@ -6295,7 +6517,7 @@ impl Render for NibiDesktopApp {
                                         .ghost()
                                         .compact()
                                         .label("下移")
-                                        .disabled(self.config_busy || !can_move_down)
+                                        .disabled(self.config_busy || !can_move_down || locked)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.reorder_queue_item(
                                                 down_id.clone(),
@@ -6309,7 +6531,7 @@ impl Render for NibiDesktopApp {
                                         .ghost()
                                         .compact()
                                         .label("立即发送")
-                                        .disabled(self.config_busy)
+                                        .disabled(self.config_busy || locked)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.send_queued_now(send_id.clone(), cx);
                                         })),
@@ -6319,11 +6541,26 @@ impl Render for NibiDesktopApp {
                                         .ghost()
                                         .compact()
                                         .label("删除")
-                                        .disabled(self.config_busy)
+                                        .disabled(self.config_busy || locked)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.delete_queue_item(delete_id.clone(), cx);
                                         })),
-                                ),
+                                )
+                                .when(locked_by_other, |this| {
+                                    this.child(
+                                        Button::new(format!("queue-release-lock-{index}"))
+                                            .ghost()
+                                            .compact()
+                                            .label("释放锁")
+                                            .disabled(self.config_busy)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.release_queue_item_edit_lock(
+                                                    release_id.clone(),
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                }),
                         )
                         .into_any_element(),
                 );

@@ -775,16 +775,48 @@ impl KernelClient {
         )
     }
 
+    pub fn lock_queue_item_edit(
+        &self,
+        session_id: &str,
+        queue_item_id: &str,
+        editor_id: &str,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "lockQueueItemEdit",
+            json!({"queueItemId": queue_item_id, "editorId": editor_id}),
+            "锁定队列项编辑",
+        )
+    }
+
+    pub fn release_queue_item_edit(
+        &self,
+        session_id: &str,
+        queue_item_id: &str,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "releaseQueueItemEdit",
+            json!({"queueItemId": queue_item_id}),
+            "释放队列项编辑锁",
+        )
+    }
+
     pub fn edit_queue_item(
         &self,
         session_id: &str,
         queue_item_id: &str,
         new_text: &str,
+        editor_id: &str,
     ) -> Result<Value, String> {
         self.session_command(
             session_id,
             "editQueueItem",
-            json!({"queueItemId": queue_item_id, "newText": new_text}),
+            json!({
+                "queueItemId": queue_item_id,
+                "newText": new_text,
+                "editorId": editor_id,
+            }),
             "编辑队列项",
         )
     }
