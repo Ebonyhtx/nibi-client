@@ -109,6 +109,72 @@ pub fn relative_label(path: &Path, root: &Path) -> String {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceMentionFile {
+    pub relative: String,
+    pub is_dir: bool,
+}
+
+/// 递归列出工作区内的文件与目录（相对路径、`/` 分隔），用于 composer `@` 文件提及。
+/// 限制条目数并跳过常见的大目录；目录条目不影响扫描其后代。
+pub fn list_workspace_files(root: &Path, limit: usize) -> Vec<WorkspaceMentionFile> {
+    const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".next", "dist", "build"];
+    let root_canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut out = Vec::new();
+    let mut stack = vec![(root_canon.clone(), String::new(), 0usize)];
+    while let Some((dir, prefix, depth)) = stack.pop() {
+        if out.len() >= limit || depth > 8 {
+            continue;
+        }
+        let Ok(read_dir) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = read_dir.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        let mut children = Vec::new();
+        for entry in entries {
+            if out.len() >= limit {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.is_empty() {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            let is_dir = if file_type.is_symlink() {
+                if !is_within_root(&path, root) {
+                    continue;
+                }
+                fs::metadata(&path).is_ok_and(|meta| meta.is_dir())
+            } else {
+                file_type.is_dir()
+            };
+            if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            out.push(WorkspaceMentionFile {
+                relative: relative.clone(),
+                is_dir,
+            });
+            if is_dir {
+                children.push((path, relative, depth + 1));
+            }
+        }
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    out
+}
+
 fn extension_lower(path: &Path) -> String {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -285,8 +351,8 @@ pub fn save_text_file(path: &Path, root: &Path, content: &str) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_TEXT_PREVIEW_BYTES, is_within_root, list_directory, parent_directory,
-        read_file_preview, relative_label, save_text_file,
+        MAX_TEXT_PREVIEW_BYTES, is_within_root, list_directory, list_workspace_files,
+        parent_directory, read_file_preview, relative_label, save_text_file,
     };
     use crate::attachments::AttachmentPreview;
     use gpui_kit::ImageFormat;
@@ -329,6 +395,31 @@ mod tests {
         assert!(parent_directory(&root, &root).is_none());
         assert_eq!(relative_label(&root, &root), ".");
         assert_eq!(relative_label(&root.join("sub"), &root), "sub");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lists_workspace_mention_files_and_skips_heavy_dirs() {
+        let root = temp_root("mentions");
+        fs::create_dir_all(root.join("src")).expect("mkdir");
+        fs::create_dir_all(root.join("node_modules/pkg")).expect("mkdir");
+        fs::write(root.join("src/main.rs"), b"fn main() {}").expect("write");
+        fs::write(root.join("README.md"), b"# readme").expect("write");
+        let entries = list_workspace_files(&root, 100);
+        let relative: Vec<&str> = entries
+            .iter()
+            .map(|entry| entry.relative.as_str())
+            .collect();
+        assert!(relative.contains(&"src"));
+        assert!(relative.contains(&"src/main.rs"));
+        assert!(relative.contains(&"README.md"));
+        assert!(!relative.iter().any(|path| path.contains("node_modules")));
+        assert!(
+            entries
+                .iter()
+                .find(|entry| entry.relative == "src")
+                .is_some_and(|entry| entry.is_dir)
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

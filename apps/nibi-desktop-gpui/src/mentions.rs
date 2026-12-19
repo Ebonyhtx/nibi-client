@@ -90,6 +90,18 @@ pub fn session_mention(session: &SessionSummary) -> String {
     format!("[#{title}](#{})", session.id)
 }
 
+pub fn file_mention(relative: &str) -> String {
+    let relative = relative.trim_end_matches('/');
+    if relative.is_empty() {
+        return "@".to_owned();
+    }
+    if relative.chars().any(char::is_whitespace) || relative.contains('"') {
+        format!("@\"{}\"", relative.replace('"', ""))
+    } else {
+        format!("@{relative}")
+    }
+}
+
 pub fn matches_query(query: &str, needles: &[&str]) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -101,20 +113,28 @@ pub fn matches_query(query: &str, needles: &[&str]) -> bool {
 }
 
 pub fn apply_mention(text: &str, trigger: &MentionTrigger, canonical: &str) -> (String, usize) {
-    let mut next = String::with_capacity(text.len() + canonical.len() + 1);
+    let needs_space = canonical.starts_with('@')
+        && text[..trigger.start]
+            .chars()
+            .next_back()
+            .is_some_and(|previous| !previous.is_whitespace());
+    let mut next = String::with_capacity(text.len() + canonical.len() + 2);
     next.push_str(&text[..trigger.start]);
+    if needs_space {
+        next.push(' ');
+    }
+    let cursor_start = next.len();
     next.push_str(canonical);
     next.push(' ');
     next.push_str(&text[trigger.end..]);
-    let cursor = next.len().min(trigger.start + canonical.len() + 1);
-    (next, cursor)
+    (next, cursor_start + canonical.len() + 1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        MentionTrigger, apply_mention, find_mention_trigger, matches_query, plugin_mention,
-        session_mention,
+        MentionTrigger, apply_mention, file_mention, find_mention_trigger, matches_query,
+        plugin_mention, session_mention,
     };
     use crate::model::SessionSummary;
     use crate::resources::PluginCatalogEntry;
@@ -180,5 +200,13 @@ mod tests {
         assert_eq!(&next[..cursor], "请看 [math](plugin://math@mkt) ");
         assert!(matches_query("数学", &["math", "数学建模"]));
         assert!(!matches_query("zzz", &["math"]));
+        let quoted_text = "看@src";
+        let quoted_trigger = find_mention_trigger(quoted_text).expect("chinese trigger");
+        let (quoted_next, quoted_cursor) = apply_mention(quoted_text, &quoted_trigger, "@src");
+        assert_eq!(quoted_next, "看 @src ");
+        assert_eq!(&quoted_next[..quoted_cursor], "看 @src ");
+        assert_eq!(file_mention("src/main.rs"), "@src/main.rs");
+        assert_eq!(file_mention("my docs/a b.md"), "@\"my docs/a b.md\"");
+        assert_eq!(file_mention("src/"), "@src");
     }
 }

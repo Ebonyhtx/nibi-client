@@ -311,6 +311,7 @@ pub struct NibiDesktopApp {
     mention_catalog_key: Option<String>,
     mention_catalog_loading: Option<String>,
     mention_plugin_catalog: Vec<PluginCatalogEntry>,
+    mention_files: Vec<files::WorkspaceMentionFile>,
     mention_catalog_error: Option<String>,
     countdown_ticking: bool,
     status_notice: Option<String>,
@@ -673,6 +674,7 @@ impl NibiDesktopApp {
             mention_catalog_key: None,
             mention_catalog_loading: None,
             mention_plugin_catalog: Vec::new(),
+            mention_files: Vec::new(),
             mention_catalog_error: None,
             countdown_ticking: false,
             status_notice: None,
@@ -6789,12 +6791,14 @@ impl NibiDesktopApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    match session_id.as_deref() {
+                    let plugins = match session_id.as_deref() {
                         Some(id) => client
                             .plugin_reference_catalog(&workspace, Some(id))
                             .or_else(|_| client.plugin_reference_catalog(&workspace, None)),
                         None => client.plugin_reference_catalog(&workspace, None),
-                    }
+                    };
+                    let files = crate::files::list_workspace_files(&workspace, 1500);
+                    (plugins, files)
                 })
                 .await;
             if let Some(entity) = this.upgrade() {
@@ -6803,7 +6807,9 @@ impl NibiDesktopApp {
                         app.mention_catalog_loading = None;
                     }
                     app.mention_catalog_key = Some(key);
-                    match result {
+                    let (plugins, files) = result;
+                    app.mention_files = files;
+                    match plugins {
                         Ok(value) => {
                             app.mention_plugin_catalog = parse_plugins(&value);
                             app.mention_catalog_error = None;
@@ -14726,6 +14732,39 @@ impl Render for NibiDesktopApp {
                                 .into_any_element(),
                         );
                     }
+                    for (index, file) in self
+                        .mention_files
+                        .iter()
+                        .filter(|file| {
+                            mentions::matches_query(&trigger.query, &[file.relative.as_str()])
+                        })
+                        .take(8)
+                        .enumerate()
+                    {
+                        let canonical = mentions::file_mention(&file.relative);
+                        let label = truncate_chars(&file.relative, 48);
+                        rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new(format!("mention-file-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label(format!("@{label}"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.apply_mention(canonical.clone(), window, cx);
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(if file.is_dir { "目录" } else { "文件" }),
+                                )
+                                .into_any_element(),
+                        );
+                    }
                     for (index, session) in self
                         .sessions
                         .iter()
@@ -14770,7 +14809,7 @@ impl Render for NibiDesktopApp {
                     } else if let Some(error) = &self.mention_catalog_error {
                         error.clone()
                     } else {
-                        "没有匹配的 Plugin 或对话。".to_owned()
+                        "没有匹配的 Plugin、文件或对话。".to_owned()
                     };
                     rows.push(
                         div()
@@ -14792,7 +14831,7 @@ impl Render for NibiDesktopApp {
                             div()
                                 .text_size(px(11.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child("引用 Plugin 或对话（@）"),
+                                .child("引用 Plugin、文件或对话（@）"),
                         )
                         .children(rows)
                         .into_any_element(),
