@@ -2,7 +2,7 @@ import { SidebarTooltipProvider } from "@/ControlHintTooltip.js";
 export { readProjectSidebarView } from "@/project-sidebar/view-preference.js";
 import { SortableProjects } from "@/project-sidebar/SortableProjects.js";
 export { ArchiveManagement } from "@/project-sidebar/ArchiveManagement.js";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
 import { TID_SIDEBAR } from "@nibi/shared/test-ids";
 import { remoteHostIdFromWorkspaceIdentity } from "@/project-sidebar/contract.js";
@@ -11,6 +11,7 @@ import type {
   VirtualProject,
   Theme,
   RemoteProjectHost,
+  TaskRevealTarget,
 } from "@/project-sidebar/contract.js";
 import { isLocale } from "@nibi/shared";
 import { useProjectPinIntent } from "@/project-sidebar/useProjectPinIntent.js";
@@ -36,6 +37,7 @@ import {
 } from "@/project-sidebar/view.js";
 import { TaskGroupedView } from "@/project-sidebar/TaskGroupedView.js";
 import { taskGroupKey } from "@/project-sidebar/grouped-view.js";
+import { matchesRevealTask, useRevealTaskInViewport } from "@/project-sidebar/task-reveal.js";
 import { ProjectTaskRows } from "@/project-sidebar/ProjectTaskRows.js";
 import {
   ProjectSidebarNode,
@@ -70,6 +72,7 @@ export type {
 export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebarProps) {
   const {
     tree: authoritativeTree,
+    factTree,
     directory,
     service,
     remoteService,
@@ -80,6 +83,8 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
     preferences,
     groups,
     deviceNames,
+    revealRequest,
+    finishReveal,
     hideProjectRowDeviceName,
   } = useProjectDirectory();
   const { tree, pin } = useProjectPinIntent(authoritativeTree);
@@ -90,7 +95,81 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
   const tabStore = useTabStoreApi();
   const setTheme = useNibiStore((state) => state.setTheme);
   const { view, setView } = preferences;
+  const sidebarRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const activeTask = useNibiSessionStore((state) =>
+    revealRequest
+      ? state.workspaces[props.workspaceIdentity?.trim() || props.workspacePath]?.activeTaskId
+      : null,
+  );
+  const revealRow =
+    revealRequest &&
+    revealRequest.view === view &&
+    view !== "unread" &&
+    activeTask &&
+    matchesRevealTask(
+      {
+        taskId: activeTask,
+        workspacePath: props.workspacePath,
+        workspaceIdentity: props.workspaceIdentity,
+      },
+      revealRequest.target,
+    )
+      ? (factTree.tasks.find(
+          (task) => !task.archived && matchesRevealTask(task, revealRequest.target),
+        ) ?? null)
+      : null;
+  const targetAddress = revealRow ? revealRequest?.target : undefined;
+  const targetHost = revealRow?.hostId;
+  const targetProject = revealRow?.projectId;
+  const targetPinned = revealRow?.pinned;
+  // 首发期间活动与标题会刷新行对象；只广播本次定位实际需要的稳定字段。
+  const revealTarget = useMemo<TaskRevealTarget | null>(
+    () =>
+      targetAddress &&
+      targetHost !== undefined &&
+      targetProject !== undefined &&
+      targetPinned !== undefined
+        ? { ...targetAddress, hostId: targetHost, projectId: targetProject, pinned: targetPinned }
+        : null,
+    [targetAddress, targetHost, targetProject, targetPinned],
+  );
+  const revealProject =
+    view === "projects" && revealTarget && !revealTarget.pinned && revealTarget.projectId
+      ? authoritativeTree.projects.find(
+          (project) =>
+            !project.deleted &&
+            project.id === revealTarget.projectId &&
+            project.hostId === revealTarget.hostId,
+        )
+      : undefined;
+  const completeReveal = useCallback(() => {
+    if (revealRequest) finishReveal(revealRequest);
+  }, [revealRequest, finishReveal]);
+  useLayoutEffect(() => {
+    if (!revealRequest) return;
+    if (
+      !revealTarget ||
+      (view === "projects" &&
+        revealTarget.projectId &&
+        !revealTarget.pinned &&
+        (!revealProject || availability.get(projectKey(revealProject))?.online === false))
+    ) {
+      completeReveal();
+      return;
+    }
+    if (revealProject && !preferences.isExpanded(revealProject))
+      preferences.setExpanded(revealProject, true);
+  }, [revealRequest, revealTarget, revealProject, availability, preferences, view, completeReveal]);
+  // 分组接纳独立于首发屏障；等真实分组投影出现，不先滚到临时顶层行。
+  const groupReady =
+    view !== "grouped" ||
+    !revealTarget ||
+    revealTarget.pinned ||
+    !revealRequest?.expectedGroupId ||
+    groups.parents.get(taskGroupKey(revealTarget)) === revealRequest.expectedGroupId;
+  const reveal = groupReady ? revealTarget : null;
+  useRevealTaskInViewport(sidebarRef, scrollRef, reveal, Boolean(revealRequest), completeReveal);
   const [groupedToolbar, setGroupedToolbar] = useState<HTMLDivElement | null>(null);
   const [groupedSticky, setGroupedSticky] = useState<HTMLDivElement | null>(null);
   const [editor, setEditor] = useState<{ project: VirtualProject | null } | null>(null);
@@ -150,6 +229,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       : null;
   const taskPresentation = useMemo(
     () => ({
+      revealTask: reveal,
       isWebRemoteControl: props.isWebRemoteControl,
       activeWorkspaceKey: props.workspaceIdentity?.trim() || props.workspacePath,
       mobileActiveTaskKey,
@@ -157,6 +237,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       onOpenTaskFiles: openTaskFiles,
     }),
     [
+      reveal,
       props.isWebRemoteControl,
       props.workspacePath,
       props.workspaceIdentity,
@@ -256,7 +337,11 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
   return (
     <ProjectTaskListContext.Provider value={taskPresentation}>
       <SidebarTooltipProvider>
-        <aside data-testid={TID_SIDEBAR} className="flex h-full min-h-0 flex-col overflow-hidden">
+        <aside
+          ref={sidebarRef}
+          data-testid={TID_SIDEBAR}
+          className="flex h-full min-h-0 flex-col overflow-hidden"
+        >
           {props.hideTopSpacer ? (
             <div className="h-1 shrink-0" />
           ) : (
@@ -440,11 +525,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
               onClose={() => setWorktreeProject(null)}
               onOpenTask={(task) => {
                 setWorktreeProject(null);
-                onSelectTask(
-                  task.workspacePath,
-                  task.taskId,
-                  task.workspaceIdentity,
-                );
+                onSelectTask(task.workspacePath, task.taskId, task.workspaceIdentity);
               }}
             />
           ) : null}

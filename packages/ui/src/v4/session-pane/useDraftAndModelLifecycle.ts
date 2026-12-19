@@ -183,6 +183,7 @@ export function useDraftAndModelLifecycle(options: UseDraftAndModelLifecycleOpti
 
   const commitCreatedTask = projectDirectory?.commitCreatedTask;
   const refreshTaskGroups = projectDirectory?.groups.refresh;
+  const revealTask = projectDirectory?.revealTask;
   const draftNavigation = useMemo(
     () => ({ controller: new AbortController() }),
     [workspaceKey, sessionId],
@@ -224,6 +225,15 @@ export function useDraftAndModelLifecycle(options: UseDraftAndModelLifecycleOpti
       taskGroupId?: string | null,
     ) => {
       if (messageId) reportDraftCreated(createdSessionId, createSource ?? "session", messageId);
+      let cancelGroupReveal: (() => void) | undefined;
+      let groupPlacementFailed = false;
+      const requestReveal = () => {
+        cancelGroupReveal = revealTask?.(
+          { taskId: createdSessionId, workspacePath, workspaceIdentity },
+          taskGroupId,
+        );
+        if (groupPlacementFailed) cancelGroupReveal?.();
+      };
       const commit = () => {
         // Bug 根因：Session 打开埋点只衡量已有 Session，但草稿首发过去会把新建/预热提升的
         // sessionId 直接交给同一 hook。预热 lease 还保留草稿期的 startedAt 与空 snapshot timing，
@@ -264,6 +274,8 @@ export function useDraftAndModelLifecycle(options: UseDraftAndModelLifecycleOpti
                   // 分组结构是独立投影；重读迟滞不能延长已接受首发或组织写入的完成时间。
                   void refreshTaskGroups?.();
                 } catch (cause) {
+                  groupPlacementFailed = true;
+                  cancelGroupReveal?.();
                   // 会话已创建；组织失败不能向发送层抛错，否则会诱导用户再发一次。
                   // 重试闭包只持有这次创建的地址和 placement，绝不调用 createSession。
                   logger.error("[task-groups] 新任务归属提交失败", cause);
@@ -284,7 +296,7 @@ export function useDraftAndModelLifecycle(options: UseDraftAndModelLifecycleOpti
         // 不 await：目录确认失败或行迟迟不出现都不能反向卡住已 accepted 的首发。
         void commitCreatedTask(
           { taskId: createdSessionId, workspacePath, workspaceIdentity },
-          () => undefined,
+          requestReveal,
           draftNavigation.controller.signal,
           organize,
         ).catch((error) => {
@@ -292,6 +304,7 @@ export function useDraftAndModelLifecycle(options: UseDraftAndModelLifecycleOpti
           logger.warn("[v4-pane] 首发目录确认失败，不影响已 accepted 的会话", error);
         });
       } else {
+        requestReveal();
         void organize?.();
       }
     },
@@ -299,6 +312,7 @@ export function useDraftAndModelLifecycle(options: UseDraftAndModelLifecycleOpti
       commitCreatedTask,
       baseWorkspaceServices.taskGroupService,
       refreshTaskGroups,
+      revealTask,
       intl,
       draftNavigation,
       reportDraftCreated,

@@ -1,7 +1,17 @@
 import { useSourceServerDisplayNames } from "@/hooks/useSourceServerDisplayNames.js";
 import { useSettings } from "@/hooks/useSettingService.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { countProjectTreeUnreadTasks } from "@/project-sidebar/view.js";
 import { useProjectTree } from "@/project-sidebar/useProjectTree.js";
@@ -9,6 +19,11 @@ import { useProjectSidebarPreferences } from "@/project-sidebar/useProjectSideba
 import { useNibiStoreWithDefault } from "@/store/StoreProvider.js";
 import { useTaskGroups } from "@/project-sidebar/useTaskGroups.js";
 import { selectSortedProjects } from "@/project-sidebar/view.js";
+import type { ProjectTaskRef, TaskRevealRequest } from "@/project-sidebar/contract.js";
+import { useTabStoreApi } from "@/store/TabStoreProvider.js";
+import { isWorkspaceTab } from "@/store/tabStore.js";
+import { useNibiSessionStore } from "@/store/nibiSessionStore.js";
+import { matchesRevealTask } from "@/project-sidebar/task-reveal.js";
 
 function useDirectoryState(isDesktop: boolean, hideProjectRowDeviceName: boolean) {
   const result = useProjectTree(isDesktop);
@@ -24,6 +39,63 @@ function useDirectoryState(isDesktop: boolean, hideProjectRowDeviceName: boolean
     result.loading,
     result.availability,
   );
+  const [revealRequest, setRevealRequest] = useState<TaskRevealRequest | null>(null);
+  const tabs = useTabStoreApi();
+  const viewRef = useRef(preferences.view);
+  useLayoutEffect(() => {
+    viewRef.current = preferences.view;
+  }, [preferences.view]);
+  const isActiveRevealTarget = useCallback(
+    (target: ProjectTaskRef) => {
+      const { activeTabId, tabs: openTabs } = tabs.getState();
+      const tab = openTabs.find((item) => item.id === activeTabId);
+      if (!tab || !isWorkspaceTab(tab)) return false;
+      const activeTaskId = useNibiSessionStore
+        .getState()
+        .getWorkspaceState(tab.workspacePath, tab.workspaceIdentity).activeTaskId;
+      return Boolean(
+        activeTaskId &&
+        matchesRevealTask(
+          {
+            taskId: activeTaskId,
+            workspacePath: tab.workspacePath,
+            workspaceIdentity: tab.workspaceIdentity,
+          },
+          target,
+        ),
+      );
+    },
+    [tabs],
+  );
+  const finishReveal = useCallback((request: TaskRevealRequest) => {
+    setRevealRequest((current) => (current === request ? null : current));
+  }, []);
+  const revealTask = useCallback(
+    (target: ProjectTaskRef, expectedGroupId?: string | null) => {
+      // 分屏后台首发或被拒绝的导航不能覆盖当前会话的定位意图。
+      if (!isActiveRevealTarget(target) || viewRef.current === "unread") return;
+      const request = { target, view: viewRef.current, expectedGroupId };
+      setRevealRequest(request);
+      // 仅等待分组归属的定位需要组织失败取消；不干扰其他视图已可用的定位。
+      if (request.view === "grouped" && expectedGroupId) return () => finishReveal(request);
+    },
+    [isActiveRevealTarget, finishReveal],
+  );
+  useLayoutEffect(() => {
+    if (!revealRequest) return;
+    // 设置页或手机详情可能卸载侧栏；取消资格仍由常驻目录 owner 判断。
+    const check = () => {
+      if (!isActiveRevealTarget(revealRequest.target) || viewRef.current !== revealRequest.view)
+        finishReveal(revealRequest);
+    };
+    const unsubscribeTabs = tabs.subscribe(check);
+    const unsubscribeSessions = useNibiSessionStore.subscribe(check);
+    check();
+    return () => {
+      unsubscribeTabs();
+      unsubscribeSessions();
+    };
+  }, [revealRequest, preferences.view, tabs, isActiveRevealTarget, finishReveal]);
   const projects = useMemo(() => {
     const sorted = preferences.sort(sortedProjects);
     return [...sorted.filter((p) => p.pinned), ...sorted.filter((p) => !p.pinned)];
@@ -36,10 +108,23 @@ function useDirectoryState(isDesktop: boolean, hideProjectRowDeviceName: boolean
       projects,
       groups,
       deviceNames,
+      revealRequest,
+      revealTask,
+      finishReveal,
       // 只控制项目行文字；悬停详情仍从 deviceNames/deviceLabel 读取完整设备名。
       hideProjectRowDeviceName,
     }),
-    [result, preferences, projects, groups, deviceNames, hideProjectRowDeviceName],
+    [
+      result,
+      preferences,
+      projects,
+      groups,
+      deviceNames,
+      revealRequest,
+      revealTask,
+      finishReveal,
+      hideProjectRowDeviceName,
+    ],
   );
 }
 const Context = createContext<ReturnType<typeof useDirectoryState> | null>(null);
