@@ -1042,7 +1042,9 @@ mod tests {
         let dir = temp_config("write");
         let logger = Logger::new(&dir);
         logger.info("test", "token=topsecret hello");
-        let file = logger.log_dir().join(local_now().date_file_name());
+        let today = local_now();
+        let today_file = today.date_file_name();
+        let file = logger.log_dir().join(&today_file);
         let content = std::fs::read_to_string(&file).expect("daily log");
         assert!(content.contains("[INFO]"));
         assert!(content.contains("[test]"));
@@ -1051,18 +1053,10 @@ mod tests {
 
         std::fs::write(logger.log_dir().join("2020-01-01.log"), "old").unwrap();
         std::fs::write(logger.log_dir().join("notes.txt"), "keep").unwrap();
-        let today = DateTimeParts {
-            year: 2026,
-            month: 12,
-            day: 20,
-            hour: 12,
-            minute: 0,
-            second: 0,
-        };
         logger.cleanup_old_logs_before(today, 14);
         assert!(!logger.log_dir().join("2020-01-01.log").exists());
         assert!(logger.log_dir().join("notes.txt").exists());
-        assert!(logger.log_dir().join("2026-12-20.log").exists());
+        assert!(logger.log_dir().join(&today_file).exists());
 
         logger.record_crash("panic at x: secret_token=boom");
         let crash =
