@@ -242,6 +242,58 @@ impl KernelClient {
         )
     }
 
+    pub fn switch_collaboration_mode(
+        &self,
+        session_id: &str,
+        mode: &str,
+        base_revision: u64,
+    ) -> Result<Value, String> {
+        self.cas_session_command(
+            session_id,
+            "switchCollaborationMode",
+            json!({"mode": mode}),
+            base_revision,
+            "切换模式",
+        )
+    }
+
+    pub fn switch_model_config(
+        &self,
+        session_id: &str,
+        provider: &str,
+        model: &str,
+        thought: &str,
+        base_revision: u64,
+    ) -> Result<Value, String> {
+        self.cas_session_command(
+            session_id,
+            "switchModelConfig",
+            json!({"provider": provider, "model": model, "thought": thought}),
+            base_revision,
+            "切换模型",
+        )
+    }
+
+    fn cas_session_command(
+        &self,
+        session_id: &str,
+        kind: &str,
+        payload: Value,
+        base_revision: u64,
+        action: &str,
+    ) -> Result<Value, String> {
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "baseRevision": base_revision,
+            "type": kind,
+            "payload": payload,
+            "issuedAt": now_millis(),
+        });
+        self.command_ack(command, action)
+    }
+
     fn session_command(
         &self,
         session_id: &str,
@@ -257,6 +309,10 @@ impl KernelClient {
             "payload": payload,
             "issuedAt": now_millis(),
         });
+        self.command_ack(command, action)
+    }
+
+    fn command_ack(&self, command: Value, action: &str) -> Result<Value, String> {
         let ack = self.request("v4/command", command)?;
         match ack["status"].as_str() {
             Some("accepted" | "duplicate" | "noop") => Ok(ack),

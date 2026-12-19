@@ -43,6 +43,7 @@ pub struct ConversationState {
     pub phase: String,
     pub title: String,
     pub control: Value,
+    pub config: Value,
     pub pending_interactions: Vec<Value>,
     pub rows: BTreeMap<u64, Value>,
 }
@@ -73,6 +74,7 @@ impl ConversationState {
             self.title = title.to_owned();
         }
         self.control = snapshot["control"].clone();
+        self.config = snapshot["config"].clone();
         self.pending_interactions = snapshot["pendingInteractions"]
             .as_array()
             .cloned()
@@ -132,6 +134,10 @@ impl ConversationState {
                         self.control = control.clone();
                         changed = true;
                     }
+                    if let Some(config) = patch.get("config") {
+                        self.config = config.clone();
+                        changed = true;
+                    }
                     if let Some(pending) = patch.get("pendingInteractions") {
                         self.pending_interactions = pending.as_array().cloned().unwrap_or_default();
                         changed = true;
@@ -151,6 +157,50 @@ impl ConversationState {
 
     pub fn can_stop(&self) -> bool {
         self.control["canStop"].as_bool().unwrap_or(false)
+    }
+
+    pub fn provider(&self) -> &str {
+        self.config["provider"].as_str().unwrap_or_default()
+    }
+
+    pub fn model(&self) -> &str {
+        self.config["model"].as_str().unwrap_or_default()
+    }
+
+    pub fn thought(&self) -> &str {
+        self.config["thought"].as_str().unwrap_or_default()
+    }
+
+    pub fn thought_levels(&self) -> Vec<String> {
+        self.config["thoughtLevels"]
+            .as_array()
+            .map(|levels| {
+                levels
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn collaboration_mode(&self) -> String {
+        let mode = self.config["mode"].as_str().unwrap_or("build");
+        if mode == "build" && self.config["planEnabled"].as_bool() == Some(true) {
+            "plan".to_owned()
+        } else {
+            mode.to_owned()
+        }
+    }
+
+    pub fn model_label(&self) -> String {
+        let provider = self.provider().trim();
+        let model = self.model().trim();
+        if provider.is_empty() || model.is_empty() {
+            "未选择模型".to_owned()
+        } else {
+            format!("{provider}/{model}")
+        }
     }
 
     pub fn phase_label(&self) -> &'static str {
@@ -306,6 +356,14 @@ mod tests {
             "logEpoch": "epoch-1",
             "control": {"phase": "completedSuccess", "canStop": false},
             "meta": {"title": "测试会话"},
+            "config": {
+                "provider": "nibi",
+                "model": "glm-5",
+                "thought": "high",
+                "thoughtLevels": ["low", "high"],
+                "mode": "build",
+                "planEnabled": false
+            },
             "pendingInteractions": [{"interactionId": "int_1", "kind": "permission"}],
             "rows": {
                 "window": [
@@ -318,6 +376,9 @@ mod tests {
         assert_eq!(state.title, "测试会话");
         assert_eq!(state.phase_label(), "已完成");
         assert!(!state.can_stop());
+        assert_eq!(state.model_label(), "nibi/glm-5");
+        assert_eq!(state.thought_levels(), vec!["low", "high"]);
+        assert_eq!(state.collaboration_mode(), "build");
         assert_eq!(state.pending_interactions.len(), 1);
         let markdown = state.markdown();
         assert!(markdown.contains("### 你"));
@@ -328,6 +389,14 @@ mod tests {
             {"op": "state.updated", "patch": {
                 "revision": 3,
                 "control": {"phase": "running", "canStop": true},
+                "config": {
+                    "provider": "nibi",
+                    "model": "glm-5",
+                    "thought": "max",
+                    "thoughtLevels": ["low", "high"],
+                    "mode": "build",
+                    "planEnabled": true
+                },
                 "pendingInteractions": [],
                 "meta": {"title": "新标题"}
             }},
@@ -337,6 +406,8 @@ mod tests {
         assert_eq!(state.revision, 3);
         assert_eq!(state.title, "新标题");
         assert_eq!(state.phase_label(), "运行中");
+        assert_eq!(state.thought(), "max");
+        assert_eq!(state.collaboration_mode(), "plan");
         assert!(state.can_stop());
         assert!(state.pending_interactions.is_empty());
         let markdown = state.markdown();

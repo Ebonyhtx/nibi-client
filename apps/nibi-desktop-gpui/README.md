@@ -29,4 +29,5 @@ cargo run
 - 输入框通过 `v4/command` 发送 `sendText`；草稿态首条输入走 `createSession.firstInput` 创建会话并订阅。
 - 侧栏支持新建任务、切换会话与切换工作区（读取 `setting.json` 的 `recentProjects` / `lastWorkspaceSession`）；运行中可发送 `stop`。
 - 交互卡片：权限请求（允许一次/始终允许/拒绝/完全访问）、AskUserQuestion / ExitPlanMode 选项与自由文本回答（`resolveInteraction`）。
-- 尚待迁移：模型与权限模式选择、多选问答与自动结束计时、附件与面板、设置与主题切换。
+- 输入区配置条：显示当前模型，支持切换权限/协作模式（`switchCollaborationMode`）与思考档位（`switchModelConfig`）。
+- 尚待迁移：跨模型选择（需要 Provider 目录）、多选问答与自动结束计时、附件与面板、设置与主题切换。

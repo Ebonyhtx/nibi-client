@@ -44,6 +44,7 @@ pub struct NibiDesktopApp {
     draft_mode: bool,
     sending: bool,
     stopping: bool,
+    config_busy: bool,
     interaction_busy: Option<String>,
     interaction_answers: BTreeMap<String, String>,
     status_notice: Option<String>,
@@ -97,6 +98,7 @@ impl NibiDesktopApp {
             draft_mode: false,
             sending: false,
             stopping: false,
+            config_busy: false,
             interaction_busy: None,
             interaction_answers: BTreeMap::new(),
             status_notice: None,
@@ -180,6 +182,7 @@ impl NibiDesktopApp {
         self.draft_mode = false;
         self.sending = false;
         self.stopping = false;
+        self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.conversation_state = ConversationState::default();
@@ -218,6 +221,7 @@ impl NibiDesktopApp {
         self.draft_mode = false;
         self.selected_session = Some(session_id.clone());
         self.conversation_state.reset_for(&session_id);
+        self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.status_notice = None;
@@ -322,6 +326,7 @@ impl NibiDesktopApp {
         self.draft_mode = true;
         self.selected_session = None;
         self.conversation_state = ConversationState::default();
+        self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.status_notice = None;
@@ -501,6 +506,72 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn run_config_command<F>(&mut self, action: &'static str, cx: &mut Context<Self>, send: F)
+    where
+        F: FnOnce(Arc<KernelClient>, String, u64) -> Result<Value, String> + Send + 'static,
+    {
+        if self.config_busy {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.status_notice = Some("请先打开一个会话，再切换模型或模式。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        let generation = self.kernel_generation;
+        let revision = self.conversation_state.revision;
+        self.config_busy = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { send(client, session_id, revision) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.config_busy = false;
+                    if let Err(error) = result {
+                        app.status_notice = Some(format!("{action}失败：{error}"));
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn set_collaboration_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        let mode = mode.to_owned();
+        self.run_config_command("切换模式", cx, move |client, session_id, revision| {
+            client.switch_collaboration_mode(&session_id, &mode, revision)
+        });
+    }
+
+    fn set_thought_level(&mut self, thought: &str, cx: &mut Context<Self>) {
+        let provider = self.conversation_state.provider().to_owned();
+        let model = self.conversation_state.model().to_owned();
+        if provider.is_empty() || model.is_empty() {
+            self.status_notice = Some("当前会话还没有选择模型。".to_owned());
+            cx.notify();
+            return;
+        }
+        let thought = thought.to_owned();
+        self.run_config_command(
+            "切换思考强度",
+            cx,
+            move |client, session_id, revision| {
+                client.switch_model_config(&session_id, &provider, &model, &thought, revision)
+            },
+        );
+    }
+
     fn sync_selected_title(&mut self) {
         let Some(session_id) = self.selected_session.clone() else {
             return;
@@ -642,6 +713,26 @@ fn workspace_display_name(workspace: &Path) -> String {
         .unwrap_or_else(|| workspace.display().to_string())
 }
 
+const COLLABORATION_MODES: [(&str, &str); 5] = [
+    ("build", "变更前确认"),
+    ("edit", "自动编辑"),
+    ("plan", "计划模式"),
+    ("guarded", "自主模式"),
+    ("yolo", "完全访问"),
+];
+
+fn thought_label(level: &str) -> &str {
+    match level {
+        "minimal" => "极简",
+        "low" => "低",
+        "medium" => "中",
+        "high" => "高",
+        "xhigh" => "超高",
+        "max" => "最高",
+        _ => level,
+    }
+}
+
 fn interaction_option_button(label: String, primary: bool, disabled: bool, id: String) -> Button {
     let button = Button::new(id).label(label).disabled(disabled);
     if primary {
@@ -709,6 +800,61 @@ impl Render for NibiDesktopApp {
             .and_then(|name| name.to_str())
             .unwrap_or("本地工作区")
             .to_owned();
+
+        let config_controls_enabled = self.selected_session.is_some()
+            && !draft_mode
+            && !self.config_busy
+            && !sending
+            && !stopping;
+        let model_label = self.conversation_state.model_label();
+        let thought_levels = self.conversation_state.thought_levels();
+        let current_thought = self.conversation_state.thought().to_owned();
+        let current_mode = self.conversation_state.collaboration_mode();
+        let mut thought_buttons: Vec<AnyElement> = Vec::new();
+        for (index, level) in thought_levels.iter().enumerate() {
+            let active = level == &current_thought;
+            let level_for_click = level.clone();
+            let button = Button::new(format!("thought-{index}"))
+                .compact()
+                .label(thought_label(level));
+            let button = if active {
+                button
+                    .primary()
+                    .bg(rgb(theme::PRIMARY))
+                    .text_color(rgb(theme::PRIMARY_FOREGROUND))
+            } else {
+                button.ghost()
+            };
+            thought_buttons.push(
+                button
+                    .disabled(!config_controls_enabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_thought_level(&level_for_click, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let mut mode_buttons: Vec<AnyElement> = Vec::new();
+        for (mode, label) in COLLABORATION_MODES {
+            let active = current_mode == mode;
+            let button = Button::new(format!("mode-{mode}")).compact().label(label);
+            let button = if active {
+                button
+                    .secondary()
+                    .bg(rgb(theme::ACCENT))
+                    .text_color(rgb(theme::INK))
+            } else {
+                button.ghost()
+            };
+            mode_buttons.push(
+                button
+                    .disabled(!config_controls_enabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_collaboration_mode(mode, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
 
         let pending_interactions = self.conversation_state.pending_interactions.clone();
         let interaction_busy = self.interaction_busy.clone();
@@ -1205,6 +1351,49 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_2()
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    h_flex()
+                                                        .gap_1()
+                                                        .items_center()
+                                                        .min_w_0()
+                                                        .child(
+                                                            div()
+                                                                .max_w(px(200.))
+                                                                .overflow_hidden()
+                                                                .text_ellipsis()
+                                                                .text_size(px(11.))
+                                                                .text_color(rgb(theme::INK_SUBTLE))
+                                                                .child(format!(
+                                                                    "模型 · {model_label}"
+                                                                )),
+                                                        )
+                                                        .when(
+                                                            !thought_buttons.is_empty(),
+                                                            |this| {
+                                                                this.child(
+                                                                    div()
+                                                                        .text_size(px(11.))
+                                                                        .text_color(rgb(
+                                                                            theme::INK_SUBTLE,
+                                                                        ))
+                                                                        .child("思考"),
+                                                                )
+                                                                .children(thought_buttons)
+                                                            },
+                                                        ),
+                                                )
+                                                .child(
+                                                    h_flex()
+                                                        .gap_1()
+                                                        .items_center()
+                                                        .children(mode_buttons),
+                                                ),
+                                        )
                                         .child(
                                             Textarea::new(&self.composer)
                                                 .appearance(false)
