@@ -462,6 +462,10 @@ impl KernelClient {
         self.request("session/debug", json!({"sessionId": session_id}))
     }
 
+    pub fn child_processes(&self) -> Result<Value, String> {
+        self.request("process/childProcesses", json!({}))
+    }
+
     pub fn conversation_plans(&self, session_id: &str) -> Result<Value, String> {
         self.request("v4/conversation/plans", json!({"sessionId": session_id}))
     }

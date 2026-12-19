@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::account::{self, LoginOutcome};
 use crate::attachments::{AttachmentPreview, load_preview as load_attachment_preview};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
-use crate::debug::{SessionDebug, parse_session_debug};
+use crate::debug::{ChildProcessEntry, SessionDebug, parse_child_processes, parse_session_debug};
 use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace_hook_admission};
 use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, default_workspace, recent_workspaces,
@@ -89,6 +89,7 @@ pub struct NibiDesktopApp {
     debug_loading: bool,
     debug_error: Option<String>,
     debug_snapshot: SessionDebug,
+    debug_processes: Vec<ChildProcessEntry>,
     artifact_panel_open: bool,
     subagent_panel_open: bool,
     subagent_loading: bool,
@@ -284,6 +285,7 @@ impl NibiDesktopApp {
             debug_loading: false,
             debug_error: None,
             debug_snapshot: SessionDebug::default(),
+            debug_processes: Vec::new(),
             artifact_panel_open: false,
             subagent_panel_open: false,
             subagent_loading: false,
@@ -2438,6 +2440,7 @@ impl NibiDesktopApp {
         self.debug_loading = false;
         self.debug_error = None;
         self.debug_snapshot = SessionDebug::default();
+        self.debug_processes.clear();
     }
 
     fn toggle_debug_panel(&mut self, cx: &mut Context<Self>) {
@@ -2478,7 +2481,12 @@ impl NibiDesktopApp {
                 .background_executor()
                 .spawn(async move {
                     let value = client.session_debug(&session_for_call)?;
-                    Ok::<_, String>(parse_session_debug(&value))
+                    let snapshot = parse_session_debug(&value);
+                    let processes = client
+                        .child_processes()
+                        .map(|value| parse_child_processes(&value))
+                        .unwrap_or_default();
+                    Ok::<_, String>((snapshot, processes))
                 })
                 .await;
             if let Some(entity) = this.upgrade() {
@@ -2490,8 +2498,9 @@ impl NibiDesktopApp {
                     }
                     app.debug_loading = false;
                     match result {
-                        Ok(snapshot) => {
+                        Ok((snapshot, processes)) => {
                             app.debug_snapshot = snapshot;
+                            app.debug_processes = processes;
                             app.debug_error = None;
                         }
                         Err(error) => {
@@ -6798,6 +6807,49 @@ impl Render for NibiDesktopApp {
                     })
                     .collect();
                 sections.push(v_flex().gap_2().children(cards).into_any_element());
+            }
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!("MCP 子进程 · {}", self.debug_processes.len()))
+                    .into_any_element(),
+            );
+            if self.debug_processes.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("暂无运行中的 MCP 子进程。")
+                        .into_any_element(),
+                );
+            } else {
+                let process_cards: Vec<AnyElement> = self
+                    .debug_processes
+                    .iter()
+                    .map(|process| {
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_bold()
+                                    .child(process.server_name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(process.label()),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
+                sections.push(v_flex().gap_2().children(process_cards).into_any_element());
             }
             Some(
                 v_flex()

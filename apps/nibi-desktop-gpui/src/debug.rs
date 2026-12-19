@@ -230,10 +230,85 @@ pub fn parse_session_debug(value: &Value) -> SessionDebug {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChildProcessEntry {
+    pub pid: u64,
+    pub server_name: String,
+    pub mcp_source: String,
+    pub plugin_name: Option<String>,
+}
+
+impl ChildProcessEntry {
+    pub fn label(&self) -> String {
+        let mut parts = vec![self.server_name.clone(), format!("PID {}", self.pid)];
+        if !self.mcp_source.is_empty() {
+            parts.push(format!("来源 {}", self.mcp_source));
+        }
+        if let Some(plugin) = &self.plugin_name {
+            parts.push(format!("插件 {plugin}"));
+        }
+        parts.join(" · ")
+    }
+}
+
+pub fn parse_child_processes(value: &Value) -> Vec<ChildProcessEntry> {
+    value["processes"]
+        .as_array()
+        .map(|processes| {
+            processes
+                .iter()
+                .filter_map(|process| {
+                    let pid = process["pid"].as_u64()?;
+                    let server_name = process["serverName"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("MCP 服务器")
+                        .to_owned();
+                    Some(ChildProcessEntry {
+                        pid,
+                        server_name,
+                        mcp_source: process["mcpSource"].as_str().unwrap_or_default().to_owned(),
+                        plugin_name: process["pluginName"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_owned),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_session_debug;
+    use super::{parse_child_processes, parse_session_debug};
     use serde_json::json;
+
+    #[test]
+    fn parses_mcp_child_processes() {
+        let processes = parse_child_processes(&json!({
+            "processes": [
+                {
+                    "pid": 4242,
+                    "serverName": "filesystem",
+                    "mcpSource": "workspace-config",
+                    "pluginName": "office"
+                },
+                {"pid": 7, "serverName": " ", "mcpSource": "session"},
+                {"serverName": "missing-pid"}
+            ]
+        }));
+        assert_eq!(processes.len(), 2);
+        assert_eq!(
+            processes[0].label(),
+            "filesystem · PID 4242 · 来源 workspace-config · 插件 office"
+        );
+        assert_eq!(processes[1].server_name, "MCP 服务器");
+        assert_eq!(processes[1].plugin_name, None);
+        assert!(parse_child_processes(&json!(null)).is_empty());
+    }
 
     #[test]
     fn parses_rounds_network_entries_and_cache() {
