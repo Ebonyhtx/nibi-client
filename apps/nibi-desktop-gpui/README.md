@@ -38,5 +38,5 @@ cargo run
 - 顶栏「改动」面板汇总会话各轮的文件改动摘要（轮头 `fileChanges`），选中某一轮后读取 `v4/conversation/fileChanges` 展示逐文件增删行、写入次数/工具与补丁预览（长补丁截断提示）；可回退轮次同时读取 `v4/conversation/fileRewindPreview`，列出可安全回退 / 无法回退 / 将忽略的文件，并在二次确认后通过 `applyFileRewind` 仅回退文件（不改聊天记录）。
 - 内核进程退出或存储启动失败时，顶栏显示错误状态与「重连」按钮，重置本页会话状态并重新拉起内核。
 - 侧栏标题区「工作流」按钮打开工作流面板：按「项目 / 全局」范围读取 `workflows/list` 与 `workflows/runs`，展示已保存工作流（含无法解析条目）与最近 30 条运行历史（状态、停止原因、Token、产物数、相对时间），运行归属当前已列出的会话时可直接打开该会话。
-- 顶栏「Provider」面板读取 `nibi-rs provider list --json`（经本机 CLI 合并内置与个人规则），展示 Provider 状态/协议/模型清单；可从嵌入的内置模板目录（`config/provider/nibi-builtin.json`，37 个模板）按模板添加、通过 stdin 传递 API Key 更新密钥、设为默认（`provider use`）以及二段确认删除个人 Provider。
+- 顶栏「Provider」面板读取 `nibi-rs provider list --json`（经本机 CLI 合并内置与个人规则），展示 Provider 状态/协议/模型清单；可从嵌入的内置模板目录（`config/provider/nibi-builtin.json`，37 个模板）按模板添加、通过 stdin 传递 API Key 更新密钥、设为默认（`provider use`）以及二段确认删除个人 Provider；个人 Provider 可用「测试」按首个模型调用 `provider/testModelConnectivity` 做一次 1 token 连通性探测。
 - 尚待迁移：账号 overlay、产物面板、登录与远控。

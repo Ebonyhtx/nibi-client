@@ -87,6 +87,7 @@ pub struct NibiDesktopApp {
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
+    provider_testing: Option<String>,
     provider_error: Option<String>,
     provider_notice: Option<String>,
     providers: Vec<ProviderEntry>,
@@ -245,6 +246,7 @@ impl NibiDesktopApp {
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
+            provider_testing: None,
             provider_error: None,
             provider_notice: None,
             providers: Vec::new(),
@@ -348,6 +350,7 @@ impl NibiDesktopApp {
         self.workflow_runs = WorkflowRuns::default();
         self.provider_loading = false;
         self.provider_mutating = false;
+        self.provider_testing = None;
         self.kernel_status = KernelStatus::Starting;
         self.set_markdown("正在重新连接 Rust 内核…", cx);
         self.start_kernel(cx);
@@ -518,6 +521,7 @@ impl NibiDesktopApp {
         self.workflow_runs = WorkflowRuns::default();
         self.provider_loading = false;
         self.provider_mutating = false;
+        self.provider_testing = None;
         self.kernel_status = KernelStatus::Starting;
         self.set_markdown("正在连接 Rust 内核…", cx);
         self.start_kernel(cx);
@@ -1618,6 +1622,61 @@ impl NibiDesktopApp {
             self.provider_key_input
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
+        cx.notify();
+    }
+
+    fn test_provider_connectivity(
+        &mut self,
+        provider_id: String,
+        model_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.provider_testing.is_some() {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.provider_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        let provider_for_check = provider_id.clone();
+        self.provider_testing = Some(provider_id.clone());
+        self.provider_error = None;
+        self.provider_notice = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.test_model_connectivity(&workspace, &provider_id, &model_id)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.provider_testing.as_deref() != Some(provider_for_check.as_str())
+                    {
+                        return;
+                    }
+                    app.provider_testing = None;
+                    match result {
+                        Ok(_) => {
+                            app.provider_notice =
+                                Some(format!("{provider_for_check} 连通性测试通过。"));
+                            app.provider_error = None;
+                        }
+                        Err(error) => {
+                            app.provider_error =
+                                Some(format!("{provider_for_check} 连通性测试失败：{error}"));
+                            app.provider_notice = None;
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -4339,6 +4398,10 @@ impl Render for NibiDesktopApp {
                 let use_id = provider.id.clone();
                 let key_id = provider.id.clone();
                 let remove_id = provider.id.clone();
+                let test_id = provider.id.clone();
+                let test_model = provider.models.first().cloned();
+                let can_test = test_model.is_some();
+                let testing = self.provider_testing.as_deref() == Some(provider.id.as_str());
                 let confirming =
                     self.provider_confirm_remove.as_deref() == Some(provider.id.as_str());
                 let title = if provider.name.is_empty() {
@@ -4418,6 +4481,23 @@ impl Render for NibiDesktopApp {
                                                 .disabled(busy)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.set_default_provider(use_id.clone(), cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new(format!("provider-test-{}", provider.id))
+                                                .ghost()
+                                                .compact()
+                                                .label(if testing { "测试中…" } else { "测试" })
+                                                .tooltip("向该 Provider 的首个模型发送一次 1 token 探测请求")
+                                                .disabled(busy || testing || !can_test)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if let Some(model_id) = test_model.clone() {
+                                                        this.test_provider_connectivity(
+                                                            test_id.clone(),
+                                                            model_id,
+                                                            cx,
+                                                        );
+                                                    }
                                                 })),
                                         )
                                         .child(

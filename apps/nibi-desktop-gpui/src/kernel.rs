@@ -573,6 +573,21 @@ impl KernelClient {
         )
     }
 
+    pub fn test_model_connectivity(
+        &self,
+        workspace: &Path,
+        provider_id: &str,
+        model_id: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "provider/testModelConnectivity",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "selection": {"providerId": provider_id, "modelId": model_id},
+            }),
+        )
+    }
+
     pub fn mcp_list(&self, workspace: &Path, connect: bool) -> Result<Value, String> {
         self.request(
             "mcp/list",
