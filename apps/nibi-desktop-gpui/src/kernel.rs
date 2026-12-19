@@ -562,25 +562,84 @@ fn resolve_response(pending: &PendingResponses, id: &Value, message: &Value) {
     let _ = sender.send(result);
 }
 
+fn runtime_preferences_result(settings: Option<&Value>, params: &Value) -> Value {
+    let settings = settings.unwrap_or(&Value::Null);
+    let scope = params["scope"]
+        .as_str()
+        .unwrap_or("runtime-materialization");
+    let tool_search_mode = match settings["toolSearchMode"].as_str() {
+        Some("auto") => "auto",
+        Some("local") => "local",
+        _ => "off",
+    };
+    let mut result = json!({
+        "nativeSearchEnhancementsEnabled": settings["nativeSearchEnhancementsEnabled"].as_bool().unwrap_or(true),
+        "toolSearchMode": tool_search_mode,
+        "memoryEnabled": settings["memoryEnabled"].as_bool().unwrap_or(false),
+        "askUserQuestionAutoResolutionEnabled": settings["askUserQuestionAutoResolutionEnabled"].as_bool().unwrap_or(true),
+        "modelContextBudgetStrategy": "preflight-v1",
+    });
+    if scope == "runtime-materialization" {
+        result["additionalDirectories"] = json!([]);
+    }
+    if scope == "user-execution"
+        && let Some(shell) = integrated_terminal_shell(settings.get("integratedTerminalShell"))
+    {
+        result["integratedTerminalShell"] = shell;
+    }
+    result
+}
+
+fn integrated_terminal_shell(value: Option<&Value>) -> Option<Value> {
+    let value = value?;
+    match value["mode"].as_str()? {
+        "auto" => Some(json!({"mode": "auto"})),
+        "shell" => {
+            let dialect = value["dialect"].as_str()?;
+            if !matches!(dialect, "cmd" | "git-bash") {
+                return None;
+            }
+            let field = |name: &str| {
+                value[name]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+            };
+            Some(json!({
+                "mode": "shell",
+                "dialect": dialect,
+                "id": field("id")?,
+                "label": field("label")?,
+                "path": field("path")?,
+            }))
+        }
+        _ => None,
+    }
+}
+
+fn reply_language_result(settings: Option<&Value>) -> Value {
+    let language = settings
+        .and_then(|settings| settings["replyLanguage"].as_str())
+        .map(str::trim)
+        .filter(|language| !language.is_empty() && language.chars().count() <= 256);
+    json!({"language": language})
+}
+
 fn answer_reverse_request(
     stdin: &Mutex<Option<ChildStdin>>,
     id: &Value,
     method: &str,
-    _params: &Value,
+    params: &Value,
 ) {
     let response = match method {
-        "session/requestRuntimePreferences" => json!({
-            "id": id,
-            "result": {
-                "additionalDirectories": [],
-                "nativeSearchEnhancementsEnabled": true,
-                "toolSearchMode": "off",
-                "memoryEnabled": false,
-                "askUserQuestionAutoResolutionEnabled": true,
-                "modelContextBudgetStrategy": "preflight-v1",
-            },
-        }),
-        "session/readReplyLanguage" => json!({"id": id, "result": {"language": null}}),
+        "session/requestRuntimePreferences" => {
+            let settings = read_settings_json();
+            json!({"id": id, "result": runtime_preferences_result(settings.as_ref(), params)})
+        }
+        "session/readReplyLanguage" => {
+            let settings = read_settings_json();
+            json!({"id": id, "result": reply_language_result(settings.as_ref())})
+        }
         _ => json!({
             "id": id,
             "error": {"code": -32601, "message": "Method not found"},
@@ -699,6 +758,61 @@ mod tests {
     #[test]
     fn crc32_matches_standard_check_value() {
         assert_eq!(crc32(b"123456789"), "cbf43926");
+    }
+
+    #[test]
+    fn runtime_preferences_read_settings_and_scope() {
+        let settings = json!({
+            "nativeSearchEnhancementsEnabled": false,
+            "toolSearchMode": "local",
+            "memoryEnabled": true,
+            "askUserQuestionAutoResolutionEnabled": false,
+            "integratedTerminalShell": {
+                "mode": "shell",
+                "dialect": "git-bash",
+                "id": "git-bash",
+                "label": "Git Bash",
+                "path": "C:/Program Files/Git/bin/bash.exe"
+            }
+        });
+        let materialization = runtime_preferences_result(
+            Some(&settings),
+            &json!({"scope": "runtime-materialization"}),
+        );
+        assert_eq!(materialization["nativeSearchEnhancementsEnabled"], false);
+        assert_eq!(materialization["toolSearchMode"], "local");
+        assert_eq!(materialization["memoryEnabled"], true);
+        assert_eq!(
+            materialization["askUserQuestionAutoResolutionEnabled"],
+            false
+        );
+        assert_eq!(materialization["additionalDirectories"], json!([]));
+        assert!(materialization.get("integratedTerminalShell").is_none());
+
+        let execution =
+            runtime_preferences_result(Some(&settings), &json!({"scope": "user-execution"}));
+        assert!(execution.get("additionalDirectories").is_none());
+        assert_eq!(execution["integratedTerminalShell"]["dialect"], "git-bash");
+
+        let defaults = runtime_preferences_result(None, &json!({}));
+        assert_eq!(defaults["nativeSearchEnhancementsEnabled"], true);
+        assert_eq!(defaults["toolSearchMode"], "off");
+        assert_eq!(defaults["memoryEnabled"], false);
+        assert_eq!(defaults["askUserQuestionAutoResolutionEnabled"], true);
+        assert_eq!(defaults["modelContextBudgetStrategy"], "preflight-v1");
+    }
+
+    #[test]
+    fn reply_language_trims_and_validates() {
+        assert_eq!(
+            reply_language_result(Some(&json!({"replyLanguage": " 简体中文 "}))),
+            json!({"language": "简体中文"})
+        );
+        assert_eq!(
+            reply_language_result(Some(&json!({"replyLanguage": "   "}))),
+            json!({"language": null})
+        );
+        assert_eq!(reply_language_result(None), json!({"language": null}));
     }
 
     #[test]
