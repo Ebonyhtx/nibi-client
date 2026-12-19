@@ -9,7 +9,19 @@
 
 规则：**`dev` 可以随便绿着前进，`main` 必须是"已发布/可发布"的状态。** 两者允许暂时不一致；发版时把 `main` 快进到 `dev` 的某个 commit，在那上面打标签。
 
-> 4.3.0 已发布并 verified（2026-12-19），标签 `v4.3.0` = `5271e375`，台账提交 `chore(release): record 4.3.0 verification`（`c809fbd5`，`main`/`dev` 同点），`release:verify` 7/7 ready（`release:status` 6/6 ready）。发布动作一律从 `main` 的标签出发；下一版先 bump（发版后 main/dev 继续前进，不一致时以台账为准）。
+> 4.3.0 已发布并 verified（2026-12-19），标签 `v4.3.0` = `5271e375`，台账提交 `chore(release): record 4.3.0 verification`（`c809fbd5`，`main`/`dev` 同点），`release:verify` 7/7 ready（`release:status` 6/6 ready）。发布动作一律从 `main` 的标签出发；下一版要等下方「发版节奏」门槛满足后再 bump（发版后 main/dev 继续前进，不一致时以台账为准）。
+
+## 发版节奏（2026-12-19 起）
+
+4.3.0 的改动量偏小，运营者明确要求后续放慢节奏、攒够足够多的新功能和问题修复再发版。`pnpm check:release-notes` 对 **4.3.0 之后**的新版本强制执行：
+
+- 「新功能」至少 **8** 条用户可感知条目；
+- 「问题修复」至少 **8** 条用户可感知条目；
+- 与上一版本日期至少间隔 **14 天**。
+
+任意一项不足都会直接报错，不允许 bump `package.json` 或打标签；继续在 `dev` 积累并验证，等门禁通过再走发布流程。条目按真实用户收益计数，不凑数：不把内部重构、工程改动或纯依赖升级写进这两段。4.3.0 及以前的历史条目豁免。
+
+待办与方向不局限于仓库内部：上游更新日志（https://zcode.z.ai/cn/changelog）、上游客户端与插件市场仓库（https://github.com/zai-org/ZCode、https://github.com/zai-org/zcode-plugins）、其他成熟开源项目的更新日志与实现，以及 `docs/upstream-parity-report.md` 的开放项、Dependabot/CodeQL 告警都可以进入候选池，从中挑选能完整交付的功能与修复攒够门槛。技术栈跨越（例如 GPUI + gpui-kit 的 Rust 原生前端，或把 Node 侧迁移到 Bun）同样只能采用“功能与体验只进不退”的分阶段迁移，不得以换栈为由丢失功能或体验。
 
 ## 发布台账与发布闸门
 

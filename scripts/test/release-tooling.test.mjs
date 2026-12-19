@@ -845,3 +845,62 @@ test("release notes: allowed product commands do not trip the term list", () => 
   );
   assert.deepEqual(validateChangelog(text, { currentVersion: "4.1.1" }).violations, []);
 });
+
+function cadenceNotes({ version = "4.4.0", date = "2027-01-03", features = 8, fixes = 8 } = {}) {
+  const featureLines = Array.from(
+    { length: features },
+    (_, index) => `- 新功能条目第${index + 1}项：常用操作更顺手，反馈更清楚。`,
+  ).join("\n");
+  const fixLines = Array.from(
+    { length: fixes },
+    (_, index) => `- 问题修复条目第${index + 1}项：修复部分场景下提示不及时的问题。`,
+  ).join("\n");
+  return `# 更新日志
+
+## [${version}] - ${date}
+
+持续改进日常操作并修复若干常见问题。
+
+### 新功能
+
+${featureLines}
+
+### 问题修复
+
+${fixLines}
+
+## [4.3.0] - 2026-12-19
+
+上一版本的功能调整与问题修复。
+
+### 新功能
+
+- 上一版本的功能调整说明足够长。
+
+### 问题修复
+
+- 上一版本的问题修复说明足够长。
+`;
+}
+
+test("release notes: post-4.3.0 cadence gate requires enough features and fixes", () => {
+  const { violations } = validateChangelog(cadenceNotes({ features: 3, fixes: 2 }), {
+    currentVersion: "4.4.0",
+  });
+  assert.ok(violations.some((item) => item.includes("发版节奏门槛未满足")));
+  assert.ok(violations.some((item) => item.includes("新功能 3/8")));
+  assert.ok(violations.some((item) => item.includes("问题修复 2/8")));
+});
+
+test("release notes: post-4.3.0 cadence gate requires a cooling-off interval", () => {
+  const { violations } = validateChangelog(cadenceNotes({ date: "2026-12-25" }), {
+    currentVersion: "4.4.0",
+  });
+  assert.ok(violations.some((item) => item.includes("仅 6 天")));
+  assert.ok(violations.some((item) => item.includes("至少间隔 14 天")));
+});
+
+test("release notes: post-4.3.0 cadence gate passes once enough changes have accumulated", () => {
+  const { violations } = validateChangelog(cadenceNotes(), { currentVersion: "4.4.0" });
+  assert.deepEqual(violations, []);
+});

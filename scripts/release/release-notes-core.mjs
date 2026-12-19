@@ -12,6 +12,17 @@ export const RELEASE_SECTIONS = ["新功能", "问题修复", "变更"];
  */
 export const LEGACY_VERSIONS = new Set(["4.0.2"]);
 
+/**
+ * 发版节奏门槛（2026-12-19 运营者定）：4.3.0 改动量偏小，之后的版本必须攒够变化再发。
+ * 只约束 4.3.0 之后的新版本；历史条目与已发布版本不受影响。
+ */
+export const RELEASE_CADENCE_BASELINE = "4.3.0";
+export const RELEASE_CADENCE = {
+  minNewFeatures: 8,
+  minBugFixes: 8,
+  minIntervalDays: 14,
+};
+
 export const GITHUB_REPO = "Ebonyhtx/nibi-client";
 
 /** 发布说明里绝对不能出现的工程/安全词。全部按“独立词”匹配（大小写不敏感）。 */
@@ -389,7 +400,54 @@ export function validateChangelog(text, options = {}) {
     }
   }
 
+  violations.push(...validateReleaseCadence(entries));
+
   return { entries, violations };
+}
+
+function parseReleaseDate(date) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date);
+  if (!match) return null;
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
+function sectionItemCount(entry, name) {
+  const section = entry.sections.find((item) => item.name === name);
+  if (!section) return 0;
+  return section.bullets.filter((bullet) => !bullet.startsWith("__invalid__:")).length;
+}
+
+/**
+ * 发版节奏校验：4.3.0 之后的版本必须同时满足条目数量与最小间隔。
+ * 不满足时留在 dev 继续积累，不允许 bump 版本或打标签。
+ */
+export function validateReleaseCadence(entries) {
+  const violations = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (compareVersions(entry.version, RELEASE_CADENCE_BASELINE) <= 0) continue;
+
+    const newFeatures = sectionItemCount(entry, "新功能");
+    const bugFixes = sectionItemCount(entry, "问题修复");
+    if (newFeatures < RELEASE_CADENCE.minNewFeatures || bugFixes < RELEASE_CADENCE.minBugFixes) {
+      violations.push(
+        `${entry.version}: 发版节奏门槛未满足——新功能 ${newFeatures}/${RELEASE_CADENCE.minNewFeatures}、问题修复 ${bugFixes}/${RELEASE_CADENCE.minBugFixes}；至少攒够 ${RELEASE_CADENCE.minNewFeatures} 个新功能 + ${RELEASE_CADENCE.minBugFixes} 个问题修复再发版`,
+      );
+    }
+
+    const previous = entries[index + 1];
+    if (!previous) continue;
+    const currentDate = parseReleaseDate(entry.date);
+    const previousDate = parseReleaseDate(previous.date);
+    if (currentDate === null || previousDate === null) continue;
+    const days = Math.round((currentDate - previousDate) / 86_400_000);
+    if (days < RELEASE_CADENCE.minIntervalDays) {
+      violations.push(
+        `${entry.version}: 距离上一版本 ${previous.version}（${previous.date}）仅 ${days} 天；至少间隔 ${RELEASE_CADENCE.minIntervalDays} 天再发版`,
+      );
+    }
+  }
+  return violations;
 }
 
 function compareVersions(a, b) {
