@@ -346,6 +346,36 @@ impl KernelClient {
         }
     }
 
+    pub fn create_selection_side_session(
+        &self,
+        parent_session_id: &str,
+        first_input: Option<&str>,
+    ) -> Result<String, String> {
+        let mut payload = json!({});
+        if let Some(text) = first_input.map(str::trim).filter(|text| !text.is_empty()) {
+            payload["firstInput"] = json!({"text": text});
+        }
+        let ack = self.session_command(
+            parent_session_id,
+            "createSelectionSideSession",
+            payload,
+            "创建辅助对话",
+        )?;
+        let result = &ack["result"];
+        if result["type"].as_str() != Some("createSelectionSideSession") {
+            let detail = ack["message"]
+                .as_str()
+                .or_else(|| ack["reasonCode"].as_str())
+                .unwrap_or("未知原因");
+            return Err(format!("内核拒绝了创建辅助对话：{detail}"));
+        }
+        result["sessionId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "createSelectionSideSession 响应缺少 sessionId".to_owned())
+    }
+
     pub fn start_saved_workflow(
         &self,
         session_id: &str,

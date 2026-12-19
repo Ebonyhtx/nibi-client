@@ -48,6 +48,9 @@ pub fn parse_slash_commands(value: &Value) -> Vec<SlashCommand> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VisibleSlashCommand {
     Compact,
+    SelectionSide {
+        text: String,
+    },
     SendGoal {
         objective: String,
         display_text: String,
@@ -78,6 +81,11 @@ pub fn parse_visible_slash_command(
     let args = parts.next().unwrap_or_default().trim();
     if command == "compact" || command == "compress" {
         return Some(VisibleSlashCommand::Compact);
+    }
+    if command == "side" || command == "btw" {
+        return Some(VisibleSlashCommand::SelectionSide {
+            text: args.to_owned(),
+        });
     }
     if command != "goal" && command != "target" {
         return None;
@@ -247,6 +255,20 @@ mod tests {
                 action: "pause".to_owned()
             })
         );
+        assert_eq!(
+            parse_visible_slash_command("/side help me", false),
+            Some(VisibleSlashCommand::SelectionSide {
+                text: "help me".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_visible_slash_command(" /BTW  ", false),
+            Some(VisibleSlashCommand::SelectionSide {
+                text: String::new()
+            })
+        );
+        assert_eq!(parse_visible_slash_command("/side x", true), None);
+        assert_eq!(parse_visible_slash_command("/sidecar x", false), None);
         assert_eq!(parse_visible_slash_command("/custom arg", false), None);
         assert_eq!(parse_visible_slash_command("hello /goal x", false), None);
     }

@@ -5409,6 +5409,11 @@ impl NibiDesktopApp {
                 cx.notify();
                 return;
             }
+            VisibleSlashCommand::SelectionSide { .. } if target_session.is_none() => {
+                self.status_notice = Some("请先打开一个已有会话，再创建辅助对话。".to_owned());
+                cx.notify();
+                return;
+            }
             _ => {}
         }
         if target_session.is_none() && !self.draft_mode {
@@ -5431,6 +5436,7 @@ impl NibiDesktopApp {
         let workspace = self.workspace.clone();
         let failure_prefix = match &action {
             VisibleSlashCommand::Compact => "压缩上下文",
+            VisibleSlashCommand::SelectionSide { .. } => "创建辅助对话",
             VisibleSlashCommand::ResumeGoal => "恢复目标",
             _ => "发送目标",
         };
@@ -5448,6 +5454,16 @@ impl NibiDesktopApp {
                                 .ok_or_else(|| "缺少会话，无法压缩上下文。".to_owned())?;
                             client.compact_session(&session_id)?;
                             Ok::<_, String>(None)
+                        }
+                        VisibleSlashCommand::SelectionSide { text } => {
+                            let session_id =
+                                target_session.ok_or_else(|| "缺少父会话。".to_owned())?;
+                            let prompt = text.trim();
+                            let child = client.create_selection_side_session(
+                                &session_id,
+                                (!prompt.is_empty()).then_some(prompt),
+                            )?;
+                            Ok(Some(child))
                         }
                         VisibleSlashCommand::ResumeGoal => {
                             let session_id =
@@ -5593,14 +5609,21 @@ impl NibiDesktopApp {
             && queue_edit_id.is_none()
             && self.conversation_state.input_routing_mode() == "choice"
         {
-            let skip_compact = self.attachments.is_empty()
+            let slash_action = if self.attachments.is_empty()
                 && self
                     .conversation_state
                     .pending_shared_context_id()
                     .is_none()
-                && parse_visible_slash_command(&text, false)
-                    .is_some_and(|action| matches!(action, VisibleSlashCommand::Compact));
-            if !skip_compact {
+            {
+                parse_visible_slash_command(&text, false)
+            } else {
+                None
+            };
+            let needs_confirmation = match slash_action {
+                None | Some(VisibleSlashCommand::SendGoal { .. }) => true,
+                Some(_) => false,
+            };
+            if needs_confirmation {
                 self.held_queue_confirm = Some(self.conversation_state.queue_item_ids());
                 cx.notify();
                 return;
@@ -12316,7 +12339,26 @@ impl Render for NibiDesktopApp {
         };
         let composer_value = self.composer.read(cx).value().to_string();
         let slash_panel: Option<AnyElement> = if let Some(query) = slash_query(&composer_value) {
-            let matches = filter_slash_commands(&self.slash_commands, query);
+            let mut available_slash_commands = self.slash_commands.clone();
+            if self.selected_session.is_some() && !self.draft_mode {
+                for (name, hint, description) in [
+                    ("side", "/side [首条输入]", "创建辅助对话"),
+                    ("btw", "/btw [首条输入]", "创建辅助对话（同 /side）"),
+                ] {
+                    if !available_slash_commands
+                        .iter()
+                        .any(|command| command.name.eq_ignore_ascii_case(name))
+                    {
+                        available_slash_commands.push(SlashCommand {
+                            name: name.to_owned(),
+                            description: description.to_owned(),
+                            input_hint: Some(hint.to_owned()),
+                            source: Some("local".to_owned()),
+                        });
+                    }
+                }
+            }
+            let matches = filter_slash_commands(&available_slash_commands, query);
             if matches.is_empty() {
                 None
             } else {
