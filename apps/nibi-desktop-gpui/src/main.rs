@@ -1,0 +1,22 @@
+mod app;
+mod model;
+mod theme;
+
+use gpui_kit::assets::Assets;
+use gpui_kit::*;
+
+fn main() {
+    gpui_kit::application().with_assets(Assets).run(move |cx| {
+        gpui_kit::init(cx);
+        cx.activate(true);
+
+        let window_options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, size(px(1180.), px(760.)), cx)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(window_options, cx, |window, cx| {
+            cx.new(|cx| app::NibiDesktopApp::new(window, cx))
+        })
+        .detach_and_log_err(cx);
+    });
+}
