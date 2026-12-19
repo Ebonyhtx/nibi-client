@@ -580,6 +580,7 @@ pub struct ConversationState {
     pub config: Value,
     pub availability: Value,
     pub usage: Value,
+    pub input_routing: Value,
     pub queue: Value,
     pub goal: Value,
     pub plan: Value,
@@ -620,6 +621,7 @@ impl ConversationState {
         self.config = snapshot["config"].clone();
         self.availability = snapshot["availability"].clone();
         self.usage = snapshot["usage"].clone();
+        self.input_routing = snapshot["inputRouting"].clone();
         self.queue = snapshot["queue"].clone();
         self.goal = snapshot["goal"].clone();
         self.plan = snapshot["plan"].clone();
@@ -729,6 +731,10 @@ impl ConversationState {
                     }
                     if let Some(usage) = patch.get("usage") {
                         self.usage = usage.clone();
+                        changed = true;
+                    }
+                    if let Some(routing) = patch.get("inputRouting") {
+                        self.input_routing = routing.clone();
                         changed = true;
                     }
                     if let Some(queue) = patch.get("queue") {
@@ -896,6 +902,22 @@ impl ConversationState {
 
     pub fn auto_drain_enabled(&self) -> bool {
         self.queue["autoDrain"].as_bool().unwrap_or(true)
+    }
+
+    pub fn input_routing_mode(&self) -> &str {
+        self.input_routing["mode"].as_str().unwrap_or("startNow")
+    }
+
+    pub fn queue_item_ids(&self) -> Vec<String> {
+        self.queue["items"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item["queueItemId"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn background_works(&self) -> Vec<BackgroundWork> {
@@ -2449,5 +2471,26 @@ mod tests {
         );
         let empty = ConversationState::default();
         assert!(empty.latest_assistant_feedback_target().is_none());
+    }
+
+    #[test]
+    fn tracks_input_routing_mode_and_queue_ids() {
+        let mut state = ConversationState::default();
+        assert_eq!(state.input_routing_mode(), "startNow");
+        assert!(state.queue_item_ids().is_empty());
+        state.apply_snapshot(&json!({
+            "inputRouting": {"mode": "choice", "reasonCode": "queued"},
+            "queue": {"items": [
+                {"queueItemId": "q1", "text": "one"},
+                {"queueItemId": "q2", "text": "two"},
+                {"text": "missing id"}
+            ]}
+        }));
+        assert_eq!(state.input_routing_mode(), "choice");
+        assert_eq!(state.queue_item_ids(), vec!["q1", "q2"]);
+        state.apply_deltas(&json!([
+            {"op": "state.updated", "patch": {"inputRouting": {"mode": "enqueue"}}}
+        ]));
+        assert_eq!(state.input_routing_mode(), "enqueue");
     }
 }

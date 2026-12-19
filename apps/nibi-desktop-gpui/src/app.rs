@@ -249,6 +249,7 @@ pub struct NibiDesktopApp {
     feedback_busy: bool,
     editing_query: Option<EditableQuery>,
     editing_queue_item: Option<String>,
+    held_queue_confirm: Option<Vec<String>>,
     rename_mode: bool,
     delete_confirm: bool,
     config_busy: bool,
@@ -528,6 +529,7 @@ impl NibiDesktopApp {
             feedback_busy: false,
             editing_query: None,
             editing_queue_item: None,
+            held_queue_confirm: None,
             rename_mode: false,
             delete_confirm: false,
             config_busy: false,
@@ -579,6 +581,7 @@ impl NibiDesktopApp {
         self.feedback_busy = false;
         self.editing_query = None;
         self.editing_queue_item = None;
+        self.held_queue_confirm = None;
         self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
@@ -761,6 +764,7 @@ impl NibiDesktopApp {
         self.attachments.clear();
         self.editing_query = None;
         self.editing_queue_item = None;
+        self.held_queue_confirm = None;
         self.forking = false;
         self.feedback_busy = false;
         self.conversation_state = ConversationState::default();
@@ -882,6 +886,7 @@ impl NibiDesktopApp {
         self.attachments.clear();
         self.editing_query = None;
         self.editing_queue_item = None;
+        self.held_queue_confirm = None;
         self.forking = false;
         self.feedback_busy = false;
         self.status_notice = None;
@@ -1117,6 +1122,7 @@ impl NibiDesktopApp {
         self.attachments.clear();
         self.editing_query = None;
         self.editing_queue_item = None;
+        self.held_queue_confirm = None;
         self.forking = false;
         self.feedback_busy = false;
         self.status_notice = None;
@@ -5021,6 +5027,7 @@ impl NibiDesktopApp {
         self.attachments.clear();
         self.editing_query = Some(query);
         self.editing_queue_item = None;
+        self.held_queue_confirm = None;
         self.status_notice = None;
         cx.notify();
     }
@@ -5050,6 +5057,7 @@ impl NibiDesktopApp {
     fn cancel_edit_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_query = None;
         self.editing_queue_item = None;
+        self.held_queue_confirm = None;
         self.composer
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.attachments.clear();
@@ -5117,6 +5125,8 @@ impl NibiDesktopApp {
         &mut self,
         text: String,
         action: VisibleSlashCommand,
+        held_queue_disposition: Option<String>,
+        expected_held_queue_ids: Option<Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -5193,13 +5203,23 @@ impl NibiDesktopApp {
                             display_text,
                         } => {
                             if let Some(session_id) = target_session {
-                                client.send_goal_command(&session_id, &objective, &display_text)?;
+                                client.send_goal_command(
+                                    &session_id,
+                                    &objective,
+                                    &display_text,
+                                    held_queue_disposition.as_deref(),
+                                    expected_held_queue_ids.as_deref(),
+                                )?;
                                 Ok(None)
                             } else {
                                 let session_id = client.create_empty_session(&workspace)?;
-                                if let Err(error) =
-                                    client.send_goal_command(&session_id, &objective, &display_text)
-                                {
+                                if let Err(error) = client.send_goal_command(
+                                    &session_id,
+                                    &objective,
+                                    &display_text,
+                                    held_queue_disposition.as_deref(),
+                                    expected_held_queue_ids.as_deref(),
+                                ) {
                                     let _ = client.delete_session(&session_id);
                                     return Err(error);
                                 }
@@ -5227,6 +5247,7 @@ impl NibiDesktopApp {
                                     });
                                 }
                                 app.status_notice = None;
+                                app.held_queue_confirm = None;
                                 if let Some(session_id) = created_session {
                                     app.activate_session(session_id, cx);
                                 }
@@ -5297,7 +5318,62 @@ impl NibiDesktopApp {
         if (text.is_empty()
             && self.attachments.is_empty()
             && !has_original_edit_attachments
-            && !is_queue_edit)
+            && !is_queue_edit
+            && self
+                .conversation_state
+                .pending_shared_context_id()
+                .is_none())
+            || self.sending
+        {
+            return;
+        }
+        if self.held_queue_confirm.is_some() {
+            return;
+        }
+        if self.selected_session.is_some()
+            && !self.draft_mode
+            && edit_target.is_none()
+            && queue_edit_id.is_none()
+            && self.conversation_state.input_routing_mode() == "choice"
+        {
+            let skip_compact = self.attachments.is_empty()
+                && self
+                    .conversation_state
+                    .pending_shared_context_id()
+                    .is_none()
+                && parse_visible_slash_command(&text, false)
+                    .is_some_and(|action| matches!(action, VisibleSlashCommand::Compact));
+            if !skip_compact {
+                self.held_queue_confirm = Some(self.conversation_state.queue_item_ids());
+                cx.notify();
+                return;
+            }
+        }
+        self.submit_message(None, None, window, cx);
+    }
+
+    fn submit_message(
+        &mut self,
+        held_queue_disposition: Option<String>,
+        expected_held_queue_ids: Option<Vec<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.composer.read(cx).value().trim().to_string();
+        let edit_target = self.editing_query.clone();
+        let queue_edit_id = self.editing_queue_item.clone();
+        let is_queue_edit = queue_edit_id.is_some();
+        let has_original_edit_attachments = edit_target
+            .as_ref()
+            .is_some_and(|target| !target.attachments.is_empty());
+        if (text.is_empty()
+            && self.attachments.is_empty()
+            && !has_original_edit_attachments
+            && !is_queue_edit
+            && self
+                .conversation_state
+                .pending_shared_context_id()
+                .is_none())
             || self.sending
         {
             return;
@@ -5311,7 +5387,14 @@ impl NibiDesktopApp {
                 .is_none()
             && let Some(action) = parse_visible_slash_command(&text, false)
         {
-            self.dispatch_visible_slash_command(text, action, window, cx);
+            self.dispatch_visible_slash_command(
+                text,
+                action,
+                held_queue_disposition,
+                expected_held_queue_ids,
+                window,
+                cx,
+            );
             return;
         }
         let target_session = self.selected_session.clone();
@@ -5385,6 +5468,8 @@ impl NibiDesktopApp {
             .conversation_state
             .pending_shared_context_id()
             .map(str::to_owned);
+        let held_disposition_for_call = held_queue_disposition.clone();
+        let expected_ids_for_call = expected_held_queue_ids.clone();
         let draft_model = if target_session.is_none() {
             self.draft_model.as_ref().map(|option| {
                 (
@@ -5424,6 +5509,8 @@ impl NibiDesktopApp {
                                 &text_for_call,
                                 &attachment_refs,
                                 shared_context_id.as_deref(),
+                                held_disposition_for_call.as_deref(),
+                                expected_ids_for_call.as_deref(),
                             )
                             .map(|_| None),
                         (None, None, None) => {
@@ -5460,6 +5547,7 @@ impl NibiDesktopApp {
                                     .update(cx, |state, cx| state.set_value("", window, cx));
                             }
                             app.status_notice = None;
+                            app.held_queue_confirm = None;
                             app.attachments.clear();
                             if is_edit {
                                 app.editing_query = None;
@@ -6524,6 +6612,73 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             }
+        }
+        if let Some(expected_ids) = self.held_queue_confirm.clone() {
+            let count = expected_ids.len();
+            let keep_ids = expected_ids.clone();
+            let clear_ids = expected_ids;
+            status_banners.push(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .p_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .text_color(rgb(palette.ink))
+                            .child(format!(
+                                "当前队列有 {count} 条待发送消息；新消息要如何处理？"
+                            )),
+                    )
+                    .child(
+                        Button::new("held-queue-keep")
+                            .secondary()
+                            .compact()
+                            .label("保留队列并发送")
+                            .disabled(self.sending)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.held_queue_confirm = None;
+                                this.submit_message(
+                                    Some("keepQueueAndSend".to_owned()),
+                                    Some(keep_ids.clone()),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        Button::new("held-queue-clear")
+                            .secondary()
+                            .compact()
+                            .label("清空队列并发送")
+                            .disabled(self.sending)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.held_queue_confirm = None;
+                                this.submit_message(
+                                    Some("clearQueueAndSend".to_owned()),
+                                    Some(clear_ids.clone()),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        Button::new("held-queue-cancel")
+                            .ghost()
+                            .compact()
+                            .label("取消")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.held_queue_confirm = None;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            );
         }
         if let Some(shared) = self.conversation_state.shared_context_import.clone()
             && shared.status != "discarded"

@@ -226,6 +226,8 @@ impl KernelClient {
         text: &str,
         attachments: &[Value],
         shared_context_id: Option<&str>,
+        held_queue_disposition: Option<&str>,
+        expected_held_queue_item_ids: Option<&[String]>,
     ) -> Result<Value, String> {
         let mut payload = json!({
             "text": text,
@@ -239,6 +241,12 @@ impl KernelClient {
                 "kind": "shared_context_import",
                 "context_id": context_id,
             }]);
+        }
+        if let Some(disposition) = held_queue_disposition {
+            payload["heldQueueDisposition"] = json!(disposition);
+        }
+        if let Some(ids) = expected_held_queue_item_ids {
+            payload["expectedHeldQueueItemIds"] = json!(ids);
         }
         let command = json!({
             "commandId": fresh_command_id(),
@@ -820,13 +828,17 @@ impl KernelClient {
         session_id: &str,
         objective: &str,
         display_text: &str,
+        held_queue_disposition: Option<&str>,
+        expected_held_queue_item_ids: Option<&[String]>,
     ) -> Result<Value, String> {
-        self.session_command(
-            session_id,
-            "sendGoalCommand",
-            json!({"text": objective, "displayText": display_text}),
-            "发送目标",
-        )
+        let mut payload = json!({"text": objective, "displayText": display_text});
+        if let Some(disposition) = held_queue_disposition {
+            payload["heldQueueDisposition"] = json!(disposition);
+        }
+        if let Some(ids) = expected_held_queue_item_ids {
+            payload["expectedHeldQueueItemIds"] = json!(ids);
+        }
+        self.session_command(session_id, "sendGoalCommand", payload, "发送目标")
     }
 
     pub fn cancel_background_work(&self, session_id: &str, work_id: &str) -> Result<Value, String> {
