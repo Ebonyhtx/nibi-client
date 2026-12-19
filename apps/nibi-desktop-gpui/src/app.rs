@@ -6170,6 +6170,56 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn export_conversation_markdown(&mut self, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        if self.draft_mode {
+            return;
+        }
+        let title = self
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .map(|session| session.title.clone())
+            .unwrap_or_else(|| "conversation".to_owned());
+        let body = self.conversation_state.markdown();
+        let markdown = format!(
+            "# {title}
+
+{body}
+"
+        );
+        let suggested = format!("{}.md", sanitize_export_filename(&title));
+        let receiver = cx.prompt_for_new_path(&self.workspace, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(Some(path))) => match std::fs::write(&path, markdown.as_bytes()) {
+                        Ok(()) => {
+                            app.status_notice = Some(format!("已导出会话到 {}", path.display()));
+                        }
+                        Err(error) => {
+                            app.status_notice = Some(format!("导出会话失败：{error}"));
+                        }
+                    },
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => {
+                        app.status_notice = Some(format!("打开保存对话框失败：{error}"));
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn copy_latest_reply(&mut self, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.status_notice = Some("已复制最后一条助手回复。".to_owned());
@@ -7465,6 +7515,32 @@ impl PendingQuote {
     fn preview(&self) -> String {
         let collapsed = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
         truncate_chars(&collapsed, 96)
+    }
+}
+
+fn sanitize_export_filename(title: &str) -> String {
+    let cleaned: String = title
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+                )
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .take(60)
+        .collect();
+    let cleaned = cleaned.trim_matches(['.', ' ']);
+    if cleaned.is_empty() {
+        "conversation".to_owned()
+    } else {
+        cleaned.to_owned()
     }
 }
 
@@ -16001,6 +16077,17 @@ impl Render for NibiDesktopApp {
                                         })),
                                 )
                                 .child(
+                                    Button::new("export-conversation")
+                                        .ghost()
+                                        .compact()
+                                        .label("导出")
+                                        .tooltip("导出会话为 Markdown 文件")
+                                        .disabled(!can_edit_session || sending)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.export_conversation_markdown(cx);
+                                        })),
+                                )
+                                .child(
                                     Button::new("restart-session")
                                         .ghost()
                                         .compact()
@@ -17580,7 +17667,7 @@ mod tests {
 
     use super::{
         PendingQuote, auto_resolution_countdown, build_question_content, format_bytes, guess_mime,
-        interaction_answer_key, truncate_chars,
+        interaction_answer_key, sanitize_export_filename, truncate_chars,
     };
 
     #[test]
@@ -17600,6 +17687,16 @@ mod tests {
             comment: String::new(),
         };
         assert_eq!(bare.to_ref(), json!({"text": "只有正文"}));
+    }
+
+    #[test]
+    fn sanitizes_export_file_names() {
+        assert_eq!(
+            sanitize_export_filename("修复: 队列/编辑?"),
+            "修复_ 队列_编辑_"
+        );
+        assert_eq!(sanitize_export_filename("  ..  "), "conversation");
+        assert_eq!(sanitize_export_filename(""), "conversation");
     }
 
     #[test]
