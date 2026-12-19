@@ -1001,10 +1001,39 @@ impl ConversationState {
             match row["kind"].as_str().unwrap_or_default() {
                 "userInput" => {
                     let text = row["text"].as_str().unwrap_or_default().trim();
-                    if text.is_empty() {
+                    let attachments = row["attachments"].as_array();
+                    let has_attachments = attachments.is_some_and(|items| !items.is_empty());
+                    if text.is_empty() && !has_attachments {
                         continue;
                     }
-                    let _ = writeln!(out, "### 你\n\n{text}\n\n---\n");
+                    let _ = write!(out, "### 你\n\n");
+                    if !text.is_empty() {
+                        let _ = writeln!(out, "{text}");
+                    }
+                    if let Some(attachments) = attachments {
+                        for attachment in attachments {
+                            let name = attachment["fileName"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|name| !name.is_empty())
+                                .unwrap_or("附件");
+                            let mime = attachment["mime"].as_str().unwrap_or_default().trim();
+                            let bytes = attachment["bytes"].as_u64().unwrap_or(0);
+                            let mut meta: Vec<String> = Vec::new();
+                            if !mime.is_empty() {
+                                meta.push(mime.to_owned());
+                            }
+                            if bytes > 0 {
+                                meta.push(format_attachment_bytes(bytes));
+                            }
+                            if meta.is_empty() {
+                                let _ = writeln!(out, "- 附件：{name}");
+                            } else {
+                                let _ = writeln!(out, "- 附件：{name}（{}）", meta.join(" · "));
+                            }
+                        }
+                    }
+                    let _ = writeln!(out, "\n---\n");
                 }
                 "assistantText" => {
                     let text = row["text"].as_str().unwrap_or_default().trim();
@@ -1081,6 +1110,16 @@ impl ConversationState {
             return "这个会话还没有消息。在下方输入第一条任务开始对话。".to_owned();
         }
         out.trim_end().to_owned()
+    }
+}
+
+fn format_attachment_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -1632,5 +1671,50 @@ mod tests {
             "code": "io"
         }));
         assert!(failed.message().unwrap().contains("io"));
+    }
+
+    #[test]
+    fn renders_user_attachments_in_markdown() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.rows.insert(
+            1,
+            json!({
+                "rowId": 1,
+                "kind": "userInput",
+                "text": "看一下这个文件",
+                "attachments": [
+                    {
+                        "ref": "att_1",
+                        "fileName": "report.pdf",
+                        "mime": "application/pdf",
+                        "bytes": 2048
+                    },
+                    {"ref": "att_2", "fileName": "note.txt", "mime": "", "bytes": 12}
+                ]
+            }),
+        );
+        state.rows.insert(
+            2,
+            json!({
+                "rowId": 2,
+                "kind": "userInput",
+                "text": "只发图片",
+                "attachments": [{
+                    "ref": "att_3",
+                    "fileName": "photo.png",
+                    "mime": "image/png",
+                    "bytes": 3 * 1024 * 1024
+                }]
+            }),
+        );
+        state
+            .rows
+            .insert(3, json!({"rowId": 3, "kind": "userInput", "text": "  "}));
+        let markdown = state.markdown();
+        assert!(markdown.contains("看一下这个文件\n- 附件：report.pdf（application/pdf · 2 KB）"));
+        assert!(markdown.contains("- 附件：note.txt（12 B）"));
+        assert!(markdown.contains("- 附件：photo.png（image/png · 3.0 MB）"));
+        assert_eq!(markdown.matches("### 你").count(), 2);
     }
 }
