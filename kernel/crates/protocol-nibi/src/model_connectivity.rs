@@ -47,6 +47,7 @@ pub async fn test(server: &Server, params: &Value) -> Result<Value, RpcError> {
         tool_choice: None,
         max_tokens: Some(1),
         source: QuerySource::Side(QUERY_SOURCE.to_owned()),
+        session_id: None,
     };
     let cancel = Abort::new();
     server

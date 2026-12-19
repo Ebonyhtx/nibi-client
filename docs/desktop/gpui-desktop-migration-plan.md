@@ -116,7 +116,7 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 - `apps/nibi-desktop-gpui/src/app.rs` 拆分为：
   - `app/state.rs`：应用/窗口状态与事件处理；
   - `app/actions/*`：会话、队列、Composer、设置、面板动作；
-  - `app/render/*`：三栏、面板、设置、侧边栏等视图；
+  - `app/render.rs`（目标为 `app/render/*` 视图分组；当前 `Render` 仍是单个大方法，视图级细分随 W0-09/W1-12 进行）：三栏、面板、设置、侧边栏等视图；
   - `host/*`：Host façade、反向请求路由、任务索引、路径、原生壳服务；
   - `kernel/*`：V4 客户端、帧重组、请求超时/取消、订阅生命周期；
   - `domain/*`：协议投影、设置、插件/自动化/远程等领域模型。
@@ -165,14 +165,14 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 
 | 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
 |---|---|---|---|---|
-| W0-01 | 拆分 `app.rs` 与 Host façade | `app/`、`host/` 模块落地；应用状态/动作/渲染分离；Host facade 与事件总线可测 | — | [ ] |
+| W0-01 | 拆分 `app.rs` 与 Host façade | `app/`、`host/` 模块落地；应用状态/动作/渲染分离；Host facade 与事件总线可测 | — | [x] |
 | W0-02 | 统一数据目录与路径解析 | 新增路径模块；主题/设置/任务索引/模型/账号探测统一遵守 `NIBI_STORAGE_DIR`/`NIBI_DATA_BASE_DIR`/`NIBI_SETTINGS_DIR`（兼容 Electron `dataBaseDir` bootstrap 映射）；含迁移/回退测试 | W0-01 | [x] |
 | W0-03 | 内核随包发现与布局 | 优先解析 exe 旁 `resources/rust-kernel/nibi-rs[.exe]`；开发模式回退源码树/PATH；发布布局文档化 | — | [x] |
 | W0-04 | Windows GUI 形态与进程隐藏 | `windows_subsystem="windows"`；嵌入图标/版本资源；`set_app_identity`/AUMID；所有子进程 `CREATE_NO_WINDOW`（含内核） | — | [x] |
 | W0-05 | 单实例、deep link、文件关联 | 命名互斥量/本地 IPC 第二实例转交；`nibi://` 冷/热启动路由；打开文件夹/文件 argv 解析；安装器注册占位 | W0-04 | [ ] |
 | W0-06 | 优雅退出与进程清理 | `on_app_quit` 异步清理；协议关闭/等待子进程/超时 kill；覆盖 Windows 关机、macOS Cmd+Q、Linux 退出路径 | W0-04 | [ ] |
 | W0-07 | 日志与崩溃基础 | 内核 stderr 落日志文件；日志目录/保留/脱敏；panic/崩溃捕获钩子；导出日志入口 | W0-02 | [ ] |
-| W0-08 | 协议稳定性修复 | `generateText` 独立长超时/取消清理/补 `sessionId`；切换会话 `unsubscribe`；记录 `logEpoch/seq` 并接入 `resync`/`reconcile`；补 lifecycle/telemetry 通知消费 | — | [ ] |
+| W0-08 | 协议稳定性修复 | `generateText` 独立长超时/取消清理/补 `sessionId`；切换会话 `unsubscribe`；记录 `logEpoch/seq` 并接入 `resync`/`reconcile`；补 lifecycle/telemetry 通知消费 | — | [x] |
 | W0-09 | 流式渲染与滚动性能 | 每帧合并增量渲染；长会话不全量重建；用户上翻时保持位置；性能基准入 CI | — | [ ] |
 | W0-10 | fake-kernel 契约测试 | fake `nibi-rs app-server --stdio` fixture：帧/分片/增量/分页/反向请求/CAS/取消/崩溃重连 | W0-01 | [ ] |
 | W0-11 | CI 三平台与依赖门禁 | Windows/macOS/Linux `fmt/clippy/test --locked`；`cargo deny/audit`；GPUI CI path filter 加入 kernel 协议/共享契约；`test-support` 仅 dev-dependency | — | [ ] |
@@ -426,3 +426,5 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 2026-12-20 | 同步文档与记忆漂移审计 | 修正 README/架构/parity/desktop 文档中的过期声明（Build 命令、数据目录、范围说明、parity 事实）；文档死链 0；记忆 335 条断链 0 |
 | 2026-12-20 | W0-12 WebView2 spike 完成 | 结论：GPUI `NativeView` 仅 macOS；`Window` 实现 `HasWindowHandle` 可取 HWND，推荐子 HWND 嵌入（webview2-com/wry），airspace 需弹层隐藏策略；见 `docs/desktop/webview2-spike.md` |
 | 2026-12-20 | W0-02/03/04 完成 | 新增 `src/paths.rs`（`ShellPaths`，统一 `NIBI_*` 与 `dataBaseDir` bootstrap 映射，6 组路径单测）；内核发现优先 `resources/rust-kernel`；release `windows_subsystem`、图标/版本资源、AUMID、子进程 `CREATE_NO_WINDOW`；`cargo fmt/clippy/test` 通过（99 passed / 3 ignored） |
+| 2026-12-20 | W0-08 协议稳定性完成 | 内核 `workspace/generateText` 增可选 `sessionId`（`GenerateTextRequest.session_id` → `RequestOptions.session_id`，GPUI「增强提示」传当前会话、git 提交信息不传）；GPUI `generateText` 独立 75 s 超时，超时后尽力 `cancelGenerateText`；会话切换/新建 `unsubscribe`，记录订阅 ack 的 `logEpoch` 与帧 `seq`，缺口/订阅失败走 `resync`（失败回退重新订阅），`sessions-index` 快照/列表变化走 `reconcile` 清理已删除会话；消费 `session/lifecycle/changed` 与遥测通知（诊断面板展示 + 内存有界 64 条）；GPUI 单测 110 passed / 3 ignored，kernel `nibi-kernel-protocol-nibi` generate_text 6 passed |
+| 2026-12-20 | W0-01 拆分 `app.rs` 与 Host façade 完成 | `app.rs` 拆为 `app/mod.rs`（共享类型/待发送附件引用/测试）+ `app/state.rs`（`NibiDesktopApp` 字段与 `new`）+ `app/actions/*`（13 组 196 个方法）+ `app/render.rs`（单一 `Render` 实现与产物图表辅助，视图级细分留下阶段）；`host/mod.rs` Host façade（路径/工作区/内核进程/generation 事件转发）+ `host/bus.rs` 广播事件总线，含单测；`src/notifications.rs` 投影 lifecycle/telemetry；`cargo fmt`/`clippy --all-targets -D warnings`/`test --locked` 通过（110 passed / 3 ignored） |

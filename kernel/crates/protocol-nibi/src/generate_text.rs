@@ -9,7 +9,7 @@
 //! 未知或已结束的 id 回 `{cancelled:false}`。
 
 use nibi_kernel_api::generate_text::GenerateTextRequest;
-use nibi_kernel_api::ids::ToolUseId;
+use nibi_kernel_api::ids::{SessionId, ToolUseId};
 use nibi_kernel_api::message::{ContentBlock, ToolResultContent, Usage};
 use nibi_kernel_api::model::{ApiContent, ApiMessage, ApiRole, SystemBlock, ToolDefinition};
 use nibi_kernel_protocol_core::rpc::RpcError;
@@ -113,6 +113,7 @@ fn request_from_params(params: &Value) -> Result<GenerateTextRequest, RpcError> 
         .ok_or_else(|| RpcError::invalid_params("selection requires providerId and modelId"))?;
     let query_source = require_non_empty(params, "querySource")?;
     let prompt = params["prompt"].as_str().unwrap_or_default().trim();
+    let session_id = optional_non_empty(params, "sessionId").map(SessionId::new);
     let messages = params["messages"].as_array();
     if prompt.is_empty() && messages.is_none_or(Vec::is_empty) {
         return Err(RpcError::invalid_params(
@@ -218,6 +219,9 @@ fn request_from_params(params: &Value) -> Result<GenerateTextRequest, RpcError> 
             .and_then(|value| u32::try_from(value).ok()),
         // NIBI 的用途名（`git_commit_message` 等）走进内核的旁路来源；`node_name()` 原样带回。
         source: nibi_kernel_api::model::QuerySource::Side(query_source.to_owned()),
+        // 可选的会话归因（Host 从当前会话发起时带 `sessionId`）：账号 Provider 运行时鉴权
+        // 与 Anthropic 请求 metadata 需要；无会话请求（git 提交信息）为 None。
+        session_id,
     })
 }
 

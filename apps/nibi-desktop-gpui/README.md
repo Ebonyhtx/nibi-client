@@ -24,6 +24,10 @@ cargo run
 
 Windows 形态（`W0-04`）：release 构建使用 `windows_subsystem = "windows"`（无控制台窗口），debug 保留控制台便于开发；`build.rs` 在 Windows 目标嵌入产品图标（`packages/desktop/build/icon.ico`）与版本资源（ProductName/FileDescription/FileVersion 等，版本取 crate 版本），DPI 感知 manifest 由 rustc 默认内嵌（PerMonitorV2）；启动时通过 `App::set_app_identity` 设置 AUMID（debug 为 `dev.nibi.app.gpui.dev`，release 为 `dev.nibi.app.gpui`，与 Electron 并行期间独立）；所有子进程（内核、登录/退出、provider CLI、git、打开浏览器）统一带 `CREATE_NO_WINDOW`。随包内核布局与查找顺序见上。
 
+代码结构（`W0-01`）：`src/app/` 已从单文件拆为 `state.rs`（`NibiDesktopApp` 字段与构造）、`actions/*`（`kernel`/`session`/`settings`/`panels`/`git`/`files`/`account`/`subagents`/`workflows`/`changes`/`resources`/`turns`/`composer` 动作分组）与 `render.rs`（`Render` 实现与产物图表辅助；视图级进一步拆分随 W0-09/W1-12 进行），`app/mod.rs` 保留共享类型、待发送附件/引用与测试；`src/host/` 提供 Host façade（持有 `ShellPaths`、当前工作区与内核进程，`spawn_kernel` 把内核事件按 generation 包装后经 `EventBus` 广播）与广播事件总线；`src/kernel.rs` 为 V4 NDJSON 客户端（独立长超时/取消、订阅 ack 与帧水位），`src/notifications.rs` 投影 lifecycle/telemetry 通知，`src/platform.rs` 负责 AUMID 与子进程隐藏。
+
+协议稳定性（`W0-08`）：`workspace/generateText` 使用独立 75 s 超时并在超时后请求 `cancelGenerateText`，可选 `sessionId` 透传到内核 `RequestOptions`（「增强提示」传当前会话，「生成提交信息」不传）；切换/新建会话先 `unsubscribe` 旧订阅，记录订阅 ack 的 `logEpoch` 与帧 `seq`，发现序号缺口或订阅失败时走 `resync`，并在 `sessions-index` 快照/列表变化时调用 `reconcile` 清理已删除会话；诊断面板展示 `session/lifecycle/changed` 生命周期快照与遥测通知摘要（内存中最多保留 64 条）。
+
 ## 当前范围
 
 - 原生三栏工作区：会话侧栏、Markdown 会话区、输入区；顶栏可循环切换 Folio Desk 四主题（宣纸浅 / 雾色 / 墨夜深 / 曜石），选择保存到统一数据目录的 `gpui-desktop.json`。

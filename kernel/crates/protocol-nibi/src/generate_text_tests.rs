@@ -208,6 +208,30 @@ async fn a_prompt_becomes_one_user_message_and_the_result_keeps_the_wire_shape()
 }
 
 #[tokio::test]
+async fn optional_session_id_maps_onto_the_kernel_request() {
+    let kernel = Arc::new(FakeKernel::new(Some(reply())));
+    let server = server_for(kernel.clone());
+    let mut params = base_params();
+    params["prompt"] = json!("rewrite the draft");
+    params["sessionId"] = json!("sess_abc");
+
+    generate(&server, params).await.unwrap();
+
+    let requests = kernel.requests();
+    assert_eq!(
+        requests[0].session_id.as_ref().map(|id| id.as_str()),
+        Some("sess_abc")
+    );
+
+    let kernel = Arc::new(FakeKernel::new(Some(reply())));
+    let server = server_for(kernel.clone());
+    let mut params = base_params();
+    params["prompt"] = json!("write a commit message");
+    generate(&server, params).await.unwrap();
+    assert!(kernel.requests()[0].session_id.is_none());
+}
+
+#[tokio::test]
 async fn messages_and_tools_map_onto_the_kernel_request() {
     let kernel = Arc::new(FakeKernel::new(Some(reply())));
     let server = server_for(kernel.clone());

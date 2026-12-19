@@ -22,6 +22,10 @@ use smol::channel::{Receiver, Sender, unbounded};
 use crate::model::SessionSummary;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// `workspace/generateText`：内核自身 60s 超时 + 取消缓冲，必须长于普通请求的 30s。
+const GENERATE_TEXT_TIMEOUT: Duration = Duration::from_secs(75);
+/// 超时后尽力通知内核取消；必须是短超时，避免收尾阶段再次挂住。
+const CANCEL_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const CLIENT_ID: &str = "nibi-desktop-gpui";
 const CONNECTION_ID: &str = "gpui-desktop";
 const MAX_PENDING_FRAGMENTS: usize = 64;
@@ -41,9 +45,38 @@ pub enum KernelEvent {
     },
     Frame {
         topic: String,
+        subscription_id: String,
+        from_seq: u64,
+        to_seq: u64,
+        payload: Value,
+    },
+    /// `session/lifecycle/changed`：只对已订阅会话推送的运行实例状态。
+    Lifecycle {
+        session_id: String,
+        payload: Value,
+    },
+    /// `v4/telemetry/event`、`v4/telemetry/local-ttft` 与 `process/*` 遥测通知。
+    Telemetry {
+        method: String,
         payload: Value,
     },
     Exited(String),
+}
+
+/// `v4/conversation/subscribe` / `resync` 的 ack。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionAck {
+    pub subscription_id: String,
+    pub mode: String,
+    pub log_epoch: String,
+}
+
+/// `v4/sessionsIndex/reconcile` 的逐会话结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionReconcileEntry {
+    pub session_id: String,
+    pub exists: bool,
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -183,6 +216,25 @@ impl KernelClient {
     }
 
     pub fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.request_with_timeout(method, params, REQUEST_TIMEOUT)
+    }
+
+    pub fn request_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        self.request_raw(method, params, timeout)
+            .map_err(|failure| failure.message(method))
+    }
+
+    fn request_raw(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RequestFailure> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::channel();
         self.pending
@@ -195,16 +247,17 @@ impl KernelClient {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&id);
-            return Err("Rust 内核连接已关闭".to_owned());
+            return Err(RequestFailure::Closed);
         }
-        match rx.recv_timeout(REQUEST_TIMEOUT) {
-            Ok(result) => result,
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(message)) => Err(RequestFailure::Rpc(message)),
             Err(_) => {
                 self.pending
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .remove(&id);
-                Err(format!("等待内核响应超时：{method}"))
+                Err(RequestFailure::Timeout)
             }
         }
     }
@@ -232,25 +285,60 @@ impl KernelClient {
         &self,
         workspace: &Path,
         session_id: &str,
-    ) -> Result<String, String> {
-        let result = self.request(
-            "v4/conversation/subscribe",
-            json!({
-                "topic": format!("conversation/{session_id}"),
-                "connectionId": self.connection_id,
-                "clientMode": "desktop-continuous",
-                "workspace": workspace_ref(workspace),
-                "workflowRunDeltas": true,
-                "historyFirst": true,
-            }),
-        )?;
-        Ok(result["ack"]["subscriptionId"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned())
+        base: Option<(&str, u64)>,
+    ) -> Result<SubscriptionAck, String> {
+        let mut params = json!({
+            "topic": format!("conversation/{session_id}"),
+            "connectionId": self.connection_id,
+            "clientMode": "desktop-continuous",
+            "workspace": workspace_ref(workspace),
+            "workflowRunDeltas": true,
+            "historyFirst": true,
+        });
+        if let Some((log_epoch, seq)) = base {
+            params["base"] = json!({"logEpoch": log_epoch, "seq": seq});
+        }
+        let result = self.request("v4/conversation/subscribe", params)?;
+        parse_subscription_ack(&result)
     }
 
-    pub fn subscribe_sessions_index(&self, workspace: &Path) -> Result<String, String> {
+    pub fn unsubscribe_conversation(
+        &self,
+        session_id: &str,
+        subscription_id: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/conversation/unsubscribe",
+            json!({
+                "topic": format!("conversation/{session_id}"),
+                "subscriptionId": subscription_id,
+                "connectionId": self.connection_id,
+            }),
+        )
+    }
+
+    /// `v4/conversation/resync`：按水位续传或回快照；`base` 传 `None` 时内核一律回快照。
+    pub fn resync_conversation(
+        &self,
+        session_id: &str,
+        subscription_id: &str,
+        base: Option<(&str, u64)>,
+        force_snapshot: bool,
+    ) -> Result<SubscriptionAck, String> {
+        let mut params = json!({
+            "topic": format!("conversation/{session_id}"),
+            "subscriptionId": subscription_id,
+            "connectionId": self.connection_id,
+            "base": base.map(|(log_epoch, seq)| json!({"logEpoch": log_epoch, "seq": seq})),
+        });
+        if force_snapshot {
+            params["forceSnapshot"] = json!(true);
+        }
+        let result = self.request("v4/conversation/resync", params)?;
+        parse_subscription_ack(&result)
+    }
+
+    pub fn subscribe_sessions_index(&self, workspace: &Path) -> Result<SubscriptionAck, String> {
         let topic = format!("sessions-index/{}", workspace_key(workspace));
         let result = self.request(
             "v4/conversation/subscribe",
@@ -263,10 +351,23 @@ impl KernelClient {
                 "historyFirst": true,
             }),
         )?;
-        Ok(result["ack"]["subscriptionId"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned())
+        parse_subscription_ack(&result)
+    }
+
+    /// 对账：按 sessionIds 回会话是否存在/已删除（`tasks-index` 镜像清理用）。
+    pub fn reconcile_sessions(
+        &self,
+        workspace: &Path,
+        session_ids: &[String],
+    ) -> Result<Vec<SessionReconcileEntry>, String> {
+        let result = self.request(
+            "v4/sessionsIndex/reconcile",
+            json!({
+                "workspaceId": workspace_key(workspace),
+                "sessionIds": session_ids,
+            }),
+        )?;
+        Ok(parse_reconcile_entries(&result))
     }
 
     pub fn send_text(
@@ -1110,22 +1211,33 @@ impl KernelClient {
         prompt: &str,
         query_source: &str,
         operation_id: &str,
+        session_id: Option<&str>,
     ) -> Result<String, String> {
-        let (provider, model, thought) = selection;
-        let mut selection = json!({"providerId": provider, "modelId": model});
-        if let Some(level) = thought.map(str::trim).filter(|level| !level.is_empty()) {
-            selection["options"] = json!({"reasoningLevel": level});
-        }
-        let result = self.request(
-            "workspace/generateText",
-            json!({
-                "workspace": workspace_ref(workspace),
-                "selection": selection,
-                "prompt": prompt,
-                "querySource": query_source,
-                "operationId": operation_id,
-            }),
-        )?;
+        let params = generate_text_params(
+            workspace,
+            selection,
+            prompt,
+            query_source,
+            operation_id,
+            session_id,
+        );
+        let result = match self.request_raw("workspace/generateText", params, GENERATE_TEXT_TIMEOUT)
+        {
+            Ok(result) => result,
+            Err(RequestFailure::Timeout) => {
+                // 本地先超时不能只报失败：内核侧任务还在跑，必须尽力取消并释放 operationId。
+                let _ = self.request_with_timeout(
+                    "workspace/cancelGenerateText",
+                    json!({"operationId": operation_id}),
+                    CANCEL_REQUEST_TIMEOUT,
+                );
+                return Err(format!(
+                    "生成文本超时（{} 秒），已请求内核取消",
+                    GENERATE_TEXT_TIMEOUT.as_secs()
+                ));
+            }
+            Err(failure) => return Err(failure.message("workspace/generateText")),
+        };
         let text = result["text"].as_str().unwrap_or_default().trim();
         if text.is_empty() {
             return Err("模型返回了空的文本结果。".to_owned());
@@ -2073,6 +2185,82 @@ fn answer_reverse_request(
     write_line(stdin, &response);
 }
 
+#[derive(Debug)]
+enum RequestFailure {
+    Timeout,
+    Closed,
+    Rpc(String),
+}
+
+impl RequestFailure {
+    fn message(&self, method: &str) -> String {
+        match self {
+            Self::Timeout => format!("等待内核响应超时：{method}"),
+            Self::Closed => "Rust 内核连接已关闭".to_owned(),
+            Self::Rpc(message) => message.clone(),
+        }
+    }
+}
+
+fn parse_subscription_ack(result: &Value) -> Result<SubscriptionAck, String> {
+    let ack = &result["ack"];
+    let subscription_id = ack["subscriptionId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| format!("内核响应缺少 subscriptionId：{result}"))?;
+    Ok(SubscriptionAck {
+        subscription_id: subscription_id.to_owned(),
+        mode: ack["mode"].as_str().unwrap_or_default().to_owned(),
+        log_epoch: ack["logEpoch"].as_str().unwrap_or_default().to_owned(),
+    })
+}
+
+fn parse_reconcile_entries(result: &Value) -> Vec<SessionReconcileEntry> {
+    result["sessions"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let session_id = item["sessionId"].as_str().filter(|id| !id.is_empty())?;
+                    Some(SessionReconcileEntry {
+                        session_id: session_id.to_owned(),
+                        exists: item["exists"].as_bool().unwrap_or(false),
+                        deleted: item["deleted"].as_bool().unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn generate_text_params(
+    workspace: &Path,
+    selection: (&str, &str, Option<&str>),
+    prompt: &str,
+    query_source: &str,
+    operation_id: &str,
+    session_id: Option<&str>,
+) -> Value {
+    let (provider, model, thought) = selection;
+    let mut selection = json!({"providerId": provider, "modelId": model});
+    if let Some(level) = thought.map(str::trim).filter(|level| !level.is_empty()) {
+        selection["options"] = json!({"reasoningLevel": level});
+    }
+    let mut params = json!({
+        "workspace": workspace_ref(workspace),
+        "selection": selection,
+        "prompt": prompt,
+        "querySource": query_source,
+        "operationId": operation_id,
+    });
+    if let Some(session_id) = session_id.map(str::trim).filter(|id| !id.is_empty()) {
+        params["sessionId"] = json!(session_id);
+    }
+    params
+}
+
 fn handle_notification(
     event_tx: &Sender<KernelEvent>,
     fragments: &mut HashMap<String, Fragments>,
@@ -2086,6 +2274,26 @@ fn handle_notification(
             let _ = event_tx.try_send(KernelEvent::StorageState { phase, error_code });
         }
         "v4/conversation/frame" => handle_wire_frame(event_tx, fragments, params),
+        "session/lifecycle/changed" => {
+            if let Some(session_id) = params["sessionId"].as_str().filter(|id| !id.is_empty()) {
+                let _ = event_tx.try_send(KernelEvent::Lifecycle {
+                    session_id: session_id.to_owned(),
+                    payload: params.clone(),
+                });
+            }
+        }
+        "v4/telemetry/event"
+        | "v4/telemetry/local-ttft"
+        | "process/resourceSample"
+        | "process/networkRequests"
+        | "process/toolExecResource"
+        | "process/mcpTelemetry"
+        | "process/mcpResourceSamples" => {
+            let _ = event_tx.try_send(KernelEvent::Telemetry {
+                method: method.to_owned(),
+                payload: params.clone(),
+            });
+        }
         _ => {}
     }
 }
@@ -2161,8 +2369,20 @@ fn handle_wire_frame(
 
 fn emit_frame(event_tx: &Sender<KernelEvent>, frame: &Value) {
     let topic = frame["topic"].as_str().unwrap_or_default().to_owned();
+    let subscription_id = frame["subscriptionId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let from_seq = frame["fromSeq"].as_u64().unwrap_or(0);
+    let to_seq = frame["toSeq"].as_u64().unwrap_or(0);
     let payload = frame["payload"].clone();
-    let _ = event_tx.try_send(KernelEvent::Frame { topic, payload });
+    let _ = event_tx.try_send(KernelEvent::Frame {
+        topic,
+        subscription_id,
+        from_seq,
+        to_seq,
+        payload,
+    });
 }
 
 fn crc32(bytes: &[u8]) -> String {
@@ -2250,13 +2470,13 @@ mod tests {
         let subscription = client
             .subscribe_sessions_index(&workspace)
             .expect("subscribe sessions index");
-        assert!(!subscription.is_empty());
+        assert!(!subscription.subscription_id.is_empty());
 
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         let mut got_snapshot = false;
         while std::time::Instant::now() < deadline {
             match client.events().try_recv() {
-                Ok(KernelEvent::Frame { topic, payload })
+                Ok(KernelEvent::Frame { topic, payload, .. })
                     if topic.starts_with("sessions-index/") && payload["kind"] == "snapshot" =>
                 {
                     assert!(
@@ -2290,15 +2510,15 @@ mod tests {
         );
         let session = &sessions[0];
         let subscription = client
-            .subscribe_conversation(&workspace, &session.id)
+            .subscribe_conversation(&workspace, &session.id, None)
             .expect("subscribe conversation");
-        assert!(!subscription.is_empty());
+        assert!(!subscription.subscription_id.is_empty());
 
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         let mut got_snapshot = false;
         while std::time::Instant::now() < deadline {
             match client.events().try_recv() {
-                Ok(KernelEvent::Frame { topic, payload })
+                Ok(KernelEvent::Frame { topic, payload, .. })
                     if topic == format!("conversation/{}", session.id)
                         && payload["kind"] == "snapshot" =>
                 {
@@ -2444,5 +2664,140 @@ mod tests {
         std::fs::create_dir_all(&nested).expect("mkdir");
         assert_eq!(resolve_kernel_binary(None, None, Some(&nested)), debug);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generate_text_params_include_optional_session_and_thought() {
+        let workspace = Path::new("D:/ws");
+        let params = generate_text_params(
+            workspace,
+            ("prov", "model-x", Some("high")),
+            "enhance this",
+            "prompt_enhance",
+            "op-1",
+            Some("sess_1"),
+        );
+        assert_eq!(params["selection"]["providerId"], "prov");
+        assert_eq!(params["selection"]["options"]["reasoningLevel"], "high");
+        assert_eq!(params["querySource"], "prompt_enhance");
+        assert_eq!(params["operationId"], "op-1");
+        assert_eq!(params["sessionId"], "sess_1");
+
+        let without_session = generate_text_params(
+            workspace,
+            ("prov", "model-x", None),
+            "commit msg",
+            "git_commit_message",
+            "op-2",
+            Some("   "),
+        );
+        assert!(without_session.get("sessionId").is_none());
+        assert!(without_session["selection"].get("options").is_none());
+    }
+
+    #[test]
+    fn parses_subscription_ack_and_reconcile_entries() {
+        let ack = parse_subscription_ack(&json!({
+            "ack": {"subscriptionId": "sub-1", "mode": "resume", "logEpoch": "epoch-7"}
+        }))
+        .expect("ack");
+        assert_eq!(ack.subscription_id, "sub-1");
+        assert_eq!(ack.mode, "resume");
+        assert_eq!(ack.log_epoch, "epoch-7");
+        assert!(parse_subscription_ack(&json!({"ack": {}})).is_err());
+
+        let entries = parse_reconcile_entries(&json!({
+            "sessions": [
+                {"sessionId": "s1", "exists": true, "deleted": false, "title": "A"},
+                {"sessionId": "s2", "exists": true, "deleted": true},
+                {"sessionId": "s3", "exists": false, "deleted": false},
+                {"exists": true}
+            ]
+        }));
+        assert_eq!(
+            entries,
+            vec![
+                SessionReconcileEntry {
+                    session_id: "s1".to_owned(),
+                    exists: true,
+                    deleted: false
+                },
+                SessionReconcileEntry {
+                    session_id: "s2".to_owned(),
+                    exists: true,
+                    deleted: true
+                },
+                SessionReconcileEntry {
+                    session_id: "s3".to_owned(),
+                    exists: false,
+                    deleted: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn frame_events_keep_subscription_and_sequence_metadata() {
+        let (event_tx, event_rx) = unbounded();
+        let frame = json!({
+            "topic": "conversation/sess_1",
+            "subscriptionId": "sub-9",
+            "fromSeq": 4,
+            "toSeq": 7,
+            "sentAt": 123,
+            "payload": {"kind": "deltas", "deltas": []}
+        });
+        emit_frame(&event_tx, &frame);
+        match event_rx.try_recv().expect("frame event") {
+            KernelEvent::Frame {
+                topic,
+                subscription_id,
+                from_seq,
+                to_seq,
+                payload,
+            } => {
+                assert_eq!(topic, "conversation/sess_1");
+                assert_eq!(subscription_id, "sub-9");
+                assert_eq!(from_seq, 4);
+                assert_eq!(to_seq, 7);
+                assert_eq!(payload["kind"], "deltas");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn notifications_route_lifecycle_and_telemetry_events() {
+        let (event_tx, event_rx) = unbounded();
+        let mut fragments = HashMap::new();
+        handle_notification(
+            &event_tx,
+            &mut fragments,
+            "session/lifecycle/changed",
+            &json!({"sessionId": "sess_1", "state": "faulted", "generation": 2, "revision": 5}),
+        );
+        handle_notification(
+            &event_tx,
+            &mut fragments,
+            "v4/telemetry/event",
+            &json!({"kind": "turn.started", "sessionId": "sess_1"}),
+        );
+        match event_rx.try_recv().expect("lifecycle") {
+            KernelEvent::Lifecycle {
+                session_id,
+                payload,
+            } => {
+                assert_eq!(session_id, "sess_1");
+                assert_eq!(payload["state"], "faulted");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        match event_rx.try_recv().expect("telemetry") {
+            KernelEvent::Telemetry { method, payload } => {
+                assert_eq!(method, "v4/telemetry/event");
+                assert_eq!(payload["kind"], "turn.started");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 }

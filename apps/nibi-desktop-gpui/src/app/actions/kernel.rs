@@ -1,0 +1,1008 @@
+//! app 动作（W0-01）：从 `app/mod.rs` 拆出的 `impl NibiDesktopApp` 方法块。
+
+use crate::app::*;
+
+impl NibiDesktopApp {
+    pub(in crate::app) fn unsubscribe_conversation(&mut self, cx: &mut Context<Self>) {
+        let Some(subscription) = self.conversation_subscription.take() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        cx.spawn(async move |_this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = client.unsubscribe_conversation(
+                        &subscription.session_id,
+                        &subscription.subscription_id,
+                    );
+                })
+                .await;
+        })
+        .detach();
+    }
+
+    /// 订阅当前会话；已有水位（logEpoch + seq）时带 `base` 请求续传，否则内核回快照。
+    pub(in crate::app) fn subscribe_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        let base = {
+            let state = &self.conversation_state;
+            match state.log_epoch.as_deref().filter(|epoch| !epoch.is_empty()) {
+                Some(epoch) if state.seq > 0 => Some((epoch.to_owned(), state.seq)),
+                _ => None,
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let subscribe_workspace = workspace.clone();
+            let subscribe_session = session_id.clone();
+            let client_for_subscribe = client.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let base_ref = base.as_ref().map(|(epoch, seq)| (epoch.as_str(), *seq));
+                    client_for_subscribe.subscribe_conversation(
+                        &subscribe_workspace,
+                        &subscribe_session,
+                        base_ref,
+                    )
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            let mut stale_subscription: Option<String> = None;
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(ack) => {
+                        if app.selected_session.as_deref() == Some(session_id.as_str()) {
+                            if !ack.log_epoch.is_empty() {
+                                app.conversation_state.log_epoch = Some(ack.log_epoch.clone());
+                            }
+                            app.conversation_subscription = Some(ConversationSubscription {
+                                session_id: session_id.clone(),
+                                subscription_id: ack.subscription_id.clone(),
+                            });
+                            app.resync_in_flight = false;
+                        } else {
+                            stale_subscription = Some(ack.subscription_id);
+                        }
+                    }
+                    Err(error) => {
+                        if app.selected_session.as_deref() == Some(session_id.as_str()) {
+                            app.resync_in_flight = false;
+                            app.status_notice = Some(format!("订阅会话失败：{error}"));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+            if let Some(subscription_id) = stale_subscription {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = client.unsubscribe_conversation(&session_id, &subscription_id);
+                    })
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// 帧序号断档时请求 `v4/conversation/resync`；失败回退为重新订阅。
+    pub(in crate::app) fn request_session_resync(&mut self, cx: &mut Context<Self>) {
+        if self.resync_in_flight {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(subscription) = self
+            .conversation_subscription
+            .clone()
+            .filter(|subscription| subscription.session_id == session_id)
+        else {
+            self.subscribe_session(session_id, cx);
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        let generation = self.kernel_generation;
+        let base = self
+            .conversation_state
+            .log_epoch
+            .clone()
+            .filter(|epoch| !epoch.is_empty())
+            .map(|epoch| (epoch, self.conversation_state.seq));
+        self.resync_in_flight = true;
+        cx.spawn(async move |this, cx| {
+            let resync_session = subscription.session_id.clone();
+            let resync_subscription = subscription.subscription_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let base_ref = base.as_ref().map(|(epoch, seq)| (epoch.as_str(), *seq));
+                    client.resync_conversation(
+                        &resync_session,
+                        &resync_subscription,
+                        base_ref,
+                        false,
+                    )
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation {
+                    return;
+                }
+                app.resync_in_flight = false;
+                match result {
+                    Ok(ack) => {
+                        if !ack.log_epoch.is_empty() {
+                            app.conversation_state.log_epoch = Some(ack.log_epoch);
+                        }
+                    }
+                    Err(error) => {
+                        app.status_notice = Some(format!("会话同步失败，正在重新订阅：{error}"));
+                        app.conversation_subscription = None;
+                        if let Some(session_id) = app.selected_session.clone() {
+                            app.subscribe_session(session_id, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 按内核 `v4/sessionsIndex/reconcile` 对账，移除已删除或不存在的会话。
+    pub(in crate::app) fn reconcile_session_index(&mut self, cx: &mut Context<Self>) {
+        let session_ids: Vec<String> = self
+            .sessions
+            .iter()
+            .take(200)
+            .map(|session| session.id.clone())
+            .collect();
+        if session_ids.is_empty() {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.reconcile_sessions(&workspace, &session_ids) })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(entries) => {
+                        let removed: BTreeSet<String> = entries
+                            .into_iter()
+                            .filter(|entry| !entry.exists || entry.deleted)
+                            .map(|entry| entry.session_id)
+                            .collect();
+                        if removed.is_empty() {
+                            return;
+                        }
+                        let before = app.sessions.len();
+                        app.sessions
+                            .retain(|session| !removed.contains(&session.id));
+                        if app.sessions.len() != before {
+                            app.reconcile_selected_session_after_removal(cx);
+                            cx.notify();
+                        }
+                    }
+                    Err(error) => {
+                        app.status_notice = Some(format!("会话列表对账失败：{error}"));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn cancel_inflight_prompt_enhance(&mut self, cx: &mut Context<Self>) {
+        if let Some(operation_id) = self.prompt_enhance_operation_id.take()
+            && let Some(client) = self.kernel.clone()
+        {
+            cx.spawn(async move |_this, cx| {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = client.cancel_generate_text(&operation_id);
+                    })
+                    .await;
+            })
+            .detach();
+        }
+        self.prompt_enhancing = false;
+        self.prompt_enhance_cancelled = None;
+    }
+
+    pub(in crate::app) fn cancel_inflight_git_generation(&mut self, cx: &mut Context<Self>) {
+        if let Some(operation_id) = self.git_generate_operation_id.take()
+            && let Some(client) = self.kernel.clone()
+        {
+            cx.spawn(async move |_this, cx| {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = client.cancel_generate_text(&operation_id);
+                    })
+                    .await;
+            })
+            .detach();
+        }
+        self.git_generating_message = false;
+        self.git_generate_cancelled = None;
+    }
+
+    pub(in crate::app) fn reconnect_kernel(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.kernel_status, KernelStatus::Error(_)) {
+            return;
+        }
+        self.release_editing_queue_lock(cx);
+        self.sessions.clear();
+        self.session_filter = SessionFilter::All;
+        self.selected_session = None;
+        self.draft_mode = false;
+        self.sending = false;
+        self.stopping = false;
+        self.deleting = false;
+        self.loading_older = false;
+        self.forking = false;
+        self.feedback_busy = false;
+        self.editing_query = None;
+        self.editing_queue_item = None;
+        self.held_queue_confirm = None;
+        self.config_busy = false;
+        self.interaction_busy = None;
+        self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
+        self.attachments.clear();
+        self.additional_directories.clear();
+        self.clear_pending_quotes();
+        self.conversation_state = ConversationState::default();
+        self.status_notice = None;
+        self.resource_loading = false;
+        self.resource_error = None;
+        self.usage_loading = false;
+        self.usage_error = None;
+        self.usage_view = None;
+        self.changes_panel_open = false;
+        self.changes_loading = false;
+        self.changes_error = None;
+        self.changes_selected = None;
+        self.changes_report.clear();
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_confirm = false;
+        self.rewinding = false;
+        self.rewind_notice = None;
+        self.background_output_work_id = None;
+        self.background_output_loading = false;
+        self.background_output_error = None;
+        self.background_output = None;
+        self.workflow_panel_open = false;
+        self.workflow_loading = false;
+        self.workflow_error = None;
+        self.workflow_scope = WorkflowScope::Project;
+        self.workflow_list = WorkflowList::default();
+        self.workflow_runs = WorkflowRuns::default();
+        self.reset_workflow_events();
+        self.reset_workflow_detail();
+        self.reset_storage_panel();
+        self.reset_file_panel();
+        self.reset_git_panel();
+        self.subagent_panel_open = false;
+        self.subagent_loading = false;
+        self.subagent_loading_more = false;
+        self.subagent_error = None;
+        self.subagent_directory = SubagentDirectory::default();
+        self.subagent_return_session = None;
+        self.cancel_login_process();
+        self.provider_loading = false;
+        self.provider_mutating = false;
+        self.provider_testing = None;
+        self.cancel_inflight_prompt_enhance(cx);
+        self.cancel_inflight_git_generation(cx);
+        self.kernel_status = KernelStatus::Starting;
+        self.set_markdown("正在重新连接 Rust 内核…", cx);
+        self.start_kernel(cx);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn start_kernel(&mut self, cx: &mut Context<Self>) {
+        self.conversation_subscription = None;
+        self.resync_in_flight = false;
+        self.session_lifecycle = None;
+        self.telemetry_notices.clear();
+        self.host.set_workspace(self.workspace.clone());
+        self.host.shutdown_kernel();
+        self.kernel = None;
+        self.slash_commands.clear();
+        self.kernel_generation = self.kernel_generation.wrapping_add(1);
+        let generation = self.kernel_generation;
+        let workspace = self.workspace.clone();
+        let dynamic_workflow_mode = self.settings.dynamic_workflow_mode.clone();
+        let events = self.host.subscribe_events();
+        match self.host.spawn_kernel(generation) {
+            Ok(client) => {
+                client.set_dynamic_workflow_mode(&dynamic_workflow_mode);
+                self.kernel = Some(client.clone());
+                cx.spawn(async move |this, cx| {
+                    while let Ok(host_event) = events.recv().await {
+                        let HostEvent::Kernel {
+                            generation: event_generation,
+                            event,
+                        } = host_event;
+                        let Some(entity) = this.upgrade() else {
+                            break;
+                        };
+                        let keep_running = entity.update(cx, |app, cx| {
+                            if app.kernel_generation != generation {
+                                return false;
+                            }
+                            if event_generation != generation {
+                                return true;
+                            }
+                            app.handle_kernel_event(event, cx)
+                        });
+                        if !keep_running {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+
+                let index_client = client.clone();
+                let index_workspace = workspace.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(
+                            async move { index_client.subscribe_sessions_index(&index_workspace) },
+                        )
+                        .await;
+                    if let Err(error) = result
+                        && let Some(entity) = this.upgrade()
+                    {
+                        entity.update(cx, |app, cx| {
+                            if app.kernel_generation == generation {
+                                app.status_notice = Some(format!("订阅会话列表失败：{error}"));
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+
+                let startup_client = client.clone();
+                let startup_workspace = workspace.clone();
+                let startup_mode = dynamic_workflow_mode;
+                cx.spawn(async move |this, cx| {
+                    let (policy, presentation, sessions) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let policy = startup_client
+                                .update_dynamic_workflow_policy(&startup_workspace, &startup_mode);
+                            let presentation =
+                                startup_client.read_workspace_presentation(&startup_workspace);
+                            let sessions = startup_client.list_sessions(&startup_workspace);
+                            (policy, presentation, sessions)
+                        })
+                        .await;
+                    if let Some(entity) = this.upgrade() {
+                        entity.update(cx, |app, cx| {
+                            if app.kernel_generation != generation {
+                                return;
+                            }
+                            if let Ok(presentation) = presentation {
+                                app.slash_commands = parse_slash_commands(&presentation);
+                            }
+                            app.handle_sessions_loaded(sessions, cx);
+                            if let Err(error) = policy {
+                                app.status_notice =
+                                    Some(format!("同步动态工作流策略失败：{error}"));
+                            }
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+            Err(error) => {
+                self.kernel_status = KernelStatus::Error(error.clone());
+                let markdown = format!(
+                    "# 无法启动 Rust 内核\n\n{error}\n\n请先在 `kernel/` 目录构建内核二进制（`cargo build -p nibi-kernel-cli --bin nibi-rs --release`），或设置 `NIBI_KERNEL_BIN` 与 `NIBI_WORKSPACE`；发布包应随包提供 `resources/rust-kernel/nibi-rs` 与 `resources/rust-kernel/nibi-rs.exe`。\n\n当前工作区：`{}`",
+                    workspace.display()
+                );
+                self.set_markdown(&markdown, cx);
+            }
+        }
+    }
+
+    pub(in crate::app) fn switch_workspace(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
+        self.workspace_menu_open = false;
+        self.model_menu_open = false;
+        if workspace == self.workspace {
+            cx.notify();
+            return;
+        }
+        self.workspace = workspace;
+        self.workspaces = recent_workspaces(&self.workspace);
+        self.models = load_model_catalog();
+        self.draft_model = None;
+        self.deleting = false;
+        self.clear_deletion_state();
+        self.loading_older = false;
+        self.rename_mode = false;
+        self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.restarting = false;
+        self.retry_confirm = false;
+        self.retrying_turn = false;
+        self.release_editing_queue_lock(cx);
+        self.reset_git_panel();
+        self.sessions.clear();
+        self.session_filter = SessionFilter::All;
+        self.selected_session = None;
+        self.draft_mode = false;
+        self.sending = false;
+        self.stopping = false;
+        self.config_busy = false;
+        self.interaction_busy = None;
+        self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
+        self.attachments.clear();
+        self.additional_directories.clear();
+        self.clear_pending_quotes();
+        self.editing_query = None;
+        self.editing_queue_item = None;
+        self.held_queue_confirm = None;
+        self.forking = false;
+        self.feedback_busy = false;
+        self.conversation_state = ConversationState::default();
+        self.status_notice = None;
+        self.resource_panel_open = false;
+        self.resource_loading = false;
+        self.resource_error = None;
+        self.resources = ResourceSnapshot::default();
+        self.usage_panel_open = false;
+        self.usage_loading = false;
+        self.usage_error = None;
+        self.usage_view = None;
+        self.context_panel_open = false;
+        self.account_panel_open = false;
+        self.attachment_panel_open = false;
+        self.reset_attachment_preview();
+        self.plans_panel_open = false;
+        self.reset_plan_history(cx);
+        self.debug_panel_open = false;
+        self.reset_debug();
+        self.artifact_panel_open = false;
+        self.subagent_panel_open = false;
+        self.subagent_loading = false;
+        self.subagent_loading_more = false;
+        self.subagent_error = None;
+        self.subagent_directory = SubagentDirectory::default();
+        self.subagent_return_session = None;
+        self.cancel_login_process();
+        self.changes_panel_open = false;
+        self.changes_loading = false;
+        self.changes_error = None;
+        self.changes_selected = None;
+        self.changes_report.clear();
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_confirm = false;
+        self.rewinding = false;
+        self.rewind_notice = None;
+        self.background_output_work_id = None;
+        self.background_output_loading = false;
+        self.background_output_error = None;
+        self.background_output = None;
+        self.workflow_panel_open = false;
+        self.workflow_loading = false;
+        self.workflow_error = None;
+        self.workflow_scope = WorkflowScope::Project;
+        self.workflow_list = WorkflowList::default();
+        self.workflow_runs = WorkflowRuns::default();
+        self.reset_workflow_events();
+        self.reset_workflow_detail();
+        self.provider_loading = false;
+        self.provider_mutating = false;
+        self.provider_testing = None;
+        self.cancel_inflight_prompt_enhance(cx);
+        self.cancel_inflight_git_generation(cx);
+        self.kernel_status = KernelStatus::Starting;
+        self.set_markdown("正在连接 Rust 内核…", cx);
+        self.start_kernel(cx);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn handle_sessions_loaded(
+        &mut self,
+        result: Result<Vec<SessionSummary>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(mut sessions) => {
+                self.kernel_status = KernelStatus::Ready;
+                for summary in &mut sessions {
+                    if let Some(existing) = self
+                        .sessions
+                        .iter()
+                        .find(|session| session.id == summary.id)
+                    {
+                        if summary.phase == "idle" && existing.phase != "idle" {
+                            summary.phase = existing.phase.clone();
+                        }
+                        if summary.pending_kind.is_none() {
+                            summary.pending_kind = existing.pending_kind.clone();
+                            summary.pending_tool = existing.pending_tool.clone();
+                        }
+                        if summary.title == "未命名任务" && existing.title != "未命名任务"
+                        {
+                            summary.title = existing.title.clone();
+                        }
+                        if existing.last_activity_at > summary.last_activity_at {
+                            summary.last_activity_at = existing.last_activity_at;
+                        }
+                    }
+                }
+                self.sessions = sessions;
+                self.reconcile_session_index(cx);
+                if let Some(first) = self.sessions.first() {
+                    let session_id = first.id.clone();
+                    self.activate_session(session_id, cx);
+                } else {
+                    self.start_new_session(cx);
+                }
+            }
+            Err(error) => {
+                self.kernel_status = KernelStatus::Error(error.clone());
+                self.set_markdown(&format!("无法读取会话列表：{error}"), cx);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(in crate::app) fn activate_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        if self.selected_session.as_deref() != Some(session_id.as_str()) {
+            self.release_editing_queue_lock(cx);
+            self.cancel_inflight_prompt_enhance(cx);
+        }
+        self.unsubscribe_conversation(cx);
+        self.resync_in_flight = false;
+        self.session_lifecycle = None;
+        self.clear_deletion_state();
+        self.draft_mode = false;
+        self.model_menu_open = false;
+        self.draft_model = None;
+        self.loading_older = false;
+        self.rename_mode = false;
+        self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.restarting = false;
+        self.retry_confirm = false;
+        self.retrying_turn = false;
+        self.selected_session = Some(session_id.clone());
+        self.conversation_state.reset_for(&session_id);
+        self.config_busy = false;
+        self.interaction_busy = None;
+        self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
+        self.attachments.clear();
+        self.additional_directories.clear();
+        self.clear_pending_quotes();
+        self.editing_query = None;
+        self.editing_queue_item = None;
+        self.held_queue_confirm = None;
+        self.forking = false;
+        self.feedback_busy = false;
+        self.status_notice = None;
+        self.shared_context_busy = false;
+        self.shared_context_error = None;
+        self.changes_panel_open = false;
+        self.changes_loading = false;
+        self.changes_error = None;
+        self.changes_selected = None;
+        self.changes_report.clear();
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_confirm = false;
+        self.rewinding = false;
+        self.rewind_notice = None;
+        self.background_output_work_id = None;
+        self.background_output_loading = false;
+        self.background_output_error = None;
+        self.background_output = None;
+        self.subagent_return_session = None;
+        self.subagent_loading_more = false;
+        self.reset_attachment_preview();
+        self.reset_plan_history(cx);
+        self.reset_debug();
+        self.set_markdown("正在加载会话…", cx);
+        if self.kernel.is_none() {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        }
+        self.subscribe_session(session_id, cx);
+        if self.usage_panel_open && self.usage_range == UsageRange::Session {
+            self.refresh_usage(cx);
+        }
+        if self.subagent_panel_open {
+            self.refresh_subagents(cx);
+        }
+        if self.plans_panel_open {
+            self.refresh_plans(cx);
+        }
+        if self.debug_panel_open {
+            self.refresh_debug(cx);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn handle_kernel_event(
+        &mut self,
+        event: KernelEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match event {
+            KernelEvent::StorageState { phase, error_code } => {
+                if phase == "failed" {
+                    let detail = error_code.unwrap_or_else(|| "unknown".to_owned());
+                    self.kernel_status = KernelStatus::Error(format!("存储启动失败：{detail}"));
+                    self.status_notice = Some(format!("内核存储启动失败：{detail}"));
+                    cx.notify();
+                }
+            }
+            KernelEvent::Frame {
+                topic,
+                subscription_id,
+                from_seq,
+                to_seq,
+                payload,
+            } => {
+                if topic.starts_with("sessions-index/") {
+                    self.handle_sessions_index_frame(&payload, cx);
+                    return true;
+                }
+                let Some(session_id) = topic.strip_prefix("conversation/") else {
+                    return true;
+                };
+                if self.selected_session.as_deref() != Some(session_id) {
+                    return true;
+                }
+                if let Some(subscription) = &self.conversation_subscription
+                    && subscription.session_id == session_id
+                    && !subscription_id.is_empty()
+                    && subscription.subscription_id != subscription_id
+                {
+                    return true;
+                }
+                match payload["kind"].as_str().unwrap_or_default() {
+                    "snapshot" => {
+                        if let Some(snapshot) = payload.get("snapshot") {
+                            self.conversation_state.apply_snapshot(snapshot);
+                            self.conversation_state.seq = self.conversation_state.seq.max(to_seq);
+                            self.sync_pending_interaction_state();
+                            self.sync_selected_title();
+                            self.refresh_markdown(cx);
+                            self.scroll_handle.scroll_to_bottom();
+                            cx.notify();
+                        }
+                    }
+                    "deltas" => {
+                        if from_seq > self.conversation_state.seq {
+                            self.request_session_resync(cx);
+                            return true;
+                        }
+                        let changed = payload
+                            .get("deltas")
+                            .is_some_and(|deltas| self.conversation_state.apply_deltas(deltas));
+                        self.conversation_state.seq = self.conversation_state.seq.max(to_seq);
+                        if changed {
+                            self.sync_pending_interaction_state();
+                            self.sync_selected_title();
+                            self.refresh_markdown(cx);
+                            self.scroll_handle.scroll_to_bottom();
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            KernelEvent::Lifecycle {
+                session_id,
+                payload,
+            } => {
+                if self.selected_session.as_deref() == Some(session_id.as_str())
+                    && let Some(snapshot) = LifecycleSnapshot::parse(&payload)
+                {
+                    if snapshot.is_faulted() {
+                        self.status_notice =
+                            Some(format!("会话运行实例异常：{}", snapshot.label()));
+                    } else if snapshot.state == "ready"
+                        && self
+                            .session_lifecycle
+                            .as_ref()
+                            .is_some_and(LifecycleSnapshot::is_faulted)
+                    {
+                        self.status_notice = Some("会话运行实例已恢复。".to_owned());
+                    }
+                    self.session_lifecycle = Some(snapshot);
+                    cx.notify();
+                }
+            }
+            KernelEvent::Telemetry { method, payload } => {
+                let notice = TelemetryNotice::from_payload(&method, &payload, now_millis());
+                push_bounded(&mut self.telemetry_notices, notice);
+                if self.debug_panel_open {
+                    cx.notify();
+                }
+            }
+            KernelEvent::Exited(reason) => {
+                self.kernel_status = KernelStatus::Error(reason.clone());
+                self.status_notice = Some(reason);
+                cx.notify();
+            }
+        }
+        true
+    }
+
+    pub(in crate::app) fn handle_sessions_index_frame(
+        &mut self,
+        payload: &Value,
+        cx: &mut Context<Self>,
+    ) {
+        match payload["kind"].as_str().unwrap_or_default() {
+            "snapshot" => {
+                let Some(items) = payload["snapshot"]["sessions"].as_array() else {
+                    return;
+                };
+                let mut sessions: Vec<SessionSummary> = items
+                    .iter()
+                    .filter_map(SessionSummary::from_value)
+                    .collect();
+                sessions.sort_by_key(|session| std::cmp::Reverse(session.last_activity_at));
+                self.sessions = sessions;
+                self.reconcile_selected_session_after_removal(cx);
+                self.reconcile_session_index(cx);
+                cx.notify();
+            }
+            "deltas" => {
+                let Some(deltas) = payload["deltas"].as_array() else {
+                    return;
+                };
+                let mut changed = false;
+                for delta in deltas {
+                    match delta["op"].as_str().unwrap_or_default() {
+                        "session.upserted" => {
+                            if let Some(summary) = SessionSummary::from_value(&delta["session"]) {
+                                if let Some(existing) = self
+                                    .sessions
+                                    .iter_mut()
+                                    .find(|session| session.id == summary.id)
+                                {
+                                    *existing = summary;
+                                } else {
+                                    self.sessions.insert(0, summary);
+                                }
+                                self.sessions.sort_by_key(|session| {
+                                    std::cmp::Reverse(session.last_activity_at)
+                                });
+                                changed = true;
+                            }
+                        }
+                        "session.removed" => {
+                            if let Some(session_id) = delta["sessionId"].as_str() {
+                                let before = self.sessions.len();
+                                self.sessions.retain(|session| session.id != session_id);
+                                if self.sessions.len() != before {
+                                    changed = true;
+                                    if self.selected_session.as_deref() == Some(session_id)
+                                        && !self.draft_mode
+                                    {
+                                        self.reconcile_selected_session_after_removal(cx);
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if changed {
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::app) fn reconcile_selected_session_after_removal(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let selected_missing = self
+            .selected_session
+            .as_ref()
+            .is_some_and(|id| !self.sessions.iter().any(|session| &session.id == id));
+        if !selected_missing || self.draft_mode {
+            return;
+        }
+        let next = self
+            .sessions
+            .iter()
+            .find(|session| !self.task_index.is_archived(&session.id))
+            .map(|session| session.id.clone());
+        if let Some(next) = next {
+            self.activate_session(next, cx);
+        } else {
+            self.start_new_session(cx);
+        }
+    }
+
+    pub(in crate::app) fn select_session(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.deleting {
+            return;
+        }
+        let Some(session) = self.sessions.get(index) else {
+            return;
+        };
+        let session_id = session.id.clone();
+        if self.selected_session.as_deref() == Some(session_id.as_str()) && !self.draft_mode {
+            return;
+        }
+        self.activate_session(session_id, cx);
+    }
+
+    pub(in crate::app) fn toggle_pin_session(&mut self, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        if self.draft_mode {
+            return;
+        }
+        let pinned = self.task_index.is_pinned(&session_id);
+        match self.task_index.set_pinned(&session_id, !pinned) {
+            Ok(()) => {
+                self.status_notice = Some(if pinned {
+                    "已取消置顶会话。".to_owned()
+                } else {
+                    "已置顶会话。".to_owned()
+                });
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("更新置顶状态失败：{error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_archive_session(&mut self, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        if self.draft_mode || self.deleting {
+            return;
+        }
+        let archived = self.task_index.is_archived(&session_id);
+        let next = !archived;
+        match self.task_index.set_archived(&session_id, next) {
+            Ok(()) => {
+                let still_visible = match self.session_filter {
+                    SessionFilter::Archived => next,
+                    _ => !next,
+                };
+                let notice = if next {
+                    "已归档会话。"
+                } else {
+                    "已取消归档会话。"
+                };
+                if still_visible {
+                    self.status_notice = Some(notice.to_owned());
+                    cx.notify();
+                } else {
+                    self.start_new_session(cx);
+                    self.status_notice = Some(notice.to_owned());
+                    cx.notify();
+                }
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("更新归档状态失败：{error}"));
+                cx.notify();
+            }
+        }
+    }
+
+    pub(in crate::app) fn start_new_session(&mut self, cx: &mut Context<Self>) {
+        if self.sending || self.deleting {
+            return;
+        }
+        self.release_editing_queue_lock(cx);
+        self.cancel_inflight_prompt_enhance(cx);
+        self.unsubscribe_conversation(cx);
+        self.resync_in_flight = false;
+        self.session_lifecycle = None;
+        self.clear_deletion_state();
+        self.draft_mode = true;
+        self.model_menu_open = false;
+        self.draft_model = None;
+        self.loading_older = false;
+        self.rename_mode = false;
+        self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.restarting = false;
+        self.retry_confirm = false;
+        self.retrying_turn = false;
+        self.selected_session = None;
+        self.conversation_state = ConversationState::default();
+        self.config_busy = false;
+        self.interaction_busy = None;
+        self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
+        self.attachments.clear();
+        self.additional_directories.clear();
+        self.clear_pending_quotes();
+        self.editing_query = None;
+        self.editing_queue_item = None;
+        self.held_queue_confirm = None;
+        self.forking = false;
+        self.feedback_busy = false;
+        self.status_notice = None;
+        self.shared_context_busy = false;
+        self.shared_context_error = None;
+        self.changes_panel_open = false;
+        self.changes_loading = false;
+        self.changes_error = None;
+        self.changes_selected = None;
+        self.changes_report.clear();
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_confirm = false;
+        self.rewinding = false;
+        self.rewind_notice = None;
+        self.background_output_work_id = None;
+        self.background_output_loading = false;
+        self.background_output_error = None;
+        self.background_output = None;
+        self.subagent_loading = false;
+        self.subagent_loading_more = false;
+        self.subagent_error = None;
+        self.subagent_directory = SubagentDirectory::default();
+        self.subagent_return_session = None;
+        self.reset_attachment_preview();
+        self.reset_plan_history(cx);
+        self.reset_debug();
+        let markdown = format!(
+            "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
+            self.workspace.display()
+        );
+        self.set_markdown(&markdown, cx);
+        if self.usage_panel_open && self.usage_range == UsageRange::Session {
+            self.refresh_usage(cx);
+        }
+        cx.notify();
+    }
+}

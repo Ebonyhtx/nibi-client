@@ -1,0 +1,686 @@
+//! app 状态：`NibiDesktopApp` 结构与构造（W0-01）。
+//!
+//! 字段只对 `crate::app` 子树可见；业务状态权威仍在 `nibi-rs` 内核，这里只保存窗口级 UI 与
+//! Host 连接状态。
+
+use super::*;
+
+pub struct NibiDesktopApp {
+    pub(super) workspace: PathBuf,
+    pub(super) workspaces: Vec<PathBuf>,
+    pub(super) workspace_menu_open: bool,
+    pub(super) models: Vec<ModelOption>,
+    pub(super) model_menu_open: bool,
+    pub(super) draft_model: Option<ModelOption>,
+    pub(super) settings: NativeSettings,
+    pub(super) settings_menu_open: bool,
+    pub(super) resource_panel_open: bool,
+    pub(super) resource_loading: bool,
+    pub(super) resource_error: Option<String>,
+    pub(super) resources: ResourceSnapshot,
+    pub(super) usage_panel_open: bool,
+    pub(super) usage_loading: bool,
+    pub(super) usage_error: Option<String>,
+    pub(super) usage_range: UsageRange,
+    pub(super) usage_view: Option<UsageView>,
+    pub(super) context_panel_open: bool,
+    pub(super) attachment_panel_open: bool,
+    pub(super) attachment_selected: Option<(u64, usize)>,
+    pub(super) attachment_request_id: u64,
+    pub(super) attachment_loading: bool,
+    pub(super) attachment_error: Option<String>,
+    pub(super) attachment_preview: Option<AttachmentPreview>,
+    pub(super) plans_panel_open: bool,
+    pub(super) plans_loading: bool,
+    pub(super) plans_error: Option<String>,
+    pub(super) plan_history: PlanHistory,
+    pub(super) plan_history_selected: Option<u64>,
+    pub(super) debug_panel_open: bool,
+    pub(super) debug_loading: bool,
+    pub(super) debug_error: Option<String>,
+    pub(super) debug_snapshot: SessionDebug,
+    pub(super) debug_processes: Vec<ChildProcessEntry>,
+    pub(super) storage_panel_open: bool,
+    pub(super) storage_loading: bool,
+    pub(super) storage_purging: bool,
+    pub(super) storage_error: Option<String>,
+    pub(super) storage_measure: Option<StorageMeasure>,
+    pub(super) storage_selected_sessions: BTreeSet<String>,
+    pub(super) storage_selected_directories: BTreeSet<String>,
+    pub(super) storage_confirm: bool,
+    pub(super) storage_result: Option<StoragePurgeResult>,
+    pub(super) artifact_panel_open: bool,
+    pub(super) subagent_panel_open: bool,
+    pub(super) subagent_loading: bool,
+    pub(super) subagent_loading_more: bool,
+    pub(super) subagent_error: Option<String>,
+    pub(super) subagent_directory: SubagentDirectory,
+    pub(super) subagent_return_session: Option<String>,
+    pub(super) account_panel_open: bool,
+    pub(super) account_outcome: Option<LoginOutcome>,
+    pub(super) account_credentials_present: bool,
+    pub(super) login_pending: bool,
+    pub(super) login_id: u64,
+    pub(super) login_code: Option<(String, String)>,
+    pub(super) login_error: Option<String>,
+    pub(super) login_notice: Option<String>,
+    pub(super) login_process: Option<LoginProcess>,
+    pub(super) logging_out: bool,
+    pub(super) changes_panel_open: bool,
+    pub(super) changes_loading: bool,
+    pub(super) changes_error: Option<String>,
+    pub(super) changes_selected: Option<u64>,
+    pub(super) changes_report: Vec<FileChangeDetail>,
+    pub(super) rewind_preview: Option<RewindPreviewView>,
+    pub(super) rewind_error: Option<String>,
+    pub(super) rewind_confirm: bool,
+    pub(super) rewinding: bool,
+    pub(super) rewind_notice: Option<String>,
+    pub(super) background_output_work_id: Option<String>,
+    pub(super) background_output_loading: bool,
+    pub(super) background_output_error: Option<String>,
+    pub(super) background_output: Option<BackgroundOutputView>,
+    pub(super) workflow_panel_open: bool,
+    pub(super) workflow_loading: bool,
+    pub(super) workflow_error: Option<String>,
+    pub(super) workflow_scope: WorkflowScope,
+    pub(super) workflow_list: WorkflowList,
+    pub(super) workflow_runs: WorkflowRuns,
+    pub(super) workflow_run_busy: bool,
+    pub(super) workflow_run_notice: Option<String>,
+    pub(super) workflow_save_run_id: Option<String>,
+    pub(super) workflow_save_scope: String,
+    pub(super) workflow_save_overwrite: bool,
+    pub(super) workflow_save_busy: bool,
+    pub(super) workflow_save_error: Option<String>,
+    pub(super) workflow_save_name: Entity<TextareaState>,
+    pub(super) workflow_save_description: Entity<TextareaState>,
+    pub(super) workflow_amend_run_id: Option<String>,
+    pub(super) workflow_amend_initial_model: String,
+    pub(super) workflow_amend_initial_bound: String,
+    pub(super) workflow_amend_busy: bool,
+    pub(super) workflow_amend_error: Option<String>,
+    pub(super) workflow_amend_model: Entity<TextareaState>,
+    pub(super) workflow_amend_concurrency: Entity<TextareaState>,
+    pub(super) workflow_events_run_id: Option<String>,
+    pub(super) workflow_events_session_id: Option<String>,
+    pub(super) workflow_events: WorkflowRunEvents,
+    pub(super) workflow_events_loading: bool,
+    pub(super) workflow_events_more_loading: bool,
+    pub(super) workflow_events_error: Option<String>,
+    pub(super) workflow_artifacts_run_id: Option<String>,
+    pub(super) workflow_artifacts_session_id: Option<String>,
+    pub(super) workflow_artifacts: Vec<WorkflowArtifact>,
+    pub(super) workflow_artifacts_loading: bool,
+    pub(super) workflow_artifacts_error: Option<String>,
+    pub(super) artifact_preview_selected: Option<String>,
+    pub(super) artifact_preview_request_id: u64,
+    pub(super) artifact_preview_loading: bool,
+    pub(super) artifact_preview_error: Option<String>,
+    pub(super) artifact_preview: Option<AttachmentPreview>,
+    pub(super) artifact_preset_selected: Option<String>,
+    pub(super) artifact_preset_request_id: u64,
+    pub(super) artifact_preset_loading: bool,
+    pub(super) artifact_preset_error: Option<String>,
+    pub(super) artifact_preset_model: Option<ArtifactPresetModel>,
+    pub(super) workflow_workspace_run_id: Option<String>,
+    pub(super) workflow_workspace_session_id: Option<String>,
+    pub(super) workflow_workspace: WorkflowRunWorkspace,
+    pub(super) workflow_workspace_loading: bool,
+    pub(super) workflow_workspace_error: Option<String>,
+    pub(super) workflow_node_selected: Option<(String, u64)>,
+    pub(super) workflow_node_request_id: u64,
+    pub(super) workflow_node_loading: bool,
+    pub(super) workflow_node_error: Option<String>,
+    pub(super) workflow_node_result: Option<WorkflowNodeResult>,
+    pub(super) workflow_detail_name: Option<String>,
+    pub(super) workflow_detail_scope: Option<String>,
+    pub(super) workflow_detail: Option<SavedWorkflowDetail>,
+    pub(super) workflow_detail_loading: bool,
+    pub(super) workflow_detail_error: Option<String>,
+    pub(super) workflow_detail_notice: Option<String>,
+    pub(super) workflow_detail_busy: bool,
+    pub(super) workflow_delete_confirm: bool,
+    pub(super) workflow_launch_open: bool,
+    pub(super) workflow_launch_fields: Vec<WorkflowArgInput>,
+    pub(super) workflow_launch_target: PathBuf,
+    pub(super) workflow_launch_error: Option<String>,
+    pub(super) workflow_launch_field_errors: BTreeMap<String, String>,
+    pub(super) workflow_launching: bool,
+    pub(super) workflow_meta_editing: bool,
+    pub(super) workflow_meta_description: Entity<TextareaState>,
+    pub(super) workflow_meta_when: Entity<TextareaState>,
+    pub(super) workflow_meta_args: Entity<TextareaState>,
+    pub(super) file_panel_open: bool,
+    pub(super) file_current_dir: PathBuf,
+    pub(super) file_entries: Vec<FileEntry>,
+    pub(super) file_error: Option<String>,
+    pub(super) file_selected: Option<(PathBuf, FilePreview)>,
+    pub(super) file_editing: bool,
+    pub(super) file_notice: Option<String>,
+    pub(super) file_editor: Entity<TextareaState>,
+    pub(super) git_panel_open: bool,
+    pub(super) git_loading: bool,
+    pub(super) git_busy: bool,
+    pub(super) git_error: Option<String>,
+    pub(super) git_notice: Option<String>,
+    pub(super) git_status: Option<git::GitStatus>,
+    pub(super) git_branches: Vec<git::GitBranch>,
+    pub(super) git_branch_menu_open: bool,
+    pub(super) git_selected: Option<(String, bool)>,
+    pub(super) git_diff_loading: bool,
+    pub(super) git_diff_error: Option<String>,
+    pub(super) git_diff: Option<String>,
+    pub(super) git_commit_message: Entity<TextareaState>,
+    pub(super) git_generating_message: bool,
+    pub(super) git_generate_operation_id: Option<String>,
+    pub(super) git_generate_cancelled: Option<String>,
+    pub(super) git_new_branch_input: Entity<TextareaState>,
+    pub(super) prompt_enhancing: bool,
+    pub(super) prompt_enhance_operation_id: Option<String>,
+    pub(super) prompt_enhance_cancelled: Option<String>,
+    pub(super) provider_panel_open: bool,
+    pub(super) provider_loading: bool,
+    pub(super) provider_mutating: bool,
+    pub(super) provider_testing: Option<String>,
+    pub(super) provider_error: Option<String>,
+    pub(super) provider_notice: Option<String>,
+    pub(super) providers: Vec<ProviderEntry>,
+    pub(super) provider_templates: Vec<ProviderTemplate>,
+    pub(super) provider_template_selected: Option<String>,
+    pub(super) provider_confirm_remove: Option<String>,
+    pub(super) provider_key_input: Entity<InputState>,
+    pub(super) slash_commands: Vec<SlashCommand>,
+    pub(super) host: Host,
+    pub(super) kernel: Option<Arc<KernelClient>>,
+    pub(super) kernel_generation: u64,
+    pub(super) kernel_status: KernelStatus,
+    pub(super) conversation_subscription: Option<ConversationSubscription>,
+    pub(super) resync_in_flight: bool,
+    pub(super) session_lifecycle: Option<LifecycleSnapshot>,
+    pub(super) telemetry_notices: VecDeque<TelemetryNotice>,
+    pub(super) sessions: Vec<SessionSummary>,
+    pub(super) session_filter: SessionFilter,
+    pub(super) task_index: TaskIndex,
+    pub(super) selected_session: Option<String>,
+    pub(super) conversation_state: ConversationState,
+    pub(super) sidebar_collapsed: bool,
+    pub(super) theme: theme::ThemeKind,
+    pub(super) draft_mode: bool,
+    pub(super) sending: bool,
+    pub(super) stopping: bool,
+    pub(super) deleting: bool,
+    pub(super) deletion_preview: Option<DeletionPreviewView>,
+    pub(super) deletion_loading: bool,
+    pub(super) deletion_busy: bool,
+    pub(super) deletion_error: Option<String>,
+    pub(super) deletion_request_seq: u64,
+    pub(super) loading_older: bool,
+    pub(super) forking: bool,
+    pub(super) feedback_busy: bool,
+    pub(super) editing_query: Option<EditableQuery>,
+    pub(super) editing_queue_item: Option<String>,
+    pub(super) editor_id: String,
+    pub(super) held_queue_confirm: Option<Vec<String>>,
+    pub(super) rename_mode: bool,
+    pub(super) delete_confirm: bool,
+    pub(super) restart_confirm: bool,
+    pub(super) restarting: bool,
+    pub(super) retry_confirm: bool,
+    pub(super) retrying_turn: bool,
+    pub(super) config_busy: bool,
+    pub(super) interaction_busy: Option<String>,
+    pub(super) hook_review_busy: bool,
+    pub(super) hook_banner_dismissed: BTreeSet<String>,
+    pub(super) shared_context_busy: bool,
+    pub(super) shared_context_error: Option<String>,
+    pub(super) interaction_answers: BTreeMap<String, Vec<String>>,
+    pub(super) snoozed_interactions: BTreeSet<String>,
+    pub(super) attachments: Vec<PendingAttachment>,
+    pub(super) additional_directories: Vec<PathBuf>,
+    pub(super) pending_quotes: Vec<PendingQuote>,
+    pub(super) quote_comment_input: Entity<TextareaState>,
+    pub(super) quote_comment_index: Option<usize>,
+    pub(super) mention_catalog_key: Option<String>,
+    pub(super) mention_catalog_loading: Option<String>,
+    pub(super) mention_plugin_catalog: Vec<PluginCatalogEntry>,
+    pub(super) mention_files: Vec<files::WorkspaceMentionFile>,
+    pub(super) mention_catalog_error: Option<String>,
+    pub(super) countdown_ticking: bool,
+    pub(super) status_notice: Option<String>,
+    pub(super) composer: Entity<TextareaState>,
+    pub(super) interaction_reply: Entity<TextareaState>,
+    pub(super) permission_feedback: Entity<TextareaState>,
+    pub(super) rename_input: Entity<TextareaState>,
+    pub(super) reply_language_input: Entity<TextareaState>,
+    pub(super) session_search: Entity<TextareaState>,
+    pub(super) model_search: Entity<TextareaState>,
+    pub(super) file_search: Entity<TextareaState>,
+    pub(super) conversation: Entity<TextViewState>,
+    pub(super) plan_detail: Entity<TextViewState>,
+    pub(super) scroll_handle: ScrollHandle,
+    pub(super) _subscriptions: Vec<Subscription>,
+}
+
+impl NibiDesktopApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let composer = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("描述你想完成的任务…")
+                .auto_grow(1, 5)
+                .submit_on_enter(true)
+        });
+        let interaction_reply = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("输入回答…")
+                .auto_grow(1, 3)
+                .submit_on_enter(true)
+        });
+        let permission_feedback = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("补充反馈（可选）…")
+                .auto_grow(1, 2)
+        });
+        let rename_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("输入新的会话标题…")
+                .auto_grow(1, 2)
+                .submit_on_enter(true)
+        });
+        let reply_language_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("例如：简体中文（留空表示不指定）")
+                .auto_grow(1, 2)
+        });
+        let session_search = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("搜索会话…")
+                .auto_grow(1, 1)
+        });
+        let model_search = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("搜索模型或 Provider…")
+                .auto_grow(1, 1)
+        });
+        let file_search = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("过滤当前目录…")
+                .auto_grow(1, 1)
+        });
+        let provider_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("粘贴 API Key（仅通过 stdin 传给 provider CLI）…")
+                .masked(true)
+        });
+        let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
+        let plan_detail = cx.new(|cx| TextViewState::markdown("", cx));
+        let file_editor = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("编辑文件内容…")
+                .auto_grow(1, 10)
+        });
+        let git_commit_message = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("提交信息…")
+                .auto_grow(1, 2)
+        });
+        let git_new_branch_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("新分支名…")
+                .auto_grow(1, 1)
+        });
+        let workflow_meta_description = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("工作流说明（必填）…")
+                .auto_grow(1, 2)
+        });
+        let workflow_meta_when = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("何时使用（可选）…")
+                .auto_grow(1, 2)
+        });
+        let workflow_meta_args = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("实参声明 JSON（可选）…")
+                .auto_grow(1, 6)
+        });
+        let workflow_save_name = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("工作流名称…")
+                .auto_grow(1, 1)
+        });
+        let workflow_save_description = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("工作流说明（留空则使用名称）…")
+                .auto_grow(1, 2)
+        });
+        let workflow_amend_model = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("provider/model[$level]（留空 = 会话模型）…")
+                .auto_grow(1, 1)
+        });
+        let workflow_amend_concurrency = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("并发上限（留空 = 默认）…")
+                .auto_grow(1, 1)
+        });
+        let quote_comment_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("引用批注（可选），随选区一起发送…")
+                .auto_grow(1, 2)
+        });
+        let subscription =
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, event, window, cx| match event {
+                    InputEvent::PressEnter { shift: false, .. } => this.send_message(window, cx),
+                    InputEvent::Change => {
+                        this.maybe_load_mention_catalog(cx);
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            );
+        let reply_subscription =
+            cx.subscribe_in(&interaction_reply, window, |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_interaction_reply(window, cx);
+                }
+            });
+        let rename_subscription =
+            cx.subscribe_in(&rename_input, window, |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_rename(window, cx);
+                }
+            });
+        let search_subscription = cx.subscribe_in(&session_search, window, |_, _, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let model_search_subscription =
+            cx.subscribe_in(&model_search, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+        let file_search_subscription =
+            cx.subscribe_in(&file_search, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+
+        let workspace = default_workspace();
+        let host = Host::new(workspace.clone());
+        let workspaces = recent_workspaces(&workspace);
+        let initial_file_dir = workspace.clone();
+        let mut app = Self {
+            workspace,
+            workspaces,
+            workspace_menu_open: false,
+            models: load_model_catalog(),
+            model_menu_open: false,
+            draft_model: None,
+            settings: settings::load_settings(),
+            settings_menu_open: false,
+            resource_panel_open: false,
+            resource_loading: false,
+            resource_error: None,
+            resources: ResourceSnapshot::default(),
+            usage_panel_open: false,
+            usage_loading: false,
+            usage_error: None,
+            usage_range: UsageRange::Session,
+            usage_view: None,
+            context_panel_open: false,
+            attachment_panel_open: false,
+            attachment_selected: None,
+            attachment_request_id: 0,
+            attachment_loading: false,
+            attachment_error: None,
+            attachment_preview: None,
+            plans_panel_open: false,
+            plans_loading: false,
+            plans_error: None,
+            plan_history: PlanHistory::default(),
+            plan_history_selected: None,
+            debug_panel_open: false,
+            debug_loading: false,
+            debug_error: None,
+            debug_snapshot: SessionDebug::default(),
+            debug_processes: Vec::new(),
+            storage_panel_open: false,
+            storage_loading: false,
+            storage_purging: false,
+            storage_error: None,
+            storage_measure: None,
+            storage_selected_sessions: BTreeSet::new(),
+            storage_selected_directories: BTreeSet::new(),
+            storage_confirm: false,
+            storage_result: None,
+            artifact_panel_open: false,
+            subagent_panel_open: false,
+            subagent_loading: false,
+            subagent_loading_more: false,
+            subagent_error: None,
+            subagent_directory: SubagentDirectory::default(),
+            subagent_return_session: None,
+            account_panel_open: false,
+            account_outcome: None,
+            account_credentials_present: account::local_credentials_present(),
+            login_pending: false,
+            login_id: 0,
+            login_code: None,
+            login_error: None,
+            login_notice: None,
+            login_process: None,
+            logging_out: false,
+            changes_panel_open: false,
+            changes_loading: false,
+            changes_error: None,
+            changes_selected: None,
+            changes_report: Vec::new(),
+            rewind_preview: None,
+            rewind_error: None,
+            rewind_confirm: false,
+            rewinding: false,
+            rewind_notice: None,
+            background_output_work_id: None,
+            background_output_loading: false,
+            background_output_error: None,
+            background_output: None,
+            workflow_panel_open: false,
+            workflow_loading: false,
+            workflow_error: None,
+            workflow_scope: WorkflowScope::Project,
+            workflow_list: WorkflowList::default(),
+            workflow_runs: WorkflowRuns::default(),
+            workflow_run_busy: false,
+            workflow_run_notice: None,
+            workflow_save_run_id: None,
+            workflow_save_scope: "project".to_owned(),
+            workflow_save_overwrite: false,
+            workflow_save_busy: false,
+            workflow_save_error: None,
+            workflow_save_name,
+            workflow_save_description,
+            workflow_amend_run_id: None,
+            workflow_amend_initial_model: String::new(),
+            workflow_amend_initial_bound: String::new(),
+            workflow_amend_busy: false,
+            workflow_amend_error: None,
+            workflow_amend_model,
+            workflow_amend_concurrency,
+            workflow_events_run_id: None,
+            workflow_events_session_id: None,
+            workflow_events: WorkflowRunEvents::default(),
+            workflow_events_loading: false,
+            workflow_events_more_loading: false,
+            workflow_events_error: None,
+            workflow_artifacts_run_id: None,
+            workflow_artifacts_session_id: None,
+            workflow_artifacts: Vec::new(),
+            workflow_artifacts_loading: false,
+            workflow_artifacts_error: None,
+            artifact_preview_selected: None,
+            artifact_preview_request_id: 0,
+            artifact_preview_loading: false,
+            artifact_preview_error: None,
+            artifact_preview: None,
+            artifact_preset_selected: None,
+            artifact_preset_request_id: 0,
+            artifact_preset_loading: false,
+            artifact_preset_error: None,
+            artifact_preset_model: None,
+            workflow_workspace_run_id: None,
+            workflow_workspace_session_id: None,
+            workflow_workspace: WorkflowRunWorkspace::default(),
+            workflow_workspace_loading: false,
+            workflow_workspace_error: None,
+            workflow_node_selected: None,
+            workflow_node_request_id: 0,
+            workflow_node_loading: false,
+            workflow_node_error: None,
+            workflow_node_result: None,
+            workflow_detail_name: None,
+            workflow_detail_scope: None,
+            workflow_detail: None,
+            workflow_detail_loading: false,
+            workflow_detail_error: None,
+            workflow_detail_notice: None,
+            workflow_detail_busy: false,
+            workflow_delete_confirm: false,
+            workflow_launch_open: false,
+            workflow_launch_fields: Vec::new(),
+            workflow_launch_target: initial_file_dir.clone(),
+            workflow_launch_error: None,
+            workflow_launch_field_errors: BTreeMap::new(),
+            workflow_launching: false,
+            workflow_meta_editing: false,
+            workflow_meta_description,
+            workflow_meta_when,
+            workflow_meta_args,
+            file_panel_open: false,
+            file_current_dir: initial_file_dir,
+            file_entries: Vec::new(),
+            file_error: None,
+            file_selected: None,
+            file_editing: false,
+            file_notice: None,
+            file_editor,
+            git_panel_open: false,
+            git_loading: false,
+            git_busy: false,
+            git_error: None,
+            git_notice: None,
+            git_status: None,
+            git_branches: Vec::new(),
+            git_branch_menu_open: false,
+            git_selected: None,
+            git_diff_loading: false,
+            git_diff_error: None,
+            git_diff: None,
+            git_commit_message,
+            git_generating_message: false,
+            git_generate_operation_id: None,
+            git_generate_cancelled: None,
+            git_new_branch_input,
+            prompt_enhancing: false,
+            prompt_enhance_operation_id: None,
+            prompt_enhance_cancelled: None,
+            provider_panel_open: false,
+            provider_loading: false,
+            provider_mutating: false,
+            provider_testing: None,
+            provider_error: None,
+            provider_notice: None,
+            providers: Vec::new(),
+            provider_templates: providers::load_provider_templates(),
+            provider_template_selected: None,
+            provider_confirm_remove: None,
+            slash_commands: Vec::new(),
+            host,
+            kernel: None,
+            kernel_generation: 0,
+            kernel_status: KernelStatus::Starting,
+            conversation_subscription: None,
+            resync_in_flight: false,
+            session_lifecycle: None,
+            telemetry_notices: VecDeque::new(),
+            sessions: Vec::new(),
+            session_filter: SessionFilter::All,
+            task_index: task_index::load_task_index(),
+            selected_session: None,
+            conversation_state: ConversationState::default(),
+            sidebar_collapsed: false,
+            theme: theme::load_theme(),
+            draft_mode: false,
+            sending: false,
+            stopping: false,
+            deleting: false,
+            deletion_preview: None,
+            deletion_loading: false,
+            deletion_busy: false,
+            deletion_error: None,
+            deletion_request_seq: 0,
+            loading_older: false,
+            forking: false,
+            feedback_busy: false,
+            editing_query: None,
+            editing_queue_item: None,
+            editor_id: new_editor_id(),
+            held_queue_confirm: None,
+            rename_mode: false,
+            delete_confirm: false,
+            restart_confirm: false,
+            restarting: false,
+            retry_confirm: false,
+            retrying_turn: false,
+            config_busy: false,
+            interaction_busy: None,
+            hook_review_busy: false,
+            hook_banner_dismissed: BTreeSet::new(),
+            shared_context_busy: false,
+            shared_context_error: None,
+            interaction_answers: BTreeMap::new(),
+            snoozed_interactions: BTreeSet::new(),
+            attachments: Vec::new(),
+            additional_directories: Vec::new(),
+            pending_quotes: Vec::new(),
+            quote_comment_input,
+            quote_comment_index: None,
+            mention_catalog_key: None,
+            mention_catalog_loading: None,
+            mention_plugin_catalog: Vec::new(),
+            mention_files: Vec::new(),
+            mention_catalog_error: None,
+            countdown_ticking: false,
+            status_notice: None,
+            composer,
+            interaction_reply,
+            permission_feedback,
+            rename_input,
+            reply_language_input,
+            session_search,
+            model_search,
+            file_search,
+            provider_key_input,
+            conversation,
+            plan_detail,
+            scroll_handle: ScrollHandle::new(),
+            _subscriptions: vec![
+                subscription,
+                reply_subscription,
+                rename_subscription,
+                search_subscription,
+                model_search_subscription,
+                file_search_subscription,
+            ],
+        };
+        app.ensure_countdown_timer(cx);
+        app.start_kernel(cx);
+        app
+    }
+}

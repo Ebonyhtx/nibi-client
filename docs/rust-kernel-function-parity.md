@@ -43,8 +43,12 @@
   模型请求（`querySource == "git_commit_message"` 走辅助档：最低推理档 + `min(5000, 模型上限)`）。
 - Rust：`kernel-api::generate_text` + `runtime::generate_text`（同一个辅助档规则、60 s 期限）+
   `protocol-nibi::generate_text`（参数/结果映射、`operationId` 唯一、按 id 取消）。
+- 可选 `sessionId`（W0-08）：`workspace/generateText` 参数可带 `sessionId`，经
+  `GenerateTextRequest.session_id` → `RequestOptions.session_id` 进入请求头/`metadata.user_id`
+  （如账号型 Provider 运行头、Anthropic 元数据）；不传时保持原来的无会话语义，GPUI「增强提示」
+  传当前会话 id，「生成提交信息」仍不传。
 - 已知差异：这一笔**不进会话用量**（Node 记 detached workspace 事实，内核没有对应表）。
-- 测试：runtime 5（辅助档规则）、protocol 5（映射与容器语义）。
+- 测试：runtime 5（辅助档规则）、protocol 6（映射与容器语义，含 `sessionId` 透传）。
 
 ## 2. 浏览器控制（已接回）
 

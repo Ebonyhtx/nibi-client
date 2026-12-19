@@ -15,6 +15,7 @@
 
 use serde_json::Value;
 
+use crate::ids::SessionId;
 use crate::message::{StopReason, Usage};
 use crate::model::{ApiMessage, ModelSelection, QuerySource, SystemBlock, ToolChoice, ToolDefinition};
 
@@ -30,6 +31,9 @@ pub struct GenerateTextRequest {
     /// 调用方给的上限；None 时按辅助档的 5000。
     pub max_tokens: Option<u32>,
     pub source: QuerySource,
+    /// 可选的会话归因（Host 从当前会话发起时传入）：用于账号 Provider 的运行时鉴权
+    /// 与 Anthropic `metadata.user_id`；git 提交信息等无会话请求为 None。
+    pub session_id: Option<SessionId>,
 }
 
 /// 补全结果：正文、工具调用、结束原因、用量，以及**实际生效**的选择（辅助档可能改过推理档位）。
