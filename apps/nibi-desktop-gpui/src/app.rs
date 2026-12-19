@@ -37,7 +37,8 @@ use crate::files::{self, FileEntry, FilePreview};
 use crate::git;
 use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace_hook_admission};
 use crate::kernel::{
-    KernelClient, KernelEvent, LoginEvent, LoginProcess, default_workspace, recent_workspaces,
+    KernelClient, KernelEvent, LoginEvent, LoginProcess, SendTextExtras, default_workspace,
+    recent_workspaces,
 };
 use crate::model::{
     BackgroundOutputView, ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView,
@@ -301,6 +302,9 @@ pub struct NibiDesktopApp {
     snoozed_interactions: BTreeSet<String>,
     attachments: Vec<PendingAttachment>,
     additional_directories: Vec<PathBuf>,
+    pending_quotes: Vec<PendingQuote>,
+    quote_comment_input: Entity<TextareaState>,
+    quote_comment_index: Option<usize>,
     countdown_ticking: bool,
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
@@ -401,6 +405,11 @@ impl NibiDesktopApp {
             TextareaState::new(window, cx)
                 .placeholder("并发上限（留空 = 默认）…")
                 .auto_grow(1, 1)
+        });
+        let quote_comment_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("引用批注（可选），随选区一起发送…")
+                .auto_grow(1, 2)
         });
         let subscription =
             cx.subscribe_in(
@@ -648,6 +657,9 @@ impl NibiDesktopApp {
             snoozed_interactions: BTreeSet::new(),
             attachments: Vec::new(),
             additional_directories: Vec::new(),
+            pending_quotes: Vec::new(),
+            quote_comment_input,
+            quote_comment_index: None,
             countdown_ticking: false,
             status_notice: None,
             composer,
@@ -696,6 +708,7 @@ impl NibiDesktopApp {
         self.snoozed_interactions.clear();
         self.attachments.clear();
         self.additional_directories.clear();
+        self.clear_pending_quotes();
         self.conversation_state = ConversationState::default();
         self.status_notice = None;
         self.resource_loading = false;
@@ -876,6 +889,7 @@ impl NibiDesktopApp {
         self.snoozed_interactions.clear();
         self.attachments.clear();
         self.additional_directories.clear();
+        self.clear_pending_quotes();
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -1006,6 +1020,7 @@ impl NibiDesktopApp {
         self.snoozed_interactions.clear();
         self.attachments.clear();
         self.additional_directories.clear();
+        self.clear_pending_quotes();
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -1248,6 +1263,7 @@ impl NibiDesktopApp {
         self.snoozed_interactions.clear();
         self.attachments.clear();
         self.additional_directories.clear();
+        self.clear_pending_quotes();
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -6121,6 +6137,7 @@ impl NibiDesktopApp {
         handle.focus(window, cx);
         self.attachments.clear();
         self.release_editing_queue_lock(cx);
+        self.clear_pending_quotes();
         self.editing_query = Some(query);
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -6140,6 +6157,7 @@ impl NibiDesktopApp {
         let handle = self.composer.read(cx).focus_handle(cx);
         handle.focus(window, cx);
         self.attachments.clear();
+        self.clear_pending_quotes();
         self.editing_query = None;
         self.editing_queue_item = Some(queue_item_id);
         self.held_queue_confirm = None;
@@ -6334,6 +6352,7 @@ impl NibiDesktopApp {
         self.composer
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.attachments.clear();
+        self.clear_pending_quotes();
         cx.notify();
     }
 
@@ -6656,6 +6675,73 @@ impl NibiDesktopApp {
         .detach();
     }
 
+    fn clear_pending_quotes(&mut self) {
+        self.pending_quotes.clear();
+        self.quote_comment_index = None;
+    }
+
+    fn sync_quote_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.quote_comment_index else {
+            return;
+        };
+        let Some(quote) = self.pending_quotes.get_mut(index) else {
+            return;
+        };
+        let comment = self.quote_comment_input.read(cx).value().trim().to_owned();
+        quote.comment = truncate_chars(&comment, 2000);
+    }
+
+    fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = truncate_chars(self.conversation.read(cx).selected_text().trim(), 8000);
+        if selected.is_empty() {
+            self.status_notice = Some("请先在会话中选中要引用的文字。".to_owned());
+            cx.notify();
+            return;
+        }
+        self.sync_quote_comment(cx);
+        self.pending_quotes.push(PendingQuote {
+            text: selected,
+            comment: String::new(),
+        });
+        self.quote_comment_index = Some(self.pending_quotes.len() - 1);
+        self.quote_comment_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.conversation
+            .update(cx, |view, cx| view.clear_selection(cx));
+        self.status_notice = None;
+        cx.notify();
+    }
+
+    fn select_quote_comment(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.pending_quotes.len() {
+            return;
+        }
+        self.sync_quote_comment(cx);
+        self.quote_comment_index = Some(index);
+        let comment = self.pending_quotes[index].comment.clone();
+        self.quote_comment_input
+            .update(cx, |state, cx| state.set_value(comment, window, cx));
+        cx.notify();
+    }
+
+    fn remove_pending_quote(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.pending_quotes.len() {
+            return;
+        }
+        self.sync_quote_comment(cx);
+        self.pending_quotes.remove(index);
+        match self.quote_comment_index {
+            Some(current) if current == index => {
+                self.quote_comment_index = None;
+            }
+            Some(current) if current > index => {
+                self.quote_comment_index = Some(current - 1);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
     fn send_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
         let edit_target = self.editing_query.clone();
@@ -6846,6 +6932,16 @@ impl NibiDesktopApp {
         } else {
             Vec::new()
         };
+        self.sync_quote_comment(cx);
+        let quotes_for_call: Vec<Value> =
+            if target_session.is_some() && edit_target.is_none() && queue_edit_id.is_none() {
+                self.pending_quotes
+                    .iter()
+                    .map(PendingQuote::to_ref)
+                    .collect()
+            } else {
+                Vec::new()
+            };
         cx.spawn_in(window, async move |this, cx| {
             let text_for_call = text;
             let workspace_for_call = workspace;
@@ -6878,9 +6974,12 @@ impl NibiDesktopApp {
                                 &session_id,
                                 &text_for_call,
                                 &attachment_refs,
-                                shared_context_id.as_deref(),
-                                held_disposition_for_call.as_deref(),
-                                expected_ids_for_call.as_deref(),
+                                SendTextExtras {
+                                    shared_context_id: shared_context_id.as_deref(),
+                                    held_queue_disposition: held_disposition_for_call.as_deref(),
+                                    expected_held_queue_item_ids: expected_ids_for_call.as_deref(),
+                                    conversation_quotes: &quotes_for_call,
+                                },
                             )
                             .map(|_| None),
                         (None, None, None) => {
@@ -6920,6 +7019,9 @@ impl NibiDesktopApp {
                             app.status_notice = None;
                             app.held_queue_confirm = None;
                             app.attachments.clear();
+                            app.clear_pending_quotes();
+                            app.quote_comment_input
+                                .update(cx, |state, cx| state.set_value("", window, cx));
                             if is_edit {
                                 app.editing_query = None;
                                 app.editing_queue_item = None;
@@ -7064,6 +7166,33 @@ impl PendingAttachment {
     fn display_label(&self) -> String {
         format!("{} · {}", self.name, format_bytes(self.bytes))
     }
+}
+
+struct PendingQuote {
+    text: String,
+    comment: String,
+}
+
+impl PendingQuote {
+    fn to_ref(&self) -> Value {
+        let mut value = json!({"text": self.text});
+        if !self.comment.is_empty() {
+            value["comment"] = json!(self.comment);
+        }
+        value
+    }
+
+    fn preview(&self) -> String {
+        let collapsed = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        truncate_chars(&collapsed, 96)
+    }
+}
+
+fn truncate_chars(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    text.chars().take(limit).collect()
 }
 
 fn guess_mime(path: &Path) -> &'static str {
@@ -7292,6 +7421,11 @@ impl Render for NibiDesktopApp {
             && !stopping
             && !forking
             && self.conversation_state.latest_assistant_target().is_some();
+        let selected_quote_ready = show_session_actions
+            && self.editing_query.is_none()
+            && self.editing_queue_item.is_none()
+            && !self.conversation.read(cx).selected_text().trim().is_empty();
+        let can_quote_selection = can_edit_session && !sending && !stopping && selected_quote_ready;
         let retrying_turn = self.retrying_turn;
         let retry_confirm = self.retry_confirm;
         let can_retry_turn = can_edit_session
@@ -7561,6 +7695,85 @@ impl Render for NibiDesktopApp {
                     .into_any_element()
             })
             .collect();
+        let quote_chips: Vec<AnyElement> = self
+            .pending_quotes
+            .iter()
+            .enumerate()
+            .map(|(index, quote)| {
+                let active = self.quote_comment_index == Some(index);
+                let comment = if quote.comment.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · 批注：{}", truncate_chars(&quote.comment, 32))
+                };
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.accent))
+                    .child(
+                        div()
+                            .max_w(px(360.))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(11.))
+                            .child(format!("“{}”{comment}", quote.preview())),
+                    )
+                    .child(
+                        Button::new(format!("quote-comment-{index}"))
+                            .ghost()
+                            .compact()
+                            .label(if active { "批注中" } else { "批注" })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.select_quote_comment(index, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(format!("remove-quote-{index}"))
+                            .ghost()
+                            .compact()
+                            .label("×")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.remove_pending_quote(index, cx);
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let quote_comment_editor: Option<AnyElement> = if self.quote_comment_index.is_some() {
+            Some(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("引用批注（可选）"),
+                    )
+                    .child(
+                        div()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.card))
+                            .px_2()
+                            .py_1()
+                            .child(
+                                Textarea::new(&self.quote_comment_input)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h(px(44.)),
+                            ),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let thought_levels = self.conversation_state.thought_levels();
         let current_thought = self.conversation_state.thought().to_owned();
         let current_mode = self.conversation_state.collaboration_mode();
@@ -15257,6 +15470,17 @@ impl Render for NibiDesktopApp {
                                         })),
                                 )
                                 .child(
+                                    Button::new("quote-selection")
+                                        .ghost()
+                                        .compact()
+                                        .label("引用选区")
+                                        .tooltip("把会话中选中的文字作为引用加入下一条消息")
+                                        .disabled(!can_quote_selection)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.quote_selection(window, cx);
+                                        })),
+                                )
+                                .child(
                                     Button::new("restart-session")
                                         .ghost()
                                         .compact()
@@ -15952,6 +16176,17 @@ impl Render for NibiDesktopApp {
                                                     .gap_2()
                                                     .children(additional_directory_chips),
                                             )
+                                        })
+                                        .when(!quote_chips.is_empty(), move |this| {
+                                            this.child(
+                                                h_flex()
+                                                    .flex_wrap()
+                                                    .gap_2()
+                                                    .children(quote_chips),
+                                            )
+                                        })
+                                        .when_some(quote_comment_editor, |this, editor| {
+                                            this.child(editor)
                                         })
                                         .child(
                                             h_flex()
@@ -16806,9 +17041,28 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        auto_resolution_countdown, build_question_content, format_bytes, guess_mime,
-        interaction_answer_key,
+        PendingQuote, auto_resolution_countdown, build_question_content, format_bytes, guess_mime,
+        interaction_answer_key, truncate_chars,
     };
+
+    #[test]
+    fn builds_pending_quote_refs_and_previews() {
+        assert_eq!(truncate_chars("你好世界", 2), "你好");
+        let quote = PendingQuote {
+            text: "第一行\n第二行".to_owned(),
+            comment: "重点".to_owned(),
+        };
+        assert_eq!(
+            quote.to_ref(),
+            json!({"text": "第一行\n第二行", "comment": "重点"})
+        );
+        assert_eq!(quote.preview(), "第一行 第二行");
+        let bare = PendingQuote {
+            text: "只有正文".to_owned(),
+            comment: String::new(),
+        };
+        assert_eq!(bare.to_ref(), json!({"text": "只有正文"}));
+    }
 
     #[test]
     fn attachment_metadata_helpers() {

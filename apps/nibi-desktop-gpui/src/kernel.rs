@@ -26,6 +26,13 @@ const CLIENT_ID: &str = "nibi-desktop-gpui";
 const CONNECTION_ID: &str = "gpui-desktop";
 const MAX_PENDING_FRAGMENTS: usize = 64;
 
+pub struct SendTextExtras<'a> {
+    pub shared_context_id: Option<&'a str>,
+    pub held_queue_disposition: Option<&'a str>,
+    pub expected_held_queue_item_ids: Option<&'a [String]>,
+    pub conversation_quotes: &'a [Value],
+}
+
 #[derive(Debug, Clone)]
 pub enum KernelEvent {
     StorageState {
@@ -264,9 +271,7 @@ impl KernelClient {
         session_id: &str,
         text: &str,
         attachments: &[Value],
-        shared_context_id: Option<&str>,
-        held_queue_disposition: Option<&str>,
-        expected_held_queue_item_ids: Option<&[String]>,
+        extras: SendTextExtras<'_>,
     ) -> Result<Value, String> {
         let mut payload = json!({
             "text": text,
@@ -275,17 +280,20 @@ impl KernelClient {
         if !attachments.is_empty() {
             payload["attachments"] = json!(attachments);
         }
-        if let Some(context_id) = shared_context_id {
+        if let Some(context_id) = extras.shared_context_id {
             payload["context_refs"] = json!([{
                 "kind": "shared_context_import",
                 "context_id": context_id,
             }]);
         }
-        if let Some(disposition) = held_queue_disposition {
+        if let Some(disposition) = extras.held_queue_disposition {
             payload["heldQueueDisposition"] = json!(disposition);
         }
-        if let Some(ids) = expected_held_queue_item_ids {
+        if let Some(ids) = extras.expected_held_queue_item_ids {
             payload["expectedHeldQueueItemIds"] = json!(ids);
+        }
+        if !extras.conversation_quotes.is_empty() {
+            payload["conversationQuotes"] = json!(extras.conversation_quotes);
         }
         let command = json!({
             "commandId": fresh_command_id(),
