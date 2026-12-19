@@ -546,6 +546,32 @@ impl KernelClient {
         )
     }
 
+    pub fn workflow_run_artifact_data(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        artifact_id: &str,
+        after_sequence: Option<u64>,
+        limit: u64,
+        fields: Option<&[String]>,
+    ) -> Result<Value, String> {
+        let mut params = json!({
+            "sessionId": session_id,
+            "runId": run_id,
+            "artifactId": artifact_id,
+            "limit": limit,
+        });
+        if let Some(after) = after_sequence {
+            params["afterSequence"] = json!(after);
+        }
+        if let Some(fields) = fields
+            && !fields.is_empty()
+        {
+            params["fields"] = json!(fields);
+        }
+        self.request("v4/conversation/workflowRunArtifactData", params)
+    }
+
     pub fn workflow_run_workspace(&self, session_id: &str, run_id: &str) -> Result<Value, String> {
         self.request(
             "v4/conversation/workflowRunWorkspace",

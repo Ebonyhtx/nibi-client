@@ -1,5 +1,6 @@
 mod account;
 mod app;
+mod artifact_data;
 mod artifact_preview;
 mod attachments;
 mod commands;

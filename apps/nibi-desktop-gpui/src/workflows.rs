@@ -308,6 +308,7 @@ pub struct WorkflowArtifact {
     pub version: u64,
     pub item_count: u64,
     pub primary: bool,
+    pub spec: Option<Value>,
     pub versions: Vec<WorkflowArtifactVersion>,
 }
 
@@ -414,6 +415,7 @@ pub fn parse_workflow_artifacts(value: &Value) -> Vec<WorkflowArtifact> {
                         version,
                         item_count: item["itemCount"].as_u64().unwrap_or(0),
                         primary: item["primary"].as_bool() == Some(true),
+                        spec: item.get("spec").filter(|spec| !spec.is_null()).cloned(),
                         versions,
                     })
                 })

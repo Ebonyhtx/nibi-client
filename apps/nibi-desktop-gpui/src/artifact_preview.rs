@@ -220,6 +220,7 @@ mod tests {
             version: 2,
             item_count: 0,
             primary: false,
+            spec: None,
             versions: Vec::new(),
         }
     }

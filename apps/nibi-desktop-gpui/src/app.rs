@@ -21,6 +21,10 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::account::{self, LoginOutcome};
+use crate::artifact_data::{
+    ArtifactPresetModel, ChartModel, ChartScale, ChartType, is_preset_kind,
+    load_preset_artifact_model,
+};
 use crate::artifact_preview::load_artifact_preview as load_workflow_artifact_preview;
 use crate::attachments::{AttachmentPreview, load_preview as load_attachment_preview};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
@@ -160,6 +164,11 @@ pub struct NibiDesktopApp {
     artifact_preview_loading: bool,
     artifact_preview_error: Option<String>,
     artifact_preview: Option<AttachmentPreview>,
+    artifact_preset_selected: Option<String>,
+    artifact_preset_request_id: u64,
+    artifact_preset_loading: bool,
+    artifact_preset_error: Option<String>,
+    artifact_preset_model: Option<ArtifactPresetModel>,
     workflow_workspace_run_id: Option<String>,
     workflow_workspace_session_id: Option<String>,
     workflow_workspace: WorkflowRunWorkspace,
@@ -405,6 +414,11 @@ impl NibiDesktopApp {
             artifact_preview_loading: false,
             artifact_preview_error: None,
             artifact_preview: None,
+            artifact_preset_selected: None,
+            artifact_preset_request_id: 0,
+            artifact_preset_loading: false,
+            artifact_preset_error: None,
+            artifact_preset_model: None,
             workflow_workspace_run_id: None,
             workflow_workspace_session_id: None,
             workflow_workspace: WorkflowRunWorkspace::default(),
@@ -3333,6 +3347,11 @@ impl NibiDesktopApp {
         self.artifact_preview_loading = false;
         self.artifact_preview_error = None;
         self.artifact_preview = None;
+        self.artifact_preset_request_id = self.artifact_preset_request_id.wrapping_add(1);
+        self.artifact_preset_selected = None;
+        self.artifact_preset_loading = false;
+        self.artifact_preset_error = None;
+        self.artifact_preset_model = None;
     }
 
     fn toggle_workflow_run_artifacts(&mut self, run: WorkflowRunEntry, cx: &mut Context<Self>) {
@@ -3494,6 +3513,84 @@ impl NibiDesktopApp {
                         Err(error) => {
                             app.artifact_preview = None;
                             app.artifact_preview_error = Some(error);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toggle_workflow_artifact_preset(&mut self, artifact_id: String, cx: &mut Context<Self>) {
+        if self.artifact_preset_selected.as_deref() == Some(artifact_id.as_str())
+            && self.artifact_preset_error.is_none()
+            && !self.artifact_preset_loading
+        {
+            self.reset_workflow_artifact_preview();
+            cx.notify();
+            return;
+        }
+        let Some(run_id) = self.workflow_artifacts_run_id.clone() else {
+            return;
+        };
+        let Some(session_id) = self.workflow_artifacts_session_id.clone() else {
+            self.reset_workflow_artifact_preview();
+            self.artifact_preset_selected = Some(artifact_id);
+            self.artifact_preset_error = Some("缺少关联会话，无法读取看板数据。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(artifact) = self
+            .workflow_artifacts
+            .iter()
+            .find(|artifact| artifact.id == artifact_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.reset_workflow_artifact_preview();
+            self.artifact_preset_selected = Some(artifact_id);
+            self.artifact_preset_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        self.reset_workflow_artifact_preview();
+        self.artifact_preset_request_id = self.artifact_preset_request_id.wrapping_add(1);
+        let request_id = self.artifact_preset_request_id;
+        self.artifact_preset_selected = Some(artifact_id);
+        self.artifact_preset_loading = true;
+        self.artifact_preset_error = None;
+        self.artifact_preset_model = None;
+        let generation = self.kernel_generation;
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    load_preset_artifact_model(&client, &session_for_call, &run_for_call, &artifact)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.artifact_preset_request_id != request_id
+                        || app.workflow_artifacts_run_id.as_deref() != Some(run_id.as_str())
+                    {
+                        return;
+                    }
+                    app.artifact_preset_loading = false;
+                    match result {
+                        Ok(model) => {
+                            app.artifact_preset_model = Some(model);
+                            app.artifact_preset_error = None;
+                        }
+                        Err(error) => {
+                            app.artifact_preset_model = None;
+                            app.artifact_preset_error = Some(format!("读取看板数据失败：{error}"));
                         }
                     }
                     cx.notify();
@@ -9323,6 +9420,63 @@ impl Render for NibiDesktopApp {
                                             card.child(v_flex().gap_1().children(preview_children));
                                     }
                                 }
+                            } else if is_preset_kind(&artifact.kind) {
+                                let artifact_id = artifact.id.clone();
+                                let selected = self.artifact_preset_selected.as_deref()
+                                    == Some(artifact.id.as_str());
+                                card = card.child(
+                                    Button::new(format!(
+                                        "workflow-artifact-preset-{}",
+                                        artifact.id
+                                    ))
+                                    .ghost()
+                                    .compact()
+                                    .label(if selected {
+                                        "收起看板"
+                                    } else {
+                                        "查看看板"
+                                    })
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.toggle_workflow_artifact_preset(
+                                                artifact_id.clone(),
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                                );
+                                if selected {
+                                    let mut preset_children: Vec<AnyElement> = Vec::new();
+                                    if let Some(error) = self.artifact_preset_error.clone() {
+                                        preset_children.push(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.error))
+                                                .child(error)
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    if self.artifact_preset_loading {
+                                        preset_children.push(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child("正在读取看板数据…")
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    if let Some(model) = self.artifact_preset_model.as_ref() {
+                                        preset_children.push(render_artifact_preset_model(
+                                            model,
+                                            &palette,
+                                            artifact.id.as_str(),
+                                        ));
+                                    }
+                                    if !preset_children.is_empty() {
+                                        card =
+                                            card.child(v_flex().gap_1().children(preset_children));
+                                    }
+                                }
                             }
                             artifact_lines.push(card.into_any_element());
                         }
@@ -11853,6 +12007,633 @@ impl Render for NibiDesktopApp {
                         ),
                     ),
             )
+    }
+}
+
+const ARTIFACT_SERIES_COLORS: [u32; 8] = [
+    0x2563eb, 0x16a34a, 0xd97706, 0xdc2626, 0x7c3aed, 0x0891b2, 0xdb2777, 0x4d7c0f,
+];
+
+fn artifact_series_color(index: usize) -> u32 {
+    ARTIFACT_SERIES_COLORS[index % ARTIFACT_SERIES_COLORS.len()]
+}
+
+fn artifact_preset_heading(
+    title: Option<&str>,
+    description: Option<&str>,
+    trailing: Option<String>,
+    palette: &theme::Palette,
+) -> Option<AnyElement> {
+    if title.is_none() && description.is_none() && trailing.is_none() {
+        return None;
+    }
+    Some(
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .when_some(title.map(str::to_owned), |this, title| {
+                        this.child(div().font_bold().text_size(px(12.)).child(title))
+                    })
+                    .when_some(trailing, |this, trailing| {
+                        this.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(trailing),
+                        )
+                    }),
+            )
+            .when_some(description.map(str::to_owned), |this, description| {
+                this.child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(description),
+                )
+            })
+            .into_any_element(),
+    )
+}
+
+fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str) -> AnyElement {
+    let mut children: Vec<AnyElement> = Vec::new();
+    if let Some(heading) = artifact_preset_heading(
+        model.title.as_deref(),
+        model.description.as_deref(),
+        Some(format!(
+            "{} · {} 轴",
+            model.chart_type.label(),
+            model.scale.label()
+        )),
+        palette,
+    ) {
+        children.push(heading);
+    }
+    if !model.series.is_empty() {
+        let mut legend_items: Vec<AnyElement> = Vec::new();
+        for series in &model.series {
+            let color = artifact_series_color(series.color_index);
+            legend_items.push(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(div().w(px(8.)).h(px(8.)).rounded(px(4.)).bg(rgb(color)))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(match series.unit.as_deref() {
+                                Some(unit) => format!("{}（{unit}）", series.label),
+                                None => series.label.clone(),
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        children.push(
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .children(legend_items)
+                .into_any_element(),
+        );
+    }
+    let Some(domain) = model.domain.clone() else {
+        children.push(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(palette.ink_subtle))
+                .child("暂无数据。")
+                .into_any_element(),
+        );
+        return v_flex()
+            .gap_2()
+            .p_2()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.paper))
+            .children(children)
+            .into_any_element();
+    };
+    let mut summary_parts = vec![format!(
+        "y {} ~ {}（{}）",
+        domain.y_min,
+        domain.y_max,
+        model.scale.label()
+    )];
+    if let Some(baseline) = &model.baseline {
+        summary_parts.push(format!("参考线 {} = {}", baseline.label, baseline.value));
+    }
+    summary_parts.push(format!("{} 个点", model.points.len()));
+    children.push(
+        div()
+            .text_size(px(10.))
+            .text_color(rgb(palette.ink_subtle))
+            .child(summary_parts.join(" · "))
+            .into_any_element(),
+    );
+    let plot_model = model.clone();
+    let grid_color = palette.border;
+    let baseline_color = palette.error;
+    children.push(
+        div()
+            .w_full()
+            .h(px(220.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.paper))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let left = f32::from(bounds.origin.x) + 12.0;
+                        let top = f32::from(bounds.origin.y) + 12.0;
+                        let right = f32::from(bounds.origin.x + bounds.size.width) - 12.0;
+                        let bottom = f32::from(bounds.origin.y + bounds.size.height) - 20.0;
+                        if right <= left || bottom <= top {
+                            return;
+                        }
+                        let plot_w = right - left;
+                        let plot_h = bottom - top;
+                        for step in 0..=4 {
+                            let t = step as f32 / 4.0;
+                            let y = bottom - t * plot_h;
+                            window.paint_quad(fill(
+                                Bounds::new(point(px(left), px(y)), size(px(plot_w), px(1.0))),
+                                rgb(grid_color),
+                            ));
+                        }
+                        let x_span = (domain.x_max - domain.x_min) as f32;
+                        let map_x = |x: f64| -> f32 {
+                            if x_span.abs() < f32::EPSILON {
+                                left + plot_w / 2.0
+                            } else {
+                                left + ((x - domain.x_min) as f32 / x_span) * plot_w
+                            }
+                        };
+                        let y_transform = |value: f64| -> f32 {
+                            if matches!(plot_model.scale, ChartScale::Log) {
+                                value.log10() as f32
+                            } else {
+                                value as f32
+                            }
+                        };
+                        let y_min = y_transform(domain.y_min);
+                        let y_max = y_transform(domain.y_max);
+                        let y_span = y_max - y_min;
+                        let map_y = |value: f64| -> f32 {
+                            let t = if y_span.abs() < 1e-6 {
+                                0.5
+                            } else {
+                                (y_transform(value) - y_min) / y_span
+                            };
+                            bottom - t.clamp(0.0, 1.0) * plot_h
+                        };
+                        if let Some(baseline) = &plot_model.baseline {
+                            let y = map_y(baseline.value);
+                            window.paint_quad(fill(
+                                Bounds::new(point(px(left), px(y)), size(px(plot_w), px(1.0))),
+                                rgb(baseline_color),
+                            ));
+                        }
+                        if plot_model.chart_type == ChartType::Bar {
+                            let count = plot_model.points.len().max(1) as f32;
+                            let group_w = plot_w / count;
+                            let series_count = plot_model.series.len().max(1) as f32;
+                            let bar_w = (group_w * 0.7 / series_count).max(1.0);
+                            for (point_index, chart_point) in plot_model.points.iter().enumerate() {
+                                let group_left =
+                                    left + point_index as f32 * group_w + group_w * 0.15;
+                                for (series_index, value) in chart_point.values.iter().enumerate() {
+                                    let Some(value) = value else {
+                                        continue;
+                                    };
+                                    let x = group_left + series_index as f32 * bar_w;
+                                    let y = map_y(*value);
+                                    let height = (bottom - y).max(0.5);
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(px(x), px(y)),
+                                            size(px((bar_w - 1.0).max(1.0)), px(height)),
+                                        ),
+                                        rgb(artifact_series_color(series_index)),
+                                    ));
+                                }
+                            }
+                        } else {
+                            for (series_index, series) in plot_model.series.iter().enumerate() {
+                                let color = artifact_series_color(series.color_index);
+                                if plot_model.chart_type == ChartType::Line {
+                                    let mut builder = PathBuilder::stroke(px(2.0));
+                                    if series_index % 2 == 1 {
+                                        builder = builder.dash_array(&[px(6.), px(4.)]);
+                                    }
+                                    let mut started = false;
+                                    for chart_point in &plot_model.points {
+                                        let Some(value) =
+                                            chart_point.values.get(series_index).and_then(|v| *v)
+                                        else {
+                                            started = false;
+                                            continue;
+                                        };
+                                        let x = map_x(chart_point.x);
+                                        let y = map_y(value);
+                                        if started {
+                                            builder.line_to(point(px(x), px(y)));
+                                        } else {
+                                            builder.move_to(point(px(x), px(y)));
+                                            started = true;
+                                        }
+                                    }
+                                    if let Ok(path) = builder.build() {
+                                        window.paint_path(path, rgb(color));
+                                    }
+                                }
+                                if plot_model.chart_type == ChartType::Scatter
+                                    || plot_model.points.len() <= 60
+                                {
+                                    let radius = if plot_model.chart_type == ChartType::Scatter {
+                                        4.0
+                                    } else {
+                                        3.0
+                                    };
+                                    for chart_point in &plot_model.points {
+                                        let Some(value) =
+                                            chart_point.values.get(series_index).and_then(|v| *v)
+                                        else {
+                                            continue;
+                                        };
+                                        let x = map_x(chart_point.x);
+                                        let y = map_y(value);
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                point(px(x - radius), px(y - radius)),
+                                                size(px(radius * 2.0), px(radius * 2.0)),
+                                            ),
+                                            rgb(color),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element(),
+    );
+    let first_label = model
+        .points
+        .first()
+        .map(|point| point.x_label.clone())
+        .unwrap_or_default();
+    let last_label = model
+        .points
+        .last()
+        .map(|point| point.x_label.clone())
+        .unwrap_or_default();
+    children.push(
+        h_flex()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(first_label),
+            )
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(format!(
+                        "{} · {}",
+                        model.x_label,
+                        if model.x_numeric {
+                            "数值轴"
+                        } else {
+                            "到达顺序"
+                        }
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(last_label),
+            )
+            .into_any_element(),
+    );
+    let _ = key;
+    v_flex()
+        .gap_2()
+        .p_2()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.paper))
+        .children(children)
+        .into_any_element()
+}
+
+fn render_artifact_preset_model(
+    model: &ArtifactPresetModel,
+    palette: &theme::Palette,
+    key: &str,
+) -> AnyElement {
+    match model {
+        ArtifactPresetModel::Chart(chart) => render_artifact_chart(chart, palette, key),
+        ArtifactPresetModel::Table(table) => {
+            let mut children: Vec<AnyElement> = Vec::new();
+            if let Some(heading) = artifact_preset_heading(
+                table.title.as_deref(),
+                table.description.as_deref(),
+                Some(format!("{} 行", table.rows.len())),
+                palette,
+            ) {
+                children.push(heading);
+            }
+            if table.rows.is_empty() {
+                children.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("暂无数据。")
+                        .into_any_element(),
+                );
+            } else {
+                let mut header_cells: Vec<AnyElement> = Vec::new();
+                for column in &table.columns {
+                    header_cells.push(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(10.))
+                            .font_bold()
+                            .child(column.label.clone())
+                            .into_any_element(),
+                    );
+                }
+                let mut row_elements: Vec<AnyElement> = Vec::new();
+                row_elements.push(
+                    h_flex()
+                        .gap_2()
+                        .p_1()
+                        .rounded(px(4.))
+                        .bg(rgb(palette.accent))
+                        .children(header_cells)
+                        .into_any_element(),
+                );
+                for row in table.rows.iter().take(200) {
+                    let cells: Vec<AnyElement> = row
+                        .cells
+                        .iter()
+                        .map(|cell| {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .text_size(px(10.))
+                                .child(cell.clone())
+                                .into_any_element()
+                        })
+                        .collect();
+                    row_elements.push(
+                        h_flex()
+                            .gap_2()
+                            .p_1()
+                            .border_b_1()
+                            .border_color(rgb(palette.border))
+                            .children(cells)
+                            .into_any_element(),
+                    );
+                }
+                children.push(
+                    div()
+                        .id(format!("artifact-preset-table-{key}"))
+                        .max_h(px(280.))
+                        .overflow_y_scroll()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.paper))
+                        .child(v_flex().children(row_elements))
+                        .into_any_element(),
+                );
+                if table.rows.len() > 200 {
+                    children.push(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("仅显示前 200 行，共 {} 行。", table.rows.len()))
+                            .into_any_element(),
+                    );
+                }
+            }
+            v_flex()
+                .gap_2()
+                .p_2()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
+                .children(children)
+                .into_any_element()
+        }
+        ArtifactPresetModel::Metrics(metrics) => {
+            let mut children: Vec<AnyElement> = Vec::new();
+            if let Some(heading) = artifact_preset_heading(
+                metrics.title.as_deref(),
+                metrics.description.as_deref(),
+                None,
+                palette,
+            ) {
+                children.push(heading);
+            }
+            let tiles: Vec<AnyElement> = metrics
+                .metrics
+                .iter()
+                .map(|tile| {
+                    let value = tile.value.clone().unwrap_or_else(|| "—".to_owned());
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .w(px(150.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.card))
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(tile.label.clone()),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_baseline()
+                                .child(div().text_size(px(16.)).font_bold().child(value))
+                                .when_some(tile.unit.clone(), |this, unit| {
+                                    this.child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(unit),
+                                    )
+                                }),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+            children.push(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(tiles)
+                    .into_any_element(),
+            );
+            v_flex()
+                .gap_2()
+                .p_2()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
+                .children(children)
+                .into_any_element()
+        }
+        ArtifactPresetModel::Board(board) => {
+            let mut children: Vec<AnyElement> = Vec::new();
+            if let Some(heading) = artifact_preset_heading(
+                board.title.as_deref(),
+                board.description.as_deref(),
+                Some(format!("{} 张卡片", board.card_count)),
+                palette,
+            ) {
+                children.push(heading);
+            }
+            if board.card_count == 0 {
+                children.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("暂无数据。")
+                        .into_any_element(),
+                );
+            } else {
+                let columns: Vec<AnyElement> = board
+                    .columns
+                    .iter()
+                    .map(|column| {
+                        let mut column_children: Vec<AnyElement> = Vec::new();
+                        for card in &column.cards {
+                            let mut card_children: Vec<AnyElement> = vec![
+                                div()
+                                    .text_size(px(11.))
+                                    .font_bold()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(card.title.clone())
+                                    .into_any_element(),
+                            ];
+                            for detail in &card.details {
+                                card_children.push(
+                                    h_flex()
+                                        .gap_1()
+                                        .items_baseline()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(detail.label.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_right()
+                                                .text_size(px(10.))
+                                                .child(match detail.unit.as_deref() {
+                                                    Some(unit) => {
+                                                        format!("{} {}", detail.value, unit)
+                                                    }
+                                                    None => detail.value.clone(),
+                                                }),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
+                            column_children.push(
+                                v_flex()
+                                    .gap_1()
+                                    .p_2()
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.card))
+                                    .children(card_children)
+                                    .into_any_element(),
+                            );
+                        }
+                        v_flex()
+                            .w(px(180.))
+                            .flex_none()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .bg(rgb(palette.accent))
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_baseline()
+                                    .child(div().text_size(px(11.)).font_bold().child(
+                                        if column.other {
+                                            "其他".to_owned()
+                                        } else {
+                                            column.id.clone()
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(column.cards.len().to_string()),
+                                    ),
+                            )
+                            .children(column_children)
+                            .into_any_element()
+                    })
+                    .collect();
+                children.push(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .children(columns)
+                        .into_any_element(),
+                );
+            }
+            v_flex()
+                .gap_2()
+                .p_2()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
+                .children(children)
+                .into_any_element()
+        }
     }
 }
 
