@@ -9,6 +9,7 @@ mod files;
 mod git;
 mod hooks;
 mod kernel;
+mod mentions;
 mod model;
 mod models;
 mod plans;

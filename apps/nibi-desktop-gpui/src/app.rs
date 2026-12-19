@@ -40,6 +40,7 @@ use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, SendTextExtras, default_workspace,
     recent_workspaces,
 };
+use crate::mentions;
 use crate::model::{
     BackgroundOutputView, ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView,
     SessionFilter, SessionSummary, TurnChangeEntry, compact_tokens, format_attachment_bytes,
@@ -48,7 +49,9 @@ use crate::model::{
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::plans::{PlanHistory, parse_plan_history};
 use crate::providers::{self, ProviderEntry, ProviderTemplate};
-use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
+use crate::resources::{
+    PluginCatalogEntry, ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills,
+};
 use crate::settings::{self, NativeSettings};
 use crate::storage::{
     StorageMeasure, StoragePurgeResult, default_storage_selection, parse_storage_measure,
@@ -305,6 +308,10 @@ pub struct NibiDesktopApp {
     pending_quotes: Vec<PendingQuote>,
     quote_comment_input: Entity<TextareaState>,
     quote_comment_index: Option<usize>,
+    mention_catalog_key: Option<String>,
+    mention_catalog_loading: Option<String>,
+    mention_plugin_catalog: Vec<PluginCatalogEntry>,
+    mention_catalog_error: Option<String>,
     countdown_ticking: bool,
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
@@ -417,7 +424,10 @@ impl NibiDesktopApp {
                 window,
                 |this, _, event, window, cx| match event {
                     InputEvent::PressEnter { shift: false, .. } => this.send_message(window, cx),
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => {
+                        this.maybe_load_mention_catalog(cx);
+                        cx.notify();
+                    }
                     _ => {}
                 },
             );
@@ -660,6 +670,10 @@ impl NibiDesktopApp {
             pending_quotes: Vec::new(),
             quote_comment_input,
             quote_comment_index: None,
+            mention_catalog_key: None,
+            mention_catalog_loading: None,
+            mention_plugin_catalog: Vec::new(),
+            mention_catalog_error: None,
             countdown_ticking: false,
             status_notice: None,
             composer,
@@ -6742,6 +6756,86 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn maybe_load_mention_catalog(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value().to_string();
+        if mentions::find_mention_trigger(&text).is_none() {
+            return;
+        }
+        let key = mention_catalog_key(
+            &self.workspace,
+            if self.draft_mode {
+                None
+            } else {
+                self.selected_session.as_deref()
+            },
+            self.kernel_generation,
+        );
+        if self.mention_catalog_key.as_deref() == Some(key.as_str())
+            || self.mention_catalog_loading.as_deref() == Some(key.as_str())
+        {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let session_id = if self.draft_mode {
+            None
+        } else {
+            self.selected_session.clone()
+        };
+        self.mention_catalog_loading = Some(key.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match session_id.as_deref() {
+                        Some(id) => client
+                            .plugin_reference_catalog(&workspace, Some(id))
+                            .or_else(|_| client.plugin_reference_catalog(&workspace, None)),
+                        None => client.plugin_reference_catalog(&workspace, None),
+                    }
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.mention_catalog_loading.as_deref() == Some(key.as_str()) {
+                        app.mention_catalog_loading = None;
+                    }
+                    app.mention_catalog_key = Some(key);
+                    match result {
+                        Ok(value) => {
+                            app.mention_plugin_catalog = parse_plugins(&value);
+                            app.mention_catalog_error = None;
+                        }
+                        Err(error) => {
+                            app.mention_plugin_catalog.clear();
+                            app.mention_catalog_error = Some(format!("读取引用目录失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn apply_mention(&mut self, canonical: String, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value().to_string();
+        let Some(trigger) = mentions::find_mention_trigger(&text) else {
+            return;
+        };
+        let (next, cursor) = mentions::apply_mention(&text, &trigger, &canonical);
+        self.composer.update(cx, |state, cx| {
+            state.set_value(next, window, cx);
+            state.set_selected_range(cursor..cursor, cx);
+        });
+        let handle = self.composer.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        self.status_notice = None;
+        cx.notify();
+    }
+
     fn send_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
         let edit_target = self.editing_query.clone();
@@ -7315,6 +7409,14 @@ fn format_permission_detail(detail: &Value) -> Option<String> {
     } else {
         Some(preview)
     }
+}
+
+fn mention_catalog_key(workspace: &Path, session_id: Option<&str>, generation: u64) -> String {
+    format!(
+        "{}|{}|{generation}",
+        workspace.display(),
+        session_id.unwrap_or_default()
+    )
 }
 
 fn workspace_display_name(workspace: &Path) -> String {
@@ -14559,6 +14661,145 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let mention_panel: Option<AnyElement> =
+            if let Some(trigger) = mentions::find_mention_trigger(&composer_value) {
+                let key = mention_catalog_key(
+                    &self.workspace,
+                    if self.draft_mode {
+                        None
+                    } else {
+                        self.selected_session.as_deref()
+                    },
+                    self.kernel_generation,
+                );
+                let loaded = self.mention_catalog_key.as_deref() == Some(key.as_str());
+                let mut rows: Vec<AnyElement> = Vec::new();
+                if loaded {
+                    for (index, plugin) in self
+                        .mention_plugin_catalog
+                        .iter()
+                        .filter(|plugin| {
+                            mentions::matches_query(
+                                &trigger.query,
+                                &[
+                                    plugin.name.as_str(),
+                                    plugin.display_name.as_str(),
+                                    plugin.plugin_id.as_str(),
+                                ],
+                            )
+                        })
+                        .take(8)
+                        .enumerate()
+                    {
+                        let canonical = mentions::plugin_mention(plugin);
+                        let disabled = !plugin.enabled || plugin.conflicting;
+                        let detail = if plugin.conflicting {
+                            "同名冲突，不可引用".to_owned()
+                        } else if !plugin.enabled {
+                            "已停用".to_owned()
+                        } else if plugin.description.is_empty() {
+                            format!("插件 · {}", plugin.marketplace)
+                        } else {
+                            format!("插件 · {}", truncate_chars(&plugin.description, 48))
+                        };
+                        let mut button = Button::new(format!("mention-plugin-{index}"))
+                            .ghost()
+                            .compact()
+                            .label(format!("@{}", plugin.name))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.apply_mention(canonical.clone(), window, cx);
+                            }));
+                        if disabled {
+                            button = button.disabled(true);
+                        }
+                        rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(button)
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(detail),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    for (index, session) in self
+                        .sessions
+                        .iter()
+                        .filter(|session| {
+                            self.selected_session.as_deref() != Some(session.id.as_str())
+                                && mentions::matches_query(
+                                    &trigger.query,
+                                    &[session.title.as_str(), session.id.as_str()],
+                                )
+                        })
+                        .take(8)
+                        .enumerate()
+                    {
+                        let canonical = mentions::session_mention(session);
+                        let title = truncate_chars(session.title.trim(), 32);
+                        rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new(format!("mention-session-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label(format!("#{title}"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.apply_mention(canonical.clone(), window, cx);
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child("对话"),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                }
+                if rows.is_empty() {
+                    let hint = if !loaded {
+                        "正在加载引用目录…".to_owned()
+                    } else if let Some(error) = &self.mention_catalog_error {
+                        error.clone()
+                    } else {
+                        "没有匹配的 Plugin 或对话。".to_owned()
+                    };
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(hint)
+                            .into_any_element(),
+                    );
+                }
+                Some(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.paper))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("引用 Plugin 或对话（@）"),
+                        )
+                        .children(rows)
+                        .into_any_element(),
+                )
+            } else {
+                None
+            };
         let mut thought_buttons: Vec<AnyElement> = Vec::new();
         for (index, level) in thought_levels.iter().enumerate() {
             let active = level == &current_thought;
@@ -16156,6 +16397,9 @@ impl Render for NibiDesktopApp {
                                             )
                                         })
                                         .when_some(slash_panel, |this, panel| {
+                                            this.child(panel)
+                                        })
+                                        .when_some(mention_panel, |this, panel| {
                                             this.child(panel)
                                         })
                                         .when_some(model_picker_panel, |this, panel| {
