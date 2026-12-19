@@ -28,7 +28,7 @@ use crate::providers::{self, ProviderEntry, ProviderTemplate};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
 use crate::theme;
-use crate::usage::{UsageRange, UsageView, format_app_usage, format_session_usage};
+use crate::usage::{UsageRange, UsageView, format_app_usage, format_rate, format_session_usage};
 
 #[derive(Debug, Clone)]
 enum KernelStatus {
@@ -55,6 +55,7 @@ pub struct NibiDesktopApp {
     usage_error: Option<String>,
     usage_range: UsageRange,
     usage_view: Option<UsageView>,
+    context_panel_open: bool,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -191,6 +192,7 @@ impl NibiDesktopApp {
             usage_error: None,
             usage_range: UsageRange::Session,
             usage_view: None,
+            context_panel_open: false,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -421,6 +423,7 @@ impl NibiDesktopApp {
         self.usage_loading = false;
         self.usage_error = None;
         self.usage_view = None;
+        self.context_panel_open = false;
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -4062,6 +4065,94 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let context_breakdown = self.conversation_state.context_breakdown();
+        let context_cache_hit_rate = self.conversation_state.context_cache_hit_rate();
+        let context_panel: Option<AnyElement> = if self.context_panel_open {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if let Some(label) = &usage_label {
+                rows.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(label.clone())
+                        .into_any_element(),
+                );
+            } else {
+                rows.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前会话暂无上下文占用数据。")
+                        .into_any_element(),
+                );
+            }
+            for item in &context_breakdown {
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .child(item.source_label().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format_rate(item.percent)),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if let Some(rate) = context_cache_hit_rate {
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_size(px(12.)).child("缓存命中率"))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format_rate(rate)),
+                        )
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("上下文"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("context-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.context_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(v_flex().gap_1().children(rows))
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let composer_value = self.composer.read(cx).value().to_string();
         let slash_panel: Option<AnyElement> = if let Some(query) = slash_query(&composer_value) {
             let matches = filter_slash_commands(&self.slash_commands, query);
@@ -4999,6 +5090,17 @@ impl Render for NibiDesktopApp {
                             ),
                         )
                     })
+                    .when_some(context_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
                     .child(
                         div()
                             .id("conversation-scroll")
@@ -5294,12 +5396,20 @@ impl Render for NibiDesktopApp {
                                                         })
                                                         .when_some(usage_label, |this, label| {
                                                             this.child(
-                                                                div()
-                                                                    .text_size(px(11.))
-                                                                    .text_color(rgb(
-                                                                        palette.ink_subtle,
-                                                                    ))
-                                                                    .child(label),
+                                                                Button::new(
+                                                                    "context-panel-toggle",
+                                                                )
+                                                                .ghost()
+                                                                .compact()
+                                                                .label(label)
+                                                                .tooltip("查看上下文占用明细")
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.context_panel_open =
+                                                                            !this.context_panel_open;
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
                                                             )
                                                         }),
                                                 )

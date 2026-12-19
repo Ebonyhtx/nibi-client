@@ -116,6 +116,28 @@ pub struct GoalSummary {
     pub time_used_seconds: u64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextBreakdownItem {
+    pub source: String,
+    pub chars: u64,
+    pub percent: f64,
+}
+
+impl ContextBreakdownItem {
+    pub fn source_label(&self) -> &str {
+        match self.source.as_str() {
+            "system_prompt" => "系统提示",
+            "meta_user_context" => "用户上下文元信息",
+            "skills" => "技能",
+            "tool_prompt" => "工具提示",
+            "system_tool_schemas" => "系统工具定义",
+            "mcp_tool_schemas" => "MCP 工具定义",
+            "messages" => "消息",
+            other => other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanItem {
     pub content: String,
@@ -569,6 +591,43 @@ impl ConversationState {
         ))
     }
 
+    pub fn context_breakdown(&self) -> Vec<ContextBreakdownItem> {
+        let items = self.usage["contextWindow"]["breakdown"]
+            .as_array()
+            .map(|items| items.as_slice())
+            .unwrap_or_default();
+        let mut entries: Vec<(String, u64)> = items
+            .iter()
+            .filter_map(|item| {
+                let source = item["source"].as_str()?.trim();
+                let chars = item["chars"].as_u64()?;
+                if source.is_empty() || chars == 0 {
+                    return None;
+                }
+                Some((source.to_owned(), chars))
+            })
+            .collect();
+        let total: u64 = entries.iter().map(|(_, chars)| *chars).sum();
+        if total == 0 {
+            return Vec::new();
+        }
+        entries.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        entries
+            .into_iter()
+            .map(|(source, chars)| ContextBreakdownItem {
+                source,
+                chars,
+                percent: chars as f64 / total as f64,
+            })
+            .collect()
+    }
+
+    pub fn context_cache_hit_rate(&self) -> Option<f64> {
+        self.usage["contextWindow"]["cache"]["hitRate"]
+            .as_f64()
+            .filter(|rate| rate.is_finite() && *rate >= 0.0)
+    }
+
     pub fn goal_summary(&self) -> Option<GoalSummary> {
         if self.goal.is_null() {
             return None;
@@ -959,7 +1018,22 @@ mod tests {
                 "autoDrain": true
             },
             "usage": {
-                "contextWindow": {"usedTokens": 60_000, "maxTokens": 500_000}
+                "contextWindow": {
+                    "usedTokens": 60_000,
+                    "maxTokens": 500_000,
+                    "cache": {
+                        "inputTokens": 100,
+                        "cacheReadTokens": 50,
+                        "cacheWriteTokens": 0,
+                        "hitRate": 0.5
+                    },
+                    "breakdown": [
+                        {"source": "messages", "chars": 300},
+                        {"source": "system_prompt", "chars": 100},
+                        {"source": "skills", "chars": 600},
+                        {"source": "empty", "chars": 0}
+                    ]
+                }
             },
             "goal": {"objective": "完成原生壳", "status": "active", "iteration": 2},
             "plan": {
@@ -987,6 +1061,16 @@ mod tests {
             state.context_usage_label().as_deref(),
             Some("上下文 12% · 60k/500k")
         );
+        let breakdown = state.context_breakdown();
+        assert_eq!(breakdown.len(), 3);
+        assert_eq!(breakdown[0].source, "skills");
+        assert_eq!(breakdown[0].source_label(), "技能");
+        assert!((breakdown[0].percent - 0.6).abs() < 1e-9);
+        assert_eq!(breakdown[1].source, "messages");
+        assert_eq!(breakdown[1].source_label(), "消息");
+        assert!((breakdown[1].percent - 0.3).abs() < 1e-9);
+        assert_eq!(breakdown[2].source_label(), "系统提示");
+        assert_eq!(state.context_cache_hit_rate(), Some(0.5));
         assert_eq!(
             state.goal_label().as_deref(),
             Some("目标 · 进行中 · 第 2 轮 · 完成原生壳")
@@ -1079,6 +1163,8 @@ mod tests {
             state.context_usage_label().as_deref(),
             Some("上下文 12.5% · 125k/1M")
         );
+        assert!(state.context_breakdown().is_empty());
+        assert!(state.context_cache_hit_rate().is_none());
         assert!(state.goal_label().is_none());
         assert!(state.goal_summary().is_none());
         assert_eq!(state.goal_status(), None);
