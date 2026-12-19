@@ -24,6 +24,7 @@ use crate::account::{self, LoginOutcome};
 use crate::attachments::{AttachmentPreview, load_preview as load_attachment_preview};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::debug::{SessionDebug, parse_session_debug};
+use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace_hook_admission};
 use crate::kernel::{
     KernelClient, KernelEvent, LoginEvent, LoginProcess, default_workspace, recent_workspaces,
 };
@@ -158,6 +159,8 @@ pub struct NibiDesktopApp {
     delete_confirm: bool,
     config_busy: bool,
     interaction_busy: Option<String>,
+    hook_review_busy: bool,
+    hook_banner_dismissed: BTreeSet<String>,
     interaction_answers: BTreeMap<String, Vec<String>>,
     snoozed_interactions: BTreeSet<String>,
     attachments: Vec<PendingAttachment>,
@@ -350,6 +353,8 @@ impl NibiDesktopApp {
             delete_confirm: false,
             config_busy: false,
             interaction_busy: None,
+            hook_review_busy: false,
+            hook_banner_dismissed: BTreeSet::new(),
             interaction_answers: BTreeMap::new(),
             snoozed_interactions: BTreeSet::new(),
             attachments: Vec::new(),
@@ -1059,6 +1064,126 @@ impl NibiDesktopApp {
             answer["freeText"] = json!(feedback);
         }
         self.respond_interaction(interaction_id, answer, cx);
+    }
+
+    fn request_workspace_hook_review(&mut self, cx: &mut Context<Self>) {
+        let Some(admission) =
+            parse_workspace_hook_admission(&self.conversation_state.workspace_hook_admission)
+        else {
+            return;
+        };
+        let Some(session_id) = self.selected_session.clone() else {
+            self.status_notice = Some("请先打开一个会话。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace_identity = self.workspace.to_string_lossy().into_owned();
+        let payload = admission.request_payload(&session_id, &workspace_identity);
+        self.send_hook_command(
+            "requestWorkspaceHookReview",
+            "请求工作区 Hook 审核",
+            payload,
+            cx,
+        );
+    }
+
+    fn trust_hook_items(
+        &mut self,
+        request: &HookReviewRequest,
+        item_ids: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if item_ids.is_empty() {
+            return;
+        }
+        let payload = request.trust_payload(&item_ids);
+        self.send_hook_command("respondWorkspaceHookReview", "信任工作区 Hook", payload, cx);
+    }
+
+    fn toggle_hook_item(
+        &mut self,
+        request: &HookReviewRequest,
+        item_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let payload = request.toggle_payload(item_id, enabled);
+        self.send_hook_command(
+            "toggleWorkspaceHookReviewItem",
+            if enabled {
+                "启用工作区 Hook"
+            } else {
+                "禁用工作区 Hook"
+            },
+            payload,
+            cx,
+        );
+    }
+
+    fn revoke_hook_items(
+        &mut self,
+        request: &HookReviewRequest,
+        item_ids: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if item_ids.is_empty() {
+            return;
+        }
+        let payload = request.revoke_payload(&item_ids);
+        self.send_hook_command(
+            "revokeWorkspaceHookTrust",
+            "撤销工作区 Hook 信任",
+            payload,
+            cx,
+        );
+    }
+
+    fn send_hook_command(
+        &mut self,
+        kind: &'static str,
+        action: &'static str,
+        payload: Value,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hook_review_busy {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.status_notice = Some("请先打开一个会话。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.hook_review_busy = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(
+                    async move { client.workspace_hook_command(&session_for_call, kind, payload) },
+                )
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.hook_review_busy = false;
+                    if let Err(error) = result {
+                        app.status_notice = Some(format!("{action}失败：{error}"));
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn respond_interaction(
@@ -4401,6 +4526,57 @@ impl Render for NibiDesktopApp {
                     .into_any_element(),
             );
         }
+        if let Some(admission) =
+            parse_workspace_hook_admission(&self.conversation_state.workspace_hook_admission)
+            && let Some(session_id) = self.selected_session.as_deref()
+        {
+            let dismiss_key = admission.dismiss_key(session_id);
+            if !self.hook_banner_dismissed.contains(&dismiss_key) {
+                let pending_count = admission.pending_count;
+                let dismiss_key_for_click = dismiss_key.clone();
+                status_banners.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .p_3()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.accent))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(12.))
+                                .text_color(rgb(palette.ink))
+                                .child(format!(
+                                    "当前工作区有 {pending_count} 个工作区 Hook 待审核；信任后才会执行。"
+                                )),
+                        )
+                        .child(
+                            Button::new("hook-admission-review")
+                                .secondary()
+                                .compact()
+                                .label("审核")
+                                .disabled(self.hook_review_busy || self.draft_mode)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.request_workspace_hook_review(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("hook-admission-dismiss")
+                                .ghost()
+                                .compact()
+                                .label("忽略")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.hook_banner_dismissed
+                                        .insert(dismiss_key_for_click.clone());
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
         let settings_panel: Option<AnyElement> = if self.settings_menu_open {
             let ask_auto = self.settings.ask_auto_resolution;
             let memory = self.settings.memory_enabled;
@@ -7723,6 +7899,7 @@ impl Render for NibiDesktopApp {
 
         let pending_interactions = self.conversation_state.pending_interactions.clone();
         let interaction_busy = self.interaction_busy.clone();
+        let hook_review_busy = self.hook_review_busy;
         let interaction_answers = self.interaction_answers.clone();
         let mut interaction_panels: Vec<AnyElement> = Vec::new();
         for (index, interaction) in pending_interactions.iter().enumerate() {
@@ -8031,17 +8208,205 @@ impl Render for NibiDesktopApp {
                     }
                 }
                 "workspaceHookReview" => {
-                    panel = panel.child(
-                        div()
-                            .font_bold()
-                            .text_color(rgb(palette.primary))
-                            .child("工作区 Hook 审核"),
-                    );
-                    panel = panel.child(
-                        div()
-                            .text_size(px(12.))
-                            .child("该交互需要完整客户端中的 Hook 审核面板，原生壳暂未接入。"),
-                    );
+                    if let Some(request) = parse_hook_review_request(payload) {
+                        panel = panel.child(
+                            div()
+                                .font_bold()
+                                .text_color(rgb(palette.primary))
+                                .child(format!("工作区 Hook 审核 · {}", request.workspace_label)),
+                        );
+                        panel = panel.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.error))
+                                .child(
+                                    "工作区 Hook 会在本机会话中执行命令；请核对来源、触发事件与完整命令后再信任。",
+                                ),
+                        );
+                        panel = panel.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format!(
+                                    "事件 {} · Hook {} · 待审 {} · 第 {} 代",
+                                    request.event_count,
+                                    request.hook_count,
+                                    request.pending_count,
+                                    request.generation
+                                )),
+                        );
+                        if !request.source_files.is_empty() {
+                            panel = panel.child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(format!("来源：{}", request.source_files.join("、"))),
+                            );
+                        }
+                        let mut item_cards: Vec<AnyElement> = Vec::new();
+                        for (item_index, item) in request.items.iter().enumerate() {
+                            let mut card = v_flex()
+                                .gap_1()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.paper))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(12.))
+                                                .font_bold()
+                                                .child(item.display_name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(if item.can_trust() {
+                                                    palette.error
+                                                } else {
+                                                    palette.ink_subtle
+                                                }))
+                                                .child(item.trust_label().to_owned()),
+                                        ),
+                                )
+                                .child(div().text_size(px(11.)).child(item.display_command.clone()))
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(item.meta_label()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(format!("来源：{}", item.source_path)),
+                                );
+                            let mut actions: Vec<AnyElement> = Vec::new();
+                            if item.can_trust() {
+                                let request_for_click = request.clone();
+                                let item_id = item.review_item_id.clone();
+                                actions.push(
+                                    Button::new(format!(
+                                        "hook-trust-{}-{item_index}",
+                                        request.interaction_id
+                                    ))
+                                    .secondary()
+                                    .compact()
+                                    .label("信任")
+                                    .disabled(hook_review_busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.trust_hook_items(
+                                            &request_for_click,
+                                            vec![item_id.clone()],
+                                            cx,
+                                        );
+                                    }))
+                                    .into_any_element(),
+                                );
+                            }
+                            if item.editable {
+                                let request_for_click = request.clone();
+                                let item_id = item.review_item_id.clone();
+                                let enabled = !item.configured_enabled;
+                                actions.push(
+                                    Button::new(format!(
+                                        "hook-toggle-{}-{item_index}",
+                                        request.interaction_id
+                                    ))
+                                    .ghost()
+                                    .compact()
+                                    .label(if item.configured_enabled {
+                                        "禁用"
+                                    } else {
+                                        "启用"
+                                    })
+                                    .disabled(hook_review_busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.toggle_hook_item(
+                                            &request_for_click,
+                                            &item_id,
+                                            enabled,
+                                            cx,
+                                        );
+                                    }))
+                                    .into_any_element(),
+                                );
+                            }
+                            if item.can_revoke() {
+                                let request_for_click = request.clone();
+                                let item_id = item.review_item_id.clone();
+                                actions.push(
+                                    Button::new(format!(
+                                        "hook-revoke-{}-{item_index}",
+                                        request.interaction_id
+                                    ))
+                                    .ghost()
+                                    .compact()
+                                    .label("撤销信任")
+                                    .disabled(hook_review_busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.revoke_hook_items(
+                                            &request_for_click,
+                                            vec![item_id.clone()],
+                                            cx,
+                                        );
+                                    }))
+                                    .into_any_element(),
+                                );
+                            }
+                            if !actions.is_empty() {
+                                card = card.child(h_flex().gap_2().children(actions));
+                            }
+                            item_cards.push(card.into_any_element());
+                        }
+                        panel = panel.child(v_flex().gap_2().children(item_cards));
+                        let trustable = request.trustable_item_ids();
+                        if trustable.len() > 1 {
+                            let request_for_click = request.clone();
+                            panel = panel.child(
+                                h_flex().gap_2().child(
+                                    Button::new(format!(
+                                        "hook-trust-all-{}",
+                                        request.interaction_id
+                                    ))
+                                    .secondary()
+                                    .compact()
+                                    .label(format!("信任全部待审（{}）", trustable.len()))
+                                    .disabled(hook_review_busy)
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            let ids = request_for_click.trustable_item_ids();
+                                            this.trust_hook_items(&request_for_click, ids, cx);
+                                        },
+                                    )),
+                                ),
+                            );
+                        }
+                    } else {
+                        panel = panel.child(
+                            div()
+                                .font_bold()
+                                .text_color(rgb(palette.primary))
+                                .child("工作区 Hook 审核"),
+                        );
+                        panel =
+                            panel.child(div().text_size(px(12.)).child(
+                                "工作区 Hook 审核载荷无法解析；请刷新会话或重启内核后重试。",
+                            ));
+                    }
                 }
                 _ => {}
             }

@@ -780,6 +780,15 @@ impl KernelClient {
         self.command_ack(command, action)
     }
 
+    pub fn workspace_hook_command(
+        &self,
+        session_id: &str,
+        kind: &str,
+        payload: Value,
+    ) -> Result<Value, String> {
+        self.session_command(session_id, kind, payload, "工作区 Hook 审核")
+    }
+
     fn session_command(
         &self,
         session_id: &str,

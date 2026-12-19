@@ -524,6 +524,7 @@ pub struct ConversationState {
     pub plan: Value,
     pub pending_interactions: Vec<Value>,
     pub background_works: Vec<Value>,
+    pub workspace_hook_admission: Value,
     pub first_row_id: Option<u64>,
     pub rows: BTreeMap<u64, Value>,
 }
@@ -568,6 +569,7 @@ impl ConversationState {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        self.workspace_hook_admission = snapshot["workspaceHookAdmission"].clone();
         self.first_row_id = snapshot["rows"]["firstRowId"].as_u64();
         self.rows.clear();
         if let Some(window) = snapshot["rows"]["window"].as_array() {
@@ -682,6 +684,10 @@ impl ConversationState {
                     }
                     if let Some(works) = patch.get("backgroundWorks") {
                         self.background_works = works.as_array().cloned().unwrap_or_default();
+                        changed = true;
+                    }
+                    if let Some(admission) = patch.get("workspaceHookAdmission") {
+                        self.workspace_hook_admission = admission.clone();
                         changed = true;
                     }
                     if let Some(title) = patch["meta"]["title"].as_str()

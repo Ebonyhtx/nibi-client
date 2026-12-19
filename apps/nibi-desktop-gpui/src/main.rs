@@ -3,6 +3,7 @@ mod app;
 mod attachments;
 mod commands;
 mod debug;
+mod hooks;
 mod kernel;
 mod model;
 mod models;
