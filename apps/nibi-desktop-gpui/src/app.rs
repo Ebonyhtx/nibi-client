@@ -62,9 +62,10 @@ use crate::workflows::{
     SavedWorkflowArgField, SavedWorkflowArgType, SavedWorkflowDetail, WorkflowArtifact,
     WorkflowList, WorkflowNodeResult, WorkflowRunEntry, WorkflowRunEvents, WorkflowRunWorkspace,
     WorkflowRuns, WorkflowScope, build_saved_workflow_arg_fields, check_workflow_ok,
-    collect_saved_workflow_args, format_relative_time, parse_saved_workflow_detail,
-    parse_workflow_artifacts, parse_workflow_list, parse_workflow_node_result,
-    parse_workflow_run_events, parse_workflow_run_workspace, parse_workflow_runs,
+    collect_saved_workflow_args, format_relative_time, parse_saved_workflow_args_json,
+    parse_saved_workflow_detail, parse_workflow_artifacts, parse_workflow_list,
+    parse_workflow_node_result, parse_workflow_run_events, parse_workflow_run_workspace,
+    parse_workflow_runs, saved_workflow_args_to_json,
 };
 
 #[derive(Debug, Clone)]
@@ -229,6 +230,7 @@ pub struct NibiDesktopApp {
     workflow_meta_editing: bool,
     workflow_meta_description: Entity<TextareaState>,
     workflow_meta_when: Entity<TextareaState>,
+    workflow_meta_args: Entity<TextareaState>,
     file_panel_open: bool,
     file_current_dir: PathBuf,
     file_entries: Vec<FileEntry>,
@@ -370,6 +372,11 @@ impl NibiDesktopApp {
             TextareaState::new(window, cx)
                 .placeholder("何时使用（可选）…")
                 .auto_grow(1, 2)
+        });
+        let workflow_meta_args = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("实参声明 JSON（可选）…")
+                .auto_grow(1, 6)
         });
         let workflow_save_name = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -567,6 +574,7 @@ impl NibiDesktopApp {
             workflow_meta_editing: false,
             workflow_meta_description,
             workflow_meta_when,
+            workflow_meta_args,
             file_panel_open: false,
             file_current_dir: initial_file_dir,
             file_entries: Vec::new(),
@@ -4240,6 +4248,12 @@ impl NibiDesktopApp {
                 cx,
             )
         });
+        let args_text =
+            serde_json::to_string_pretty(&saved_workflow_args_to_json(&detail.meta.args))
+                .unwrap_or_else(|_| "{}".to_owned());
+        self.workflow_meta_args.update(cx, |state, cx| {
+            state.set_value(args_text, window, cx);
+        });
         self.workflow_meta_editing = true;
         self.workflow_detail_error = None;
         self.workflow_detail_notice = None;
@@ -4265,6 +4279,27 @@ impl NibiDesktopApp {
             return;
         }
         let when_raw = self.workflow_meta_when.read(cx).value().trim().to_owned();
+        let args_raw = self.workflow_meta_args.read(cx).value().trim().to_owned();
+        let args_value = if args_raw.is_empty() {
+            json!({})
+        } else {
+            match serde_json::from_str::<Value>(&args_raw) {
+                Ok(value) => value,
+                Err(error) => {
+                    self.workflow_detail_error = Some(format!("实参声明 JSON 解析失败：{error}"));
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        let args = match parse_saved_workflow_args_json(&args_value) {
+            Ok(args) => args,
+            Err(error) => {
+                self.workflow_detail_error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
         let mut meta = detail.meta.clone();
         meta.description = description;
         meta.when_to_use = if when_raw.is_empty() {
@@ -4272,6 +4307,7 @@ impl NibiDesktopApp {
         } else {
             Some(when_raw)
         };
+        meta.args = args;
         let meta_json = meta.to_json();
         let meta_for_ui = meta.clone();
         let Some(client) = self.kernel.clone() else {
@@ -11917,6 +11953,24 @@ impl Render for NibiDesktopApp {
                                                 .p_1()
                                                 .child(
                                                     Textarea::new(&self.workflow_meta_when)
+                                                        .appearance(false)
+                                                        .bordered(false),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .gap_1()
+                                        .child(div().text_size(px(10.)).child("实参声明（JSON）"))
+                                        .child(
+                                            div()
+                                                .rounded(px(6.))
+                                                .border_1()
+                                                .border_color(rgb(palette.border))
+                                                .bg(rgb(palette.paper))
+                                                .p_1()
+                                                .child(
+                                                    Textarea::new(&self.workflow_meta_args)
                                                         .appearance(false)
                                                         .bordered(false),
                                                 ),

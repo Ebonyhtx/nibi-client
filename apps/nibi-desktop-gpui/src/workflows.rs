@@ -865,6 +865,74 @@ pub fn parse_saved_workflow_meta(value: &Value) -> Result<SavedWorkflowMeta, Str
     })
 }
 
+pub fn saved_workflow_args_to_json(args: &BTreeMap<String, SavedWorkflowArgDecl>) -> Value {
+    let meta = SavedWorkflowMeta {
+        description: "args".to_owned(),
+        when_to_use: None,
+        args: args.clone(),
+    };
+    meta.to_json()
+        .get("args")
+        .cloned()
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()))
+}
+
+pub fn parse_saved_workflow_args_json(
+    value: &Value,
+) -> Result<BTreeMap<String, SavedWorkflowArgDecl>, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "实参声明必须是 JSON 对象".to_owned())?;
+    let mut args = BTreeMap::new();
+    for (name, declaration) in object {
+        if name.trim().is_empty() {
+            return Err("实参名称不能为空".to_owned());
+        }
+        let declaration = declaration
+            .as_object()
+            .ok_or_else(|| format!("实参 {name} 的声明必须是对象"))?;
+        for key in declaration.keys() {
+            if !matches!(
+                key.as_str(),
+                "type" | "description" | "required" | "default"
+            ) {
+                return Err(format!("实参 {name} 含未知字段 {key}"));
+            }
+        }
+        let type_name = declaration
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("实参 {name} 缺少 type"))?;
+        let arg_type = SavedWorkflowArgType::parse(type_name).ok_or_else(|| {
+            format!("实参 {name} 的 type 必须是 string / number / boolean / json")
+        })?;
+        let description = match declaration.get("description") {
+            None => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(_) => return Err(format!("实参 {name} 的 description 必须是字符串")),
+        };
+        let required = match declaration.get("required") {
+            None => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => return Err(format!("实参 {name} 的 required 必须是布尔值")),
+        };
+        let default = declaration
+            .get("default")
+            .filter(|value| !value.is_null())
+            .cloned();
+        args.insert(
+            name.clone(),
+            SavedWorkflowArgDecl {
+                arg_type,
+                description,
+                required,
+                default,
+            },
+        );
+    }
+    Ok(args)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedWorkflowDetail {
     pub name: String,
@@ -1052,9 +1120,10 @@ mod tests {
     use super::{
         MAX_NODE_RESULT_CHARS, SavedWorkflowArgError, SavedWorkflowArgField, SavedWorkflowArgType,
         WorkflowScope, build_saved_workflow_arg_fields, check_workflow_ok,
-        collect_saved_workflow_args, format_relative_time, parse_saved_workflow_detail,
-        parse_workflow_artifacts, parse_workflow_list, parse_workflow_node_result,
-        parse_workflow_run_events, parse_workflow_run_workspace, parse_workflow_runs,
+        collect_saved_workflow_args, format_relative_time, parse_saved_workflow_args_json,
+        parse_saved_workflow_detail, parse_workflow_artifacts, parse_workflow_list,
+        parse_workflow_node_result, parse_workflow_run_events, parse_workflow_run_workspace,
+        parse_workflow_runs, saved_workflow_args_to_json,
     };
     use serde_json::json;
 
@@ -1366,6 +1435,43 @@ mod tests {
                 .contains("工作流名称无效：bad")
         );
         assert!(check_workflow_ok(&json!({"ok": true})).is_ok());
+    }
+
+    #[test]
+    fn parses_and_serializes_saved_workflow_args_json() {
+        let args = parse_saved_workflow_args_json(&json!({
+            "count": {"type": "number", "required": true, "default": 3},
+            "flag": {"type": "boolean", "description": "是否启用"},
+            "payload": {"type": "json", "default": {"a": [1, 2]}}
+        }))
+        .expect("args");
+        assert_eq!(args.len(), 3);
+        assert_eq!(args["count"].arg_type, SavedWorkflowArgType::Number);
+        assert!(args["count"].required);
+        assert_eq!(args["count"].default, Some(json!(3)));
+        assert_eq!(args["flag"].description.as_deref(), Some("是否启用"));
+        assert_eq!(args["payload"].default, Some(json!({"a": [1, 2]})));
+        let round_trip = saved_workflow_args_to_json(&args);
+        assert_eq!(
+            parse_saved_workflow_args_json(&round_trip).expect("round trip"),
+            args
+        );
+        assert!(saved_workflow_args_to_json(&Default::default()).is_object());
+        assert!(parse_saved_workflow_args_json(&json!([])).is_err());
+        assert!(parse_saved_workflow_args_json(&json!({"x": {"description": "缺类型"}})).is_err());
+        assert!(parse_saved_workflow_args_json(&json!({"x": {"type": "wat"}})).is_err());
+        assert!(
+            parse_saved_workflow_args_json(&json!({"x": {"type": "string", "extra": 1}})).is_err()
+        );
+        assert!(
+            parse_saved_workflow_args_json(&json!({"x": {"type": "string", "required": "yes"}}))
+                .is_err()
+        );
+        assert!(
+            parse_saved_workflow_args_json(&json!({"x": {"type": "string", "description": 1}}))
+                .is_err()
+        );
+        assert!(parse_saved_workflow_args_json(&json!({" ": {"type": "string"}})).is_err());
     }
 
     #[test]
