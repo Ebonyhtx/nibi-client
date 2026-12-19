@@ -330,6 +330,7 @@ pub struct NibiDesktopApp {
     reply_language_input: Entity<TextareaState>,
     session_search: Entity<TextareaState>,
     model_search: Entity<TextareaState>,
+    file_search: Entity<TextareaState>,
     conversation: Entity<TextViewState>,
     plan_detail: Entity<TextViewState>,
     scroll_handle: ScrollHandle,
@@ -374,6 +375,11 @@ impl NibiDesktopApp {
         let model_search = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("搜索模型或 Provider…")
+                .auto_grow(1, 1)
+        });
+        let file_search = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("过滤当前目录…")
                 .auto_grow(1, 1)
         });
         let provider_key_input = cx.new(|cx| {
@@ -470,6 +476,12 @@ impl NibiDesktopApp {
         });
         let model_search_subscription =
             cx.subscribe_in(&model_search, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+        let file_search_subscription =
+            cx.subscribe_in(&file_search, window, |_, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
@@ -717,6 +729,7 @@ impl NibiDesktopApp {
             reply_language_input,
             session_search,
             model_search,
+            file_search,
             provider_key_input,
             conversation,
             plan_detail,
@@ -727,6 +740,7 @@ impl NibiDesktopApp {
                 rename_subscription,
                 search_subscription,
                 model_search_subscription,
+                file_search_subscription,
             ],
         };
         app.ensure_countdown_timer(cx);
@@ -4025,6 +4039,8 @@ impl NibiDesktopApp {
             self.file_editing = false;
             self.file_error = None;
             self.file_notice = None;
+            self.file_search
+                .update(cx, |state, cx| state.set_value("", window, cx));
             self.refresh_file_directory(cx);
         } else {
             self.file_editing = false;
@@ -12042,6 +12058,7 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             }
+            let file_query = self.file_search.read(cx).value().trim().to_lowercase();
             let mut rows: Vec<AnyElement> = Vec::new();
             if self.file_entries.is_empty() {
                 rows.push(
@@ -12052,7 +12069,25 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             } else {
-                for (index, entry) in self.file_entries.iter().enumerate() {
+                let visible_entries: Vec<(usize, &FileEntry)> = self
+                    .file_entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| {
+                        file_query.is_empty()
+                            || entry.name.to_lowercase().contains(file_query.as_str())
+                    })
+                    .collect();
+                if visible_entries.is_empty() {
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("没有匹配的文件或目录。")
+                            .into_any_element(),
+                    );
+                }
+                for (index, entry) in visible_entries {
                     let is_selected = self
                         .file_selected
                         .as_ref()
@@ -12340,6 +12375,21 @@ impl Render for NibiDesktopApp {
                                         this.file_editing = false;
                                         cx.notify();
                                     })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.card))
+                            .px_2()
+                            .py_1()
+                            .child(
+                                Textarea::new(&self.file_search)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h(px(30.)),
                             ),
                     )
                     .child(
