@@ -345,6 +345,40 @@ impl KernelClient {
         )
     }
 
+    pub fn mcp_list(&self, workspace: &Path, connect: bool) -> Result<Value, String> {
+        self.request(
+            "mcp/list",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "mode": if connect { "connect" } else { "status" },
+            }),
+        )
+    }
+
+    pub fn plugin_reference_catalog(
+        &self,
+        workspace: &Path,
+        session_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut params = json!({"workspace": workspace_ref(workspace)});
+        if let Some(session_id) = session_id {
+            params["sessionId"] = json!(session_id);
+        }
+        self.request("plugins/referenceCatalogWithCategory", params)
+    }
+
+    pub fn skill_reference_catalog(
+        &self,
+        workspace: &Path,
+        session_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut params = json!({"workspace": workspace_ref(workspace)});
+        if let Some(session_id) = session_id {
+            params["sessionId"] = json!(session_id);
+        }
+        self.request("skills/referenceCatalog", params)
+    }
+
     pub fn resolve_interaction(
         &self,
         session_id: &str,
@@ -1018,5 +1052,27 @@ mod tests {
             }
         }
         assert!(got_snapshot, "expected an initial conversation snapshot");
+    }
+
+    #[test]
+    #[ignore = "needs nibi-rs app-server and NIBI_TEST_WORKSPACE"]
+    fn resource_catalogs_against_real_kernel() {
+        let workspace = PathBuf::from(
+            std::env::var("NIBI_TEST_WORKSPACE").expect("NIBI_TEST_WORKSPACE must be set"),
+        );
+        let client = KernelClient::spawn(&workspace).expect("spawn kernel");
+        let mcp = client.mcp_list(&workspace, false).expect("mcp/list status");
+        assert!(mcp["statuses"].is_object(), "unexpected mcp/list: {mcp}");
+        let plugins = client
+            .plugin_reference_catalog(&workspace, None)
+            .expect("plugins/referenceCatalogWithCategory");
+        assert!(
+            plugins["plugins"].is_array(),
+            "unexpected plugins: {plugins}"
+        );
+        let skills = client
+            .skill_reference_catalog(&workspace, None)
+            .expect("skills/referenceCatalog");
+        assert!(skills["skills"].is_array(), "unexpected skills: {skills}");
     }
 }

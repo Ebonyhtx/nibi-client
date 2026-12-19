@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{ConversationState, SessionSummary};
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
+use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
 use crate::theme;
 
@@ -42,6 +43,10 @@ pub struct NibiDesktopApp {
     draft_model: Option<ModelOption>,
     settings: NativeSettings,
     settings_menu_open: bool,
+    resource_panel_open: bool,
+    resource_loading: bool,
+    resource_error: Option<String>,
+    resources: ResourceSnapshot,
     kernel: Option<Arc<KernelClient>>,
     kernel_generation: u64,
     kernel_status: KernelStatus,
@@ -144,6 +149,10 @@ impl NibiDesktopApp {
             draft_model: None,
             settings: settings::load_settings(),
             settings_menu_open: false,
+            resource_panel_open: false,
+            resource_loading: false,
+            resource_error: None,
+            resources: ResourceSnapshot::default(),
             kernel: None,
             kernel_generation: 0,
             kernel_status: KernelStatus::Starting,
@@ -290,6 +299,10 @@ impl NibiDesktopApp {
         self.attachments.clear();
         self.conversation_state = ConversationState::default();
         self.status_notice = None;
+        self.resource_panel_open = false;
+        self.resource_loading = false;
+        self.resource_error = None;
+        self.resources = ResourceSnapshot::default();
         self.kernel_status = KernelStatus::Starting;
         self.set_markdown("正在连接 Rust 内核…", cx);
         self.start_kernel(cx);
@@ -1244,6 +1257,80 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn toggle_resource_panel(&mut self, cx: &mut Context<Self>) {
+        self.resource_panel_open = !self.resource_panel_open;
+        if self.resource_panel_open {
+            self.refresh_resources(false, cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_resources(&mut self, connect: bool, cx: &mut Context<Self>) {
+        if self.resource_loading {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.resource_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let session_id = if self.draft_mode {
+            None
+        } else {
+            self.selected_session.clone()
+        };
+        let generation = self.kernel_generation;
+        self.resource_loading = true;
+        self.resource_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let mcp = client.mcp_list(&workspace, connect)?;
+                    let plugins = match session_id.as_deref() {
+                        Some(id) => client
+                            .plugin_reference_catalog(&workspace, Some(id))
+                            .or_else(|_| client.plugin_reference_catalog(&workspace, None))?,
+                        None => client.plugin_reference_catalog(&workspace, None)?,
+                    };
+                    let skills = match session_id.as_deref() {
+                        Some(id) => client
+                            .skill_reference_catalog(&workspace, Some(id))
+                            .or_else(|_| client.skill_reference_catalog(&workspace, None))?,
+                        None => client.skill_reference_catalog(&workspace, None)?,
+                    };
+                    Ok::<_, String>((mcp, plugins, skills))
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation {
+                    return;
+                }
+                app.resource_loading = false;
+                match result {
+                    Ok((mcp, plugins, skills)) => {
+                        app.resources = ResourceSnapshot {
+                            mcp_servers: parse_mcp_servers(&mcp),
+                            plugins: parse_plugins(&plugins),
+                            skills: parse_skills(&skills),
+                        };
+                        app.resource_error = None;
+                    }
+                    Err(error) => {
+                        app.resource_error = Some(format!("读取插件与 MCP 失败：{error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn sync_selected_title(&mut self) {
         let Some(session_id) = self.selected_session.clone() else {
             return;
@@ -2100,6 +2187,288 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let resources_panel: Option<AnyElement> = if self.resource_panel_open {
+            let loading = self.resource_loading;
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.resource_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!("MCP 服务器 · {}", self.resources.mcp_servers.len()))
+                    .into_any_element(),
+            );
+            if self.resources.mcp_servers.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前工作区尚未发现 MCP 服务器。")
+                        .into_any_element(),
+                );
+            }
+            for server in &self.resources.mcp_servers {
+                let status_color = match server.status.as_str() {
+                    "connected" => palette.success,
+                    "failed" | "needs_auth" | "needsAuth" => palette.error,
+                    _ => palette.ink_subtle,
+                };
+                let transport = if server.transport.is_empty() {
+                    "未知传输"
+                } else {
+                    server.transport.as_str()
+                };
+                let mut row = v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(div().font_bold().child(server.name.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(status_color))
+                                    .child(server.status_label().to_owned()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("{transport} · {} 个工具", server.tool_count)),
+                    );
+                if let Some(error) = &server.error {
+                    row = row.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.error))
+                            .child(error.clone()),
+                    );
+                }
+                if let Some(kind) = &server.failure_kind {
+                    row = row.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("失败类型：{kind}")),
+                    );
+                }
+                sections.push(row.into_any_element());
+            }
+            sections.push(
+                div()
+                    .pt_1()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!(
+                        "插件 · {} / {}",
+                        self.resources.enabled_plugin_count(),
+                        self.resources.plugins.len()
+                    ))
+                    .into_any_element(),
+            );
+            if self.resources.plugins.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前工作区没有发现插件。")
+                        .into_any_element(),
+                );
+            }
+            for plugin in &self.resources.plugins {
+                let mut meta = vec![plugin.plugin_id.clone()];
+                if !plugin.category.is_empty() {
+                    meta.push(plugin.category.clone());
+                }
+                meta.push(format!("技能 {}", plugin.skill_names.len()));
+                meta.push(format!("MCP {}", plugin.mcp_servers.len()));
+                meta.push(format!("子代理 {}", plugin.subagent_names.len()));
+                let mut row = v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(div().font_bold().child(plugin.title().to_owned()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(if plugin.enabled {
+                                        palette.success
+                                    } else {
+                                        palette.ink_subtle
+                                    }))
+                                    .child(if plugin.enabled {
+                                        "已启用"
+                                    } else {
+                                        "已停用"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(meta.join(" · ")),
+                    );
+                if !plugin.description.is_empty() {
+                    row = row.child(div().text_size(px(12.)).child(plugin.description.clone()));
+                }
+                if plugin.conflicting {
+                    row = row.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.error))
+                            .child("存在同名插件冲突"),
+                    );
+                }
+                sections.push(row.into_any_element());
+            }
+            sections.push(
+                div()
+                    .pt_1()
+                    .font_bold()
+                    .text_size(px(12.))
+                    .child(format!(
+                        "技能 · {} / {}",
+                        self.resources.enabled_skill_count(),
+                        self.resources.skills.len()
+                    ))
+                    .into_any_element(),
+            );
+            if self.resources.skills.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前工作区没有发现技能。")
+                        .into_any_element(),
+                );
+            }
+            for skill in &self.resources.skills {
+                let mut meta = vec![skill.scope_label().to_owned()];
+                if let Some(plugin) = &skill.plugin_name {
+                    meta.push(format!("来自插件 {plugin}"));
+                }
+                let mut row = v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(div().font_bold().child(skill.name.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(if skill.enabled {
+                                        palette.success
+                                    } else {
+                                        palette.ink_subtle
+                                    }))
+                                    .child(if skill.enabled {
+                                        "已启用"
+                                    } else {
+                                        "已停用"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(meta.join(" · ")),
+                    );
+                if !skill.description.is_empty() {
+                    row = row.child(div().text_size(px(12.)).child(skill.description.clone()));
+                }
+                sections.push(row.into_any_element());
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("插件与 MCP"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("resource-refresh")
+                                    .secondary()
+                                    .compact()
+                                    .label(if loading {
+                                        "读取中…"
+                                    } else {
+                                        "刷新状态"
+                                    })
+                                    .disabled(loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_resources(false, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("resource-connect-mcp")
+                                    .secondary()
+                                    .compact()
+                                    .label("连接 MCP")
+                                    .disabled(loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_resources(true, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("resource-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.resource_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("resource-panel-scroll")
+                            .max_h(px(300.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let mut thought_buttons: Vec<AnyElement> = Vec::new();
         for (index, level) in thought_levels.iter().enumerate() {
             let active = level == &current_thought;
@@ -2735,6 +3104,15 @@ impl Render for NibiDesktopApp {
                                 )
                             })
                             .child(
+                                Button::new("resource-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("插件/MCP")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_resource_panel(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("settings-toggle")
                                     .ghost()
                                     .compact()
@@ -2887,6 +3265,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(settings_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(resources_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()

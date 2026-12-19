@@ -2,6 +2,7 @@ mod app;
 mod kernel;
 mod model;
 mod models;
+mod resources;
 mod settings;
 mod theme;
 
