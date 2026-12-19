@@ -219,7 +219,7 @@ async fn optional_session_id_maps_onto_the_kernel_request() {
 
     let requests = kernel.requests();
     assert_eq!(
-        requests[0].session_id.as_ref().map(|id| id.as_str()),
+        requests[0].session_id.as_ref().map(SessionId::as_str),
         Some("sess_abc")
     );
 
