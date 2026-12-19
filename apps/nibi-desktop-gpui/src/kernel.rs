@@ -517,6 +517,13 @@ impl KernelClient {
         self.request("v4/conversation/workflowRunEvents", params)
     }
 
+    pub fn workflow_run_artifacts(&self, session_id: &str, run_id: &str) -> Result<Value, String> {
+        self.request(
+            "v4/conversation/workflowRunArtifacts",
+            json!({"sessionId": session_id, "runId": run_id}),
+        )
+    }
+
     pub fn conversation_attachment_read(
         &self,
         session_id: &str,

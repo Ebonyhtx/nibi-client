@@ -48,8 +48,9 @@ use crate::usage::{
     UsageRange, UsageView, format_app_usage, format_duration_ms, format_rate, format_session_usage,
 };
 use crate::workflows::{
-    WorkflowList, WorkflowRunEntry, WorkflowRunEvents, WorkflowRuns, WorkflowScope,
-    format_relative_time, parse_workflow_list, parse_workflow_run_events, parse_workflow_runs,
+    WorkflowArtifact, WorkflowList, WorkflowRunEntry, WorkflowRunEvents, WorkflowRuns,
+    WorkflowScope, format_relative_time, parse_workflow_artifacts, parse_workflow_list,
+    parse_workflow_run_events, parse_workflow_runs,
 };
 
 #[derive(Debug, Clone)]
@@ -146,6 +147,10 @@ pub struct NibiDesktopApp {
     workflow_events_loading: bool,
     workflow_events_more_loading: bool,
     workflow_events_error: Option<String>,
+    workflow_artifacts_run_id: Option<String>,
+    workflow_artifacts: Vec<WorkflowArtifact>,
+    workflow_artifacts_loading: bool,
+    workflow_artifacts_error: Option<String>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -357,6 +362,10 @@ impl NibiDesktopApp {
             workflow_events_loading: false,
             workflow_events_more_loading: false,
             workflow_events_error: None,
+            workflow_artifacts_run_id: None,
+            workflow_artifacts: Vec::new(),
+            workflow_artifacts_loading: false,
+            workflow_artifacts_error: None,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -3084,6 +3093,91 @@ impl NibiDesktopApp {
         self.workflow_events_loading = false;
         self.workflow_events_more_loading = false;
         self.workflow_events_error = None;
+        self.workflow_artifacts_run_id = None;
+        self.workflow_artifacts.clear();
+        self.workflow_artifacts_loading = false;
+        self.workflow_artifacts_error = None;
+    }
+
+    fn toggle_workflow_run_artifacts(&mut self, run: WorkflowRunEntry, cx: &mut Context<Self>) {
+        if self.workflow_artifacts_run_id.as_deref() == Some(run.run_id.as_str())
+            && self.workflow_artifacts_error.is_none()
+            && !self.workflow_artifacts_loading
+        {
+            self.workflow_artifacts_run_id = None;
+            self.workflow_artifacts.clear();
+            self.workflow_artifacts_error = None;
+            cx.notify();
+            return;
+        }
+        let session_id = run
+            .parent_session_id
+            .clone()
+            .or_else(|| self.selected_session.clone());
+        let Some(session_id) = session_id else {
+            self.workflow_artifacts_run_id = Some(run.run_id.clone());
+            self.workflow_artifacts.clear();
+            self.workflow_artifacts_error =
+                Some("该运行没有关联会话，无法读取产物清单。".to_owned());
+            cx.notify();
+            return;
+        };
+        self.load_workflow_artifacts(run.run_id.clone(), session_id, cx);
+    }
+
+    fn load_workflow_artifacts(
+        &mut self,
+        run_id: String,
+        session_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workflow_artifacts_loading {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_artifacts_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.workflow_artifacts_run_id = Some(run_id.clone());
+        self.workflow_artifacts.clear();
+        self.workflow_artifacts_loading = true;
+        self.workflow_artifacts_error = None;
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.workflow_run_artifacts(&session_for_call, &run_for_call)?;
+                    Ok::<_, String>(parse_workflow_artifacts(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_artifacts_run_id.as_deref() != Some(run_id.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_artifacts_loading = false;
+                    match result {
+                        Ok(artifacts) => {
+                            app.workflow_artifacts = artifacts;
+                            app.workflow_artifacts_error = None;
+                        }
+                        Err(error) => {
+                            app.workflow_artifacts_error =
+                                Some(format!("读取运行产物失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn toggle_workflow_run_events(&mut self, run: WorkflowRunEntry, cx: &mut Context<Self>) {
@@ -8156,6 +8250,9 @@ impl Render for NibiDesktopApp {
                     let showing_events =
                         self.workflow_events_run_id.as_deref() == Some(run.run_id.as_str());
                     let run_for_events = run.clone();
+                    let showing_artifacts =
+                        self.workflow_artifacts_run_id.as_deref() == Some(run.run_id.as_str());
+                    let run_for_artifacts = run.clone();
                     let mut head: Vec<AnyElement> = vec![
                         div()
                             .flex_1()
@@ -8190,6 +8287,23 @@ impl Render for NibiDesktopApp {
                         );
                     }
                     if run.parent_session_id.is_some() || self.selected_session.is_some() {
+                        head.push(
+                            Button::new(format!("workflow-run-artifacts-{}", run.run_id))
+                                .ghost()
+                                .compact()
+                                .label(if showing_artifacts {
+                                    "收起产物"
+                                } else {
+                                    "产物"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_workflow_run_artifacts(
+                                        run_for_artifacts.clone(),
+                                        cx,
+                                    );
+                                }))
+                                .into_any_element(),
+                        );
                         head.push(
                             Button::new(format!("workflow-run-events-{}", run.run_id))
                                 .ghost()
@@ -8227,6 +8341,108 @@ impl Render for NibiDesktopApp {
                             )
                             .into_any_element(),
                     );
+                    if showing_artifacts {
+                        let mut artifact_lines: Vec<AnyElement> = Vec::new();
+                        if let Some(error) = self.workflow_artifacts_error.clone() {
+                            artifact_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.error))
+                                    .child(error)
+                                    .into_any_element(),
+                            );
+                        }
+                        if self.workflow_artifacts_loading {
+                            artifact_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("正在读取运行产物…")
+                                    .into_any_element(),
+                            );
+                        } else if self.workflow_artifacts.is_empty()
+                            && self.workflow_artifacts_error.is_none()
+                        {
+                            artifact_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("这个运行还没有用户面产物。")
+                                    .into_any_element(),
+                            );
+                        }
+                        for artifact in &self.workflow_artifacts {
+                            let mut detail: Vec<String> = Vec::new();
+                            if let Some(content_type) = &artifact.content_type {
+                                detail.push(content_type.clone());
+                            }
+                            if let Some(source_path) = &artifact.source_path {
+                                detail.push(source_path.clone());
+                            }
+                            let mut card = v_flex()
+                                .gap_1()
+                                .p_2()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.paper))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(11.))
+                                                .font_bold()
+                                                .child(artifact.display_title().to_owned()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(artifact.meta_label()),
+                                        ),
+                                );
+                            if let Some(description) = &artifact.description {
+                                card = card.child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(description.clone()),
+                                );
+                            }
+                            if !detail.is_empty() {
+                                card = card.child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(detail.join(" · ")),
+                                );
+                            }
+                            artifact_lines.push(card.into_any_element());
+                        }
+                        sections.push(
+                            v_flex()
+                                .gap_2()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.card))
+                                .child(
+                                    div().text_size(px(11.)).font_bold().child(format!(
+                                        "运行产物 · {}",
+                                        self.workflow_artifacts.len()
+                                    )),
+                                )
+                                .children(artifact_lines)
+                                .into_any_element(),
+                        );
+                    }
                     if showing_events {
                         let mut event_lines: Vec<AnyElement> = Vec::new();
                         if let Some(error) = self.workflow_events_error.clone() {

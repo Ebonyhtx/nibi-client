@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::model::format_attachment_bytes;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkflowScope {
     #[default]
@@ -284,6 +286,142 @@ pub fn parse_workflow_run_events(value: &Value) -> WorkflowRunEvents {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowArtifactVersion {
+    pub version: u64,
+    pub title: Option<String>,
+    pub content_type: Option<String>,
+    pub bytes: Option<u64>,
+    pub source_path: Option<String>,
+    pub published_at: u64,
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowArtifact {
+    pub id: String,
+    pub kind: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub content_type: Option<String>,
+    pub source_path: Option<String>,
+    pub version: u64,
+    pub item_count: u64,
+    pub primary: bool,
+    pub versions: Vec<WorkflowArtifactVersion>,
+}
+
+impl WorkflowArtifact {
+    pub fn kind_label(&self) -> &str {
+        match self.kind.as_str() {
+            "file" => "文件",
+            "markdown" => "Markdown",
+            "chart" => "图表",
+            "table" => "表格",
+            "metrics" => "指标",
+            "board" => "看板",
+            other if !other.is_empty() => other,
+            _ => "产物",
+        }
+    }
+
+    pub fn display_title(&self) -> &str {
+        self.title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or(self.id.as_str())
+    }
+
+    pub fn latest_bytes(&self) -> Option<u64> {
+        self.versions
+            .iter()
+            .find(|version| version.version == self.version)
+            .and_then(|version| version.bytes)
+            .or_else(|| self.versions.last().and_then(|version| version.bytes))
+    }
+
+    pub fn meta_label(&self) -> String {
+        let mut parts = vec![self.kind_label().to_owned(), format!("v{}", self.version)];
+        if self.item_count > 0 {
+            parts.push(format!("{} 条数据", self.item_count));
+        }
+        if let Some(bytes) = self.latest_bytes() {
+            parts.push(format_attachment_bytes(bytes));
+        }
+        if self.versions.len() > 1 {
+            parts.push(format!("{} 个版本", self.versions.len()));
+        }
+        if self.primary {
+            parts.push("交付物".to_owned());
+        }
+        parts.join(" · ")
+    }
+}
+
+fn optional_trimmed(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn parse_artifact_version(value: &Value) -> Option<WorkflowArtifactVersion> {
+    let version = value["version"].as_u64()?;
+    if version == 0 {
+        return None;
+    }
+    Some(WorkflowArtifactVersion {
+        version,
+        title: optional_trimmed(&value["title"]),
+        content_type: optional_trimmed(&value["contentType"]),
+        bytes: value["bytes"].as_u64(),
+        source_path: optional_trimmed(&value["sourcePath"]),
+        published_at: value["publishedAt"].as_u64().unwrap_or(0),
+        primary: value["primary"].as_bool() == Some(true),
+    })
+}
+
+pub fn parse_workflow_artifacts(value: &Value) -> Vec<WorkflowArtifact> {
+    value["artifacts"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item["id"].as_str()?.trim();
+                    let version = item["version"].as_u64()?;
+                    if id.is_empty() || version == 0 {
+                        return None;
+                    }
+                    let kind = item["kind"].as_str().unwrap_or_default().trim();
+                    if kind.is_empty() {
+                        return None;
+                    }
+                    let versions = item["versions"]
+                        .as_array()
+                        .map(|versions| {
+                            versions.iter().filter_map(parse_artifact_version).collect()
+                        })
+                        .unwrap_or_default();
+                    Some(WorkflowArtifact {
+                        id: id.to_owned(),
+                        kind: kind.to_owned(),
+                        title: optional_trimmed(&item["title"]),
+                        description: optional_trimmed(&item["description"]),
+                        content_type: optional_trimmed(&item["contentType"]),
+                        source_path: optional_trimmed(&item["sourcePath"]),
+                        version,
+                        item_count: item["itemCount"].as_u64().unwrap_or(0),
+                        primary: item["primary"].as_bool() == Some(true),
+                        versions,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
     if timestamp_ms == 0 {
         return "未知时间".to_owned();
@@ -306,8 +444,8 @@ pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        WorkflowScope, format_relative_time, parse_workflow_list, parse_workflow_run_events,
-        parse_workflow_runs,
+        WorkflowScope, format_relative_time, parse_workflow_artifacts, parse_workflow_list,
+        parse_workflow_run_events, parse_workflow_runs,
     };
     use serde_json::json;
 
@@ -408,5 +546,50 @@ mod tests {
         assert_eq!(page.events[1].payload_preview.chars().count(), 300);
         assert!(page.events[1].payload_label().ends_with("…（已截断）"));
         assert!(parse_workflow_run_events(&json!({})).events.is_empty());
+    }
+
+    #[test]
+    fn parses_workflow_artifacts_with_versions_and_meta() {
+        let artifacts = parse_workflow_artifacts(&json!({
+            "artifacts": [
+                {
+                    "id": "report_1",
+                    "kind": "markdown",
+                    "title": "结论报告",
+                    "description": "最终结论",
+                    "contentType": "text/markdown",
+                    "version": 2,
+                    "itemCount": 0,
+                    "primary": true,
+                    "versions": [
+                        {"version": 1, "bytes": 100, "publishedAt": 10},
+                        {"version": 2, "bytes": 2048, "publishedAt": 20, "primary": true}
+                    ]
+                },
+                {
+                    "id": "chart_1",
+                    "kind": "chart",
+                    "version": 1,
+                    "itemCount": 12,
+                    "versions": [{"version": 1, "publishedAt": 5}]
+                },
+                {"id": "", "kind": "file", "version": 1},
+                {"id": "bad_kind", "kind": " ", "version": 1}
+            ]
+        }));
+        assert_eq!(artifacts.len(), 2);
+        assert_eq!(artifacts[0].display_title(), "结论报告");
+        assert_eq!(artifacts[0].kind_label(), "Markdown");
+        assert_eq!(artifacts[0].latest_bytes(), Some(2048));
+        assert_eq!(
+            artifacts[0].meta_label(),
+            "Markdown · v2 · 2 KB · 2 个版本 · 交付物"
+        );
+        assert_eq!(artifacts[0].versions[1].published_at, 20);
+        assert!(artifacts[0].versions[1].primary);
+        assert_eq!(artifacts[1].display_title(), "chart_1");
+        assert_eq!(artifacts[1].kind_label(), "图表");
+        assert_eq!(artifacts[1].meta_label(), "图表 · v1 · 12 条数据");
+        assert!(parse_workflow_artifacts(&json!({})).is_empty());
     }
 }
