@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
-use crate::model::{ConversationState, SessionSummary};
+use crate::model::{ConversationState, EditableQuery, SessionSummary};
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
@@ -68,6 +68,7 @@ pub struct NibiDesktopApp {
     stopping: bool,
     deleting: bool,
     loading_older: bool,
+    editing_query: Option<EditableQuery>,
     rename_mode: bool,
     delete_confirm: bool,
     config_busy: bool,
@@ -186,6 +187,7 @@ impl NibiDesktopApp {
             stopping: false,
             deleting: false,
             loading_older: false,
+            editing_query: None,
             rename_mode: false,
             delete_confirm: false,
             config_busy: false,
@@ -342,6 +344,7 @@ impl NibiDesktopApp {
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
         self.attachments.clear();
+        self.editing_query = None;
         self.conversation_state = ConversationState::default();
         self.status_notice = None;
         self.resource_panel_open = false;
@@ -418,6 +421,7 @@ impl NibiDesktopApp {
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
         self.attachments.clear();
+        self.editing_query = None;
         self.status_notice = None;
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
@@ -619,6 +623,7 @@ impl NibiDesktopApp {
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
         self.attachments.clear();
+        self.editing_query = None;
         self.status_notice = None;
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
@@ -1512,6 +1517,31 @@ impl NibiDesktopApp {
         self.set_markdown(&markdown, cx);
     }
 
+    fn begin_edit_last_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(query) = self.conversation_state.latest_user_query() else {
+            self.status_notice = Some("当前会话没有可编辑的用户输入。".to_owned());
+            cx.notify();
+            return;
+        };
+        self.composer.update(cx, |state, cx| {
+            state.set_value(query.text.clone(), window, cx)
+        });
+        let handle = self.composer.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        self.attachments.clear();
+        self.editing_query = Some(query);
+        self.status_notice = None;
+        cx.notify();
+    }
+
+    fn cancel_edit_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing_query = None;
+        self.composer
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.attachments.clear();
+        cx.notify();
+    }
+
     fn load_older_messages(&mut self, cx: &mut Context<Self>) {
         if self.loading_older || self.draft_mode {
             return;
@@ -1613,7 +1643,13 @@ impl NibiDesktopApp {
 
     fn send_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if (text.is_empty() && self.attachments.is_empty()) || self.sending {
+        let edit_target = self.editing_query.clone();
+        let has_original_edit_attachments = edit_target
+            .as_ref()
+            .is_some_and(|target| !target.attachments.is_empty());
+        if (text.is_empty() && self.attachments.is_empty() && !has_original_edit_attachments)
+            || self.sending
+        {
             return;
         }
         let target_session = self.selected_session.clone();
@@ -1632,16 +1668,43 @@ impl NibiDesktopApp {
             cx.notify();
             return;
         }
+        if edit_target.is_some()
+            && self
+                .conversation_state
+                .log_epoch
+                .as_deref()
+                .unwrap_or_default()
+                .is_empty()
+        {
+            self.status_notice = Some("会话日志代际未知，请刷新后再编辑。".to_owned());
+            cx.notify();
+            return;
+        }
 
         let generation = self.kernel_generation;
+        let base_revision = self.conversation_state.revision;
+        let base_log_epoch = self
+            .conversation_state
+            .log_epoch
+            .clone()
+            .unwrap_or_default();
+        let is_edit = edit_target.is_some();
         self.sending = true;
         self.status_notice = None;
         let text_for_clear = text.clone();
-        let attachment_refs: Vec<Value> = self
-            .attachments
-            .iter()
-            .map(PendingAttachment::to_ref)
-            .collect();
+        let mut attachment_refs: Vec<Value> = edit_target
+            .as_ref()
+            .map(|target| target.attachments.clone())
+            .unwrap_or_default();
+        for pending in &self.attachments {
+            let value = pending.to_ref();
+            if !attachment_refs
+                .iter()
+                .any(|existing| existing["ref"] == value["ref"])
+            {
+                attachment_refs.push(value);
+            }
+        }
         let workspace = self.workspace.clone();
         let draft_model = if target_session.is_none() {
             self.draft_model.as_ref().map(|option| {
@@ -1660,11 +1723,22 @@ impl NibiDesktopApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    match target_session {
-                        Some(session_id) => client
+                    match (edit_target, target_session) {
+                        (Some(target), Some(session_id)) => client
+                            .edit_user_query(
+                                &session_id,
+                                (target.row_id, target.entity_id.as_str()),
+                                &text_for_call,
+                                &attachment_refs,
+                                base_revision,
+                                &base_log_epoch,
+                            )
+                            .map(|_| None),
+                        (Some(_), None) => Err("编辑重发缺少会话".to_owned()),
+                        (None, Some(session_id)) => client
                             .send_text(&session_id, &text_for_call, &attachment_refs)
                             .map(|_| None),
-                        None => {
+                        (None, None) => {
                             let selection =
                                 draft_model.as_ref().map(|(provider, model, thought)| {
                                     (provider.as_str(), model.as_str(), thought.as_str())
@@ -1699,6 +1773,9 @@ impl NibiDesktopApp {
                             }
                             app.status_notice = None;
                             app.attachments.clear();
+                            if is_edit {
+                                app.editing_query = None;
+                            }
                             if let Some(session_id) = created_session {
                                 let title = session_title_from_input(&text_for_clear);
                                 if !app.sessions.iter().any(|session| session.id == session_id) {
@@ -1718,7 +1795,11 @@ impl NibiDesktopApp {
                             }
                         }
                         Err(error) => {
-                            app.status_notice = Some(format!("发送失败：{error}"));
+                            app.status_notice = Some(if is_edit {
+                                format!("编辑重发失败：{error}")
+                            } else {
+                                format!("发送失败：{error}")
+                            });
                         }
                     }
                     cx.notify();
@@ -1961,11 +2042,17 @@ impl Render for NibiDesktopApp {
         let deleting = self.deleting;
         let loading_older = self.loading_older;
         let has_older_rows = self.conversation_state.has_older_rows();
+        let editing_query_active = self.editing_query.is_some();
         let rename_mode = self.rename_mode;
         let delete_confirm = self.delete_confirm;
         let show_session_actions = self.selected_session.is_some() && !draft_mode;
         let can_edit_session = show_session_actions && !deleting && !self.config_busy;
         let can_delete_session = can_edit_session && !sending && !stopping;
+        let can_edit_query = can_edit_session
+            && !sending
+            && !stopping
+            && !self.conversation_state.can_stop()
+            && self.conversation_state.latest_user_query().is_some();
         let can_stop =
             self.selected_session.is_some() && self.conversation_state.can_stop() && !stopping;
         let can_send = matches!(self.kernel_status, KernelStatus::Ready)
@@ -3622,6 +3709,17 @@ impl Render for NibiDesktopApp {
                                             this.compact_session(cx);
                                         })),
                                 )
+                                .child(
+                                    Button::new("edit-last-query")
+                                        .ghost()
+                                        .compact()
+                                        .label("编辑上一条")
+                                        .tooltip("把最后一条用户输入载入输入框并重发")
+                                        .disabled(!can_edit_query)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.begin_edit_last_query(window, cx);
+                                        })),
+                                )
                                 .when_some(goal_action, |this, (id, label, allowed)| {
                                     let toggle_goal = can_edit_session
                                         && allowed
@@ -3973,6 +4071,38 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_2()
+                                        .when(editing_query_active, |this| {
+                                            this.child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .p_2()
+                                                    .rounded(px(8.))
+                                                    .bg(rgb(palette.accent))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(11.))
+                                                            .text_color(rgb(palette.ink))
+                                                            .child(
+                                                                "正在编辑上一条输入 · 发送后将回退该轮并重发",
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        Button::new("edit-cancel")
+                                                            .ghost()
+                                                            .compact()
+                                                            .label("取消编辑")
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    this.cancel_edit_query(
+                                                                        window, cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            )
+                                        })
                                         .when_some(slash_panel, |this, panel| {
                                             this.child(panel)
                                         })
@@ -4074,6 +4204,8 @@ impl Render for NibiDesktopApp {
                                                                 ))
                                                                 .child(if sending {
                                                                     "正在发送…"
+                                                                } else if editing_query_active {
+                                                                    "Enter 保存并重发 · Shift+Enter 换行"
                                                                 } else {
                                                                     "Enter 发送 · Shift+Enter 换行"
                                                                 }),
@@ -4143,6 +4275,8 @@ impl Render for NibiDesktopApp {
                                                                 .disabled(!can_send)
                                                                 .label(if sending {
                                                                     "发送中…"
+                                                                } else if editing_query_active {
+                                                                    "保存并重发"
                                                                 } else {
                                                                     "发送"
                                                                 })

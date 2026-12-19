@@ -286,6 +286,36 @@ impl KernelClient {
         self.session_command(session_id, "deleteSession", json!({}), "删除会话")
     }
 
+    pub fn edit_user_query(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        new_text: &str,
+        attachments: &[Value],
+        base_revision: u64,
+        base_log_epoch: &str,
+    ) -> Result<Value, String> {
+        let (row_id, entity_id) = target;
+        let mut payload = json!({
+            "target": {"rowId": row_id, "entityId": entity_id},
+            "newText": new_text,
+        });
+        if !attachments.is_empty() {
+            payload["attachments"] = json!(attachments);
+        }
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "baseRevision": base_revision,
+            "baseLogEpoch": base_log_epoch,
+            "type": "editUserQuery",
+            "payload": payload,
+            "issuedAt": now_millis(),
+        });
+        self.command_ack(command, "编辑重发")
+    }
+
     pub fn compact_session(&self, session_id: &str) -> Result<Value, String> {
         self.session_command(session_id, "compact", json!({}), "压缩上下文")
     }

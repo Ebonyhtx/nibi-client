@@ -94,6 +94,14 @@ impl BackgroundWork {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EditableQuery {
+    pub row_id: u64,
+    pub entity_id: String,
+    pub text: String,
+    pub attachments: Vec<Value>,
+}
+
 #[derive(Debug, Default)]
 pub struct ConversationState {
     pub session_id: Option<String>,
@@ -421,6 +429,27 @@ impl ConversationState {
             .collect()
     }
 
+    pub fn latest_user_query(&self) -> Option<EditableQuery> {
+        self.rows.values().rev().find_map(|row| {
+            if row["kind"].as_str() != Some("userInput")
+                || row["origin"].as_str() != Some("realUser")
+            {
+                return None;
+            }
+            let row_id = row["rowId"].as_u64()?;
+            let entity_id = row["entityId"].as_str()?.trim();
+            if entity_id.is_empty() {
+                return None;
+            }
+            Some(EditableQuery {
+                row_id,
+                entity_id: entity_id.to_owned(),
+                text: row["text"].as_str().unwrap_or_default().to_owned(),
+                attachments: row["attachments"].as_array().cloned().unwrap_or_default(),
+            })
+        })
+    }
+
     pub fn last_error(&self) -> Option<(String, String)> {
         let error = &self.control["lastError"];
         if error.is_null() {
@@ -733,6 +762,38 @@ mod tests {
             "rows": [{"rowId": 5, "kind": "userInput", "text": "重复"}]
         })));
         assert_eq!(state.rows.len(), 3);
+    }
+
+    #[test]
+    fn selects_latest_real_user_query_for_edit() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.apply_snapshot(&json!({
+            "sessionId": "session_1",
+            "rows": {
+                "window": [
+                    {"rowId": 1, "kind": "userInput", "origin": "realUser", "entityId": "m1", "text": "旧问题"},
+                    {"rowId": 2, "kind": "assistantText", "entityId": "m2", "text": "回答"},
+                    {"rowId": 3, "kind": "userInput", "origin": "goalContinuation", "entityId": "m3", "text": "系统补条"},
+                    {
+                        "rowId": 4,
+                        "kind": "userInput",
+                        "origin": "realUser",
+                        "entityId": "m4",
+                        "text": "新问题",
+                        "attachments": [{"ref": "nibi-artifact://s/a.png", "fileName": "a.png", "mime": "image/png", "bytes": 4}]
+                    }
+                ],
+                "totalCount": 4,
+                "firstRowId": 1
+            }
+        }));
+        let query = state.latest_user_query().expect("editable query");
+        assert_eq!(query.row_id, 4);
+        assert_eq!(query.entity_id, "m4");
+        assert_eq!(query.text, "新问题");
+        assert_eq!(query.attachments.len(), 1);
+        assert_eq!(query.attachments[0]["ref"], "nibi-artifact://s/a.png");
     }
 
     #[test]
