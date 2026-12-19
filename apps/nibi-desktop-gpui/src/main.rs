@@ -1,4 +1,5 @@
 mod app;
+mod kernel;
 mod model;
 mod theme;
 

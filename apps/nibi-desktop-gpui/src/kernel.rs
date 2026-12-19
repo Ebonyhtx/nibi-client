@@ -1,0 +1,547 @@
+//! Rust 内核客户端：拉起 `nibi-rs app-server --stdio --surface desktop`，走 NDJSON V4 协议。
+//!
+//! 传输形状与 `docs/nibi-protocol.md`、`kernel/crates/protocol-core/src/rpc.rs` 一致：
+//! 一行一个 JSON，请求/回复不带 `jsonrpc` 字段。内核在冷打开会话时会反向请求
+//! `session/requestRuntimePreferences` 与 `session/readReplyLanguage`，由本模块直接应答。
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender as ResponseSender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+use smol::channel::{Receiver, Sender, unbounded};
+
+use crate::model::SessionSummary;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const CLIENT_ID: &str = "nibi-desktop-gpui";
+const CONNECTION_ID: &str = "gpui-desktop";
+const MAX_PENDING_FRAGMENTS: usize = 64;
+
+#[derive(Debug, Clone)]
+pub enum KernelEvent {
+    StorageState {
+        phase: String,
+        error_code: Option<String>,
+    },
+    Frame {
+        topic: String,
+        payload: Value,
+    },
+    Exited(String),
+}
+
+type PendingResponses = Arc<Mutex<HashMap<u64, ResponseSender<Result<Value, String>>>>>;
+
+pub struct KernelClient {
+    child: Mutex<Option<Child>>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    next_id: AtomicU64,
+    pending: PendingResponses,
+    events: Receiver<KernelEvent>,
+    connection_id: String,
+}
+
+impl KernelClient {
+    pub fn spawn(workspace: &Path) -> Result<Arc<Self>, String> {
+        let binary = find_kernel_binary();
+        let mut child = Command::new(&binary)
+            .args(["app-server", "--stdio", "--surface", "desktop"])
+            .current_dir(workspace)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("无法启动 Rust 内核（{}）：{error}", binary.display()))?;
+        let Some(stdin) = child.stdin.take() else {
+            return Err("Rust 内核 stdin 不可用".to_owned());
+        };
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            return Err("Rust 内核 stdout 不可用".to_owned());
+        };
+
+        let stdin = Arc::new(Mutex::new(Some(stdin)));
+        let pending: PendingResponses = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, event_rx) = unbounded();
+        let reader_stdin = stdin.clone();
+        let reader_pending = pending.clone();
+        let spawn_result = thread::Builder::new()
+            .name("nibi-kernel-reader".to_owned())
+            .spawn(move || {
+                read_loop(stdout, reader_stdin, reader_pending, event_tx);
+            });
+        if let Err(error) = spawn_result {
+            let _ = child.kill();
+            return Err(format!("无法启动内核读取线程：{error}"));
+        }
+
+        Ok(Arc::new(Self {
+            child: Mutex::new(Some(child)),
+            stdin,
+            next_id: AtomicU64::new(0),
+            pending,
+            events: event_rx,
+            connection_id: CONNECTION_ID.to_owned(),
+        }))
+    }
+
+    pub fn events(&self) -> Receiver<KernelEvent> {
+        self.events.clone()
+    }
+
+    pub fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tx, rx) = mpsc::channel();
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, tx);
+        let message = json!({"id": id, "method": method, "params": params});
+        if !write_line(&self.stdin, &message) {
+            self.pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            return Err("Rust 内核连接已关闭".to_owned());
+        }
+        match rx.recv_timeout(REQUEST_TIMEOUT) {
+            Ok(result) => result,
+            Err(_) => {
+                self.pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&id);
+                Err(format!("等待内核响应超时：{method}"))
+            }
+        }
+    }
+
+    pub fn list_sessions(&self, workspace: &Path) -> Result<Vec<SessionSummary>, String> {
+        let result = self.request(
+            "session/list",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "limit": 50,
+            }),
+        )?;
+        let sessions = result
+            .get("sessions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Ok(sessions
+            .iter()
+            .filter_map(SessionSummary::from_value)
+            .collect())
+    }
+
+    pub fn subscribe_conversation(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+    ) -> Result<String, String> {
+        let result = self.request(
+            "v4/conversation/subscribe",
+            json!({
+                "topic": format!("conversation/{session_id}"),
+                "connectionId": self.connection_id,
+                "clientMode": "desktop-continuous",
+                "workspace": workspace_ref(workspace),
+                "workflowRunDeltas": true,
+                "historyFirst": true,
+            }),
+        )?;
+        Ok(result["ack"]["subscriptionId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    pub fn send_text(&self, session_id: &str, text: &str) -> Result<Value, String> {
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "type": "sendText",
+            "payload": {
+                "text": text,
+                "inputOrigin": "desktop",
+            },
+            "issuedAt": now_millis(),
+        });
+        let ack = self.request("v4/command", command)?;
+        match ack["status"].as_str() {
+            Some("accepted" | "duplicate" | "noop") => Ok(ack),
+            Some(status) => {
+                let detail = ack["message"]
+                    .as_str()
+                    .or_else(|| ack["reasonCode"].as_str())
+                    .unwrap_or("未知原因");
+                Err(format!("内核拒绝了发送（{status}）：{detail}"))
+            }
+            None => Err(format!("无法识别的内核响应：{ack}")),
+        }
+    }
+}
+
+impl Drop for KernelClient {
+    fn drop(&mut self) {
+        if let Some(mut child) = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+pub fn default_workspace() -> PathBuf {
+    let raw = std::env::var_os("NIBI_WORKSPACE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            if cwd.file_name().and_then(|name| name.to_str()) == Some("nibi-desktop-gpui")
+                && let Some(root) = cwd.parent().and_then(Path::parent)
+            {
+                return root.to_path_buf();
+            }
+            cwd
+        });
+    std::path::absolute(&raw).unwrap_or(raw)
+}
+
+fn workspace_ref(workspace: &Path) -> Value {
+    let path = workspace.to_string_lossy().into_owned();
+    json!({"workspacePath": path, "workspaceKey": path})
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn fresh_command_id() -> String {
+    static COMMAND_SEQ: AtomicU64 = AtomicU64::new(0);
+    let sequence = COMMAND_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    format!("gpui-{}-{sequence}", now_millis())
+}
+
+fn find_kernel_binary() -> PathBuf {
+    if let Some(configured) = std::env::var_os("NIBI_KERNEL_BIN") {
+        return PathBuf::from(configured);
+    }
+    let name = if cfg!(windows) {
+        "nibi-rs.exe"
+    } else {
+        "nibi-rs"
+    };
+    for root in search_roots() {
+        for profile in ["release", "debug"] {
+            let candidate = root.join("kernel/target").join(profile).join(name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from(name)
+}
+
+fn search_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.extend(cwd.ancestors().map(Path::to_path_buf));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        roots.extend(exe.ancestors().skip(1).map(Path::to_path_buf));
+    }
+    roots
+}
+
+fn write_line(stdin: &Mutex<Option<ChildStdin>>, message: &Value) -> bool {
+    let mut guard = stdin.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(stream) = guard.as_mut() else {
+        return false;
+    };
+    let mut line = message.to_string();
+    line.push('\n');
+    stream.write_all(line.as_bytes()).is_ok() && stream.flush().is_ok()
+}
+
+struct Fragments {
+    parts: Vec<Option<Vec<u8>>>,
+    received: usize,
+}
+
+fn read_loop(
+    stdout: impl Read,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    pending: PendingResponses,
+    event_tx: Sender<KernelEvent>,
+) {
+    let reader = BufReader::new(stdout);
+    let mut fragments = HashMap::new();
+    for line in reader.lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let method = message.get("method").and_then(Value::as_str);
+        let id = message.get("id");
+        match (method, id) {
+            (Some(method), Some(id)) => {
+                let params = message.get("params").cloned().unwrap_or(Value::Null);
+                answer_reverse_request(&stdin, id, method, &params);
+            }
+            (Some(method), None) => {
+                let params = message.get("params").cloned().unwrap_or(Value::Null);
+                handle_notification(&event_tx, &mut fragments, method, &params);
+            }
+            (None, Some(id)) => resolve_response(&pending, id, &message),
+            (None, None) => {}
+        }
+    }
+
+    let waiting: Vec<_> = pending
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .drain()
+        .map(|(_, sender)| sender)
+        .collect();
+    writer_closed(waiting, &event_tx);
+}
+
+fn writer_closed(
+    waiting: Vec<ResponseSender<Result<Value, String>>>,
+    event_tx: &Sender<KernelEvent>,
+) {
+    for sender in waiting {
+        let _ = sender.send(Err("Rust 内核连接已关闭".to_owned()));
+    }
+    let _ = event_tx.try_send(KernelEvent::Exited("Rust 内核已退出".to_owned()));
+}
+
+fn resolve_response(pending: &PendingResponses, id: &Value, message: &Value) {
+    let Some(key) = id.as_u64() else {
+        return;
+    };
+    let sender = pending
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&key);
+    let Some(sender) = sender else {
+        return;
+    };
+    let result = if let Some(result) = message.get("result") {
+        Ok(result.clone())
+    } else {
+        let error = message.get("error");
+        let code = error
+            .and_then(|value| value.get("code"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let text = error
+            .and_then(|value| value.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("未知错误");
+        Err(format!("{text} ({code})"))
+    };
+    let _ = sender.send(result);
+}
+
+fn answer_reverse_request(
+    stdin: &Mutex<Option<ChildStdin>>,
+    id: &Value,
+    method: &str,
+    _params: &Value,
+) {
+    let response = match method {
+        "session/requestRuntimePreferences" => json!({
+            "id": id,
+            "result": {
+                "additionalDirectories": [],
+                "nativeSearchEnhancementsEnabled": true,
+                "toolSearchMode": "off",
+                "memoryEnabled": false,
+                "askUserQuestionAutoResolutionEnabled": true,
+                "modelContextBudgetStrategy": "preflight-v1",
+            },
+        }),
+        "session/readReplyLanguage" => json!({"id": id, "result": {"language": null}}),
+        _ => json!({
+            "id": id,
+            "error": {"code": -32601, "message": "Method not found"},
+        }),
+    };
+    write_line(stdin, &response);
+}
+
+fn handle_notification(
+    event_tx: &Sender<KernelEvent>,
+    fragments: &mut HashMap<String, Fragments>,
+    method: &str,
+    params: &Value,
+) {
+    match method {
+        "startup/storageState" => {
+            let phase = params["phase"].as_str().unwrap_or_default().to_owned();
+            let error_code = params["errorCode"].as_str().map(str::to_owned);
+            let _ = event_tx.try_send(KernelEvent::StorageState { phase, error_code });
+        }
+        "v4/conversation/frame" => handle_wire_frame(event_tx, fragments, params),
+        _ => {}
+    }
+}
+
+fn handle_wire_frame(
+    event_tx: &Sender<KernelEvent>,
+    fragments: &mut HashMap<String, Fragments>,
+    wire: &Value,
+) {
+    match wire["kind"].as_str().unwrap_or_default() {
+        "complete" => {
+            if let Some(frame) = wire.get("frame") {
+                emit_frame(event_tx, frame);
+            }
+        }
+        "fragment" => {
+            let Some(logical_id) = wire["logicalFrameId"].as_str() else {
+                return;
+            };
+            let count = wire["fragmentCount"].as_u64().unwrap_or(0) as usize;
+            let index = wire["fragmentIndex"].as_u64().unwrap_or(0) as usize;
+            if count == 0 || index >= count {
+                return;
+            }
+            let Some(data) = wire["dataBase64"]
+                .as_str()
+                .and_then(|text| STANDARD.decode(text).ok())
+            else {
+                return;
+            };
+            if fragments.len() >= MAX_PENDING_FRAGMENTS && !fragments.contains_key(logical_id) {
+                fragments.clear();
+            }
+            let entry = fragments
+                .entry(logical_id.to_owned())
+                .or_insert_with(|| Fragments {
+                    parts: vec![None; count],
+                    received: 0,
+                });
+            if entry.parts.len() != count {
+                *entry = Fragments {
+                    parts: vec![None; count],
+                    received: 0,
+                };
+            }
+            if entry.parts[index].is_none() {
+                entry.parts[index] = Some(data);
+                entry.received += 1;
+            }
+            if entry.received != count {
+                return;
+            }
+            let Some(entry) = fragments.remove(logical_id) else {
+                return;
+            };
+            let bytes: Vec<u8> = entry.parts.into_iter().flatten().flatten().collect();
+            if let Some(expected) = wire["checksum"]["value"].as_str()
+                && crc32(&bytes) != expected
+            {
+                return;
+            }
+            let Ok(text) = String::from_utf8(bytes) else {
+                return;
+            };
+            let Ok(frame) = serde_json::from_str::<Value>(&text) else {
+                return;
+            };
+            emit_frame(event_tx, &frame);
+        }
+        _ => {}
+    }
+}
+
+fn emit_frame(event_tx: &Sender<KernelEvent>, frame: &Value) {
+    let topic = frame["topic"].as_str().unwrap_or_default().to_owned();
+    let payload = frame["payload"].clone();
+    let _ = event_tx.try_send(KernelEvent::Frame { topic, payload });
+}
+
+fn crc32(bytes: &[u8]) -> String {
+    let mut crc: u32 = 0xffff_ffff;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ if crc & 1 == 1 { 0xedb8_8320 } else { 0 };
+        }
+    }
+    format!("{:08x}", crc ^ 0xffff_ffff)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crc32_matches_standard_check_value() {
+        assert_eq!(crc32(b"123456789"), "cbf43926");
+    }
+
+    #[test]
+    #[ignore = "needs nibi-rs app-server and NIBI_TEST_WORKSPACE"]
+    fn lists_and_subscribes_against_real_kernel() {
+        let workspace = PathBuf::from(
+            std::env::var("NIBI_TEST_WORKSPACE").expect("NIBI_TEST_WORKSPACE must be set"),
+        );
+        let client = KernelClient::spawn(&workspace).expect("spawn kernel");
+        let sessions = client.list_sessions(&workspace).expect("list sessions");
+        assert!(
+            !sessions.is_empty(),
+            "test workspace should contain a session"
+        );
+        let session = &sessions[0];
+        let subscription = client
+            .subscribe_conversation(&workspace, &session.id)
+            .expect("subscribe conversation");
+        assert!(!subscription.is_empty());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut got_snapshot = false;
+        while std::time::Instant::now() < deadline {
+            match client.events().try_recv() {
+                Ok(KernelEvent::Frame { topic, payload })
+                    if topic == format!("conversation/{}", session.id)
+                        && payload["kind"] == "snapshot" =>
+                {
+                    assert_eq!(payload["snapshot"]["sessionId"], session.id);
+                    got_snapshot = true;
+                    break;
+                }
+                Ok(_) | Err(smol::channel::TryRecvError::Empty) => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(smol::channel::TryRecvError::Closed) => break,
+            }
+        }
+        assert!(got_snapshot, "expected an initial conversation snapshot");
+    }
+}

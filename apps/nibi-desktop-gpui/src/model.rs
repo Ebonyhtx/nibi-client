@@ -1,25 +1,320 @@
-//! 原生壳 Spike 的演示数据；接入内核后由 V4 协议快照替换。
+//! 原生壳的会话数据模型与 Markdown 渲染。
+//!
+//! 帧格式来自 `packages/shared/src/nibi-protocol-v4/`：会话快照整体替换，增量按
+//! `row.appended` / `row.upserted` / `row.removed` / `row.delta` / `state.updated` 施加。
 
-pub struct DemoTask {
-    pub title: &'static str,
-    pub meta: &'static str,
-    pub markdown: &'static str,
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSummary {
+    pub id: String,
+    pub title: String,
 }
 
-pub const DEMO_TASKS: &[DemoTask] = &[
-    DemoTask {
-        title: "重构 GPUI 原生桌面壳",
-        meta: "本地 · 进行中",
-        markdown: "# 重构 GPUI 原生桌面壳\n\n这是 NIBI 桌面端在 **GPUI + gpui-kit** 上的第一个原生壳。\n\n当前只验证三件事：\n\n- 原生窗口与宣纸浅主题是否稳定；\n- 侧栏、会话区、输入区的基本交互；\n- 中文排版与 Markdown 渲染质量。\n\n> 下一步接入 `nibi-rs app-server --stdio`，读取真实的项目与会话快照。\n\n```rust\nlet app = gpui_kit::application();\napp.run(move |cx| {\n    gpui_kit::init(cx);\n});\n```\n",
-    },
-    DemoTask {
-        title: "整理下一版发布门槛",
-        meta: "本地 · 待处理",
-        markdown: "# 整理下一版发布门槛\n\n后续版本必须攒够 **8 个新功能 + 8 个问题修复**，且与上一版至少间隔 **14 天**。\n\n- 不再往 Electron 旧框架堆新功能；\n- 新功能优先落在 GPUI 原生壳；\n- 旧框架仅保留安全与稳定性修复。\n",
-    },
-    DemoTask {
-        title: "验证中文输入与 IME",
-        meta: "本地 · 待验证",
-        markdown: "# 验证中文输入与 IME\n\n请在下方的原生输入框里输入中文、英文与标点，确认：\n\n1. 输入法组合过程中不丢字；\n2. 回车发送、`Shift+Enter` 换行；\n3. 中文字体回退与光标位置正确。\n",
-    },
-];
+impl SessionSummary {
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let id = value.get("sessionId")?.as_str()?.trim();
+        if id.is_empty() {
+            return None;
+        }
+        let title = value
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or("未命名任务")
+            .to_owned();
+        Some(Self {
+            id: id.to_owned(),
+            title,
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ConversationState {
+    pub session_id: Option<String>,
+    pub seq: u64,
+    pub revision: u64,
+    pub log_epoch: Option<String>,
+    pub phase: String,
+    pub title: String,
+    pub rows: BTreeMap<u64, Value>,
+}
+
+impl ConversationState {
+    pub fn reset_for(&mut self, session_id: &str) {
+        *self = Self {
+            session_id: Some(session_id.to_owned()),
+            ..Self::default()
+        };
+    }
+
+    pub fn apply_snapshot(&mut self, snapshot: &Value) {
+        if let Some(session_id) = snapshot["sessionId"].as_str() {
+            self.session_id = Some(session_id.to_owned());
+        }
+        self.seq = snapshot["seq"].as_u64().unwrap_or(self.seq);
+        self.revision = snapshot["revision"].as_u64().unwrap_or(self.revision);
+        self.log_epoch = snapshot["logEpoch"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| self.log_epoch.clone());
+        self.phase = snapshot["control"]["phase"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(title) = snapshot["meta"]["title"].as_str() {
+            self.title = title.to_owned();
+        }
+        self.rows.clear();
+        if let Some(window) = snapshot["rows"]["window"].as_array() {
+            for row in window {
+                if let Some(row_id) = row["rowId"].as_u64() {
+                    self.rows.insert(row_id, row.clone());
+                }
+            }
+        }
+    }
+
+    pub fn apply_deltas(&mut self, deltas: &Value) -> bool {
+        let Some(items) = deltas.as_array() else {
+            return false;
+        };
+        let mut changed = false;
+        for delta in items {
+            match delta["op"].as_str().unwrap_or_default() {
+                "row.appended" | "row.upserted" => {
+                    if let Some(row) = delta.get("row")
+                        && let Some(row_id) = row["rowId"].as_u64()
+                    {
+                        self.rows.insert(row_id, row.clone());
+                        changed = true;
+                    }
+                }
+                "row.removed" => {
+                    if let Some(from_row_id) = delta["fromRowId"].as_u64() {
+                        self.rows.retain(|row_id, _| *row_id < from_row_id);
+                        changed = true;
+                    }
+                }
+                "row.delta" => {
+                    if let (Some(row_id), Some(path), Some(append)) = (
+                        delta["rowId"].as_u64(),
+                        delta["path"].as_str(),
+                        delta["append"].as_str(),
+                    ) && let Some(row) = self.rows.get_mut(&row_id)
+                    {
+                        changed |= append_row_text(row, path, append);
+                    }
+                }
+                "state.updated" => {
+                    let patch = &delta["patch"];
+                    if let Some(revision) = patch["revision"].as_u64() {
+                        self.revision = revision;
+                        changed = true;
+                    }
+                    if let Some(phase) = patch["control"]["phase"].as_str() {
+                        self.phase = phase.to_owned();
+                        changed = true;
+                    }
+                    if let Some(title) = patch["meta"]["title"].as_str()
+                        && self.title != title
+                    {
+                        self.title = title.to_owned();
+                        changed = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+
+    pub fn phase_label(&self) -> &'static str {
+        match self.phase.as_str() {
+            "running" | "prewarming" => "运行中",
+            "draft" => "草稿",
+            "completedSuccess" => "已完成",
+            "completedInterrupted" => "已中断",
+            "error" => "出错",
+            _ => "空闲",
+        }
+    }
+
+    pub fn markdown(&self) -> String {
+        let mut out = String::new();
+        for row in self.rows.values() {
+            match row["kind"].as_str().unwrap_or_default() {
+                "userInput" => {
+                    let text = row["text"].as_str().unwrap_or_default().trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let _ = writeln!(out, "### 你\n\n{text}\n\n---\n");
+                }
+                "assistantText" => {
+                    let text = row["text"].as_str().unwrap_or_default().trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if let Some(model) = row["model"].as_str().filter(|model| !model.is_empty()) {
+                        let _ = writeln!(out, "_{model}_\n");
+                    }
+                    let _ = writeln!(out, "{text}\n");
+                }
+                "reasoning" => {
+                    let text = row["text"].as_str().unwrap_or_default().trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let preview = truncate_chars(text, 800);
+                    let _ = writeln!(out, "> **思考**");
+                    for line in preview.lines() {
+                        let _ = writeln!(out, "> {line}");
+                    }
+                    out.push('\n');
+                }
+                "toolCall" => {
+                    let name = row["toolName"].as_str().unwrap_or("未知工具");
+                    let status = match row["status"].as_str().unwrap_or_default() {
+                        "inputStreaming" => "准备中",
+                        "pendingApproval" => "等待审批",
+                        "running" => "运行中",
+                        "success" => "成功",
+                        "error" => "失败",
+                        "cancelled" => "已取消",
+                        _ => "未知状态",
+                    };
+                    let _ = writeln!(out, "> **工具 · {name}** · {status}");
+                    if let Some(message) = row["error"]["message"].as_str() {
+                        let _ = writeln!(out, "> 错误：{message}");
+                    }
+                    if let Some(input) = row["inputText"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|input| !input.is_empty())
+                    {
+                        let _ = writeln!(out, "> 输入：{}", truncate_chars(input, 300));
+                    }
+                    if let Some(text) = tool_output_text(row)
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                    {
+                        let _ = writeln!(out, "> 输出：{}", truncate_chars(text, 300));
+                    }
+                    out.push('\n');
+                }
+                "artifact" => {
+                    let name = row["displayName"].as_str().unwrap_or("未命名产物");
+                    let kind = row["artifactType"].as_str().unwrap_or("file");
+                    let _ = writeln!(out, "> **产物** · {name}（{kind}）\n");
+                }
+                "subagent" => {
+                    let label = row["title"]
+                        .as_str()
+                        .or_else(|| row["agentName"].as_str())
+                        .or_else(|| row["subagentType"].as_str())
+                        .unwrap_or("子代理");
+                    let _ = writeln!(out, "> **子代理** · {label}\n");
+                }
+                "unreadable" => {
+                    let _ = writeln!(out, "> 有一条消息无法解析。\n");
+                }
+                _ => {}
+            }
+        }
+        if out.trim().is_empty() {
+            return "这个会话还没有消息。在下方输入第一条任务开始对话。".to_owned();
+        }
+        out.trim_end().to_owned()
+    }
+}
+
+fn append_row_text(row: &mut Value, path: &str, append: &str) -> bool {
+    match path {
+        "text" | "inputText" | "summaryText" => append_to_field(row, path, append),
+        "output.text" => match row.get_mut("output") {
+            Some(output) => append_to_field(output, "text", append),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+fn append_to_field(container: &mut Value, field: &str, append: &str) -> bool {
+    let Some(slot) = container.get_mut(field) else {
+        return false;
+    };
+    let mut text = slot.as_str().unwrap_or_default().to_owned();
+    text.push_str(append);
+    *slot = Value::String(text);
+    true
+}
+
+fn tool_output_text(row: &Value) -> Option<&str> {
+    row["output"]["text"]
+        .as_str()
+        .or_else(|| row["outputPreview"]["text"].as_str())
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    let mut chars = text.chars();
+    let collected: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        format!("{collected}…")
+    } else {
+        collected
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn snapshot_and_deltas_render_markdown() {
+        let mut state = ConversationState::default();
+        state.reset_for("session_1");
+        state.apply_snapshot(&json!({
+            "sessionId": "session_1",
+            "seq": 4,
+            "revision": 2,
+            "logEpoch": "epoch-1",
+            "control": {"phase": "completedSuccess"},
+            "meta": {"title": "测试会话"},
+            "rows": {
+                "window": [
+                    {"rowId": 1, "kind": "turnHeader", "state": "completedSuccess"},
+                    {"rowId": 2, "kind": "userInput", "text": "你好"},
+                    {"rowId": 3, "kind": "assistantText", "text": "你好，我是 NIBI。", "state": "complete"}
+                ]
+            }
+        }));
+        assert_eq!(state.title, "测试会话");
+        assert_eq!(state.phase_label(), "已完成");
+        let markdown = state.markdown();
+        assert!(markdown.contains("### 你"));
+        assert!(markdown.contains("你好，我是 NIBI。"));
+
+        let changed = state.apply_deltas(&json!([
+            {"op": "row.delta", "rowId": 3, "path": "text", "append": "\n\n继续"},
+            {"op": "state.updated", "patch": {"revision": 3, "meta": {"title": "新标题"}}},
+            {"op": "row.appended", "row": {"rowId": 4, "kind": "userInput", "text": "第二条"}}
+        ]));
+        assert!(changed);
+        assert_eq!(state.revision, 3);
+        assert_eq!(state.title, "新标题");
+        let markdown = state.markdown();
+        assert!(markdown.contains("你好，我是 NIBI。\n\n继续"));
+        assert!(markdown.contains("第二条"));
+
+        state.apply_deltas(&json!([{"op": "row.removed", "fromRowId": 4}]));
+        assert_eq!(state.rows.len(), 3);
+        assert!(!state.markdown().contains("第二条"));
+    }
+}

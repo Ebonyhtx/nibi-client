@@ -11,3 +11,5 @@ pub const PRIMARY: u32 = 0xa85014;
 pub const PRIMARY_FOREGROUND: u32 = 0xfffaf2;
 pub const BRAND: u32 = 0xd9843b;
 pub const SUCCESS: u32 = 0x3f8f5f;
+pub const ERROR: u32 = 0xb3261e;
+pub const ERROR_BG: u32 = 0xfbe9e7;

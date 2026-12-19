@@ -1,18 +1,30 @@
 # NIBI Desktop (GPUI)
 
-NIBI 桌面端的 GPUI + gpui-kit 原生壳。当前为独立 Spike：先验证原生窗口、主题、侧栏、会话视图与输入体验，再接入 Rust 内核的 V4 协议替换演示数据。
+NIBI 桌面端的 GPUI + gpui-kit 原生壳，直接通过 stdio 连接 `nibi-rs app-server --stdio --surface desktop`（V4 NDJSON 协议）。
 
 ## 运行
 
 ```bash
+# 先在仓库根目录构建内核
+cargo build -p nibi-rs --release
+
 cd apps/nibi-desktop-gpui
 cargo run
 ```
 
 `rust-toolchain.toml` 固定在 Rust 1.100.0（GPUI Kit 1.0 要求），与 `kernel/` 的 1.95 工具链隔离。
 
+环境变量：
+
+- `NIBI_WORKSPACE`：要打开的工作区；未设置时从 `apps/nibi-desktop-gpui` 启动会回退到仓库根目录。
+- `NIBI_KERNEL_BIN`：指定 `nibi-rs` 可执行文件；未设置时在仓库内查找 `kernel/target/{release,debug}/nibi-rs[.exe]`，最后回退到 `PATH`。
+- 存储根沿用内核的 `NIBI_HOME` / `NIBI_STORAGE_DIR`。
+
 ## 当前范围
 
-- 原生三栏工作区：项目/任务侧栏、会话区、输入区。
-- 使用 NIBI 宣纸浅（`nibi-light`）配色 token。
-- 演示任务与消息；发送消息只更新本地 Markdown 视图，不连接内核。
+- 原生三栏工作区：会话侧栏、Markdown 会话区、输入区，使用宣纸浅（`nibi-light`）配色 token。
+- 通过 `session/list` 读取当前工作区的真实会话列表。
+- 通过 `v4/conversation/subscribe` 订阅会话，处理 `v4/conversation/frame` 的完整帧与分片帧，渲染快照并应用行增量。
+- 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`）。
+- 输入框通过 `v4/command` 发送 `sendText`。
+- 尚待迁移：新建任务/工作区切换、模型与权限选择、交互审批、附件与面板、设置与主题切换。
