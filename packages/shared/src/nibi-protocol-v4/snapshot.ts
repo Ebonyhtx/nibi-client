@@ -12,7 +12,7 @@ import {
   nibiSessionContextCacheUsageSchema,
 } from "../nibi-protocol-legacy-types.js";
 import { timestampSchema } from "./core.js";
-import { displayConversationRowSchema } from "./rows.js";
+import { displayConversationRowSchema, turnHeaderRowSchema } from "./rows.js";
 import { toolCallDisplaySchema } from "./toolDisplay.js";
 
 import { workspaceHookReviewRequestPayloadSchema } from "./workspace-hook-review.js";
@@ -249,9 +249,7 @@ export const PERMISSION_GUARDED_OPTION_ID = "allowAndSwitchGuarded";
  * 授权应答（optionId）对应的模式切换：fullAccess → yolo，allowAndSwitchGuarded → guarded。
  * 普通允许/拒绝没有模式语义，返回 undefined。
  */
-export function permissionGrantMode(
-  optionId: string | undefined,
-): "guarded" | "yolo" | undefined {
+export function permissionGrantMode(optionId: string | undefined): "guarded" | "yolo" | undefined {
   if (optionId === PERMISSION_GUARDED_OPTION_ID) return "guarded";
   if (optionId === PERMISSION_FULL_ACCESS_OPTION_ID) return "yolo";
   return undefined;
@@ -568,6 +566,8 @@ export const conversationSnapshotSchema = z.object({
   workflowRuns: workflowRunsStateSchema.optional(),
   goal: goalStateSchema.nullable(),
   plan: planStateSchema.nullable(),
+  // 完整历史派生的轻量引用，不依赖 B 区尾部窗口。
+  latestFileChanges: turnHeaderRowSchema.nullable().optional(),
   // 软门禁(Soft Gate)：additive 字段,必须带 default(null)。
   // 旧快照/旧发送端不携带此字段 → 解析得 null,不破坏兼容性(遵守冻结规则)。
   // pendingCount === 0 时投影层置 null(提示条消失)。

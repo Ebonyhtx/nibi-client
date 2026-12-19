@@ -7172,6 +7172,62 @@ describe("fork / modelChange marker", () => {
     });
   });
 
+  it("O10：latestFileChanges 保留最近有文件变化的轮次，空轮不清空", () => {
+    const log = new EventLog();
+    log.push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 200_000 });
+    log.push(SessionEventType.TurnStarted, { turnNumber: 1, input: "改文件" }, { turnId: "t1" });
+    log.push(
+      SessionEventType.ModelComplete,
+      {
+        content: "done",
+        stopReason: "stop",
+        querySource: "main_turn",
+        contextWindow: 200_000,
+        usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        fileChanges: {
+          files: 1,
+          additions: 2,
+          deletions: 1,
+          items: [{ path: "/work/src/demo.ts", additions: 2, deletions: 1, writeCount: 2 }],
+        },
+      },
+      { turnId: "t1" },
+    );
+    log.push(
+      SessionEventType.TurnComplete,
+      { response: "done", tokenCount: 2, toolCallCount: 0, duration: 1, resultType: "success" },
+      { turnId: "t1" },
+    );
+    log.push(SessionEventType.TurnStarted, { turnNumber: 2, input: "空轮" }, { turnId: "t2" });
+    log.push(
+      SessionEventType.ModelComplete,
+      {
+        content: "ok",
+        stopReason: "stop",
+        querySource: "main_turn",
+        contextWindow: 200_000,
+        usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      },
+      { turnId: "t2" },
+    );
+    log.push(
+      SessionEventType.TurnComplete,
+      { response: "ok", tokenCount: 1, toolCallCount: 0, duration: 1, resultType: "success" },
+      { turnId: "t2" },
+    );
+
+    const { projection } = runAll(log.events);
+    const snapshot = projection.getSnapshot();
+    const headers = snapshot.rows.window.filter((row) => row.kind === "turnHeader");
+    expect(headers).toHaveLength(2);
+    expect(snapshot.latestFileChanges).toMatchObject({
+      rowId: headers[0]!.rowId,
+      kind: "turnHeader",
+      fileChanges: { files: 1, additions: 2, deletions: 1, state: "active" },
+    });
+    expect(conversationSnapshotSchema.safeParse(snapshot).success).toBe(true);
+  });
+
   it("O10：subagent ModelComplete 只更新 child turn 文件摘要，不覆盖 usage", () => {
     const log = new EventLog();
     log.push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 200_000 });

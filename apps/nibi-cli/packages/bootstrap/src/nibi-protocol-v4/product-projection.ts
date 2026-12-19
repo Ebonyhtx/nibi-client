@@ -516,7 +516,10 @@ export class ProductProjection {
   private normalizationDiagnostics: ConversationNormalizationDiagnostic[] = [];
 
   constructor(sessionId: string, logEpoch: string) {
-    this.snapshot = createInitialConversationSnapshot(sessionId, logEpoch);
+    this.snapshot = {
+      ...createInitialConversationSnapshot(sessionId, logEpoch),
+      latestFileChanges: null,
+    };
   }
 
   getSnapshot(): ConversationSnapshot {
@@ -772,8 +775,7 @@ export class ProductProjection {
     // 回放窗口覆盖不到的 child 没有终态事件（outcome 侧表无条目），store 已证明它不在运行，
     // 只能是更早的结束事实——并入已收起身份，边界时间戳照旧。
     const archivedSeedIds = childSessionIds.filter(
-      (childId) =>
-        !runningIds.has(childId) && !this.subagentOutcomeByChildId.has(childId),
+      (childId) => !runningIds.has(childId) && !this.subagentOutcomeByChildId.has(childId),
     );
     this.snapshot = {
       ...this.snapshot,
@@ -1132,6 +1134,28 @@ export class ProductProjection {
     const deltas = materializeActions
       ? [...reducedWithSubagents, ...this.materializeCommandRowActions(reducedWithSubagents)]
       : reducedWithSubagents;
+    // 最近记录属于完整会话投影；前端尾部窗口和虚拟行卸载不能改变它。
+    let latest = this.snapshot.latestFileChanges ?? null;
+    if (deltas.some((delta) => delta.op === "row.removed")) {
+      latest =
+        applyConversationDeltas(this.snapshot, deltas).rows.window.findLast(
+          (row): row is TurnHeaderRow =>
+            row.kind === "turnHeader" && (row.fileChanges?.files ?? 0) > 0,
+        ) ?? null;
+    } else {
+      for (const delta of deltas) {
+        if (
+          (delta.op === "row.upserted" || delta.op === "row.appended") &&
+          delta.row.kind === "turnHeader" &&
+          (delta.row.fileChanges?.files ?? 0) > 0 &&
+          (!latest || delta.row.rowId >= latest.rowId)
+        )
+          latest = delta.row;
+      }
+    }
+    if (latest !== (this.snapshot.latestFileChanges ?? null)) {
+      deltas.push({ op: "state.updated", patch: { latestFileChanges: latest } });
+    }
     const finalDeltas = this.attachRevision(clearSettledOutputPreviews(deltas));
     if (this.hydrationAccumulator) {
       applyConversationDeltasMutable(this.hydrationAccumulator, finalDeltas);
