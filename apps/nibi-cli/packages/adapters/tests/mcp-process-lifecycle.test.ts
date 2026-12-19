@@ -459,17 +459,14 @@ async function createMcpProcessFixture(
 }
 
 async function readPidFile(path: string, timeoutMs = 2_000): Promise<number> {
-  await waitFor(
-    async () => {
-      try {
-        const value = Number(await readFile(path, "utf8"));
-        return Number.isInteger(value) && value > 0 ? value : undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    timeoutMs,
-  );
+  await waitFor(async () => {
+    try {
+      const value = Number(await readFile(path, "utf8"));
+      return Number.isInteger(value) && value > 0 ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }, timeoutMs);
   return Number(await readFile(path, "utf8"));
 }
 

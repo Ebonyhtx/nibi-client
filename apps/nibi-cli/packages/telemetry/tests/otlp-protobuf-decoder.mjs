@@ -100,18 +100,24 @@ function decodeMessage(bytes, start, end, initial, onField) {
 }
 
 function decodeKeyValue(bytes, start, end) {
-  return decodeMessage(bytes, start, end, { key: "", value: undefined }, (target, field, wire, r) => {
-    if (field === 1 && wire === 2) {
-      target.key = r.readString();
-      return true;
-    }
-    if (field === 2 && wire === 2) {
-      const [s, e] = r.readSubRange();
-      target.value = decodeAnyValue(bytes, s, e);
-      return true;
-    }
-    return false;
-  });
+  return decodeMessage(
+    bytes,
+    start,
+    end,
+    { key: "", value: undefined },
+    (target, field, wire, r) => {
+      if (field === 1 && wire === 2) {
+        target.key = r.readString();
+        return true;
+      }
+      if (field === 2 && wire === 2) {
+        const [s, e] = r.readSubRange();
+        target.value = decodeAnyValue(bytes, s, e);
+        return true;
+      }
+      return false;
+    },
+  );
 }
 
 function decodeAnyValue(bytes, start, end) {
