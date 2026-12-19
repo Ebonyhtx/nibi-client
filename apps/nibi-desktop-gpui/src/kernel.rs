@@ -887,6 +887,42 @@ mod tests {
 
     #[test]
     #[ignore = "needs nibi-rs app-server and NIBI_TEST_WORKSPACE"]
+    fn sessions_index_subscribe_returns_snapshot() {
+        let workspace = PathBuf::from(
+            std::env::var("NIBI_TEST_WORKSPACE").expect("NIBI_TEST_WORKSPACE must be set"),
+        );
+        let client = KernelClient::spawn(&workspace).expect("spawn kernel");
+        let subscription = client
+            .subscribe_sessions_index(&workspace)
+            .expect("subscribe sessions index");
+        assert!(!subscription.is_empty());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut got_snapshot = false;
+        while std::time::Instant::now() < deadline {
+            match client.events().try_recv() {
+                Ok(KernelEvent::Frame { topic, payload })
+                    if topic.starts_with("sessions-index/") && payload["kind"] == "snapshot" =>
+                {
+                    assert!(
+                        payload["snapshot"]["sessions"]
+                            .as_array()
+                            .is_some_and(|sessions| !sessions.is_empty())
+                    );
+                    got_snapshot = true;
+                    break;
+                }
+                Ok(_) | Err(smol::channel::TryRecvError::Empty) => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(smol::channel::TryRecvError::Closed) => break,
+            }
+        }
+        assert!(got_snapshot, "expected an initial sessions-index snapshot");
+    }
+
+    #[test]
+    #[ignore = "needs nibi-rs app-server and NIBI_TEST_WORKSPACE"]
     fn lists_and_subscribes_against_real_kernel() {
         let workspace = PathBuf::from(
             std::env::var("NIBI_TEST_WORKSPACE").expect("NIBI_TEST_WORKSPACE must be set"),
