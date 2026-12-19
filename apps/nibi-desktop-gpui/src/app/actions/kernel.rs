@@ -30,6 +30,16 @@ impl NibiDesktopApp {
         };
         let workspace = self.workspace.clone();
         let generation = self.kernel_generation;
+        let gate_service = self.worktree_service.clone();
+        let gate_cwd = self
+            .task_index
+            .read_task_cwd(&crate::project_storage::TaskRef {
+                workspace_path: self.workspace.to_string_lossy().into_owned(),
+                workspace_identity: None,
+                task_id: session_id.clone(),
+            })
+            .ok()
+            .flatten();
         let base = {
             let state = &self.conversation_state;
             match state.log_epoch.as_deref().filter(|epoch| !epoch.is_empty()) {
@@ -40,16 +50,19 @@ impl NibiDesktopApp {
         cx.spawn(async move |this, cx| {
             let subscribe_workspace = workspace.clone();
             let subscribe_session = session_id.clone();
+            let gate_session = session_id.clone();
             let client_for_subscribe = client.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
                     let base_ref = base.as_ref().map(|(epoch, seq)| (epoch.as_str(), *seq));
-                    client_for_subscribe.subscribe_conversation(
-                        &subscribe_workspace,
-                        &subscribe_session,
-                        base_ref,
-                    )
+                    gate_service.run_guarded_session_operation(&gate_session, gate_cwd, || {
+                        client_for_subscribe.subscribe_conversation(
+                            &subscribe_workspace,
+                            &subscribe_session,
+                            base_ref,
+                        )
+                    })
                 })
                 .await;
             let Some(entity) = this.upgrade() else {
@@ -78,7 +91,12 @@ impl NibiDesktopApp {
                     Err(error) => {
                         if app.selected_session.as_deref() == Some(session_id.as_str()) {
                             app.resync_in_flight = false;
-                            app.status_notice = Some(format!("订阅会话失败：{error}"));
+                            let label = if error == "worktree.removing" {
+                                super::worktree::worktree_error_label("removing")
+                            } else {
+                                error
+                            };
+                            app.status_notice = Some(format!("订阅会话失败：{label}"));
                         }
                     }
                 }
@@ -339,6 +357,7 @@ impl NibiDesktopApp {
         self.host.set_workspace(self.workspace.clone());
         self.host.shutdown_kernel();
         self.kernel = None;
+        self.worktree_service.kernel_slot().set(None);
         self.slash_commands.clear();
         self.kernel_generation = self.kernel_generation.wrapping_add(1);
         let generation = self.kernel_generation;
@@ -349,6 +368,9 @@ impl NibiDesktopApp {
             Ok(client) => {
                 client.set_dynamic_workflow_mode(&dynamic_workflow_mode);
                 self.kernel = Some(client.clone());
+                self.worktree_service.kernel_slot().set(Some(
+                    client.clone() as Arc<dyn crate::worktree_service::WorktreeKernel>
+                ));
                 cx.spawn(async move |this, cx| {
                     while let Ok(host_event) = events.recv().await {
                         let HostEvent::Kernel {
@@ -501,6 +523,27 @@ impl NibiDesktopApp {
         self.clear_attachments();
         self.additional_directories.clear();
         self.clear_pending_quotes();
+        self.pending_composer_restore = None;
+        self.pending_session_to_open = None;
+        self.worktree_active_creation = None;
+        self.worktree_action_busy = None;
+        self.worktree_creation_action_error = None;
+        self.worktree_output_expanded = false;
+        self.draft_worktree_enabled = false;
+        self.draft_worktree_ref = None;
+        self.worktree_support_available = false;
+        self.worktree_start_refs = None;
+        self.worktree_start_refs_loading = false;
+        self.worktree_ref_menu_open = false;
+        self.worktree_panel_open = false;
+        self.worktree_panel_project_id = None;
+        self.worktree_panel_groups.clear();
+        self.worktree_panel_error = None;
+        self.worktree_panel_confirm_delete = None;
+        self.worktree_panel_row_errors.clear();
+        self.worktree_quit_confirm = false;
+        self.selected_worktree_root = None;
+        self.selected_worktree_available = true;
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -611,6 +654,14 @@ impl NibiDesktopApp {
                 self.kernel_status = KernelStatus::Ready;
                 self.apply_loaded_sessions(sessions);
                 self.reconcile_session_index(cx);
+                self.refresh_worktree_support(cx);
+                if let Some(pending) = self.pending_session_to_open.take()
+                    && self.sessions.iter().any(|session| session.id == pending)
+                {
+                    self.activate_session(pending, cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(first) = self.sessions.first() {
                     let session_id = first.id.clone();
                     self.activate_session(session_id, cx);
@@ -638,6 +689,15 @@ impl NibiDesktopApp {
         self.draft_mode = false;
         self.model_menu_open = false;
         self.draft_model = None;
+        self.worktree_active_creation = None;
+        self.draft_worktree_enabled = false;
+        self.draft_worktree_ref = None;
+        self.worktree_ref_menu_open = false;
+        self.worktree_start_refs = None;
+        self.worktree_start_refs_loading = false;
+        self.worktree_creation_action_error = None;
+        self.selected_worktree_root = None;
+        self.selected_worktree_available = true;
         self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
@@ -689,7 +749,8 @@ impl NibiDesktopApp {
             cx.notify();
             return;
         }
-        self.subscribe_session(session_id, cx);
+        self.subscribe_session(session_id.clone(), cx);
+        self.refresh_selected_worktree_placement(session_id, cx);
         if self.usage_panel_open && self.usage_range == UsageRange::Session {
             self.refresh_usage(cx);
         }
@@ -1048,6 +1109,18 @@ impl NibiDesktopApp {
         self.draft_mode = true;
         self.model_menu_open = false;
         self.draft_model = None;
+        self.pending_composer_restore = None;
+        self.worktree_active_creation = None;
+        self.worktree_action_busy = None;
+        self.worktree_creation_action_error = None;
+        self.worktree_output_expanded = false;
+        self.draft_worktree_enabled = false;
+        self.draft_worktree_ref = None;
+        self.worktree_start_refs = None;
+        self.worktree_start_refs_loading = false;
+        self.worktree_ref_menu_open = false;
+        self.selected_worktree_root = None;
+        self.selected_worktree_available = true;
         self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
@@ -1116,6 +1189,7 @@ impl NibiDesktopApp {
         self.git_generating_message = false;
         self.conversation_subscription = None;
         self.kernel = None;
+        self.worktree_service.kernel_slot().set(None);
         self.kernel_status = KernelStatus::Starting;
         self.host.shutdown_kernel_gracefully(QUIT_KERNEL_GRACE);
     }

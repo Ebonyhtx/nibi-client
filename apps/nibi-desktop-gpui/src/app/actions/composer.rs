@@ -1151,6 +1151,9 @@ impl NibiDesktopApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.worktree_active_creation.is_some() {
+            return;
+        }
         let text = self.composer.read(cx).value().trim().to_string();
         let edit_target = self.editing_query.clone();
         let queue_edit_id = self.editing_queue_item.clone();
@@ -1235,6 +1238,23 @@ impl NibiDesktopApp {
             cx.notify();
             return;
         }
+        let draft_worktree_requested = self.selected_session.is_none()
+            && self.draft_mode
+            && self.draft_worktree_enabled
+            && edit_target.is_none()
+            && queue_edit_id.is_none();
+        if draft_worktree_requested
+            && self.attachments.is_empty()
+            && self
+                .conversation_state
+                .pending_shared_context_id()
+                .is_none()
+            && parse_visible_slash_command(&text, false).is_some()
+        {
+            self.status_notice = Some("在 worktree 中启动任务时不支持 slash 命令。".to_owned());
+            cx.notify();
+            return;
+        }
         if edit_target.is_none()
             && queue_edit_id.is_none()
             && self.attachments.is_empty()
@@ -1267,6 +1287,11 @@ impl NibiDesktopApp {
         };
         if !matches!(self.kernel_status, KernelStatus::Ready) {
             self.status_notice = Some("Rust 内核尚未就绪。".to_owned());
+            cx.notify();
+            return;
+        }
+        if target_session.is_some() && self.selected_worktree_read_only() {
+            self.status_notice = Some("此任务所在的 worktree 已被删除，任务只读。".to_owned());
             cx.notify();
             return;
         }
@@ -1380,6 +1405,63 @@ impl NibiDesktopApp {
                 crate::logging::warn("prompt-history", &format!("保存提示历史失败：{error}"));
             }
         }
+        if draft_worktree_requested {
+            if !self.worktree_support_available {
+                self.status_notice = Some("当前 Agent 版本不支持 worktree cwd。".to_owned());
+                cx.notify();
+                return;
+            }
+            if !self.additional_directories.is_empty() {
+                self.status_notice =
+                    Some("worktree 模式不支持附加目录，请移除附加目录或关闭 worktree。".to_owned());
+                cx.notify();
+                return;
+            }
+            let Some(project_id) = self.draft_worktree_project_id() else {
+                self.status_notice = Some("只能从项目主目录创建 worktree。".to_owned());
+                cx.notify();
+                return;
+            };
+            let selection = model_for_call.as_ref().map(|(provider, model, thought)| {
+                (provider.as_str(), model.as_str(), thought.as_str())
+            });
+            let payload = client.build_create_session_payload(
+                &workspace,
+                &text,
+                selection,
+                &attachment_refs,
+                &[],
+                &mode_for_call,
+                plan_for_call,
+            );
+            let ref_name = self.draft_worktree_ref.clone();
+            let history_before_for_call = history_before.clone();
+            let history_after_for_call = history_after.clone();
+            self.submit_worktree_new_task(
+                project_id,
+                ref_name,
+                payload,
+                text.clone(),
+                history_before_for_call,
+                history_after_for_call,
+                history_changed,
+                window,
+                cx,
+            );
+            return;
+        }
+        let gate_service = self.worktree_service.clone();
+        let gate_session_id = target_session.clone().unwrap_or_default();
+        let gate_cwd = target_session.as_ref().and_then(|session_id| {
+            self.task_index
+                .read_task_cwd(&crate::project_storage::TaskRef {
+                    workspace_path: workspace.to_string_lossy().into_owned(),
+                    workspace_identity: None,
+                    task_id: session_id.clone(),
+                })
+                .ok()
+                .flatten()
+        });
         self.sending = true;
         self.status_notice = None;
         let text_for_clear = text.clone();
@@ -1389,87 +1471,98 @@ impl NibiDesktopApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    match (queue_edit_id, edit_target, target_session) {
-                        (Some(queue_item_id), _, Some(session_id)) => {
-                            let selection =
-                                model_for_call.as_ref().map(|(provider, model, thought)| {
-                                    (provider.as_str(), model.as_str(), thought.as_str())
-                                });
-                            client
-                                .edit_queue_item(
-                                    &session_id,
-                                    &queue_item_id,
-                                    &text_for_call,
-                                    &editor_id_for_call,
-                                    &quotes_for_call,
-                                    selection,
-                                    Some(mode_for_call.as_str()),
-                                    Some(plan_for_call),
-                                )
-                                .map(|_| None)
+                    let run_command = move || -> Result<Option<String>, String> {
+                        match (queue_edit_id, edit_target, target_session) {
+                            (Some(queue_item_id), _, Some(session_id)) => {
+                                let selection =
+                                    model_for_call.as_ref().map(|(provider, model, thought)| {
+                                        (provider.as_str(), model.as_str(), thought.as_str())
+                                    });
+                                client
+                                    .edit_queue_item(
+                                        &session_id,
+                                        &queue_item_id,
+                                        &text_for_call,
+                                        &editor_id_for_call,
+                                        &quotes_for_call,
+                                        selection,
+                                        Some(mode_for_call.as_str()),
+                                        Some(plan_for_call),
+                                    )
+                                    .map(|_| None)
+                            }
+                            (Some(_), _, None) => Err("编辑队列项缺少会话".to_owned()),
+                            (None, Some(target), Some(session_id)) => {
+                                let selection =
+                                    model_for_call.as_ref().map(|(provider, model, thought)| {
+                                        (provider.as_str(), model.as_str(), thought.as_str())
+                                    });
+                                client
+                                    .edit_user_query(
+                                        &session_id,
+                                        (target.row_id, target.entity_id.as_str()),
+                                        &text_for_call,
+                                        Some(&attachment_refs),
+                                        &quotes_for_call,
+                                        selection,
+                                        base_revision,
+                                        &base_log_epoch,
+                                    )
+                                    .map(|_| None)
+                            }
+                            (None, Some(_), None) => Err("编辑重发缺少会话".to_owned()),
+                            (None, None, Some(session_id)) => {
+                                let selection =
+                                    model_for_call.as_ref().map(|(provider, model, thought)| {
+                                        (provider.as_str(), model.as_str(), thought.as_str())
+                                    });
+                                client
+                                    .send_text(
+                                        &session_id,
+                                        &text_for_call,
+                                        &attachment_refs,
+                                        SendTextExtras {
+                                            shared_context_id: shared_context_id.as_deref(),
+                                            held_queue_disposition: held_disposition_for_call
+                                                .as_deref(),
+                                            expected_held_queue_item_ids: expected_ids_for_call
+                                                .as_deref(),
+                                            conversation_quotes: &quotes_for_call,
+                                            requested_delivery: delivery_for_call.as_deref(),
+                                            mode: Some(mode_for_call.as_str()),
+                                            plan_enabled: Some(plan_for_call),
+                                            model_selection: selection,
+                                        },
+                                    )
+                                    .map(|_| None)
+                            }
+                            (None, None, None) => {
+                                let selection =
+                                    model_for_call.as_ref().map(|(provider, model, thought)| {
+                                        (provider.as_str(), model.as_str(), thought.as_str())
+                                    });
+                                client
+                                    .create_session(
+                                        &workspace_for_call,
+                                        &text_for_call,
+                                        selection,
+                                        &attachment_refs,
+                                        &additional_dirs_for_call,
+                                        &mode_for_call,
+                                        plan_for_call,
+                                    )
+                                    .map(Some)
+                            }
                         }
-                        (Some(_), _, None) => Err("编辑队列项缺少会话".to_owned()),
-                        (None, Some(target), Some(session_id)) => {
-                            let selection =
-                                model_for_call.as_ref().map(|(provider, model, thought)| {
-                                    (provider.as_str(), model.as_str(), thought.as_str())
-                                });
-                            client
-                                .edit_user_query(
-                                    &session_id,
-                                    (target.row_id, target.entity_id.as_str()),
-                                    &text_for_call,
-                                    Some(&attachment_refs),
-                                    &quotes_for_call,
-                                    selection,
-                                    base_revision,
-                                    &base_log_epoch,
-                                )
-                                .map(|_| None)
-                        }
-                        (None, Some(_), None) => Err("编辑重发缺少会话".to_owned()),
-                        (None, None, Some(session_id)) => {
-                            let selection =
-                                model_for_call.as_ref().map(|(provider, model, thought)| {
-                                    (provider.as_str(), model.as_str(), thought.as_str())
-                                });
-                            client
-                                .send_text(
-                                    &session_id,
-                                    &text_for_call,
-                                    &attachment_refs,
-                                    SendTextExtras {
-                                        shared_context_id: shared_context_id.as_deref(),
-                                        held_queue_disposition: held_disposition_for_call
-                                            .as_deref(),
-                                        expected_held_queue_item_ids: expected_ids_for_call
-                                            .as_deref(),
-                                        conversation_quotes: &quotes_for_call,
-                                        requested_delivery: delivery_for_call.as_deref(),
-                                        mode: Some(mode_for_call.as_str()),
-                                        plan_enabled: Some(plan_for_call),
-                                        model_selection: selection,
-                                    },
-                                )
-                                .map(|_| None)
-                        }
-                        (None, None, None) => {
-                            let selection =
-                                model_for_call.as_ref().map(|(provider, model, thought)| {
-                                    (provider.as_str(), model.as_str(), thought.as_str())
-                                });
-                            client
-                                .create_session(
-                                    &workspace_for_call,
-                                    &text_for_call,
-                                    selection,
-                                    &attachment_refs,
-                                    &additional_dirs_for_call,
-                                    &mode_for_call,
-                                    plan_for_call,
-                                )
-                                .map(Some)
-                        }
+                    };
+                    if gate_session_id.is_empty() {
+                        run_command()
+                    } else {
+                        gate_service.run_guarded_session_operation(
+                            &gate_session_id,
+                            gate_cwd,
+                            run_command,
+                        )
                     }
                 })
                 .await;

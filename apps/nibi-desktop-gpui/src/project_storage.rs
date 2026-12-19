@@ -1386,3 +1386,530 @@ pub(crate) fn archive_inactive(
     tx.commit().map_err(db_error)?;
     Ok(archived)
 }
+
+// ── 受管 worktree 任务行（W1-08，对齐 Node project-storage/project-repository.ts）──
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectDirectories {
+    pub workspace_path: String,
+    pub project_id: Option<String>,
+    pub additional_directories: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ManagedWorktreeTaskRef {
+    pub task_id: String,
+    pub workspace_path: String,
+    pub workspace_identity: Option<String>,
+    pub project_id: Option<String>,
+    pub title: String,
+    pub archived: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReleaseReservedTaskOutcome {
+    Released,
+    Absent,
+    Kept,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ManagedWorktreeReservation<'a> {
+    pub repo_root: &'a str,
+    pub worktree_root: &'a str,
+}
+
+pub(crate) struct ReserveCreatedTaskInput<'a> {
+    pub task: &'a TaskRef,
+    pub project_id: Option<&'a str>,
+    pub additional_directories: Option<&'a [String]>,
+    pub managed_worktree: Option<ManagedWorktreeReservation<'a>>,
+    pub cwd: Option<&'a str>,
+    pub worktree_root: Option<&'a str>,
+    pub forked_from_task_id: Option<&'a str>,
+}
+
+fn read_project_any_host(
+    conn: &Connection,
+    project_id: &str,
+) -> Result<Option<VirtualProject>, String> {
+    let row = conn
+        .query_row(
+            "SELECT project_id,host_id,name,name_overridden,position,pinned,deleted,created_at,updated_at
+             FROM projects WHERE project_id=?",
+            params![project_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)? != 0,
+                    row.get::<_, i64>(6)? != 0,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, i64>(8)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_error)?;
+    let Some((
+        project_id,
+        host_id,
+        name,
+        name_overridden,
+        position,
+        pinned,
+        deleted,
+        created_at,
+        updated_at,
+    )) = row
+    else {
+        return Ok(None);
+    };
+    let mut roots = Vec::new();
+    let mut statement = conn
+        .prepare(
+            "SELECT root_path,position,is_primary FROM project_roots
+             WHERE project_id=? ORDER BY position,root_path",
+        )
+        .map_err(db_error)?;
+    let rows = statement
+        .query_map(params![project_id], |row| {
+            Ok(ProjectRoot {
+                root_path: row.get(0)?,
+                position: row.get(1)?,
+                is_primary: row.get::<_, i64>(2)? != 0,
+            })
+        })
+        .map_err(db_error)?;
+    for row in rows {
+        roots.push(row.map_err(db_error)?);
+    }
+    Ok(Some(VirtualProject {
+        project_id,
+        host_id,
+        name,
+        name_overridden,
+        position,
+        pinned,
+        deleted,
+        roots,
+        created_at,
+        updated_at,
+    }))
+}
+
+fn parse_execution_directories(raw: &str) -> Result<Vec<String>, String> {
+    let value: Value = serde_json::from_str(raw)
+        .map_err(|_| "project.invalid-execution-directories".to_owned())?;
+    let Some(items) = value.as_array() else {
+        return Err("project.invalid-execution-directories".to_owned());
+    };
+    if items.len() > 256 {
+        return Err("project.invalid-execution-directories".to_owned());
+    }
+    let mut directories = Vec::with_capacity(items.len());
+    for item in items {
+        let directory = item
+            .as_str()
+            .filter(|directory| !directory.is_empty())
+            .ok_or_else(|| "project.invalid-execution-directories".to_owned())?;
+        directories.push(directory.to_owned());
+    }
+    Ok(directories)
+}
+
+fn validate_additional_directories(directories: &[String]) -> Result<(), String> {
+    if directories.len() > 256 || directories.iter().any(String::is_empty) {
+        return Err("project.invalid-execution-directories".to_owned());
+    }
+    Ok(())
+}
+
+/// 解析任务执行目录（`ProjectRepository.resolveSessionDirectories`）。
+pub(crate) fn resolve_directories_conn(
+    conn: &Connection,
+    task: &TaskRef,
+    owner_host_id: &str,
+) -> Result<ProjectDirectories, String> {
+    let key = task.workspace_key();
+    let row = conn
+        .query_row(
+            "SELECT root_path, host_id, project_id, execution_directories
+             FROM tasks WHERE workspace_key=? AND task_id=?",
+            params![key, task.task_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_error)?;
+    let Some((root_path, row_host_id, project_id, execution_directories)) = row else {
+        return Ok(ProjectDirectories {
+            workspace_path: task.workspace_path.clone(),
+            project_id: None,
+            additional_directories: Vec::new(),
+        });
+    };
+    if row_host_id.as_deref() != Some(owner_host_id) {
+        return Err("project.host-mismatch".to_owned());
+    }
+    let workspace_path = root_path.unwrap_or_else(|| task.workspace_path.clone());
+    let project = match project_id.as_deref() {
+        Some(id) => {
+            Some(read_project_any_host(conn, id)?.ok_or_else(|| "project.not-found".to_owned())?)
+        }
+        None => None,
+    };
+    if let Some(project) = project.as_ref()
+        && row_host_id.as_deref() != Some(project.host_id.as_str())
+    {
+        return Err("project.host-mismatch".to_owned());
+    }
+    let is_remote = owner_host_id != "local";
+    if is_remote && (project.is_some() || execution_directories.is_some()) {
+        return Err("project.remote-directories-unsupported".to_owned());
+    }
+    let explicit_directories = match execution_directories.as_deref() {
+        Some(raw) => Some(parse_execution_directories(raw)?),
+        None => None,
+    };
+    let additional_directories = match explicit_directories {
+        Some(directories) => directories,
+        None => project
+            .as_ref()
+            .map(|project| {
+                project
+                    .roots
+                    .iter()
+                    .map(|root| root.root_path.clone())
+                    .filter(|path| path != &workspace_path)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    Ok(ProjectDirectories {
+        workspace_path,
+        project_id: project.map(|project| project.project_id),
+        additional_directories,
+    })
+}
+
+pub(crate) fn read_task_cwd_conn(
+    conn: &Connection,
+    task: &TaskRef,
+    owner_host_id: &str,
+) -> Result<Option<String>, String> {
+    let key = task.workspace_key();
+    let row = conn
+        .query_row(
+            "SELECT root_path, host_id FROM tasks WHERE workspace_key=? AND task_id=?",
+            params![key, task.task_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_error)?;
+    Ok(row.and_then(|(root_path, host_id)| {
+        (host_id.as_deref() == Some(owner_host_id))
+            .then_some(root_path)
+            .flatten()
+    }))
+}
+
+struct InheritedWorktreePlacement {
+    root_path: String,
+    worktree_root: String,
+    execution_directories: Option<String>,
+}
+
+fn read_inherited_worktree_placement(
+    conn: &Connection,
+    workspace_key: &str,
+    host_id: &str,
+    task_id: &str,
+) -> Result<Option<InheritedWorktreePlacement>, String> {
+    let row = conn
+        .query_row(
+            "SELECT root_path,worktree_root,execution_directories FROM tasks
+             WHERE workspace_key=? AND task_id=? AND host_id=?",
+            params![workspace_key, task_id, host_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_error)?;
+    let Some((Some(root_path), Some(worktree_root), execution_directories)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(InheritedWorktreePlacement {
+        root_path,
+        worktree_root,
+        execution_directories,
+    }))
+}
+
+fn assert_managed_worktree_reservation(
+    input: &ReserveCreatedTaskInput<'_>,
+    project: &VirtualProject,
+    host: &str,
+    owner_host_id: &str,
+) -> Result<(), String> {
+    let Some(managed) = input.managed_worktree else {
+        return Ok(());
+    };
+    if input.project_id.is_none() {
+        return Err("project.managed-worktree-project-required".to_owned());
+    }
+    if host != "local" || owner_host_id != "local" || project.host_id != "local" {
+        return Err("project.managed-worktree-local-only".to_owned());
+    }
+    if project.deleted {
+        return Err("project.deleted".to_owned());
+    }
+    if let Some(directories) = input.additional_directories
+        && !directories.is_empty()
+    {
+        return Err("project.managed-worktree-directories-unsupported".to_owned());
+    }
+    let managed_root = std::path::Path::new(managed.repo_root)
+        .join(".nibi")
+        .join("worktrees");
+    if crate::worktree::is_same_path(&managed_root, std::path::Path::new(managed.worktree_root))
+        || !crate::worktree::is_path_inside(
+            &managed_root,
+            std::path::Path::new(managed.worktree_root),
+        )
+    {
+        return Err("project.managed-worktree-invalid".to_owned());
+    }
+    if !crate::worktree::is_path_inside(
+        std::path::Path::new(managed.worktree_root),
+        std::path::Path::new(&input.task.workspace_path),
+    ) {
+        return Err("project.managed-worktree-workspace-outside".to_owned());
+    }
+    if !project.roots.iter().any(|root| {
+        crate::worktree::is_path_inside(
+            std::path::Path::new(managed.repo_root),
+            std::path::Path::new(&root.root_path),
+        )
+    }) {
+        return Err("project.managed-worktree-project-mismatch".to_owned());
+    }
+    Ok(())
+}
+
+/// 在创建会话命令发出之前写入任务预留行（`reserveCreatedTask`）。
+pub(crate) fn reserve_created_task_tx(
+    tx: &rusqlite::Transaction<'_>,
+    owner_host_id: &str,
+    input: &ReserveCreatedTaskInput<'_>,
+) -> Result<ProjectDirectories, String> {
+    if input.cwd.is_some() != input.worktree_root.is_some() {
+        return Err("project.worktree-placement-incomplete".to_owned());
+    }
+    let key = input.task.workspace_key();
+    let host = ensure_host(tx, &key, Some(owner_host_id))?;
+    if host != owner_host_id {
+        return Err("project.cross-host-move".to_owned());
+    }
+    let placement = match (input.cwd, input.worktree_root) {
+        (Some(cwd), Some(worktree_root)) => Some((cwd, worktree_root)),
+        _ => None,
+    };
+    let inherited = if placement.is_none()
+        && let Some(forked_from) = input.forked_from_task_id
+    {
+        read_inherited_worktree_placement(tx, &key, &host, forked_from)?
+    } else {
+        None
+    };
+    let exists = tx
+        .query_row(
+            "SELECT 1 FROM tasks WHERE workspace_key=? AND task_id=?",
+            params![key, input.task.task_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(db_error)?
+        .is_some();
+    if !exists {
+        let project = match input.project_id {
+            Some(project_id) => Some(
+                read_project_any_host(tx, project_id)?
+                    .ok_or_else(|| "project.not-found".to_owned())?,
+            ),
+            None => None,
+        };
+        if let Some(project) = project.as_ref() {
+            if project.deleted && input.additional_directories.is_none() {
+                return Err("project.deleted".to_owned());
+            }
+            if project.host_id != host {
+                return Err("project.cross-host-move".to_owned());
+            }
+            assert_managed_worktree_reservation(input, project, &host, owner_host_id)?;
+            if (placement.is_some() || inherited.is_some()) && host != "local" {
+                return Err("project.managed-worktree-local-only".to_owned());
+            }
+        } else if input.managed_worktree.is_some() || placement.is_some() {
+            return Err("project.managed-worktree-project-required".to_owned());
+        }
+        if let Some(project) = project.as_ref()
+            && input.managed_worktree.is_none()
+            && placement.is_none()
+            && inherited.is_none()
+            && input.additional_directories.is_none()
+            && !project
+                .roots
+                .iter()
+                .any(|root| root.root_path == input.task.workspace_path)
+        {
+            return Err("project.cwd-not-in-roots".to_owned());
+        }
+        if host != "local" && input.additional_directories.is_some() {
+            return Err("project.remote-directories-unsupported".to_owned());
+        }
+        let execution_directories = match input.additional_directories {
+            Some(directories) => {
+                validate_additional_directories(directories)?;
+                Some(
+                    serde_json::to_string(directories)
+                        .map_err(|error| format!("序列化执行目录失败：{error}"))?,
+                )
+            }
+            None => {
+                if input.managed_worktree.is_some() {
+                    Some("[]".to_owned())
+                } else {
+                    inherited
+                        .as_ref()
+                        .and_then(|inherited| inherited.execution_directories.clone())
+                }
+            }
+        };
+        let root_path = placement
+            .map(|(cwd, _)| cwd.to_owned())
+            .or_else(|| {
+                inherited
+                    .as_ref()
+                    .map(|inherited| inherited.root_path.clone())
+            })
+            .unwrap_or_else(|| input.task.workspace_path.clone());
+        let worktree_root = placement
+            .map(|(_, worktree_root)| worktree_root.to_owned())
+            .or_else(|| {
+                inherited
+                    .as_ref()
+                    .map(|inherited| inherited.worktree_root.clone())
+            });
+        tx.execute(
+            "INSERT INTO tasks(workspace_key,workspace_path,workspace_identity,task_id,created_at,updated_at,
+                               host_id,root_path,project_id,handoff_pending,execution_directories,worktree_root)
+             VALUES(?,?,?,?,0,0,?,?,?,?,?,?)",
+            params![
+                key,
+                input.task.workspace_path,
+                input.task.workspace_identity,
+                input.task.task_id,
+                host,
+                root_path,
+                input.project_id,
+                OWNERSHIP_DECIDED,
+                execution_directories,
+                worktree_root,
+            ],
+        )
+        .map_err(db_error)?;
+    }
+    resolve_directories_conn(tx, input.task, owner_host_id)
+}
+
+/// 撤销尚未成为真实任务的预留行（`releaseReservedTask`）。
+pub(crate) fn release_reserved_task_tx(
+    tx: &rusqlite::Transaction<'_>,
+    owner_host_id: &str,
+    task: &TaskRef,
+) -> Result<ReleaseReservedTaskOutcome, String> {
+    let key = task.workspace_key();
+    let row = tx
+        .query_row(
+            "SELECT host_id, cli_created_at FROM tasks WHERE workspace_key=? AND task_id=?",
+            params![key, task.task_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<i64>>(1)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_error)?;
+    let Some((host_id, cli_created_at)) = row else {
+        return Ok(ReleaseReservedTaskOutcome::Absent);
+    };
+    if host_id.as_deref() != Some(owner_host_id) || cli_created_at.is_some() {
+        return Ok(ReleaseReservedTaskOutcome::Kept);
+    }
+    tx.execute(
+        "DELETE FROM tasks WHERE workspace_key=? AND task_id=?",
+        params![key, task.task_id],
+    )
+    .map_err(db_error)?;
+    Ok(ReleaseReservedTaskOutcome::Released)
+}
+
+pub(crate) fn list_tasks_by_worktree_conn(
+    conn: &Connection,
+    owner_host_id: &str,
+    worktree_root: &str,
+) -> Result<Vec<ManagedWorktreeTaskRef>, String> {
+    let mut statement = conn
+        .prepare(
+            "SELECT task_id,workspace_path,workspace_identity,project_id,cli_title,title,archived
+             FROM tasks
+             WHERE host_id=? AND worktree_root=? AND deleted=0 AND coalesce(cli_deleted,0)=0
+             ORDER BY cli_updated_at DESC,task_id",
+        )
+        .map_err(db_error)?;
+    let rows = statement
+        .query_map(params![owner_host_id, worktree_root], |row| {
+            let cli_title: Option<String> = row.get(4)?;
+            let title: Option<String> = row.get(5)?;
+            let title = cli_title
+                .filter(|value| !value.is_empty())
+                .or(title)
+                .unwrap_or_default();
+            Ok(ManagedWorktreeTaskRef {
+                task_id: row.get(0)?,
+                workspace_path: row.get(1)?,
+                workspace_identity: row.get(2)?,
+                project_id: row.get(3)?,
+                title,
+                archived: row.get::<_, i64>(6)? != 0,
+            })
+        })
+        .map_err(db_error)?;
+    let mut tasks = Vec::new();
+    for row in rows {
+        tasks.push(row.map_err(db_error)?);
+    }
+    Ok(tasks)
+}

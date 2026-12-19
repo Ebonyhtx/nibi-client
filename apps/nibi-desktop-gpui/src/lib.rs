@@ -42,3 +42,5 @@ mod theme;
 mod usage;
 mod workflows;
 mod workspace;
+mod worktree;
+mod worktree_service;

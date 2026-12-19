@@ -69,10 +69,10 @@
 |---|---|---|
 | GPUI 规模 | 约 32,459 行 Rust / 26 个源文件；`app.rs` 18,787 行 | `apps/nibi-desktop-gpui/src` |
 | 前向协议 | 95 个 dispatch endpoint 中调用 42 个（44%） | `kernel/crates/protocol-nibi/src/server.rs:725-1127` |
-| V4 命令 | 36 个全部有包装；W1-07 已补齐发送/编辑/目标/停止/队列的交付、模型、模式、引用与执行 ID 字段，worktree 字段留 W1-08 | `schema/nibi-commands.json`、`kernel.rs` |
+| V4 命令 | 36 个全部有包装；W1-07 已补齐发送/编辑/目标/停止/队列的交付、模型、模式、引用与执行 ID 字段；W1-08 已补齐 `createSession.cwd/worktreeCreation` 与 `forkAssistant.targetCwd`（含 `baseRevision`/`baseLogEpoch`/`sessionId` 信封） | `schema/nibi-commands.json`、`kernel.rs` |
 | 反向请求 | 基线 19 个中只应答 2 个；W1-01/W1-02 已由路由器统一应答或显式拒绝（pending/超时/取消） | `src/reverse.rs`、`src/credentials.rs` |
 | 出站通知 | 基线只处理 storageState/frame；W0-08 已补 lifecycle/telemetry；W1-01 增加反向取消通知消费 | `kernel.rs`、`notifications.rs`、`reverse.rs` |
-| 测试 | 171 个 `#[test]`（168 active、3 ignored）+ fake-kernel 契约 5 项 | 各模块测试；无 UI 状态/异步测试（W1-07 起含 attachment_upload 5 项、prompt_history 3 项、model 推导 1 项；W1-06 起含 workspace 持久化 6 项、W1-04 起含 task_index 10 项、W1-03 起含 app_control 7 项、W1-05 起含 task_groups 2 项与项目/未读/自动归档/搜索用例） |
+| 测试 | 184 个 `#[test]`（181 active、3 ignored）+ fake-kernel 契约 6 项 | 各模块测试；无 UI 状态/异步测试（W1-08 起含 worktree 6 项 + worktree_service 7 项；W1-07 起含 attachment_upload 5 项、prompt_history 3 项、model 推导 1 项；W1-06 起含 workspace 持久化 6 项、W1-04 起含 task_index 10 项、W1-03 起含 app_control 7 项、W1-05 起含 task_groups 2 项与项目/未读/自动归档/搜索用例） |
 | CI | 基线仅 Windows；W0-11 已扩为 Windows/macOS/Linux `fmt/clippy/test/build --locked` + supply-chain（cargo deny/audit、test-support 门禁），path filter 纳入内核协议/共享契约 | `.github/workflows/gpui-desktop.yml` |
 | 原生壳 | 无单实例/深链/托盘/通知/菜单/快捷键/多窗口/日志/崩溃/更新器 | `main.rs` 仅一个窗口 |
 | Windows 形态 | 无 `windows_subsystem`、无图标/版本/AUMID、内核 spawn 未隐藏控制台 | `main.rs`、`kernel.rs` |
@@ -85,7 +85,7 @@
 ### 2.1 主要阻塞与优先级
 
 1. **P0 阻塞**：Host 服务层与反向请求路由缺失；任务索引/项目/分组/未读无法落地；Windows 可执行形态/单实例/深链/退出清理空白；WebView 宿主未验证。
-2. **P1 缺口**：完整设置/多语言、插件市场与扩展宿主、MCP Apps、自动化调度、会话分享、终端、受管 Worktree、PDF/Office 预览、自动更新/安装器。
+2. **P1 缺口**：完整设置/多语言、插件市场与扩展宿主、MCP Apps、自动化调度、会话分享、终端、PDF/Office 预览、自动更新/安装器。
 3. **P2 缺口**：远程工作区（SSH/WSL/Docker/Source Server）、手机远控 Relay V2、Bot 渠道、云内容/场景、多窗口/性能遥测。
 4. **高风险决策**：WebView2 集成方案；Node sidecar 过渡范围与零 Node 目标；数据目录/任务索引与旧桌面兼容；流式渲染性能；unsigned beta 下的更新信任。
 
@@ -136,7 +136,7 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | H06 | 任务索引/项目/分组/未读 | `tasks-index.sqlite`、项目 CRUD/多根、分组、置顶/归档/未读/自动归档、搜索、元数据同步 | [ ] |
 | H07 | 文件/媒体/Watcher/预览 | 文件树懒加载、`.nibiignore` 搜索、Git 装饰、路径边界/符号链接防护、预览 512KB、Office/PDF/媒体、外部打开/另存/在文件夹显示 | [~] |
 | H08 | Git 与 Checkpoint | 状态/diff/暂存/丢弃/分支/比较/提交图/推送/拉取/checkpoint/逐轮回退边界 | [~] |
-| H09 | Worktree 管理 | 新建任务 worktree、分叉、失败重试/继续/忽略、列表/清理/prune/reaper、HostQuitBlocker、DB worktree_root | [ ] |
+| H09 | Worktree 管理 | 新建任务 worktree、分叉、失败重试/继续/忽略、列表/清理/prune/reaper、HostQuitBlocker、DB worktree_root | [x] |
 | H10 | 终端 | PTY（Windows ConPTY + Unix PTY）、多 tab、resize、退出清理、工作区隔离、Shell 探测、链接、主题 | [ ] |
 | H11 | 自动化调度 | Cron 规则、automation repo、调度循环、Run Now、20 上限事务、派发重试、目标 session、Bot 投递 | [ ] |
 | H12 | 附件上传与传输 | begin/chunk/commit/abort、attachmentStat/previewSource、本地零拷贝、远端暂存、PDF 分页、进度/重试/并发 2 | [~] |
@@ -202,7 +202,7 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | W1-05 | 项目/分组/未读/自动归档 | 项目 CRUD/多根、分组 CRUD/拖拽、置顶/归档、未读权威与查看态、自动归档含取消归档例外、删除全部归档、任务搜索 | W1-04 | [x] |
 | W1-06 | 工作区选择与最近项目 | 原生目录选择、首次启动引导、最近项目/最后会话持久化、移除最近项目、写回 `setting.json` | W0-02 | [x] |
 | W1-07 | Composer 完整化 | 拖拽入窗；附件上传事务/状态机/进度/重试/取消/并发；PDF 分块与页引用；rich chips/@；提示历史；补齐 10 个命令缺失字段 | W1-01/W0-08 | [x] |
-| W1-08 | 受管 Worktree | `createSession.cwd/worktreeCreation`、`forkAssistant.targetCwd`、创建失败重试/继续/忽略、worktree 面板/list/remove/prune、HostQuitBlocker、worktree_root | W1-04 | [ ] |
+| W1-08 | 受管 Worktree | `createSession.cwd/worktreeCreation`、`forkAssistant.targetCwd`、创建失败重试/继续/忽略、worktree 面板/list/remove/prune、HostQuitBlocker、worktree_root | W1-04 | [x] |
 | W1-09 | 终端 PTY | Windows ConPTY / Unix PTY；多 tab、resize、输入、退出清理、工作区隔离、Shell 探测、链接、主题 | W0-01 | [ ] |
 | W1-10 | 文件/Git/预览深化 | 文件重命名/删除/搜索；Git 丢弃/推送/拉取/日志/checkpoint；PDF/DOCX/XLSX/图片/媒体基础预览；文件链接行号 | W0-01 | [ ] |
 | W1-11 | 会话生命周期与订阅可靠性 | `session/lifecycle/getState/ensureReady/stop`；idle 回收；会话来源；未读联动；重连后水位恢复 | W0-08/W1-04 | [ ] |
@@ -441,3 +441,4 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 2026-12-20 | W1-03 AppControl 协议完成 | 新增 `src/app_control.rs`：7 个 `appControl/*` 严格信封/输入校验（未知字段、非规范标识符、相对工作区路径即 `invalid_input`）、按 `(callerSessionId, requestId)` 的 4096 条幂等回执（同指纹重放/不同指纹 `conflict`/容量满保旧）、`cancel` 在途取消与 60 s 超时、`AppControlBridge` 异步投递 UI 线程不阻塞读取线程；`TaskIndex` 增 `task_record`（排除 `deleted`/`cli_deleted`）与 `read_projects`（Node `projects` 表；未迁移库投影当前工作区为 Node `legacy-single-root:` SHA-256 项目 id）；`listProjects`（标题/id 过滤）、`openSession`（归档目标 `project.task-not-found`，未归档激活会话并回 `uiTarget:"gpui-main-window"`）、`setSessionArchived`/`setSessionPinned`（任务索引权威，结果 applied/unknown）、`sessionArchived`（归档事实，未知 `forbidden`）、`sessionCreated`（匹配当前工作区时异步 `session/list` 刷新+同步）与 `cancel` 接入 UI 线程动作；`Host` 装配 dispatcher，`KernelClient` 增 dispatcher/router 启动入口；fake-kernel 新增 `app_control_bridge_routes_kernel_reverse_request` 全链路用例；见 `docs/desktop/gpui-app-control.md`；`cargo fmt`/`clippy --all-targets -D warnings`/`test --locked` 通过（153 passed / 3 ignored；fake-kernel 5 passed） |
 | 2026-12-20 | W1-05 项目/分组/未读/自动归档完成 | 新增 `src/project_storage.rs`（Node `projectStorage` 0005–0009 迁移与精确 checksum `schema_migration` 账本、`0001_projects` 别名、`reconcileLegacy`、`lastWorkspaceSession` 项目/远端 entry/default 清理、项目多根 CRUD/主根/置顶/重排/软删恢复/任务迁移、`archive_inactive`）与 `src/task_groups.rs`（分组 CRUD/颜色/顺序/成员/移动/ungroup、`task_group_admissions` cron 默认组防回组、`projectGroupedRows` 等价投影）；`TaskIndex` 增 `projects/save_project/delete_project/reorder_projects/move_task_to_project/group_structure/save_group/ungroup_tasks/move_group_node/admit_group_tasks/archive_inactive/unread_at/set_unread/clear_unread_if_matches/set_searchable_text/search_tasks/workspace_path`；`sync_sessions` 补齐项目归属/CLI 列/Node meta 合并保留 `cronAutomationId`/阶段映射/cron 归组；`src/app/actions/tasks.rs` 接入组织面板动作与 gpui 拖拽、未读标记/打开清未读、自动归档调度（5 分钟+启动+设置变更补扫、非终态任务保护、`unarchived_at` 例外）、归档筛选删除全部（确认栏/后台逐个 `deleteSession`/tombstone/失败计数）、正文搜索索引与摘要；`render.rs` 接入「项目与分组…」管理面板（项目多根表单/分组表单/拖拽落点）、侧栏分组视图切换/置顶区分组/空组/未读 `•`/正文命中与摘要/设置自动归档开关与天数/删除确认栏；迁移 0005–0009 账本使 Node 再打开幂等；见 `docs/desktop/gpui-task-index.md`、`docs/desktop/gpui-task-organization.md`；`cargo fmt`/`clippy --all-targets -D warnings`/`test --locked` 通过（159 passed / 3 ignored；fake-kernel 5 passed）|
 | 2026-12-20 | W1-07 Composer 完整化完成 | 新增 `src/attachment_upload.rs`（20 MiB/64 片/384 KiB 分块、sha256、`begin/chunk/commit/abort` 续传/取消事务、PDF `%PDF-`/大小校验、transient 错误黑名单）与 `src/prompt_history.rs`（30 条/末尾去重/↑↓ 状态机、按工作区原子持久化到 `<config_dir>/gpui-prompt-history.json`）；`PendingAttachment` 扩为 Ready/Queued/Uploading/Committing/Failed 状态机（内联图片/长文本走 V4 上传，并发 2，500ms 自动重试 1 次 + 手动重试，删除即取消 abort）；`composer.rs` 接入附件队列/事件监听/拖拽/Clipboard 长文本与 Ctrl+Cmd+V/发送门禁；`render.rs` 附属附件状态 chips（进度/失败/重试/移除）、对话 pane 根节点统一 OS drop + drag_over、composer 捕获 ↑↓ 提示历史与粘贴键；`kernel.rs` 补齐 `sendText`（requestedDelivery/modelSelection/mode/planEnabled）、`createSession.firstInput`（mode/planEnabled）、`editUserQuery`（conversationQuotes/modelSelection/attachments 三态）、`editQueueItem`（conversationQuotes/modelSelection/mode/planEnabled）、`sendGoalCommand`（modelSelection/mode/planEnabled）、`sendQueuedNow`（modelSelection）、`stop`（expectedForegroundExecutionId 取 `control.activeWorks`）及 `v4/attachment/*` RPC；PDF 内嵌分页渲染/页引用 UI 按计划归 W1-10，worktree 字段归 W1-08；见 `docs/desktop/gpui-composer.md`；`cargo fmt`/`clippy --all-targets -D warnings`/`test --locked` 通过（168 passed / 3 ignored；fake-kernel 5 passed，含新字段契约断言） |
+| 2026-12-20 | W1-08 受管 Worktree 完成 | 新增 `src/worktree.rs`（受管布局 `<dataBaseDir>/.nibi/worktrees/<4位hex>/<repo>`、Git adapter 隔离环境/超时/输出上限、`worktree add --detach`、`carryChanges` staged/unstaged/untracked 与 `.worktreeinclude` 拷贝及失败仅回滚本次 bucket、dirty 拒绝、`listStartRefs`、`prune`、启动期孤儿回收）与 `src/worktree_service.rs`（`WorktreeKernel` 解耦、`KernelSlot`、`WorktreeRemovalGate` 删除租约 + settle + RAII、修复/对账 `v4/commands/query`、`session/releaseUnderDirectory`、创建失败重试/不使用 worktree 继续/放弃恢复草稿、分叉 `targetCwd`、列表/删除/prune/回收）；`project_storage.rs` 增任务预留/撤销/按 worktree 查询并对齐 `resolveDirectories`；`kernel.rs` 增 `runtime/capabilities`/`v4/commands/query`/`session/releaseUnderDirectory`/`send_v4_command_raw` 与 `build_create_session_payload`；`app/actions/worktree.rs` + `render.rs` 接入 composer worktree 开关与起点面板、顶栏「分叉到 worktree」、侧栏创建记录、创建视图/管理面板/退出确认浮层、只读横幅与工作区/组织面板入口；会话发送/分叉/冷订阅经删除门禁；`tests/fake_kernel_contract.rs` 增 worktree 契约用例（capabilities/releaseUnderDirectory/commands query/forkAssistant targetCwd/baseRevision/baseLogEpoch）；见 `docs/desktop/gpui-worktree.md`；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked` 通过（181 passed / 3 ignored；fake-kernel 6 passed） |

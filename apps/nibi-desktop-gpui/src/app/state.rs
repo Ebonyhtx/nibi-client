@@ -273,6 +273,34 @@ pub struct NibiDesktopApp {
     pub(super) active_attachment_uploads: usize,
     pub(super) prompt_history: Vec<String>,
     pub(super) prompt_history_index: Option<usize>,
+    pub(super) pending_composer_restore: Option<String>,
+    pub(super) pending_session_to_open: Option<String>,
+    pub(super) worktree_service: Arc<WorktreeService>,
+    pub(super) worktree_creations: Vec<ManagedWorktreeCreation>,
+    pub(super) worktree_active_creation: Option<String>,
+    pub(super) worktree_action_busy: Option<String>,
+    pub(super) worktree_creation_action_error: Option<String>,
+    pub(super) worktree_output_expanded: bool,
+    pub(super) draft_worktree_enabled: bool,
+    pub(super) draft_worktree_ref: Option<String>,
+    pub(super) worktree_support_available: bool,
+    pub(super) worktree_start_refs: Option<ManagedWorktreeStartRefs>,
+    pub(super) worktree_start_refs_loading: bool,
+    pub(super) worktree_ref_menu_open: bool,
+    pub(super) worktree_panel_open: bool,
+    pub(super) worktree_panel_project_id: Option<String>,
+    pub(super) worktree_panel_project_name: String,
+    pub(super) worktree_panel_groups: Vec<crate::worktree::ManagedWorktreeGroup>,
+    pub(super) worktree_panel_loading: bool,
+    pub(super) worktree_panel_error: Option<String>,
+    pub(super) worktree_panel_busy_path: Option<String>,
+    pub(super) worktree_panel_prune_busy: bool,
+    pub(super) worktree_panel_confirm_delete: Option<String>,
+    pub(super) worktree_panel_row_errors: BTreeMap<String, String>,
+    pub(super) worktree_quit_confirm: bool,
+    pub(super) worktree_quit_allow: bool,
+    pub(super) selected_worktree_root: Option<String>,
+    pub(super) selected_worktree_available: bool,
     pub(super) additional_directories: Vec<PathBuf>,
     pub(super) pending_quotes: Vec<PendingQuote>,
     pub(super) quote_comment_input: Entity<TextareaState>,
@@ -514,6 +542,24 @@ impl NibiDesktopApp {
         let task_index = task_index::load_task_index(&workspace);
         let prompt_history = crate::prompt_history::load_entries(&workspace);
         let (attachment_upload_tx, attachment_upload_rx) = smol::channel::unbounded();
+        let shell_paths = crate::paths::ShellPaths::resolve();
+        let worktree_data_base = shell_paths
+            .as_ref()
+            .map(|paths| paths.data_base().to_path_buf())
+            .unwrap_or_else(|| workspace.clone());
+        let worktree_db_path = shell_paths
+            .as_ref()
+            .map(|paths| paths.tasks_index_sqlite())
+            .unwrap_or_else(|| workspace.join("tasks-index.sqlite"));
+        let worktree_kernel_slot = crate::worktree_service::KernelSlot::new();
+        let (worktree_event_tx, worktree_event_rx) = smol::channel::unbounded();
+        let worktree_service = WorktreeService::new(
+            worktree_data_base,
+            worktree_db_path,
+            worktree_kernel_slot,
+            worktree_event_tx,
+            true,
+        );
         let initial_file_dir = workspace.clone();
         let mut app = Self {
             workspace,
@@ -778,6 +824,34 @@ impl NibiDesktopApp {
             active_attachment_uploads: 0,
             prompt_history,
             prompt_history_index: None,
+            pending_composer_restore: None,
+            pending_session_to_open: None,
+            worktree_service,
+            worktree_creations: Vec::new(),
+            worktree_active_creation: None,
+            worktree_action_busy: None,
+            worktree_creation_action_error: None,
+            worktree_output_expanded: false,
+            draft_worktree_enabled: false,
+            draft_worktree_ref: None,
+            worktree_support_available: false,
+            worktree_start_refs: None,
+            worktree_start_refs_loading: false,
+            worktree_ref_menu_open: false,
+            worktree_panel_open: false,
+            worktree_panel_project_id: None,
+            worktree_panel_project_name: String::new(),
+            worktree_panel_groups: Vec::new(),
+            worktree_panel_loading: false,
+            worktree_panel_error: None,
+            worktree_panel_busy_path: None,
+            worktree_panel_prune_busy: false,
+            worktree_panel_confirm_delete: None,
+            worktree_panel_row_errors: BTreeMap::new(),
+            worktree_quit_confirm: false,
+            worktree_quit_allow: false,
+            selected_worktree_root: None,
+            selected_worktree_available: true,
             additional_directories: Vec::new(),
             pending_quotes: Vec::new(),
             quote_comment_input,
@@ -820,6 +894,9 @@ impl NibiDesktopApp {
         }
         app.spawn_app_control_listener(app_control_inbox, cx);
         app.spawn_attachment_upload_listener(attachment_upload_rx, cx);
+        app.spawn_worktree_listener(worktree_event_rx, cx);
+        app.spawn_worktree_reaper(cx);
+        app.install_worktree_quit_guard(window, cx);
         app.handle_launch_request(pending_launch, cx);
         app
     }

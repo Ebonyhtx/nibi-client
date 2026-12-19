@@ -777,6 +777,16 @@ impl TaskIndex {
         )
     }
 
+    pub fn read_task_cwd(
+        &self,
+        task: &crate::project_storage::TaskRef,
+    ) -> Result<Option<String>, String> {
+        let Some(store) = self.store.as_ref() else {
+            return Err(self.unavailable_error());
+        };
+        crate::project_storage::read_task_cwd_conn(&store.conn, task, "local")
+    }
+
     pub fn group_structure(&self) -> Result<crate::task_groups::TaskGroupStructure, String> {
         let Some(store) = self.store.as_ref() else {
             return Err(self.unavailable_error());

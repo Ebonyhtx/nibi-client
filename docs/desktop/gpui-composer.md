@@ -48,7 +48,7 @@
 | `sendQueuedNow` | `modelSelection`（当前会话模型/思考档位） |
 | `stop` | `expectedForegroundExecutionId`（取快照 `control.activeWorks[].foregroundExecutionId`，防止迟到 stop 误杀后续执行） |
 
-`createSession.cwd/worktreeCreation` 与 `forkAssistant.targetCwd` 属 W1-08 受管 Worktree，未在本切片改动。`createSelectionSideSession.firstInput` 仍只传文本（模型沿用父 runtime 继承）。
+`createSession.cwd/worktreeCreation` 与 `forkAssistant.targetCwd` 已由 W1-08 受管 Worktree 补齐（见 [`gpui-worktree.md`](gpui-worktree.md)）。`createSelectionSideSession.firstInput` 仍只传文本（模型沿用父 runtime 继承）。
 
 ## 5. 提示历史
 

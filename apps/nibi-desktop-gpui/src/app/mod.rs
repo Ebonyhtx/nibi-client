@@ -85,6 +85,13 @@ use crate::workflows::{
     parse_workflow_runs, saved_workflow_args_to_json,
 };
 use crate::workspace;
+use crate::worktree::{
+    ManagedWorktreeError, ManagedWorktreeStartRefs, RemoveManagedWorktreeResult,
+};
+use crate::worktree_service::{
+    CreationPhase, ForkToWorktreeRequest, ManagedWorktreeCreation,
+    ManagedWorktreeCreationSettlement, StartNewTaskRequest, WorktreeService, WorktreeServiceEvent,
+};
 use smol::channel::Receiver;
 
 #[derive(Debug, Clone)]

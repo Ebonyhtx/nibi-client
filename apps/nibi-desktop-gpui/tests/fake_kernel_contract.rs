@@ -20,7 +20,7 @@ use base64::engine::general_purpose::STANDARD;
 use nibi_desktop_gpui::app_control::{
     AppControlAction, AppControlBridge, AppControlDispatcher, ok_result,
 };
-use nibi_desktop_gpui::kernel::{KernelClient, KernelEvent, SendTextExtras};
+use nibi_desktop_gpui::kernel::{CommandQueryResult, KernelClient, KernelEvent, SendTextExtras};
 use nibi_desktop_gpui::reverse::ReverseRouter;
 use serde_json::{Value, json};
 use smol::channel::Receiver;
@@ -52,6 +52,10 @@ fn main() -> ExitCode {
         (
             "app_control_bridge_routes_kernel_reverse_request",
             app_control_bridge_routes_kernel_reverse_request,
+        ),
+        (
+            "worktree_contract_capabilities_release_and_command_query",
+            worktree_contract_capabilities_release_and_command_query,
         ),
     ];
     let mut failures = 0usize;
@@ -513,6 +517,92 @@ fn protocol_round_trip_frames_fragments_deltas_reverse_requests_and_cas() {
     let _ = std::fs::remove_dir_all(&workspace);
 }
 
+fn worktree_contract_capabilities_release_and_command_query() {
+    let workspace = temp_workspace("worktree", json!({"scenario": "worktree"}));
+    let binary = std::env::current_exe().expect("current exe");
+    let client = KernelClient::spawn_with_binary(&binary, &workspace).expect("spawn fake kernel");
+
+    let capabilities = client.runtime_capabilities().expect("runtime capabilities");
+    assert_eq!(capabilities["worktreeCwd"], json!(true));
+
+    let released = client
+        .release_sessions_under_directory("/data/.nibi/worktrees/0a1f/repo")
+        .expect("release under directory");
+    assert_eq!(released.released, vec!["s0".to_owned()]);
+    assert!(released.busy.is_empty());
+    let last_release = client
+        .request("test/lastRelease", json!({}))
+        .expect("last release");
+    assert_eq!(
+        last_release["directory"],
+        json!("/data/.nibi/worktrees/0a1f/repo")
+    );
+
+    let query = client
+        .query_command_result(Some("parent-1"), "cmd-unknown")
+        .expect("query unknown");
+    assert_eq!(query, CommandQueryResult::Unknown);
+
+    let ack = client
+        .send_v4_command_raw(
+            "cmd-fork",
+            Some("parent-1"),
+            "forkAssistant",
+            json!({
+                "target": {"rowId": 3, "entityId": "entity-3"},
+                "targetCwd": {
+                    "cwd": "/data/.nibi/worktrees/0a1f/repo",
+                    "childSessionId": "child-1",
+                    "worktreeCreation": {
+                        "path": "/data/.nibi/worktrees/0a1f/repo",
+                        "sha": "abc123",
+                        "ref": "main",
+                        "output": "created"
+                    }
+                }
+            }),
+            Some(9),
+            Some("epoch-7"),
+        )
+        .expect("fork assistant with worktree");
+    assert_eq!(ack["status"], json!("accepted"));
+    assert_eq!(ack["result"]["sessionId"], json!("child-1"));
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last command");
+    assert_eq!(last["type"], json!("forkAssistant"));
+    assert_eq!(last["sessionId"], json!("parent-1"));
+    assert_eq!(last["baseRevision"], json!(9));
+    assert_eq!(last["baseLogEpoch"], json!("epoch-7"));
+    assert_eq!(
+        last["payload"]["targetCwd"]["worktreeCreation"]["ref"],
+        json!("main")
+    );
+
+    let busy_workspace = temp_workspace("release-busy", json!({"scenario": "release-busy"}));
+    let busy_client =
+        KernelClient::spawn_with_binary(&binary, &busy_workspace).expect("spawn busy fake");
+    let busy = busy_client
+        .release_sessions_under_directory("/data/.nibi/worktrees/0b2c/repo")
+        .expect("release busy");
+    assert!(busy.released.is_empty());
+    assert_eq!(busy.busy, vec!["s1".to_owned()]);
+
+    let accepted_workspace =
+        temp_workspace("query-accepted", json!({"scenario": "query-accepted"}));
+    let accepted_client =
+        KernelClient::spawn_with_binary(&binary, &accepted_workspace).expect("spawn query fake");
+    match accepted_client
+        .query_command_result(Some("parent-1"), "cmd-accepted")
+        .expect("query accepted")
+    {
+        CommandQueryResult::Ack(ack) => {
+            assert_eq!(ack["result"]["sessionId"], json!("queried-session"));
+        }
+        other => panic!("expected ack, got {other:?}"),
+    }
+}
+
 fn generate_text_timeout_cancel_and_graceful_shutdown() {
     let workspace = temp_workspace(
         "timeout",
@@ -726,6 +816,7 @@ struct FakeState {
     operations: BTreeMap<String, bool>,
     last_generate: Option<Value>,
     last_command: Option<Value>,
+    last_release: Option<Value>,
 }
 
 fn run_fake_kernel() {
@@ -741,6 +832,7 @@ fn run_fake_kernel() {
         operations: BTreeMap::new(),
         last_generate: None,
         last_command: None,
+        last_release: None,
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -926,6 +1018,49 @@ fn handle_fake_request(
                 state.last_command.clone().unwrap_or(Value::Null),
             );
         }
+        "runtime/capabilities" => {
+            respond(
+                stdout,
+                id,
+                json!({"worktreeCwd": state.scenario != "no-worktree"}),
+            );
+        }
+        "session/releaseUnderDirectory" => {
+            state.last_release = Some(params.clone());
+            if state.scenario == "release-busy" {
+                respond(stdout, id, json!({"released": [], "busy": ["s1"]}));
+            } else {
+                respond(stdout, id, json!({"released": ["s0"], "busy": []}));
+            }
+        }
+        "v4/commands/query" => {
+            if state.scenario == "query-accepted" {
+                respond(
+                    stdout,
+                    id,
+                    json!({"results": [{
+                        "key": "query-key",
+                        "result": {
+                            "status": "accepted",
+                            "result": {"type": "createSession", "sessionId": "queried-session"}
+                        }
+                    }]}),
+                );
+            } else {
+                respond(
+                    stdout,
+                    id,
+                    json!({"results": [{"key": "query-key", "result": "unknown"}]}),
+                );
+            }
+        }
+        "test/lastRelease" => {
+            respond(
+                stdout,
+                id,
+                state.last_release.clone().unwrap_or(Value::Null),
+            );
+        }
         "v4/conversation/subscribe" => {
             let topic = params["topic"].as_str().unwrap_or_default();
             if topic.starts_with("sessions-index/") {
@@ -988,10 +1123,30 @@ fn handle_fake_request(
                     }),
                 );
             } else if command_type == "createSession" {
+                let session_id = params["payload"]["sessionId"]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("new-session");
                 respond(
                     stdout,
                     id,
-                    json!({"status": "accepted", "result": {"sessionId": "new-session"}}),
+                    json!({
+                        "status": "accepted",
+                        "result": {"type": "createSession", "sessionId": session_id}
+                    }),
+                );
+            } else if command_type == "forkAssistant" {
+                let session_id = params["payload"]["targetCwd"]["childSessionId"]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("fork-session");
+                respond(
+                    stdout,
+                    id,
+                    json!({
+                        "status": "accepted",
+                        "result": {"type": "forkAssistant", "sessionId": session_id}
+                    }),
                 );
             } else {
                 respond(stdout, id, json!({"status": "accepted"}));

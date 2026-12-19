@@ -1,5 +1,6 @@
 //! app 动作（W0-01）：从 `app/mod.rs` 拆出的 `impl NibiDesktopApp` 方法块。
 
+use super::worktree::worktree_error_label;
 use crate::app::*;
 
 impl NibiDesktopApp {
@@ -63,6 +64,11 @@ impl NibiDesktopApp {
         if self.forking || self.config_busy || self.draft_mode {
             return;
         }
+        if self.selected_worktree_read_only() {
+            self.status_notice = Some("此任务所在的 worktree 已被删除，任务只读。".to_owned());
+            cx.notify();
+            return;
+        }
         let Some(session_id) = self.selected_session.clone() else {
             return;
         };
@@ -88,6 +94,16 @@ impl NibiDesktopApp {
         };
         let generation = self.kernel_generation;
         let revision = self.conversation_state.revision;
+        let gate_service = self.worktree_service.clone();
+        let gate_cwd = self
+            .task_index
+            .read_task_cwd(&crate::project_storage::TaskRef {
+                workspace_path: self.workspace.to_string_lossy().into_owned(),
+                workspace_identity: None,
+                task_id: session_id.clone(),
+            })
+            .ok()
+            .flatten();
         self.forking = true;
         self.status_notice = None;
         cx.spawn(async move |this, cx| {
@@ -95,12 +111,14 @@ impl NibiDesktopApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    client.fork_assistant(
-                        &source_session,
-                        (target.row_id, target.entity_id.as_str()),
-                        revision,
-                        &epoch,
-                    )
+                    gate_service.run_guarded_session_operation(&source_session, gate_cwd, || {
+                        client.fork_assistant(
+                            &source_session,
+                            (target.row_id, target.entity_id.as_str()),
+                            revision,
+                            &epoch,
+                        )
+                    })
                 })
                 .await;
             if let Some(entity) = this.upgrade() {
@@ -130,7 +148,12 @@ impl NibiDesktopApp {
                             }
                         }
                         Err(error) => {
-                            app.status_notice = Some(format!("分叉失败：{error}"));
+                            let message = if error == "worktree.removing" {
+                                worktree_error_label("removing")
+                            } else {
+                                error
+                            };
+                            app.status_notice = Some(format!("分叉失败：{message}"));
                         }
                     }
                     cx.notify();

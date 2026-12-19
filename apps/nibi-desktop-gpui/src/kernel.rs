@@ -77,6 +77,20 @@ pub struct SubscriptionAck {
     pub log_epoch: String,
 }
 
+/// `session/releaseUnderDirectory` 的结果：已卸载与被标记为忙碌的会话。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseUnderDirectoryResult {
+    pub released: Vec<String>,
+    pub busy: Vec<String>,
+}
+
+/// `v4/commands/query` 的逐命令结果：`unknown` 或已记录的命令 ack 对象。
+#[derive(Debug, Clone, PartialEq)]
+pub enum CommandQueryResult {
+    Unknown,
+    Ack(Value),
+}
+
 /// `v4/sessionsIndex/reconcile` 的逐会话结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionReconcileEntry {
@@ -314,6 +328,90 @@ impl KernelClient {
         }
     }
 
+    /// `runtime/capabilities`：按内核真实能力判断 worktree cwd 等协议面。
+    pub fn runtime_capabilities(&self) -> Result<Value, String> {
+        self.request("runtime/capabilities", json!({}))
+    }
+
+    /// `session/releaseUnderDirectory`：卸载 cwd 位于指定目录内的驻留会话。
+    pub fn release_sessions_under_directory(
+        &self,
+        directory: &str,
+    ) -> Result<ReleaseUnderDirectoryResult, String> {
+        let result = self.request(
+            "session/releaseUnderDirectory",
+            json!({"directory": directory}),
+        )?;
+        let parse_ids = |key: &str| -> Vec<String> {
+            result[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        Ok(ReleaseUnderDirectoryResult {
+            released: parse_ids("released"),
+            busy: parse_ids("busy"),
+        })
+    }
+
+    /// `v4/commands/query`：按 commandId 查询 CLI 对命令的裁决。
+    pub fn query_command_result(
+        &self,
+        session_id: Option<&str>,
+        command_id: &str,
+    ) -> Result<CommandQueryResult, String> {
+        let result = self.request(
+            "v4/commands/query",
+            json!({
+                "commands": [{
+                    "sessionId": session_id,
+                    "commandId": command_id,
+                }]
+            }),
+        )?;
+        let first = result["results"]
+            .as_array()
+            .and_then(|results| results.first())
+            .ok_or_else(|| "v4/commands/query 响应缺少 results".to_owned())?;
+        match &first["result"] {
+            Value::String(value) if value == "unknown" => Ok(CommandQueryResult::Unknown),
+            Value::Object(_) => Ok(CommandQueryResult::Ack(first["result"].clone())),
+            other => Err(format!("无法识别的命令查询响应：{other}")),
+        }
+    }
+
+    /// 发送任意 V4 命令并返回原始 ack（供 worktree 服务携带 Host 可信字段）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_v4_command_raw(
+        &self,
+        command_id: &str,
+        session_id: Option<&str>,
+        command_type: &str,
+        payload: Value,
+        base_revision: Option<u64>,
+        base_log_epoch: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut command = json!({
+            "commandId": command_id,
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "type": command_type,
+            "payload": payload,
+            "issuedAt": now_millis(),
+        });
+        if let Some(revision) = base_revision {
+            command["baseRevision"] = json!(revision);
+        }
+        if let Some(epoch) = base_log_epoch {
+            command["baseLogEpoch"] = json!(epoch);
+        }
+        self.request("v4/command", command)
+    }
+
     pub fn list_sessions(&self, workspace: &Path) -> Result<Vec<SessionSummary>, String> {
         let result = self.request(
             "session/list",
@@ -496,8 +594,10 @@ impl KernelClient {
         )
     }
 
+    /// 构造 `createSession` payload（不发送）；worktree 服务在注入 `sessionId/cwd/worktreeCreation`
+    /// 前复用同一份字段集合，保证普通新建与 worktree 新建的 firstInput/additionalDirectories/动态工作流标志一致。
     #[allow(clippy::too_many_arguments)]
-    pub fn create_session(
+    pub fn build_create_session_payload(
         &self,
         workspace: &Path,
         first_text: &str,
@@ -506,7 +606,7 @@ impl KernelClient {
         additional_directories: &[String],
         mode: &str,
         plan_enabled: bool,
-    ) -> Result<String, String> {
+    ) -> Value {
         let mut first_input = json!({"text": first_text});
         if !mode.trim().is_empty() {
             first_input["mode"] = json!(mode);
@@ -530,6 +630,29 @@ impl KernelClient {
             payload["additionalDirectories"] = json!(additional_directories);
         }
         self.apply_dynamic_workflow_flags(&mut payload);
+        payload
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_session(
+        &self,
+        workspace: &Path,
+        first_text: &str,
+        model: Option<(&str, &str, &str)>,
+        attachments: &[Value],
+        additional_directories: &[String],
+        mode: &str,
+        plan_enabled: bool,
+    ) -> Result<String, String> {
+        let payload = self.build_create_session_payload(
+            workspace,
+            first_text,
+            model,
+            attachments,
+            additional_directories,
+            mode,
+            plan_enabled,
+        );
         let command = json!({
             "commandId": fresh_command_id(),
             "clientId": CLIENT_ID,

@@ -3,12 +3,40 @@
 use crate::app::*;
 
 impl Render for NibiDesktopApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(text) = self.pending_composer_restore.take() {
+            let end = text.len();
+            self.composer.update(cx, |state, cx| {
+                state.set_value(&text, window, cx);
+                state.set_selected_range(end..end, cx);
+            });
+        }
         let palette = self.theme.palette();
         let theme_tooltip = format!("切换主题：{}", self.theme.label());
         let render_now = now_millis();
         let sidebar_collapsed = self.sidebar_collapsed;
         let draft_mode = self.draft_mode;
+        let draft_worktree_available = draft_mode
+            && self.worktree_support_available
+            && self.draft_worktree_project_id().is_some();
+        let draft_worktree_enabled = self.draft_worktree_enabled;
+        let draft_worktree_ref_label = self
+            .draft_worktree_ref
+            .clone()
+            .unwrap_or_else(|| "当前 HEAD".to_owned());
+        let selected_worktree_read_only = self.selected_worktree_read_only();
+        let creation_view_active = self.worktree_active_creation.is_some();
+        let worktree_ref_panel: Option<AnyElement> =
+            (draft_worktree_available && draft_worktree_enabled && self.worktree_ref_menu_open)
+                .then(|| self.render_worktree_ref_panel(cx));
+        let worktree_creation_overlay = creation_view_active
+            .then(|| self.render_worktree_creation_overlay(sidebar_collapsed, cx));
+        let worktree_panel_overlay = self
+            .worktree_panel_open
+            .then(|| self.render_worktree_panel_overlay(cx));
+        let worktree_quit_overlay = self
+            .worktree_quit_confirm
+            .then(|| self.render_worktree_quit_overlay(cx));
         let selected_title = if draft_mode {
             "新任务".to_owned()
         } else {
@@ -236,6 +264,8 @@ impl Render for NibiDesktopApp {
             && !sending
             && !stopping
             && !forking
+            && !selected_worktree_read_only
+            && !creation_view_active
             && self.conversation_state.latest_assistant_target().is_some();
         let selected_quote_ready = show_session_actions
             && self.editing_query.is_none()
@@ -279,7 +309,9 @@ impl Render for NibiDesktopApp {
             && (self.selected_session.is_some() || draft_mode)
             && attachments_ready
             && !sending
-            && !stopping;
+            && !stopping
+            && !selected_worktree_read_only
+            && !creation_view_active;
         let kernel_failed = matches!(self.kernel_status, KernelStatus::Error(_));
 
         let (dot_color, status_text) = match &self.kernel_status {
@@ -1147,6 +1179,20 @@ impl Render for NibiDesktopApp {
         let conversation_error = self.conversation_state.last_error();
         let api_retry_label = self.conversation_state.api_retry_label();
         let mut status_banners: Vec<AnyElement> = Vec::new();
+        if selected_worktree_read_only {
+            status_banners.push(
+                div()
+                    .p_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.accent))
+                    .text_size(px(12.))
+                    .text_color(rgb(palette.ink))
+                    .child("此任务所在的 worktree 已被删除，任务只读。")
+                    .into_any_element(),
+            );
+        }
         if let Some((message, code)) = conversation_error {
             let text = if code.is_empty() {
                 format!("会话错误：{message}")
@@ -8732,6 +8778,14 @@ impl Render for NibiDesktopApp {
                         }
                     })),
             );
+            workspace_items.push(
+                SidebarMenuItem::new("Worktrees…")
+                    .id("workspace-worktrees")
+                    .icon(IconName::Folder)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_worktree_panel_for_current_project(cx);
+                    })),
+            );
             for (index, workspace) in self.workspaces.iter().enumerate() {
                 let active = workspace == &self.workspace;
                 let target = workspace.clone();
@@ -8966,6 +9020,33 @@ impl Render for NibiDesktopApp {
                 });
             }
             sidebar = sidebar.child(session_group);
+        }
+        let creation_items: Vec<SidebarMenuItem> = self
+            .worktree_creations
+            .iter()
+            .filter(|creation| {
+                crate::worktree::is_same_path(
+                    Path::new(creation.workspace_path.as_str()),
+                    &self.workspace,
+                )
+            })
+            .map(|creation| {
+                let id = creation.id.clone();
+                let active = self.worktree_active_creation.as_deref() == Some(creation.id.as_str());
+                SidebarMenuItem::new(creation_sidebar_label(creation))
+                    .id(format!("worktree-creation-{}", creation.id))
+                    .icon(IconName::Folder)
+                    .active(active)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.view_worktree_creation(id.clone(), cx);
+                    }))
+            })
+            .collect();
+        if !creation_items.is_empty() {
+            sidebar = sidebar.child(
+                SidebarGroup::new(format!("Worktree 创建 · {}", creation_items.len()))
+                    .child(SidebarMenu::new().children(creation_items)),
+            );
         }
         let sidebar = sidebar.footer(
             SidebarFooter::new().child(
@@ -9218,6 +9299,23 @@ impl Render for NibiDesktopApp {
                                             this.fork_session(cx);
                                         })),
                                 )
+                                .when(self.worktree_support_available, |this| {
+                                    this.child(
+                                        Button::new("fork-assistant-worktree")
+                                            .ghost()
+                                            .compact()
+                                            .label(if forking {
+                                                "分叉中…"
+                                            } else {
+                                                "分叉到 worktree"
+                                            })
+                                            .tooltip("从最后一条助手回复分叉到新的 Git worktree")
+                                            .disabled(!can_fork)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.fork_session_to_worktree(cx);
+                                            })),
+                                    )
+                                })
                                 .when(has_feedback_target, |this| {
                                     let liked = feedback_current.as_deref() == Some("like");
                                     let disliked =
@@ -10001,6 +10099,9 @@ impl Render for NibiDesktopApp {
                                         .when_some(model_picker_panel, |this, panel| {
                                             this.child(panel)
                                         })
+                                        .when_some(worktree_ref_panel, |this, panel| {
+                                            this.child(panel)
+                                        })
                                         .when(!attachment_chips.is_empty(), move |this| {
                                             this.child(
                                                 h_flex()
@@ -10082,6 +10183,49 @@ impl Render for NibiDesktopApp {
                                                                         },
                                                                     )),
                                                             )
+                                                        })
+                                                        .when(draft_worktree_available, |this| {
+                                                            let ref_label =
+                                                                draft_worktree_ref_label.clone();
+                                                            this.child(
+                                                                Button::new("worktree-toggle")
+                                                                    .ghost()
+                                                                    .compact()
+                                                                    .label(if draft_worktree_enabled {
+                                                                        "✓ worktree"
+                                                                    } else {
+                                                                        "worktree"
+                                                                    })
+                                                                    .tooltip("在独立的 Git worktree 中运行此任务")
+                                                                    .disabled(sending || stopping)
+                                                                    .on_click(cx.listener(
+                                                                        |this, _, _, cx| {
+                                                                            this.toggle_draft_worktree(cx);
+                                                                        },
+                                                                    )),
+                                                            )
+                                                            .when(draft_worktree_enabled, |this| {
+                                                                this.child(
+                                                                    Button::new("worktree-ref-picker")
+                                                                        .ghost()
+                                                                        .compact()
+                                                                        .label(format!(
+                                                                            "起点 · {}",
+                                                                            truncate_chars(
+                                                                                &ref_label, 24
+                                                                            )
+                                                                        ))
+                                                                        .tooltip("选择新 worktree 的起点分支")
+                                                                        .disabled(sending || stopping)
+                                                                        .on_click(cx.listener(
+                                                                            |this, _, _, cx| {
+                                                                                this.toggle_worktree_ref_menu(
+                                                                                    cx,
+                                                                                );
+                                                                            },
+                                                                        )),
+                                                                )
+                                                            })
                                                         })
                                                         .child(
                                                             Button::new("prompt-enhance")
@@ -10301,6 +10445,24 @@ impl Render for NibiDesktopApp {
                     ),
             )
             .when_some(onboarding_overlay, |this, overlay| this.child(overlay))
+            .when_some(worktree_creation_overlay, |this, overlay| this.child(overlay))
+            .when_some(worktree_panel_overlay, |this, panel| this.child(panel))
+            .when_some(worktree_quit_overlay, |this, overlay| this.child(overlay))
+    }
+}
+
+fn creation_sidebar_label(creation: &ManagedWorktreeCreation) -> String {
+    let base = creation
+        .prompt_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| truncate_chars(text.lines().next().unwrap_or_default().trim(), 32))
+        .unwrap_or_else(|| "分叉任务".to_owned());
+    if creation.phase == CreationPhase::Failed {
+        format!("{base} · 失败")
+    } else {
+        base
     }
 }
 
@@ -10471,6 +10633,8 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             };
             let edit_id = project_id.clone();
             let pin_id = project_id.clone();
+            let worktree_id = project_id.clone();
+            let worktree_name = project.name.clone();
             let open_id = project_id.clone();
             let delete_id = project_id.clone();
             let up_id = project_id.clone();
@@ -10540,6 +10704,19 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                                 .label(pin_label)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_project_pinned(pin_id.clone(), cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(format!("org-project-worktrees-{project_id}"))
+                                .ghost()
+                                .compact()
+                                .label("Worktrees")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_worktree_panel(
+                                        worktree_id.clone(),
+                                        worktree_name.clone(),
+                                        cx,
+                                    );
                                 })),
                         )
                         .child(
