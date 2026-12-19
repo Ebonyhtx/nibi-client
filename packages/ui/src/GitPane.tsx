@@ -1,4 +1,10 @@
 /* eslint-disable max-lines -- GitPane 当前集中承载来源切换、diff 懒加载、展开状态和文件变更查找联动；后续拆分需按 Git 面板功能边界单独推进。 */
+import { V4PaneConversationProvider, useV4Conversation } from "@/v4/V4ConversationContext.js";
+import { shouldResyncForStaleAuthority } from "@/v4/staleAuthorityRecovery.js";
+import { useConversationProjection } from "@/v4/useConversationProjection.js";
+import type { SessionLease } from "@/v4/sessionDataLayer.js";
+import type { PaneWorkspaceScope } from "@/v4/paneLayoutStore.js";
+import { formatConversationFilePatch } from "@/messageChangeSummaryPreview.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { GitChangeSourceId, GitDiffResult } from "@nibi/shared";
@@ -13,7 +19,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select.js";
-import { type GitPaneFileChange, type GitPaneRepositoryState } from "@/hooks/useGitRepository.js";
+import {
+  type GitPaneDataset,
+  type GitPaneFileChange,
+  type GitPaneRepositoryState,
+} from "@/hooks/useGitRepository.js";
+import { toWorkspaceRelativePath } from "@/lib/taskChangeSummary.js";
 import { useServices } from "@/hooks/useServices.js";
 import { useFileContextActions } from "@/hooks/useFileContextActions.js";
 import { useWorkspaceOpenInEditorTarget } from "@/hooks/useWorkspaceOpenInEditorTarget.js";
@@ -40,7 +51,16 @@ interface GitDiffLoadState {
 const GIT_PANE_CHANGE_ROW_ESTIMATE_PX = 32;
 const GIT_PANE_CHANGE_ROW_OVERSCAN = 14;
 
+export interface GitTurnReviewSource {
+  type: "agent-turn-review";
+  title: string;
+  sessionId: string;
+  messageId: string;
+  items: { path: string; patch: string; additions: number; deletions: number }[];
+}
+
 export function GitPane({
+  reviewSource,
   workspacePath,
   gitState,
   isDesktop,
@@ -56,6 +76,7 @@ export function GitPane({
   workspaceIdentity,
   workspaceRemoteSessionId,
 }: {
+  reviewSource?: GitTurnReviewSource;
   workspacePath: string;
   workspaceIdentity?: string;
   workspaceRemoteSessionId?: string;
@@ -95,10 +116,48 @@ export function GitPane({
   const pendingDiffKeysRef = useRef(new Set<string>());
   const changeListScrollRef = useRef<HTMLDivElement | null>(null);
 
+  const reviewDataset = useMemo<GitPaneDataset | null>(
+    () =>
+      reviewSource
+        ? {
+            id: "last-turn",
+            readonly: true,
+            sections: [
+              {
+                id: "last-turn",
+                changes: reviewSource.items.map((item) => ({
+                  path: item.path,
+                  repoRelativePath: toWorkspaceRelativePath(workspacePath, item.path),
+                  workspaceRelativePath: toWorkspaceRelativePath(workspacePath, item.path),
+                  kind: "modified",
+                  section: "last-turn",
+                  added: item.additions,
+                  removed: item.deletions,
+                  isStaged: false,
+                  isUntracked: false,
+                  isConflicted: false,
+                  diff: {
+                    path: item.path,
+                    availability: item.patch ? "patch" : "unavailable",
+                    patch: item.patch || null,
+                    beforeContent: null,
+                    afterContent: null,
+                    summary: null,
+                  },
+                })),
+              },
+            ],
+          }
+        : null,
+    [reviewSource, workspacePath],
+  );
   const defaultSourceOption = gitState.sourceOptions[0]!;
   const currentSourceOption =
     gitState.sourceOptions.find((option) => option.id === selectedSourceId) ?? defaultSourceOption;
-  const currentDataset = gitState.datasets[currentSourceOption.id] ?? gitState.datasets.unstaged;
+  const currentDataset =
+    (currentSourceOption.id === "last-turn" ? reviewDataset : null) ??
+    gitState.datasets[currentSourceOption.id] ??
+    gitState.datasets.unstaged;
   const currentChanges = useMemo(
     () => currentDataset.sections.flatMap((section) => section.changes),
     [currentDataset],
@@ -106,15 +165,6 @@ export function GitPane({
   const normalizedFileChangeFindQuery = fileChangeFindQuery.trim();
 
   const emptyStateCopy = useMemo(() => {
-    if (currentSourceOption.id === "last-turn") {
-      return {
-        title: intl.formatMessage({ id: "git.empty.lastTurnTitle" }),
-        description: intl.formatMessage({
-          id: "git.empty.lastTurnDescription",
-        }),
-      };
-    }
-
     if (gitState.loading) {
       return {
         title: intl.formatMessage({ id: "common.loading" }),
@@ -129,6 +179,15 @@ export function GitPane({
           { id: "git.error.description" },
           { message: gitState.error },
         ),
+      };
+    }
+
+    if (currentSourceOption.id === "last-turn") {
+      return {
+        title: intl.formatMessage({ id: "git.empty.lastTurnTitle" }),
+        description: intl.formatMessage({
+          id: "git.empty.lastTurnDescription",
+        }),
       };
     }
 
@@ -448,7 +507,11 @@ export function GitPane({
   );
 
   return (
-    <section data-testid={TID_GIT_PANE} className="flex h-full min-h-0 flex-col bg-background">
+    <section
+      data-testid={TID_GIT_PANE}
+      data-review-source={currentSourceOption.id === "last-turn" ? "agent-turn" : "repository"}
+      className="flex h-full min-h-0 flex-col bg-background"
+    >
       <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-surface/45 px-3 py-2.5">
         <Select value={currentSourceOption.id} onValueChange={handleSelectSource}>
           <SelectTrigger className="max-w-full" size="lg">
@@ -544,5 +607,156 @@ export function GitPane({
         )}
       </div>
     </section>
+  );
+}
+
+type GitSessionReviewProps = Parameters<typeof GitPane>[0] & {
+  sessionId: string | null;
+  conversationScope: PaneWorkspaceScope;
+};
+
+/**
+ * Side pane 的 Git 审阅宿主：Last turn 直接读 V4 conversation 投影的
+ * `latestFileChanges`，不依赖已停用的旧 per-turn store。
+ */
+export function GitSessionReviewPane(props: GitSessionReviewProps) {
+  if (!props.sessionId) return <GitPane {...props} />;
+  return (
+    <V4PaneConversationProvider scope={props.conversationScope} sessionId={props.sessionId}>
+      <SessionReviewContent
+        key={JSON.stringify([props.conversationScope, props.sessionId])}
+        {...props}
+        sessionId={props.sessionId}
+      />
+    </V4PaneConversationProvider>
+  );
+}
+
+function SessionReviewContent({
+  sessionId,
+  conversationScope: _scope,
+  ...props
+}: GitSessionReviewProps & { sessionId: string }) {
+  const { layer, fileChanges } = useV4Conversation();
+  const [lease, setLease] = useState<SessionLease | null>(null);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  useEffect(() => {
+    const next = layer.acquire(sessionId);
+    setLease(next);
+    return () => next.release();
+  }, [layer, sessionId]);
+  const state = useConversationProjection(lease);
+  const snapshot = state.snapshot;
+  const header = snapshot?.latestFileChanges;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const selected = props.selectedSourceId === "last-turn";
+  const rowId = header?.rowId;
+  const entityId = header?.entityId;
+  const key = JSON.stringify([
+    sessionId,
+    snapshot?.logEpoch,
+    rowId,
+    entityId,
+    header?.state,
+    header?.fileChanges,
+    refreshVersion,
+  ]);
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    source?: GitTurnReviewSource;
+    error?: string;
+    staleRevision?: number;
+  } | null>(null);
+  // 摘要不变时 revision 仍可能推进；只有失败查询跟随新版本重试，成功 patch 继续复用。
+  const retryRevision =
+    loaded?.key === key && loaded.staleRevision !== undefined ? snapshot?.revision : undefined;
+  useEffect(() => {
+    const current = snapshotRef.current;
+    if (!selected || !current || rowId === undefined || !entityId || state.status !== "live")
+      return;
+    if (
+      loaded?.key === key &&
+      (loaded.staleRevision === undefined || loaded.staleRevision === current.revision)
+    )
+      return;
+    let disposed = false;
+    void fileChanges({
+      sessionId,
+      target: { rowId, entityId },
+      baseRevision: current.revision,
+      baseLogEpoch: current.logEpoch,
+    }).then(
+      (result) => {
+        if (disposed) return;
+        setLoaded({
+          key,
+          source: {
+            type: "agent-turn-review",
+            title: "",
+            sessionId,
+            messageId: entityId,
+            items: result.items.map((item) => ({
+              path: item.path,
+              patch: formatConversationFilePatch(item.path, item.patches),
+              additions: item.additions,
+              deletions: item.deletions,
+            })),
+          },
+        });
+      },
+      (error: unknown) => {
+        if (disposed) return;
+        const stale = shouldResyncForStaleAuthority(error);
+        logger.warn("[GitPane] 读取轮次变更失败", { sessionId, rowId, error });
+        setLoaded({
+          key,
+          error: getErrorMessage(error),
+          ...(stale ? { staleRevision: current.revision } : {}),
+        });
+        if (stale) lease?.store.recoverFromStaleAuthority();
+      },
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [
+    entityId,
+    fileChanges,
+    key,
+    lease,
+    loaded,
+    retryRevision,
+    rowId,
+    selected,
+    sessionId,
+    state.status,
+  ]);
+  const settled = loaded?.key === key;
+  const source = settled ? loaded.source : undefined;
+  return (
+    <GitPane
+      {...props}
+      reviewSource={source}
+      gitState={
+        selected
+          ? {
+              ...props.gitState,
+              loading:
+                state.status !== "error" &&
+                (state.status !== "live" || Boolean(header && !settled)),
+              error: state.lastError
+                ? getErrorMessage(state.lastError)
+                : settled
+                  ? (loaded.error ?? null)
+                  : null,
+            }
+          : props.gitState
+      }
+      onRefresh={() => {
+        setRefreshVersion((value) => value + 1);
+        props.onRefresh();
+      }}
+    />
   );
 }

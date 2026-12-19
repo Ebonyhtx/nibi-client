@@ -59,6 +59,7 @@ import { getV4EditorId } from "@/v4/editorIdentity.js";
 import { PendingCommandRecoveryBanner } from "@/v4/PendingCommandRecoveryBanner.js";
 import { projectPendingGuideQueue } from "@/v4/pendingGuideProjection.js";
 import { V4InteractionDialogs } from "@/v4/V4InteractionDialogs.js";
+import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import type { V4ConversationContextValue } from "@/v4/V4ConversationContext.js";
 import { WorkspaceHookPendingBanner } from "@/v4/WorkspaceHookPendingBanner.js";
 import {
@@ -88,6 +89,7 @@ export interface SessionStatusCapsulesProps {
   sessionId: string | null;
   rootSessionId?: string;
   snapshot: ConversationSnapshot | null;
+  fileChangesContext: ConversationRowRenderContext;
   subagents: NonNullable<ConversationSnapshot["subagents"]>;
   gitSummary?: SessionPaneProps["gitSummary"];
   gitDirtyFileCount?: number;
@@ -118,6 +120,7 @@ export function buildSessionStatusCapsules(props: SessionStatusCapsulesProps): R
     sessionId,
     rootSessionId,
     snapshot,
+    fileChangesContext,
     subagents,
     gitSummary,
     gitDirtyFileCount,
@@ -141,6 +144,8 @@ export function buildSessionStatusCapsules(props: SessionStatusCapsulesProps): R
     <ConversationStatusPanel
       workspacePath={workspacePath}
       workspaceIdentity={workspaceIdentity}
+      latestFileChanges={snapshot?.latestFileChanges}
+      fileChangesContext={fileChangesContext}
       gitSummary={gitSummary}
       gitDirtyFileCount={gitDirtyFileCount}
       gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}

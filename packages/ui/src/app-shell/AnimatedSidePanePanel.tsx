@@ -61,7 +61,9 @@ const HumanBrowserView = lazy(() =>
   })),
 );
 import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
-const GitPane = lazy(() => import("@/GitPane.js").then((module) => ({ default: module.GitPane })));
+const GitSessionReviewPane = lazy(() =>
+  import("@/GitPane.js").then((module) => ({ default: module.GitSessionReviewPane })),
+);
 const TreemappingPane = lazy(() =>
   import("@/TreemappingPane.js").then((module) => ({ default: module.TreemappingPane })),
 );
@@ -1451,7 +1453,15 @@ export function AnimatedSidePanePanel({
                           </Suspense>
                         ) : tab.type === "git" ? (
                           <Suspense fallback={null}>
-                            <GitPane
+                            <GitSessionReviewPane
+                              sessionId={activeTaskId}
+                              conversationScope={{
+                                workspacePath: workspaceAbsPath,
+                                ...(workspaceIdentity ? { workspaceIdentity } : {}),
+                                ...(workspaceRemoteSessionId
+                                  ? { remoteSessionId: workspaceRemoteSessionId }
+                                  : {}),
+                              }}
                               workspacePath={workspaceAbsPath}
                               workspaceIdentity={workspaceIdentity}
                               workspaceRemoteSessionId={workspaceRemoteSessionId}

@@ -599,6 +599,7 @@ export const v4ConversationFileChangesResultSchema = z
           path: z.string().min(1),
           additions: z.number().int().nonnegative(),
           deletions: z.number().int().nonnegative(),
+          discontinuous: z.boolean().optional(),
           writeCount: z.number().int().nonnegative(),
           toolNames: z.array(z.string()),
           patches: z.array(readonlyDiffHunkSchema),

@@ -18,7 +18,10 @@ import {
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { FileDisplayInline } from "@/lib/fileDisplay.js";
 import { toWorkspaceRelativePath } from "@/lib/taskChangeSummary.js";
-import { buildChangeSummaryFilePreviewSource } from "@/messageChangeSummaryPreview.js";
+import {
+  buildChangeSummaryFilePreviewSource,
+  formatConversationFilePatch,
+} from "@/messageChangeSummaryPreview.js";
 import { OpenSplitButton } from "@/OpenSplitButton.js";
 import { logger } from "@/logger.js";
 import { collectGenUiSourcePaths, matchesGenUiSourcePath } from "@/gen-ui/contract.js";
@@ -37,18 +40,9 @@ interface ConversationFileSummaryPanelProps {
   header: TurnHeaderRow;
   context: ConversationRowRenderContext;
   assistantText?: string;
-}
-
-function formatPatch(path: string, patches: FileChangeItem["patches"]): string {
-  if (patches.length === 0) return "";
-  const lines = [`--- a/${path}`, `+++ b/${path}`];
-  for (const patch of patches) {
-    lines.push(
-      `@@ -${patch.oldStart},${patch.oldLines} +${patch.newStart},${patch.newLines} @@`,
-      ...patch.lines,
-    );
-  }
-  return lines.join("\n");
+  variant?: "timeline" | "capsule";
+  /** 胶囊里的「查看全部」入口：打开 GitPane 的 Last turn 审阅。 */
+  onViewAllChanges?: () => void;
 }
 
 function openDiff(
@@ -58,7 +52,7 @@ function openDiff(
     "workspacePath" | "workspaceIdentity" | "workspaceRemoteSessionId" | "onOpenCodeViewer"
   >,
 ) {
-  const patch = formatPatch(item.path, item.patches);
+  const patch = formatConversationFilePatch(item.path, item.patches);
   const { workspacePath, workspaceIdentity, workspaceRemoteSessionId, onOpenCodeViewer } = context;
   if (!patch || !onOpenCodeViewer) return;
   const relativePath = toWorkspaceRelativePath(workspacePath, item.path);
@@ -77,11 +71,14 @@ export function ConversationFileSummaryPanel({
   header,
   context,
   assistantText = "",
+  variant = "timeline",
+  onViewAllChanges,
 }: ConversationFileSummaryPanelProps) {
   const { intl } = useNibiIntl();
   const genUiSources = useMemo(() => collectGenUiSourcePaths(assistantText), [assistantText]);
   const filtersSources = genUiSources.length > 0;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(variant === "capsule");
+  const [retryVersion, setRetryVersion] = useState(0);
   const [loadedDetails, setLoadedDetails] = useState<{
     key: string;
     result: V4ConversationFileChangesResult | null;
@@ -101,10 +98,12 @@ export function ConversationFileSummaryPanel({
     context.workspaceIdentity?.trim() || context.workspacePath,
     context.workspaceRemoteSessionId,
     context.sessionId,
+    context.logEpoch,
     header.rowId,
     header.entityId,
     cachePolicy,
     header.fileChanges,
+    retryVersion,
   ]);
   const settled = loadedDetails?.key === requestKey;
   const details = settled ? loadedDetails.result : null;
@@ -238,6 +237,83 @@ export function ConversationFileSummaryPanel({
   // 在明细到达前不闪现源文件的聚合统计；读取失败后恢复原摘要，仍可展开重试。
   if (filtersSources && context.fetchFileChanges && target && !settled) return null;
   if (!summary || summary.files <= 0) return null;
+
+  if (variant === "capsule") {
+    const canViewAll =
+      Boolean(onViewAllChanges) &&
+      !loadingDetails &&
+      settled &&
+      Boolean(details) &&
+      items.some((item) => item.patches.length > 0);
+    return (
+      <div>
+        <div className="flex items-center justify-between gap-1 py-1 pl-2 pr-1">
+          <span className="min-w-0 truncate text-ui-sm text-foreground-subtle">
+            {intl.formatMessage({ id: "chat.changeSummary.latest" })}
+            {isReverted ? ` · ${intl.formatMessage({ id: "chat.changeSummary.reverted" })}` : ""}
+          </span>
+          <Button
+            variant="ghost"
+            className="h-6 shrink-0 gap-1 border-0 pl-2 pr-1 text-ui-sm"
+            disabled={!canViewAll}
+            onClick={onViewAllChanges}
+          >
+            {intl.formatMessage({ id: "chat.statusPanel.viewAllChanges" })}
+            <ChevronRightIcon className="size-4 shrink-0 text-foreground-subtle" />
+          </Button>
+        </div>
+        {loadingDetails || !settled ? (
+          <div className="flex items-center gap-2 p-2 text-ui-base text-foreground-subtle">
+            <Loader2Icon className="size-4 animate-spin" />
+            {intl.formatMessage({ id: "chat.changeSummary.rewindDialog.loading" })}
+          </div>
+        ) : !details ? (
+          <Button
+            variant="ghost"
+            className="w-full text-ui-base"
+            onClick={() => setRetryVersion((value) => value + 1)}
+          >
+            {intl.formatMessage({ id: "chat.changeSummary.retry" })}
+          </Button>
+        ) : (
+          <div className="-mx-2 max-h-64 flex-none overflow-y-auto overscroll-y-contain px-2">
+            {items.map((item) => (
+              <button
+                key={item.path}
+                type="button"
+                title={item.path}
+                disabled={!item.patches.length || !context.onOpenCodeViewer}
+                className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-ui-base hover:bg-hover disabled:cursor-default"
+                onClick={() => openDiff(item, context)}
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  <FileDisplayInline
+                    path={item.path}
+                    options={{
+                      className: "inline-flex max-w-full items-center gap-2",
+                      basePath: context.workspacePath,
+                      showFilePath: true,
+                      fileNameClassName: "truncate text-ui-base font-normal text-foreground",
+                    }}
+                  />
+                </span>
+                {item.discontinuous ? (
+                  <span className="text-ui-xs text-foreground-subtle">
+                    {intl.formatMessage({ id: "chat.changeSummary.separateEdits" })}
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-ui-sm tabular-nums">
+                    <span className="text-diff-added">+{item.additions}</span>{" "}
+                    <span className="text-diff-removed">−{item.deletions}</span>
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>

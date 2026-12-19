@@ -10,6 +10,7 @@ import type {
   PlanState,
   WorkflowRunState,
 } from "@nibi/shared/nibi-protocol-v4";
+import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 
 // jsdom 没有 ResizeObserver，Range 也没有几何接口；ComposerStatusRow 的宽度测量
 // 与胶囊标题的溢出测量都按能力探测，补零值桩即可让测量路径走通（结果=不折叠）。
@@ -352,6 +353,70 @@ describe("ConversationStatusPanel capsules", () => {
     });
     expect(capsule("git")).toBeTruthy();
     expect(screen.getByText("chat.capsule.files:2")).toBeTruthy();
+  });
+
+  it("prefers the latest turn file changes and opens the Last turn review", async () => {
+    const onOpenGitReview = vi.fn();
+    const fetchFileChanges = vi.fn(async () => ({
+      files: 1,
+      additions: 5,
+      deletions: 2,
+      items: [
+        {
+          path: "/repo/a.ts",
+          additions: 5,
+          deletions: 2,
+          writeCount: 1,
+          toolNames: ["Edit"],
+          patches: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: ["+x"] }],
+        },
+      ],
+    }));
+    await renderPanel({
+      workspacePath: "/repo",
+      latestFileChanges: {
+        rowId: 4,
+        entityId: "turn-header-1",
+        turnId: "turn-1",
+        createdAt: 1,
+        createdAtSeq: 1,
+        kind: "turnHeader",
+        origin: "userInput",
+        state: "completedSuccess",
+        startedAt: 1,
+        fileChanges: { files: 1, additions: 5, deletions: 2, state: "active" },
+      },
+      fileChangesContext: {
+        workspacePath: "/repo",
+        theme: "system",
+        codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+        onOpenCodeViewer: vi.fn(),
+        fetchFileChanges,
+      },
+      gitSummary: repositorySummary,
+      gitDirtyFileCount: 2,
+      gitWorktreeChangeSummary: { added: 12, removed: 3 },
+      onRefreshGit: vi.fn(),
+      onOpenGitReview,
+    });
+
+    expect(screen.getByText("chat.changeSummary.filesChanged.one:1")).toBeTruthy();
+    await openCapsule("git");
+    expect(screen.getByText("chat.changeSummary.latest")).toBeTruthy();
+    await waitFor(() => expect(fetchFileChanges).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: /chat\.statusPanel\.viewAllChanges/u }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /chat\.statusPanel\.viewAllChanges/u }),
+    );
+    expect(onOpenGitReview).toHaveBeenCalledWith("last-turn");
+    await waitFor(() => {
+      expect(document.querySelector('[data-status-capsule-content="git"]')).toBeNull();
+    });
   });
 
   it("exposes deduped running counts on the activity capsule", async () => {

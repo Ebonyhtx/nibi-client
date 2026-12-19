@@ -60,6 +60,9 @@ import type {
   PlanState,
   WorkflowRunState,
 } from "@nibi/shared/nibi-protocol-v4";
+import type { ConversationSnapshot } from "@nibi/shared/nibi-protocol-v4";
+import { ConversationFileSummaryPanel } from "@/v4/ConversationFileSummaryPanel.js";
+import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 import { RUN_STATUS_DOT } from "@/components/workflow-graph/run-status-presentation.js";
@@ -102,6 +105,8 @@ import {
 export interface ConversationStatusPanelProps {
   workspacePath: string;
   workspaceIdentity?: string;
+  latestFileChanges?: ConversationSnapshot["latestFileChanges"];
+  fileChangesContext?: ConversationRowRenderContext;
   gitSummary?: GitRepositorySummary | null;
   gitDirtyFileCount?: number;
   gitWorktreeReviewSourceId?: GitChangeSourceId | null;
@@ -1406,6 +1411,8 @@ function GoalStatusDetails({
 function ConversationStatusPanelImpl({
   workspacePath,
   workspaceIdentity,
+  latestFileChanges,
+  fileChangesContext,
   gitSummary,
   gitDirtyFileCount = 0,
   gitWorktreeReviewSourceId,
@@ -1642,6 +1649,22 @@ function ConversationStatusPanelImpl({
   ) : null;
 
   // ── Git 胶囊 ────────────────────────────────────────────────────────────────
+  const latestSummary = latestFileChanges?.fileChanges;
+  const changesCapsule =
+    latestSummary && latestSummary.files > 0 && fileChangesContext && latestFileChanges ? (
+      <LatestChangesStatusCapsule
+        header={latestFileChanges}
+        context={fileChangesContext}
+        onViewAllChanges={
+          onOpenGitReview
+            ? (closePopover) => {
+                closePopover();
+                onOpenGitReview("last-turn");
+              }
+            : undefined
+        }
+      />
+    ) : null;
   const canRenderGit = Boolean(model.git && gitSummary && onRefreshGit);
   const gitLabel = model.git
     ? model.git.dirtyFileCount > 0
@@ -1885,14 +1908,76 @@ function ConversationStatusPanelImpl({
       </StatusCapsule>
     ) : null;
 
-  // 固定顺序 Goal → Todo → Git → Activity；各类有内容才显示，全部为空时状态栏不占高度。
+  // 固定顺序 Goal → Todo → Git → Activity；最近一轮文件变更优先占用 Git 胶囊，
+  // 旧 snapshot 没有 latestFileChanges 时回退到工作区 Git 摘要。
   return (
     <>
       {goalCapsule}
       {todoCapsule}
-      {gitCapsule}
+      {changesCapsule ?? gitCapsule}
       {activityCapsule}
     </>
+  );
+}
+
+function LatestChangesStatusCapsule({
+  header,
+  context,
+  onViewAllChanges,
+}: {
+  header: NonNullable<ConversationSnapshot["latestFileChanges"]>;
+  context: ConversationRowRenderContext;
+  onViewAllChanges?: (closePopover: () => void) => void;
+}) {
+  const { intl } = useNibiIntl();
+  const capsuleContext = useContext(StatusCapsuleContext);
+  const fileSummary = header.fileChanges;
+  if (!fileSummary || fileSummary.files <= 0) return null;
+  const label = intl.formatMessage(
+    {
+      id:
+        fileSummary.files === 1
+          ? "chat.changeSummary.filesChanged.one"
+          : "chat.changeSummary.filesChanged.other",
+    },
+    { count: String(fileSummary.files) },
+  );
+  const closePopover = () => capsuleContext?.setOpen(null);
+  return (
+    <StatusCapsule
+      id="git"
+      accessibleDetail={
+        fileSummary.discontinuous
+          ? label
+          : `${label} +${fileSummary.additions} -${fileSummary.deletions}`
+      }
+      tooltip={
+        fileSummary.discontinuous
+          ? label
+          : `${label} (+${fileSummary.additions} / -${fileSummary.deletions})`
+      }
+      icon={<FileDiffIcon className="size-4" />}
+      label={label}
+      secondary={
+        fileSummary.discontinuous ? (
+          intl.formatMessage({ id: "chat.changeSummary.separateEdits" })
+        ) : (
+          <>
+            <span className="text-diff-added">+{fileSummary.additions}</span>
+            <span className="text-diff-removed">−{fileSummary.deletions}</span>
+          </>
+        )
+      }
+    >
+      <ConversationFileSummaryPanel
+        variant="capsule"
+        header={header}
+        context={context}
+        onViewAllChanges={
+          onViewAllChanges ? () => onViewAllChanges(closePopover) : undefined
+        }
+      />
+    </StatusCapsule>
   );
 }
 

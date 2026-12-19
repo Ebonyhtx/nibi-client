@@ -251,6 +251,7 @@ export function useSessionPaneViewModel(options: UseSessionPaneViewModelOptions)
     sessionId,
     rootSessionId,
     snapshot,
+    fileChangesContext: rowContext,
     subagents: effects.subagents,
     gitSummary,
     gitDirtyFileCount,
