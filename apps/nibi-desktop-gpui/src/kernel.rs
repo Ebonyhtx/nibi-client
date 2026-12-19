@@ -1,8 +1,8 @@
 //! Rust 内核客户端：拉起 `nibi-rs app-server --stdio --surface desktop`，走 NDJSON V4 协议。
 //!
 //! 传输形状与 `docs/nibi-protocol.md`、`kernel/crates/protocol-core/src/rpc.rs` 一致：
-//! 一行一个 JSON，请求/回复不带 `jsonrpc` 字段。内核在冷打开会话时会反向请求
-//! `session/requestRuntimePreferences` 与 `session/readReplyLanguage`，由本模块直接应答。
+//! 一行一个 JSON，请求/回复不带 `jsonrpc` 字段。内核反向请求交给 [`ReverseRouter`]
+//! （`src/reverse.rs`）统一路由与应答。
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::model::SessionSummary;
+use crate::reverse::{Responder, ReverseResponse, ReverseRouter};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// `workspace/generateText`：内核自身 60s 超时 + 取消缓冲，必须长于普通请求的 30s。
@@ -169,13 +170,21 @@ impl KernelClient {
 
         let stdin = Arc::new(Mutex::new(Some(stdin)));
         let pending: PendingResponses = Arc::new(Mutex::new(HashMap::new()));
+        let router = Arc::new(ReverseRouter::new());
         let (event_tx, event_rx) = unbounded();
         let reader_stdin = stdin.clone();
         let reader_pending = pending.clone();
+        let reader_router = router.clone();
         let spawn_result = thread::Builder::new()
             .name("nibi-kernel-reader".to_owned())
             .spawn(move || {
-                read_loop(stdout, reader_stdin, reader_pending, event_tx);
+                read_loop(
+                    stdout,
+                    reader_stdin,
+                    reader_pending,
+                    event_tx,
+                    reader_router,
+                );
             });
         if let Err(error) = spawn_result {
             let _ = child.kill();
@@ -1694,13 +1703,7 @@ pub fn recent_workspaces(current: &Path) -> Vec<PathBuf> {
 }
 
 fn read_settings_json() -> Option<Value> {
-    let path = crate::paths::ShellPaths::resolve()?.settings_file();
-    let metadata = std::fs::metadata(&path).ok()?;
-    if metadata.len() > 4 * 1024 * 1024 {
-        return None;
-    }
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    crate::settings::raw_json()
 }
 
 fn push_workspace(workspaces: &mut Vec<PathBuf>, path: &Path) {
@@ -2086,6 +2089,7 @@ fn read_loop(
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     pending: PendingResponses,
     event_tx: Sender<KernelEvent>,
+    router: Arc<ReverseRouter>,
 ) {
     let reader = BufReader::new(stdout);
     let mut fragments = HashMap::new();
@@ -2104,11 +2108,14 @@ fn read_loop(
         match (method, id) {
             (Some(method), Some(id)) => {
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
-                answer_reverse_request(&stdin, id, method, &params);
+                let responder = make_reverse_responder(stdin.clone());
+                router.dispatch(id.clone(), method, &params, responder);
             }
             (Some(method), None) => {
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
-                handle_notification(&event_tx, &mut fragments, method, &params);
+                if !router.handle_notification(method, &params) {
+                    handle_notification(&event_tx, &mut fragments, method, &params);
+                }
             }
             (None, Some(id)) => resolve_response(&pending, id, &message),
             (None, None) => {}
@@ -2162,90 +2169,10 @@ fn resolve_response(pending: &PendingResponses, id: &Value, message: &Value) {
     let _ = sender.send(result);
 }
 
-fn runtime_preferences_result(settings: Option<&Value>, params: &Value) -> Value {
-    let settings = settings.unwrap_or(&Value::Null);
-    let scope = params["scope"]
-        .as_str()
-        .unwrap_or("runtime-materialization");
-    let tool_search_mode = match settings["toolSearchMode"].as_str() {
-        Some("auto") => "auto",
-        Some("local") => "local",
-        _ => "off",
-    };
-    let mut result = json!({
-        "nativeSearchEnhancementsEnabled": settings["nativeSearchEnhancementsEnabled"].as_bool().unwrap_or(true),
-        "toolSearchMode": tool_search_mode,
-        "memoryEnabled": settings["memoryEnabled"].as_bool().unwrap_or(false),
-        "askUserQuestionAutoResolutionEnabled": settings["askUserQuestionAutoResolutionEnabled"].as_bool().unwrap_or(true),
-        "modelContextBudgetStrategy": "preflight-v1",
-    });
-    if scope == "runtime-materialization" {
-        result["additionalDirectories"] = json!([]);
-    }
-    if scope == "user-execution"
-        && let Some(shell) = integrated_terminal_shell(settings.get("integratedTerminalShell"))
-    {
-        result["integratedTerminalShell"] = shell;
-    }
-    result
-}
-
-fn integrated_terminal_shell(value: Option<&Value>) -> Option<Value> {
-    let value = value?;
-    match value["mode"].as_str()? {
-        "auto" => Some(json!({"mode": "auto"})),
-        "shell" => {
-            let dialect = value["dialect"].as_str()?;
-            if !matches!(dialect, "cmd" | "git-bash") {
-                return None;
-            }
-            let field = |name: &str| {
-                value[name]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty())
-            };
-            Some(json!({
-                "mode": "shell",
-                "dialect": dialect,
-                "id": field("id")?,
-                "label": field("label")?,
-                "path": field("path")?,
-            }))
-        }
-        _ => None,
-    }
-}
-
-fn reply_language_result(settings: Option<&Value>) -> Value {
-    let language = settings
-        .and_then(|settings| settings["replyLanguage"].as_str())
-        .map(str::trim)
-        .filter(|language| !language.is_empty() && language.chars().count() <= 256);
-    json!({"language": language})
-}
-
-fn answer_reverse_request(
-    stdin: &Mutex<Option<ChildStdin>>,
-    id: &Value,
-    method: &str,
-    params: &Value,
-) {
-    let response = match method {
-        "session/requestRuntimePreferences" => {
-            let settings = read_settings_json();
-            json!({"id": id, "result": runtime_preferences_result(settings.as_ref(), params)})
-        }
-        "session/readReplyLanguage" => {
-            let settings = read_settings_json();
-            json!({"id": id, "result": reply_language_result(settings.as_ref())})
-        }
-        _ => json!({
-            "id": id,
-            "error": {"code": -32601, "message": "Method not found"},
-        }),
-    };
-    write_line(stdin, &response);
+fn make_reverse_responder(stdin: Arc<Mutex<Option<ChildStdin>>>) -> Responder {
+    Arc::new(move |response: ReverseResponse| {
+        write_line(stdin.as_ref(), &response.into_json());
+    })
 }
 
 #[derive(Debug)]
@@ -2462,6 +2389,7 @@ fn crc32(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reverse::{reply_language_result, runtime_preferences_result};
 
     #[test]
     fn crc32_matches_standard_check_value() {

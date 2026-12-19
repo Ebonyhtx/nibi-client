@@ -1,0 +1,1286 @@
+//! 内核反向请求路由器（W1-01 / W1-02）。
+//!
+//! `nibi-rs app-server` 在运行时会经 stdio 向 Host 发反向 JSON-RPC 请求（带 `id` 与
+//! `method`）。本模块统一处理参数校验、标准错误码、按方法的 Host 应答，以及
+//! Provider runtime headers 的 pending map / 超时 / 取消；读取线程只负责分发，不在
+//! 协议读取线程上阻塞等待慢操作。
+//!
+//! 语义对齐 Node Host 的 `wireRequests.ts` / `wireAutomationRequests.ts` / `app-control/reverseRpc.ts`：
+//! - 未知方法回 `-32601`；参数不合法回 `-32602`；
+//! - `interaction/requestProviderRuntimeHeaders` 是异步应答：先登记 pending，后台线程
+//!   解析凭据后回包；`interaction/providerRuntimeHeadersCancelled` 或超时会移除 pending，
+//!   迟到结果不会回传；
+//! - AppControl / Automation / Topic / Bot / Browser 在本阶段给出最小协议应答（可用的
+//!   空列表/未绑定/不可用信封），不伪造成功；后续任务（W1-03/W1-04/W2-06 等）替换为真实服务。
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+pub const METHOD_RUNTIME_PREFERENCES: &str = "session/requestRuntimePreferences";
+pub const METHOD_REPLY_LANGUAGE: &str = "session/readReplyLanguage";
+pub const METHOD_SUBAGENTS_RUNTIME_CONFIG: &str = "subagents/readRuntimeConfig";
+pub const METHOD_PROVIDER_HEADERS: &str = "interaction/requestProviderRuntimeHeaders";
+pub const METHOD_PROVIDER_HEADERS_CANCELLED: &str = "interaction/providerRuntimeHeadersCancelled";
+pub const METHOD_BROWSER_LIST: &str = "interaction/browserList";
+pub const METHOD_BROWSER_EXECUTE: &str = "interaction/browserExecute";
+pub const METHOD_AUTOMATION_CREATE: &str = "automation/create";
+pub const METHOD_AUTOMATION_UPDATE: &str = "automation/update";
+pub const METHOD_AUTOMATION_LIST: &str = "automation/list";
+pub const METHOD_AUTOMATION_DELETE: &str = "automation/delete";
+pub const METHOD_AUTOMATION_CHECK_TASK_BINDING: &str = "automation/checkTaskBinding";
+pub const METHOD_TOPIC_READ: &str = "topic/resource/read";
+pub const METHOD_TOPIC_CANCEL: &str = "topic/resource/cancel";
+pub const METHOD_CHANNEL_REPLY: &str = "bot/channel/reply";
+pub const METHOD_APP_CONTROL_LIST_PROJECTS: &str = "appControl/listProjects";
+pub const METHOD_APP_CONTROL_OPEN_SESSION: &str = "appControl/openSession";
+pub const METHOD_APP_CONTROL_SET_SESSION_ARCHIVED: &str = "appControl/setSessionArchived";
+pub const METHOD_APP_CONTROL_SET_SESSION_PINNED: &str = "appControl/setSessionPinned";
+pub const METHOD_APP_CONTROL_SESSION_ARCHIVED: &str = "appControl/sessionArchived";
+pub const METHOD_APP_CONTROL_CANCEL: &str = "appControl/cancel";
+pub const METHOD_APP_CONTROL_SESSION_CREATED: &str = "appControl/sessionCreated";
+
+/// Host 侧等待凭据解析的上限；略小于内核的 180 s，超时先回 `headersApplied:false`。
+const PROVIDER_HEADERS_TIMEOUT: Duration = Duration::from_secs(170);
+
+pub const JOB_NOT_FOUND_CODE: i64 = -32601;
+pub const INVALID_PARAMS_CODE: i64 = -32602;
+pub const INTERNAL_ERROR_CODE: i64 = -32603;
+
+pub type CredentialLookup = Arc<dyn Fn(&str) -> Result<Option<String>, String> + Send + Sync>;
+pub type Responder = Arc<dyn Fn(ReverseResponse) + Send + Sync>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReverseRpcError {
+    pub code: i64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReverseResponse {
+    pub id: Value,
+    pub result: Result<Value, ReverseRpcError>,
+}
+
+impl ReverseResponse {
+    pub fn result(id: Value, result: Value) -> Self {
+        Self {
+            id,
+            result: Ok(result),
+        }
+    }
+
+    pub fn error(id: Value, code: i64, message: impl Into<String>) -> Self {
+        Self {
+            id,
+            result: Err(ReverseRpcError {
+                code,
+                message: message.into(),
+            }),
+        }
+    }
+
+    /// JSON-RPC 线形：`{id, result}` 或 `{id, error:{code, message}}`。
+    pub fn into_json(self) -> Value {
+        match self.result {
+            Ok(result) => json!({"id": self.id, "result": result}),
+            Err(error) => json!({
+                "id": self.id,
+                "error": {"code": error.code, "message": error.message},
+            }),
+        }
+    }
+}
+
+type SettingsLoader = Arc<dyn Fn() -> Option<Value> + Send + Sync>;
+type ProviderResolver = Arc<dyn Fn(&Value) -> Result<Value, String> + Send + Sync>;
+
+struct PendingProvider {
+    id: Value,
+    deadline: Instant,
+}
+
+struct ProviderHeadersState {
+    resolver: ProviderResolver,
+    timeout: Duration,
+    pending: Mutex<HashMap<String, PendingProvider>>,
+}
+
+impl ProviderHeadersState {
+    fn expire_due(&self, respond: &Responder) {
+        let now = Instant::now();
+        let expired = {
+            let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            let keys: Vec<String> = pending
+                .iter()
+                .filter(|(_, entry)| entry.deadline <= now)
+                .map(|(key, _)| key.clone())
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| pending.remove(&key))
+                .collect::<Vec<_>>()
+        };
+        if !expired.is_empty() {
+            crate::logging::warn("reverse", "provider runtime headers request timed out");
+        }
+        for entry in expired {
+            respond(ReverseResponse::result(
+                entry.id,
+                provider_headers_failure("Requesting the account credentials timed out"),
+            ));
+        }
+    }
+
+    fn cancel(&self, key: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key)
+            .is_some()
+    }
+}
+
+struct RouterInner {
+    settings_loader: SettingsLoader,
+    provider_headers: ProviderHeadersState,
+}
+
+#[derive(Clone)]
+pub struct ReverseRouter {
+    inner: Arc<RouterInner>,
+}
+
+impl Default for ReverseRouter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ReverseRouter {
+    pub fn new() -> Self {
+        let settings_loader: SettingsLoader = Arc::new(crate::settings::raw_json);
+        let credential_loader: CredentialLookup = Arc::new(crate::credentials::load_credential);
+        let settings_for_resolver = settings_loader.clone();
+        let resolver: ProviderResolver = Arc::new(move |params| {
+            let settings = settings_for_resolver();
+            Ok(provider_runtime_headers_result(
+                params,
+                settings.as_ref(),
+                &credential_loader,
+            ))
+        });
+        Self::with_parts(settings_loader, resolver, PROVIDER_HEADERS_TIMEOUT)
+    }
+
+    fn with_parts(
+        settings_loader: SettingsLoader,
+        resolver: ProviderResolver,
+        timeout: Duration,
+    ) -> Self {
+        Self {
+            inner: Arc::new(RouterInner {
+                settings_loader,
+                provider_headers: ProviderHeadersState {
+                    resolver,
+                    timeout,
+                    pending: Mutex::new(HashMap::new()),
+                },
+            }),
+        }
+    }
+
+    /// 处理一条内核反向请求。同步方法立即回包；Provider headers 在后台线程解析后回包。
+    pub fn dispatch(&self, id: Value, method: &str, params: &Value, respond: Responder) {
+        self.inner.provider_headers.expire_due(&respond);
+        if method == METHOD_PROVIDER_HEADERS {
+            self.dispatch_provider_headers(id, params, respond);
+            return;
+        }
+        respond(self.sync_response(&id, method, params));
+    }
+
+    /// 处理内核发来的通知（无 `id`）。返回 `true` 表示该通知由本模块消费。
+    pub fn handle_notification(&self, method: &str, params: &Value) -> bool {
+        match method {
+            METHOD_PROVIDER_HEADERS_CANCELLED => {
+                if let Some(key) = provider_headers_key(params) {
+                    let cancelled = self.inner.provider_headers.cancel(&key);
+                    crate::logging::debug(
+                        "reverse",
+                        &format!("provider runtime headers cancelled (pending={cancelled})"),
+                    );
+                }
+                true
+            }
+            METHOD_TOPIC_CANCEL => true,
+            _ => false,
+        }
+    }
+
+    fn dispatch_provider_headers(&self, id: Value, params: &Value, respond: Responder) {
+        if let Err(message) = validate_provider_headers_params(params) {
+            respond(ReverseResponse::error(
+                id,
+                INVALID_PARAMS_CODE,
+                format!("Invalid params for {METHOD_PROVIDER_HEADERS}: {message}"),
+            ));
+            return;
+        }
+        let Some(key) = provider_headers_key(params) else {
+            respond(ReverseResponse::error(
+                id,
+                INVALID_PARAMS_CODE,
+                format!("Invalid params for {METHOD_PROVIDER_HEADERS}: request key is missing"),
+            ));
+            return;
+        };
+        let deadline = Instant::now() + self.inner.provider_headers.timeout;
+        self.inner
+            .provider_headers
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                key.clone(),
+                PendingProvider {
+                    id: id.clone(),
+                    deadline,
+                },
+            );
+        let inner = self.inner.clone();
+        let params = params.clone();
+        let worker_key = key.clone();
+        let worker_id = id.clone();
+        let worker_respond = respond.clone();
+        let spawn = thread::Builder::new()
+            .name("nibi-provider-headers".to_owned())
+            .spawn(move || {
+                let result = (inner.provider_headers.resolver)(&params).unwrap_or_else(|message| {
+                    let message = message.trim();
+                    provider_headers_failure(if message.is_empty() {
+                        "Provider request auth is unavailable"
+                    } else {
+                        message
+                    })
+                });
+                let deliver = {
+                    let mut pending = inner
+                        .provider_headers
+                        .pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let current = pending
+                        .get(&worker_key)
+                        .is_some_and(|entry| entry.id == worker_id);
+                    if current {
+                        pending.remove(&worker_key);
+                    }
+                    current
+                };
+                if deliver {
+                    worker_respond(ReverseResponse::result(worker_id, result));
+                }
+            });
+        if let Err(error) = spawn {
+            let removed = self
+                .inner
+                .provider_headers
+                .pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&key)
+                .is_some();
+            if removed {
+                respond(ReverseResponse::result(
+                    id,
+                    provider_headers_failure(&format!(
+                        "Unable to start provider headers worker: {error}"
+                    )),
+                ));
+            }
+        }
+    }
+
+    fn sync_response(&self, id: &Value, method: &str, params: &Value) -> ReverseResponse {
+        let invalid = |message: String| {
+            ReverseResponse::error(
+                id.clone(),
+                INVALID_PARAMS_CODE,
+                format!("Invalid params for {method}: {message}"),
+            )
+        };
+        let result = |value: Value| ReverseResponse::result(id.clone(), value);
+        match method {
+            METHOD_RUNTIME_PREFERENCES => {
+                if let Err(message) = validate_runtime_preferences_params(params) {
+                    return invalid(message);
+                }
+                let settings = (self.inner.settings_loader)();
+                result(runtime_preferences_result(settings.as_ref(), params))
+            }
+            METHOD_REPLY_LANGUAGE => {
+                if let Err(message) = validate_reply_language_params(params) {
+                    return invalid(message);
+                }
+                let settings = (self.inner.settings_loader)();
+                result(reply_language_result(settings.as_ref()))
+            }
+            METHOD_SUBAGENTS_RUNTIME_CONFIG => {
+                if let Err(message) = require_non_empty_string(params, "sessionId") {
+                    return invalid(message);
+                }
+                result(json!({"kind": "built-in-fallback"}))
+            }
+            METHOD_BROWSER_LIST => {
+                if let Err(message) = validate_browser_list_params(params) {
+                    return invalid(message);
+                }
+                result(json!({"browsers": []}))
+            }
+            METHOD_BROWSER_EXECUTE => {
+                if let Err(message) = validate_browser_execute_params(params) {
+                    return invalid(message);
+                }
+                result(json!({
+                    "ok": false,
+                    "error": {
+                        "code": "backend_unavailable",
+                        "message": "browser control not available"
+                    },
+                    "elapsedMs": 0
+                }))
+            }
+            METHOD_AUTOMATION_LIST => result(json!({"automations": []})),
+            METHOD_AUTOMATION_CHECK_TASK_BINDING => {
+                if let Err(message) = require_non_empty_string(params, "targetTaskId") {
+                    return invalid(message);
+                }
+                result(json!({"bound": false}))
+            }
+            METHOD_AUTOMATION_CREATE | METHOD_AUTOMATION_UPDATE | METHOD_AUTOMATION_DELETE => {
+                ReverseResponse::error(
+                    id.clone(),
+                    INTERNAL_ERROR_CODE,
+                    "Scheduled tasks are not available in this host",
+                )
+            }
+            METHOD_TOPIC_READ => ReverseResponse::error(
+                id.clone(),
+                INTERNAL_ERROR_CODE,
+                "Topic resource read failed: topic resources are unavailable in this host",
+            ),
+            METHOD_TOPIC_CANCEL => result(json!({"cancelled": false})),
+            METHOD_CHANNEL_REPLY => {
+                if let Err(message) = validate_channel_reply_params(params) {
+                    return invalid(message);
+                }
+                ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, "Channel reply unavailable")
+            }
+            METHOD_APP_CONTROL_LIST_PROJECTS
+            | METHOD_APP_CONTROL_OPEN_SESSION
+            | METHOD_APP_CONTROL_SET_SESSION_ARCHIVED
+            | METHOD_APP_CONTROL_SET_SESSION_PINNED
+            | METHOD_APP_CONTROL_SESSION_ARCHIVED
+            | METHOD_APP_CONTROL_CANCEL
+            | METHOD_APP_CONTROL_SESSION_CREATED => {
+                match validate_and_route_app_control(method, params) {
+                    Ok(value) => result(value),
+                    Err(message) => result(json!({
+                        "ok": false,
+                        "error": {"code": "invalid_input", "message": message}
+                    })),
+                }
+            }
+            _ => ReverseResponse::error(
+                id.clone(),
+                JOB_NOT_FOUND_CODE,
+                format!("Unsupported NIBI Protocol request: {method}"),
+            ),
+        }
+    }
+
+    #[cfg(test)]
+    fn pending_provider_count(&self) -> usize {
+        self.inner
+            .provider_headers
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    #[cfg(test)]
+    fn expire_pending(&self, respond: &Responder) {
+        self.inner.provider_headers.expire_due(respond);
+    }
+}
+
+fn provider_headers_failure(message: &str) -> Value {
+    json!({"headersApplied": false, "errorMessage": message})
+}
+
+pub fn runtime_preferences_result(settings: Option<&Value>, params: &Value) -> Value {
+    let settings = settings.unwrap_or(&Value::Null);
+    let scope = params["scope"]
+        .as_str()
+        .unwrap_or("runtime-materialization");
+    let tool_search_mode = match settings["toolSearchMode"].as_str() {
+        Some("auto") => "auto",
+        Some("local") => "local",
+        _ => "off",
+    };
+    let mut result = json!({
+        "nativeSearchEnhancementsEnabled": settings["nativeSearchEnhancementsEnabled"].as_bool().unwrap_or(true),
+        "toolSearchMode": tool_search_mode,
+        "memoryEnabled": settings["memoryEnabled"].as_bool().unwrap_or(false),
+        "askUserQuestionAutoResolutionEnabled": settings["askUserQuestionAutoResolutionEnabled"].as_bool().unwrap_or(true),
+        "modelContextBudgetStrategy": "preflight-v1",
+    });
+    if scope == "runtime-materialization" {
+        result["additionalDirectories"] = json!([]);
+    }
+    if scope == "user-execution"
+        && let Some(shell) = integrated_terminal_shell(settings.get("integratedTerminalShell"))
+    {
+        result["integratedTerminalShell"] = shell;
+    }
+    result
+}
+
+fn integrated_terminal_shell(value: Option<&Value>) -> Option<Value> {
+    let value = value?;
+    match value["mode"].as_str()? {
+        "auto" => Some(json!({"mode": "auto"})),
+        "shell" => {
+            let dialect = value["dialect"].as_str()?;
+            if !matches!(dialect, "cmd" | "git-bash") {
+                return None;
+            }
+            let field = |name: &str| {
+                value[name]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+            };
+            Some(json!({
+                "mode": "shell",
+                "dialect": dialect,
+                "id": field("id")?,
+                "label": field("label")?,
+                "path": field("path")?,
+            }))
+        }
+        _ => None,
+    }
+}
+
+pub fn reply_language_result(settings: Option<&Value>) -> Value {
+    let language = settings
+        .and_then(|settings| settings["replyLanguage"].as_str())
+        .map(str::trim)
+        .filter(|language| !language.is_empty() && language.chars().count() <= 256);
+    json!({"language": language})
+}
+
+/// `interaction/requestProviderRuntimeHeaders` 的同步解析核心（Node
+/// `AccountProviderRequestAuthService` + `resolveCurrentAccountAccess` 的 NIBI 口径）。
+///
+/// NIBI 当前官方模板均为 API Key，账号型 Provider 的套餐业务已下线；这里仍按协议校验
+/// `accountAccess` 与当前 family 选择，只在 `start-plan` 且凭据里有 `nibi-jwttoken` 时返回
+/// `headersApplied:true`，其余场景显式返回 `headersApplied:false` 的错误说明，绝不回传空凭据。
+pub fn provider_runtime_headers_result(
+    params: &Value,
+    settings: Option<&Value>,
+    load_credential: &CredentialLookup,
+) -> Value {
+    let unavailable = |message: String| provider_headers_failure(&message);
+    let Some(account_access) = params
+        .get("accountAccess")
+        .filter(|value| value.is_object())
+    else {
+        return unavailable("Provider request auth is unavailable".to_owned());
+    };
+    let provider_id = params["providerId"].as_str().unwrap_or_default().to_owned();
+    let account_type = account_access["accountType"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mode = account_access["mode"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let settings = settings.unwrap_or(&Value::Null);
+    if settings["providerFamilyDomain"].as_str() != Some(account_type.as_str()) {
+        return unavailable(format!(
+            "Account request credential is unavailable: {provider_id}"
+        ));
+    }
+    let identity_key = format!("oauth:{account_type}:user_info");
+    let identity = match load_credential(&identity_key) {
+        Ok(Some(raw)) => identity_from_user_info(&raw, &account_type),
+        Ok(None) => None,
+        Err(error) => return unavailable(error),
+    };
+    if identity.is_none() {
+        return unavailable(format!(
+            "Account request credential is unavailable: {provider_id}"
+        ));
+    }
+    if mode != "start-plan" {
+        return unavailable(format!(
+            "account provider {provider_id} ({mode}) is not available without the NIBI app"
+        ));
+    }
+    let token = match load_credential("nibi-jwttoken") {
+        Ok(Some(token)) if !token.trim().is_empty() => token,
+        Ok(_) => {
+            return unavailable(format!(
+                "Account request credential is unavailable: {provider_id}"
+            ));
+        }
+        Err(error) => return unavailable(error),
+    };
+    json!({
+        "headersApplied": true,
+        "requestAuth": {"apiKey": token}
+    })
+}
+
+fn identity_from_user_info(raw: &str, family: &str) -> Option<String> {
+    let parsed: Value = serde_json::from_str(raw).ok()?;
+    let text = |name: &str| parsed.get(name).and_then(Value::as_str);
+    let id =
+        if let (Some(id), Some(_), Some(_)) = (text("id"), text("username"), text("displayName")) {
+            id.to_owned()
+        } else if family == "zai" && parsed.is_object() {
+            let id = text("user_id").unwrap_or("unknown");
+            let name = text("name").map(str::trim).unwrap_or_default();
+            let email = text("email").unwrap_or_default();
+            if name.is_empty() && email.is_empty() && id == "unknown" {
+                return None;
+            }
+            id.to_owned()
+        } else {
+            return None;
+        };
+    (!id.trim().is_empty()).then_some(id)
+}
+
+fn provider_headers_key(params: &Value) -> Option<String> {
+    let request_id = params.get("requestId")?.as_str()?;
+    let session_id = params.get("sessionId")?.as_str()?;
+    let workspace = params.get("workspace")?;
+    let workspace_key = workspace.get("workspaceKey")?.as_str()?;
+    Some(format!(
+        "{workspace_key}\u{1f}{session_id}\u{1f}{request_id}"
+    ))
+}
+
+fn require_non_empty_string(params: &Value, key: &str) -> Result<(), String> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|_| ())
+        .ok_or_else(|| format!("{key} must be a non-empty string"))
+}
+
+fn validate_runtime_preferences_params(params: &Value) -> Result<(), String> {
+    if !params.is_object() {
+        return Err("params must be an object".to_owned());
+    }
+    require_non_empty_string(params, "sessionId")?;
+    match params.get("scope").and_then(Value::as_str) {
+        Some("runtime-materialization" | "user-execution") => Ok(()),
+        _ => Err("scope must be runtime-materialization or user-execution".to_owned()),
+    }
+}
+
+fn validate_reply_language_params(params: &Value) -> Result<(), String> {
+    if !params.is_object() {
+        return Err("params must be an object".to_owned());
+    }
+    require_non_empty_string(params, "sessionId")
+}
+
+fn validate_browser_list_params(params: &Value) -> Result<(), String> {
+    if !params.is_object() {
+        return Err("params must be an object".to_owned());
+    }
+    for key in [
+        "requestId",
+        "sessionId",
+        "workspaceKey",
+        "workspacePath",
+        "clientMode",
+        "sessionContext",
+    ] {
+        require_non_empty_string(params, key)?;
+    }
+    Ok(())
+}
+
+fn validate_browser_execute_params(params: &Value) -> Result<(), String> {
+    if !params.is_object() {
+        return Err("params must be an object".to_owned());
+    }
+    require_non_empty_string(params, "requestId")?;
+    require_non_empty_string(params, "sessionId")?;
+    if !params.get("command").is_some_and(Value::is_object) {
+        return Err("command must be an object".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_channel_reply_params(params: &Value) -> Result<(), String> {
+    if !params.is_object() {
+        return Err("params must be an object".to_owned());
+    }
+    for key in ["taskId", "inputId", "toolCallId"] {
+        require_non_empty_string(params, key)?;
+    }
+    if !params.get("parts").is_some_and(Value::is_array) {
+        return Err("parts must be an array".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_provider_headers_params(params: &Value) -> Result<(), String> {
+    if !params.is_object() {
+        return Err("params must be an object".to_owned());
+    }
+    for key in ["requestId", "sessionId", "providerId"] {
+        require_non_empty_string(params, key)?;
+    }
+    let workspace = params
+        .get("workspace")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| "workspace must be an object".to_owned())?;
+    require_non_empty_string(workspace, "workspacePath")?;
+    require_non_empty_string(workspace, "workspaceKey")?;
+    let selection = params
+        .get("modelSelection")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| "modelSelection must be an object".to_owned())?;
+    require_non_empty_string(selection, "providerId")?;
+    require_non_empty_string(selection, "modelId")?;
+    match params.get("reason").and_then(Value::as_str) {
+        Some("model-request") => {}
+        _ => return Err("reason must be model-request".to_owned()),
+    }
+    if let Some(turn_id) = params.get("turnId")
+        && !turn_id
+            .as_str()
+            .is_some_and(|value| !value.trim().is_empty())
+    {
+        return Err("turnId must be a non-empty string".to_owned());
+    }
+    if let Some(account_access) = params.get("accountAccess") {
+        validate_account_access(account_access)?;
+    }
+    for key in ["expectedAccountScope", "rejectedProjectTokenFingerprint"] {
+        if let Some(value) = params.get(key) {
+            let valid = value.as_str().is_some_and(|text| {
+                text.len() == 64
+                    && text
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            });
+            if !valid {
+                return Err(format!("{key} must be 64 lowercase hex characters"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_account_access(value: &Value) -> Result<(), String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "accountAccess must be an object".to_owned())?;
+    for key in object.keys() {
+        if !matches!(key.as_str(), "type" | "accountType" | "mode" | "entitled") {
+            return Err(format!("accountAccess has unknown field {key}"));
+        }
+    }
+    if object.get("type").and_then(Value::as_str) != Some("zhipu-account") {
+        return Err("accountAccess.type must be zhipu-account".to_owned());
+    }
+    if !matches!(
+        object.get("accountType").and_then(Value::as_str),
+        Some("zai" | "bigmodel")
+    ) {
+        return Err("accountAccess.accountType must be zai or bigmodel".to_owned());
+    }
+    if !matches!(
+        object.get("mode").and_then(Value::as_str),
+        Some("start-plan" | "individual-coding-plan" | "team-coding-plan")
+    ) {
+        return Err("accountAccess.mode is invalid".to_owned());
+    }
+    if !object.get("entitled").is_some_and(Value::is_boolean) {
+        return Err("accountAccess.entitled must be a boolean".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_app_control_envelope(method: &str, params: &Value) -> Result<(), String> {
+    if !params.is_object() {
+        return Err("params must be an object".to_owned());
+    }
+    for key in ["callerSessionId", "callId", "workspacePath"] {
+        require_non_empty_string(params, key)?;
+    }
+    let input = params
+        .get("input")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| "input must be an object".to_owned())?;
+    match method {
+        METHOD_APP_CONTROL_OPEN_SESSION | METHOD_APP_CONTROL_SESSION_ARCHIVED => {
+            require_non_empty_string(input, "sessionId")?;
+        }
+        METHOD_APP_CONTROL_SET_SESSION_ARCHIVED => {
+            require_non_empty_string(input, "sessionId")?;
+            require_non_empty_string(input, "requestId")?;
+            if !input.get("archived").is_some_and(Value::is_boolean) {
+                return Err("input.archived must be a boolean".to_owned());
+            }
+        }
+        METHOD_APP_CONTROL_SET_SESSION_PINNED => {
+            require_non_empty_string(input, "sessionId")?;
+            require_non_empty_string(input, "requestId")?;
+            if !input.get("pinned").is_some_and(Value::is_boolean) {
+                return Err("input.pinned must be a boolean".to_owned());
+            }
+        }
+        METHOD_APP_CONTROL_SESSION_CREATED => {
+            require_non_empty_string(input, "sessionId")?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_and_route_app_control(method: &str, params: &Value) -> Result<Value, String> {
+    validate_app_control_envelope(method, params)?;
+    Ok(match method {
+        METHOD_APP_CONTROL_CANCEL | METHOD_APP_CONTROL_SESSION_CREATED => {
+            json!({"ok": true, "result": {}})
+        }
+        _ => json!({
+            "ok": false,
+            "error": {
+                "code": "unavailable",
+                "message": "App control is not available in this host"
+            }
+        }),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use smol::channel::{Receiver, unbounded};
+
+    fn test_router(
+        settings: Value,
+        credentials: BTreeMap<&'static str, &'static str>,
+        timeout: Duration,
+    ) -> ReverseRouter {
+        let settings_for_loader = settings.clone();
+        let settings_loader: SettingsLoader = Arc::new(move || Some(settings_for_loader.clone()));
+        let credentials: Arc<BTreeMap<String, String>> = Arc::new(
+            credentials
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .collect(),
+        );
+        let lookup: CredentialLookup = Arc::new(move |key| Ok(credentials.get(key).cloned()));
+        let resolver: ProviderResolver = Arc::new(move |params| {
+            Ok(provider_runtime_headers_result(
+                params,
+                Some(&settings),
+                &lookup,
+            ))
+        });
+        ReverseRouter::with_parts(settings_loader, resolver, timeout)
+    }
+
+    fn test_responder() -> (Responder, Receiver<ReverseResponse>) {
+        let (sender, receiver) = unbounded();
+        let responder: Responder = Arc::new(move |response| {
+            let _ = sender.try_send(response);
+        });
+        (responder, receiver)
+    }
+
+    fn provider_params(workspace_key: &str, request_id: &str) -> Value {
+        json!({
+            "requestId": request_id,
+            "sessionId": "s1",
+            "workspace": {"workspacePath": "/w", "workspaceKey": workspace_key},
+            "modelSelection": {"providerId": "zai-start", "modelId": "GLM-5.3"},
+            "providerId": "zai-start",
+            "accountAccess": {
+                "type": "zhipu-account",
+                "accountType": "zai",
+                "mode": "start-plan",
+                "entitled": true
+            },
+            "reason": "model-request"
+        })
+    }
+
+    fn provider_settings() -> Value {
+        json!({"providerFamilyDomain": "zai"})
+    }
+
+    fn provider_credentials() -> BTreeMap<&'static str, &'static str> {
+        BTreeMap::from([
+            (
+                "oauth:zai:user_info",
+                r#"{"id":"u1","username":"user","displayName":"User"}"#,
+            ),
+            ("nibi-jwttoken", "fixture-jwt"),
+        ])
+    }
+
+    #[test]
+    fn routes_sync_reverse_requests_with_validation_and_fallbacks() {
+        let router = test_router(
+            json!({
+                "memoryEnabled": true,
+                "toolSearchMode": "local",
+                "replyLanguage": "简体中文"
+            }),
+            BTreeMap::new(),
+            Duration::from_secs(1),
+        );
+        let (respond, receiver) = test_responder();
+
+        router.dispatch(
+            json!(1),
+            METHOD_RUNTIME_PREFERENCES,
+            &json!({"sessionId": "s1", "scope": "runtime-materialization"}),
+            respond.clone(),
+        );
+        let response = receiver.try_recv().expect("runtime preferences");
+        assert_eq!(response.id, json!(1));
+        let value = response.result.expect("result");
+        assert_eq!(value["memoryEnabled"], true);
+        assert_eq!(value["toolSearchMode"], "local");
+        assert_eq!(value["additionalDirectories"], json!([]));
+
+        router.dispatch(
+            json!(2),
+            METHOD_REPLY_LANGUAGE,
+            &json!({"sessionId": "s1"}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().expect("reply language").result.unwrap(),
+            json!({"language": "简体中文"})
+        );
+
+        router.dispatch(
+            json!(3),
+            METHOD_RUNTIME_PREFERENCES,
+            &json!({"sessionId": "s1", "scope": "bogus"}),
+            respond.clone(),
+        );
+        let invalid = receiver.try_recv().expect("invalid params");
+        assert_eq!(invalid.result.unwrap_err().code, INVALID_PARAMS_CODE);
+
+        router.dispatch(
+            json!(4),
+            METHOD_SUBAGENTS_RUNTIME_CONFIG,
+            &json!({"sessionId": "s1"}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().expect("subagents").result.unwrap(),
+            json!({"kind": "built-in-fallback"})
+        );
+
+        router.dispatch(
+            json!(5),
+            METHOD_BROWSER_LIST,
+            &json!({
+                "requestId": "b1",
+                "sessionId": "s1",
+                "workspaceKey": "/w",
+                "workspacePath": "/w",
+                "clientMode": "desktop-continuous",
+                "sessionContext": "live"
+            }),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().expect("browser list").result.unwrap(),
+            json!({"browsers": []})
+        );
+
+        router.dispatch(
+            json!(6),
+            METHOD_BROWSER_EXECUTE,
+            &json!({"requestId": "b2", "sessionId": "s1", "command": {"method": "getState"}}),
+            respond.clone(),
+        );
+        let execute = receiver
+            .try_recv()
+            .expect("browser execute")
+            .result
+            .unwrap();
+        assert_eq!(execute["ok"], false);
+        assert_eq!(execute["error"]["code"], "backend_unavailable");
+        assert_eq!(execute["elapsedMs"], 0);
+
+        router.dispatch(
+            json!(7),
+            METHOD_AUTOMATION_LIST,
+            &json!({}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver
+                .try_recv()
+                .expect("automation list")
+                .result
+                .unwrap(),
+            json!({"automations": []})
+        );
+        router.dispatch(
+            json!(8),
+            METHOD_AUTOMATION_CHECK_TASK_BINDING,
+            &json!({"targetTaskId": "task-1"}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().expect("binding").result.unwrap(),
+            json!({"bound": false})
+        );
+        router.dispatch(
+            json!(9),
+            METHOD_AUTOMATION_CREATE,
+            &json!({"cronExpr": "* * * * *", "prompt": "x"}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver
+                .try_recv()
+                .expect("automation create")
+                .result
+                .unwrap_err()
+                .code,
+            INTERNAL_ERROR_CODE
+        );
+
+        let envelope = json!({
+            "callerSessionId": "caller",
+            "callId": "call-1",
+            "workspacePath": "/w",
+            "input": {"query": "alpha"}
+        });
+        router.dispatch(
+            json!(10),
+            METHOD_APP_CONTROL_LIST_PROJECTS,
+            &envelope,
+            respond.clone(),
+        );
+        let list_projects = receiver.try_recv().expect("app control").result.unwrap();
+        assert_eq!(list_projects["ok"], false);
+        assert_eq!(list_projects["error"]["code"], "unavailable");
+
+        router.dispatch(
+            json!(11),
+            METHOD_APP_CONTROL_CANCEL,
+            &json!({
+                "callerSessionId": "caller",
+                "callId": "call-1",
+                "workspacePath": "/w",
+                "input": {}
+            }),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver
+                .try_recv()
+                .expect("app control cancel")
+                .result
+                .unwrap(),
+            json!({"ok": true, "result": {}})
+        );
+
+        router.dispatch(
+            json!(12),
+            METHOD_APP_CONTROL_LIST_PROJECTS,
+            &json!({"callerSessionId": "caller"}),
+            respond.clone(),
+        );
+        let invalid_envelope = receiver
+            .try_recv()
+            .expect("invalid envelope")
+            .result
+            .unwrap();
+        assert_eq!(invalid_envelope["ok"], false);
+        assert_eq!(invalid_envelope["error"]["code"], "invalid_input");
+
+        router.dispatch(
+            json!(13),
+            METHOD_TOPIC_READ,
+            &json!({
+                "requestId": "t1",
+                "taskId": "task",
+                "inputId": "in",
+                "authorizationId": "auth",
+                "messageId": "m",
+                "resourceIndex": 0
+            }),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().expect("topic").result.unwrap_err().code,
+            INTERNAL_ERROR_CODE
+        );
+
+        router.dispatch(json!(14), "unknown/method", &json!({}), respond.clone());
+        assert_eq!(
+            receiver
+                .try_recv()
+                .expect("unknown")
+                .result
+                .unwrap_err()
+                .code,
+            JOB_NOT_FOUND_CODE
+        );
+
+        router.dispatch(json!(15), METHOD_PROVIDER_HEADERS, &json!({}), respond);
+        assert_eq!(
+            receiver
+                .try_recv()
+                .expect("provider invalid")
+                .result
+                .unwrap_err()
+                .code,
+            INVALID_PARAMS_CODE
+        );
+    }
+
+    #[test]
+    fn provider_headers_returns_account_token_and_fails_closed_without_it() {
+        let router = test_router(
+            provider_settings(),
+            provider_credentials(),
+            Duration::from_secs(1),
+        );
+        let (respond, receiver) = test_responder();
+        router.dispatch(
+            json!("provider-1"),
+            METHOD_PROVIDER_HEADERS,
+            &provider_params("/w", "req-1"),
+            respond,
+        );
+        let response = receiver.recv_blocking().expect("provider headers response");
+        assert_eq!(response.id, json!("provider-1"));
+        let value = response.result.expect("result");
+        assert_eq!(value["headersApplied"], true);
+        assert_eq!(value["requestAuth"]["apiKey"], "fixture-jwt");
+        assert_eq!(router.pending_provider_count(), 0);
+
+        let router = test_router(
+            provider_settings(),
+            BTreeMap::from([(
+                "oauth:zai:user_info",
+                r#"{"id":"u1","username":"user","displayName":"User"}"#,
+            )]),
+            Duration::from_secs(1),
+        );
+        let (respond, receiver) = test_responder();
+        router.dispatch(
+            json!(2),
+            METHOD_PROVIDER_HEADERS,
+            &provider_params("/w", "req-2"),
+            respond,
+        );
+        let value = receiver
+            .recv_blocking()
+            .expect("provider failure response")
+            .result
+            .expect("result");
+        assert_eq!(value["headersApplied"], false);
+        assert!(
+            value["errorMessage"].as_str().is_some_and(
+                |message| message.contains("Account request credential is unavailable")
+            )
+        );
+        assert!(value.get("requestAuth").is_none());
+
+        // 未配置账号访问：显式失败，不读凭据。
+        let router = test_router(provider_settings(), BTreeMap::new(), Duration::from_secs(1));
+        let (respond, receiver) = test_responder();
+        let mut params = provider_params("/w", "req-3");
+        params
+            .as_object_mut()
+            .expect("object")
+            .remove("accountAccess");
+        router.dispatch(json!(3), METHOD_PROVIDER_HEADERS, &params, respond);
+        let value = receiver
+            .recv_blocking()
+            .expect("provider unavailable response")
+            .result
+            .expect("result");
+        assert_eq!(value["headersApplied"], false);
+        assert_eq!(
+            value["errorMessage"],
+            "Provider request auth is unavailable"
+        );
+    }
+
+    #[test]
+    fn provider_headers_cancellation_drops_pending_without_reply() {
+        let settings_loader: SettingsLoader = Arc::new(|| Some(provider_settings()));
+        let resolver: ProviderResolver = Arc::new(|_| {
+            thread::sleep(Duration::from_millis(150));
+            Ok(json!({"headersApplied": true, "requestAuth": {"apiKey": "late"}}))
+        });
+        let router = ReverseRouter::with_parts(settings_loader, resolver, Duration::from_secs(1));
+        let (respond, receiver) = test_responder();
+        let params = provider_params("/w", "req-cancel");
+        router.dispatch(json!(1), METHOD_PROVIDER_HEADERS, &params, respond.clone());
+        assert!(router.handle_notification(
+            METHOD_PROVIDER_HEADERS_CANCELLED,
+            &json!({
+                "requestId": "req-cancel",
+                "sessionId": "s1",
+                "workspace": {"workspacePath": "/w", "workspaceKey": "/w"}
+            })
+        ));
+        assert_eq!(router.pending_provider_count(), 0);
+        // 不同 workspace 的取消不能影响其他请求；这里用相同 key 已被移除，迟到结果不得回包。
+        thread::sleep(Duration::from_millis(220));
+        assert!(
+            receiver.try_recv().is_err(),
+            "cancelled provider request must not reply late"
+        );
+        assert_eq!(router.pending_provider_count(), 0);
+    }
+
+    #[test]
+    fn provider_headers_timeout_replies_once_and_ignores_late_result() {
+        let settings_loader: SettingsLoader = Arc::new(|| Some(provider_settings()));
+        let resolver: ProviderResolver = Arc::new(|_| {
+            thread::sleep(Duration::from_millis(120));
+            Ok(json!({"headersApplied": true, "requestAuth": {"apiKey": "late"}}))
+        });
+        let router =
+            ReverseRouter::with_parts(settings_loader, resolver, Duration::from_millis(30));
+        let (respond, receiver) = test_responder();
+        router.dispatch(
+            json!("timeout-1"),
+            METHOD_PROVIDER_HEADERS,
+            &provider_params("/w", "req-timeout"),
+            respond.clone(),
+        );
+        assert_eq!(router.pending_provider_count(), 1);
+        thread::sleep(Duration::from_millis(60));
+        router.expire_pending(&respond);
+        let response = receiver.try_recv().expect("timeout response");
+        assert_eq!(response.id, json!("timeout-1"));
+        let value = response.result.expect("result");
+        assert_eq!(value["headersApplied"], false);
+        assert_eq!(
+            value["errorMessage"],
+            "Requesting the account credentials timed out"
+        );
+        assert_eq!(router.pending_provider_count(), 0);
+        thread::sleep(Duration::from_millis(140));
+        assert!(
+            receiver.try_recv().is_err(),
+            "timed out provider request must not reply twice"
+        );
+    }
+
+    #[test]
+    fn provider_headers_cancel_requires_matching_workspace_and_session() {
+        let settings_loader: SettingsLoader = Arc::new(|| Some(provider_settings()));
+        let resolver: ProviderResolver = Arc::new(|_| {
+            thread::sleep(Duration::from_millis(80));
+            Ok(json!({"headersApplied": true, "requestAuth": {"apiKey": "ok"}}))
+        });
+        let router = ReverseRouter::with_parts(settings_loader, resolver, Duration::from_secs(1));
+        let (respond, receiver) = test_responder();
+        router.dispatch(
+            json!(9),
+            METHOD_PROVIDER_HEADERS,
+            &provider_params("/workspace-a", "req-a"),
+            respond,
+        );
+        assert!(router.handle_notification(
+            METHOD_PROVIDER_HEADERS_CANCELLED,
+            &json!({
+                "requestId": "req-a",
+                "sessionId": "s1",
+                "workspace": {"workspacePath": "/other", "workspaceKey": "/workspace-b"}
+            })
+        ));
+        assert_eq!(router.pending_provider_count(), 1);
+        let response = receiver
+            .recv_blocking()
+            .expect("other workspace cancel must not drop request");
+        assert_eq!(response.result.expect("result")["headersApplied"], true);
+    }
+
+    #[test]
+    fn settings_and_reply_language_pure_results_keep_defaults() {
+        let settings = json!({
+            "nativeSearchEnhancementsEnabled": false,
+            "toolSearchMode": "local",
+            "memoryEnabled": true,
+            "askUserQuestionAutoResolutionEnabled": false,
+            "integratedTerminalShell": {
+                "mode": "shell",
+                "dialect": "git-bash",
+                "id": "git-bash",
+                "label": "Git Bash",
+                "path": "C:/Program Files/Git/bin/bash.exe"
+            }
+        });
+        let materialization = runtime_preferences_result(
+            Some(&settings),
+            &json!({"scope": "runtime-materialization"}),
+        );
+        assert_eq!(materialization["nativeSearchEnhancementsEnabled"], false);
+        assert_eq!(materialization["toolSearchMode"], "local");
+        assert_eq!(materialization["memoryEnabled"], true);
+        assert_eq!(materialization["additionalDirectories"], json!([]));
+        assert!(materialization.get("integratedTerminalShell").is_none());
+
+        let execution =
+            runtime_preferences_result(Some(&settings), &json!({"scope": "user-execution"}));
+        assert_eq!(execution["integratedTerminalShell"]["dialect"], "git-bash");
+        assert!(execution.get("additionalDirectories").is_none());
+
+        let defaults = runtime_preferences_result(None, &json!({}));
+        assert_eq!(defaults["nativeSearchEnhancementsEnabled"], true);
+        assert_eq!(defaults["toolSearchMode"], "off");
+        assert_eq!(defaults["memoryEnabled"], false);
+        assert_eq!(defaults["askUserQuestionAutoResolutionEnabled"], true);
+        assert_eq!(defaults["modelContextBudgetStrategy"], "preflight-v1");
+
+        assert_eq!(
+            reply_language_result(Some(&json!({"replyLanguage": " 简体中文 "}))),
+            json!({"language": "简体中文"})
+        );
+        assert_eq!(
+            reply_language_result(Some(&json!({"replyLanguage": "   "}))),
+            json!({"language": null})
+        );
+        assert_eq!(reply_language_result(None), json!({"language": null}));
+    }
+}

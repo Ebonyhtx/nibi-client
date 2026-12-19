@@ -70,8 +70,8 @@
 | GPUI 规模 | 约 32,459 行 Rust / 26 个源文件；`app.rs` 18,787 行 | `apps/nibi-desktop-gpui/src` |
 | 前向协议 | 95 个 dispatch endpoint 中调用 42 个（44%） | `kernel/crates/protocol-nibi/src/server.rs:725-1127` |
 | V4 命令 | 36 个全部有包装，10 个只发送部分可选字段 | `schema/nibi-commands.json`、`kernel.rs` |
-| 反向请求 | 19 个中只应答 2 个 | `kernel.rs::answer_reverse_request` |
-| 出站通知 | 只处理 `startup/storageState` 与 `v4/conversation/frame` | `kernel.rs` |
+| 反向请求 | 基线 19 个中只应答 2 个；W1-01/W1-02 已由路由器统一应答或显式拒绝（pending/超时/取消） | `src/reverse.rs`、`src/credentials.rs` |
+| 出站通知 | 基线只处理 storageState/frame；W0-08 已补 lifecycle/telemetry；W1-01 增加反向取消通知消费 | `kernel.rs`、`notifications.rs`、`reverse.rs` |
 | 测试 | 92 个 `#[test]`（89 active、3 ignored） | 各模块测试；无 UI 状态/异步测试 |
 | CI | 基线仅 Windows；W0-11 已扩为 Windows/macOS/Linux `fmt/clippy/test/build --locked` + supply-chain（cargo deny/audit、test-support 门禁），path filter 纳入内核协议/共享契约 | `.github/workflows/gpui-desktop.yml` |
 | 原生壳 | 无单实例/深链/托盘/通知/菜单/快捷键/多窗口/日志/崩溃/更新器 | `main.rs` 仅一个窗口 |
@@ -195,8 +195,8 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 
 | 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
 |---|---|---|---|---|
-| W1-01 | 反向请求路由器 | pending map/超时/取消；Provider headers、AppControl、Automation 最小协议、Browser list/execute、Topic/Bot 基础应答 | W0-01/W0-08 | [ ] |
-| W1-02 | Provider runtime headers | `interaction/requestProviderRuntimeHeaders` 应答 + `providerRuntimeHeadersCancelled`；账号型 Provider 真实验证 | W1-01 | [ ] |
+| W1-01 | 反向请求路由器 | pending map/超时/取消；Provider headers、AppControl、Automation 最小协议、Browser list/execute、Topic/Bot 基础应答 | W0-01/W0-08 | [x] |
+| W1-02 | Provider runtime headers | `interaction/requestProviderRuntimeHeaders` 应答 + `providerRuntimeHeadersCancelled`；账号型 Provider 真实验证 | W1-01 | [x] |
 | W1-03 | AppControl 协议 | 7 个 `appControl/*` 请求路由：项目列表、打开会话、归档/置顶、sessionCreated/Archived、cancel；幂等/请求 ID | W1-01/W1-04 | [ ] |
 | W1-04 | 任务索引 SQLite 迁移 | `tasks-index.sqlite` 建表/迁移；`gpui-task-index.json` 导入；单实例单写者；元数据同步 | W0-02 | [ ] |
 | W1-05 | 项目/分组/未读/自动归档 | 项目 CRUD/多根、分组 CRUD/拖拽、置顶/归档、未读权威与查看态、自动归档含取消归档例外、删除全部归档、任务搜索 | W1-04 | [ ] |
@@ -434,3 +434,5 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 2026-12-20 | W0-09 流式渲染与滚动性能完成 | 会话帧改为 16 ms 合并刷新（`schedule_conversation_refresh`/`flush_conversation_render`）；`ConversationState` 增行级 `MarkdownCache`（`row.delta` 只失效该行并截断重拼后缀，`refresh_markdown` 借用缓存不再克隆整段）；距底部 >24 px 时用户上翻不再强制滚底（新会话/首快照强制底部）；基准单测 2000 行 + 500 delta 实测约 0.67 s、仅重渲染 500 行，增量结果与全量重建一致的回归测试 |
 | 2026-12-20 | W0-10 fake-kernel 契约测试完成 | 新增 `tests/fake_kernel_contract.rs`（`harness = false` 自执行双身份，场景由工作区 `fake-scenario.json` 选择）：覆盖请求/反向请求、完整帧/乱序分片重组/增量帧、lifecycle/telemetry/storageState 通知、rowsRange 分页、reconcile、resync/unsubscribe、CAS accepted/stale、generateText/cancelGenerateText、请求超时清理、stdin EOF 优雅退出、崩溃后重连；3 个契约用例随 `cargo test` 运行通过 |
 | 2026-12-20 | W0-11 CI 三平台与依赖门禁完成 | `gpui-desktop.yml` 扩为 windows/macos/ubuntu 矩阵（fmt/clippy/test/build --locked，Linux 安装桌面构建依赖），新增 supply-chain job（`cargo deny check` + `cargo audit` + 断言 `test-support` 不在 normal/build 依赖）；path filter 纳入 `kernel/crates/{protocol-nibi,protocol-core,kernel-api}/**`；新增 `apps/nibi-desktop-gpui/deny.toml`（与 kernel 同允许集合/来源策略，豁免 5 条无升级路径的 unmaintained 公告）；`build.rs`/winresource 改为 Windows 目标构建依赖 |
+| 2026-12-20 | W1-01 反向请求路由器完成 | 新增 `src/reverse.rs`：内核读取线程按 `id`+`method` 分发，统一 `-32601/-32602/-32603` 线形；Provider headers pending map（key=`workspaceKey+sessionId+requestId`）+ 170 s 超时 + `interaction/providerRuntimeHeadersCancelled` 取消，迟到结果丢弃；接入 runtime preferences/readReplyLanguage（参数校验）、`subagents/readRuntimeConfig` 内置回退、browser list 空列表/execute `backend_unavailable`、automation list/check 最小应答、topic/bot 不可用错误、AppControl 7 方法信封校验与 `cancel`/`sessionCreated` ack；见 `docs/desktop/gpui-reverse-requests.md`；fake-kernel 新增 8 条反向请求契约用例 |
+| 2026-12-20 | W1-02 Provider runtime headers 完成 | `interaction/requestProviderRuntimeHeaders` 严格校验（accountAccess/账号访问/64 位指纹）、后台解析并回 `headersApplied`/`requestAuth`；新增 `src/credentials.rs` 只读解密 `enc:v2`（machine/credential-v2.key 或 `NIBI_CREDENTIAL_SECRET`）、`enc:v1` 与明文，缺密钥 fail-closed 且不创建密钥文件；NIBI 4.3.0 内置模板已无账号型 Provider（套餐层下线），以真实 `enc:v2` 加密凭据 fixture 验证 `start-plan` 成功/失败；取消/超时/跨 workspace 隔离单测 6 项；`cargo fmt`/`clippy --all-targets -D warnings`/`test --locked` 通过（136 passed / 3 ignored；fake-kernel 4 passed） |

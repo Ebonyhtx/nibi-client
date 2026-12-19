@@ -40,6 +40,10 @@ fn main() -> ExitCode {
             "crash_reports_closed_and_new_client_reconnects",
             crash_reports_closed_and_new_client_reconnects,
         ),
+        (
+            "reverse_request_router_answers_host_protocol_methods",
+            reverse_request_router_answers_host_protocol_methods,
+        ),
     ];
     let mut failures = 0usize;
     for (name, test) in tests {
@@ -383,6 +387,65 @@ fn crash_reports_closed_and_new_client_reconnects() {
     let _ = std::fs::remove_dir_all(&workspace);
 }
 
+fn reverse_request_router_answers_host_protocol_methods() {
+    let workspace = temp_workspace("reverse", json!({"scenario": "reverse"}));
+    let binary = std::env::current_exe().expect("current exe");
+    let client = KernelClient::spawn_with_binary(&binary, &workspace).expect("spawn fake kernel");
+    let fired = client
+        .request("test/fireReverseBurst", json!({}))
+        .expect("fire reverse burst");
+    assert_eq!(fired["sent"], json!(true));
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let answers = loop {
+        let probe = client
+            .request("test/reverseBurstProbe", json!({}))
+            .expect("reverse burst probe");
+        let answers = probe["answers"].as_object().cloned().unwrap_or_default();
+        if answers.len() >= 8 {
+            break answers;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fake kernel did not collect reverse replies: {probe}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let reply = |id: &str| {
+        answers
+            .get(id)
+            .unwrap_or_else(|| panic!("missing answer {id}"))
+    };
+
+    let preferences = reply("9101");
+    assert!(preferences.get("error").is_none(), "{preferences}");
+    assert!(preferences["result"]["nativeSearchEnhancementsEnabled"].is_boolean());
+    assert_eq!(preferences["result"]["additionalDirectories"], json!([]));
+
+    assert_eq!(
+        reply("9102")["result"],
+        json!({"kind": "built-in-fallback"})
+    );
+    assert_eq!(reply("9103")["result"], json!({"browsers": []}));
+    assert_eq!(reply("9104")["result"]["ok"], json!(false));
+    assert_eq!(
+        reply("9104")["result"]["error"]["code"],
+        json!("backend_unavailable")
+    );
+    assert_eq!(reply("9104")["result"]["elapsedMs"], json!(0));
+    assert_eq!(reply("9105")["result"]["ok"], json!(false));
+    assert_eq!(
+        reply("9105")["result"]["error"]["code"],
+        json!("unavailable")
+    );
+    assert_eq!(reply("9106")["error"]["code"], json!(-32603));
+    assert_eq!(reply("9107")["error"]["code"], json!(-32601));
+    assert_eq!(reply("9108")["error"]["code"], json!(-32602));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
 // ---------------------------------------------------------------------------
 // fake kernel（子进程模式）
 // ---------------------------------------------------------------------------
@@ -391,6 +454,7 @@ struct FakeState {
     scenario: String,
     exit_marker: Option<String>,
     reverse_reply: Option<Value>,
+    reverse_replies: BTreeMap<String, Value>,
     operations: BTreeMap<String, bool>,
     last_generate: Option<Value>,
 }
@@ -404,6 +468,7 @@ fn run_fake_kernel() {
         scenario: config["scenario"].as_str().unwrap_or("basic").to_owned(),
         exit_marker: config["exitMarker"].as_str().map(str::to_owned),
         reverse_reply: None,
+        reverse_replies: BTreeMap::new(),
         operations: BTreeMap::new(),
         last_generate: None,
     };
@@ -420,8 +485,13 @@ fn run_fake_kernel() {
             continue;
         };
         if message.get("method").and_then(Value::as_str).is_none() {
-            if message.get("id").is_some() && message.get("result").is_some() {
-                state.reverse_reply = Some(message);
+            if let Some(id) = message.get("id").and_then(Value::as_u64) {
+                state
+                    .reverse_replies
+                    .insert(id.to_string(), message.clone());
+                if id == 9001 {
+                    state.reverse_reply = Some(message);
+                }
             }
             continue;
         }
@@ -473,11 +543,104 @@ fn handle_fake_request(
             );
             fake_send(
                 stdout,
-                &json!({"id": 9001, "method": "session/readReplyLanguage", "params": {}}),
+                &json!({
+                    "id": 9001,
+                    "method": "session/readReplyLanguage",
+                    "params": {"sessionId": "s1"}
+                }),
             );
         }
         "test/reverseProbe" => {
             respond(stdout, id, json!({"answer": state.reverse_reply}));
+        }
+        "test/fireReverseBurst" => {
+            fake_send(
+                stdout,
+                &json!({
+                    "id": 9101,
+                    "method": "session/requestRuntimePreferences",
+                    "params": {"sessionId": "s1", "scope": "runtime-materialization"}
+                }),
+            );
+            fake_send(
+                stdout,
+                &json!({
+                    "id": 9102,
+                    "method": "subagents/readRuntimeConfig",
+                    "params": {"sessionId": "s1"}
+                }),
+            );
+            fake_send(
+                stdout,
+                &json!({
+                    "id": 9103,
+                    "method": "interaction/browserList",
+                    "params": {
+                        "requestId": "b1",
+                        "sessionId": "s1",
+                        "workspaceKey": "/w",
+                        "workspacePath": "/w",
+                        "clientMode": "desktop-continuous",
+                        "sessionContext": "live"
+                    }
+                }),
+            );
+            fake_send(
+                stdout,
+                &json!({
+                    "id": 9104,
+                    "method": "interaction/browserExecute",
+                    "params": {
+                        "requestId": "b2",
+                        "sessionId": "s1",
+                        "command": {"method": "getState"}
+                    }
+                }),
+            );
+            fake_send(
+                stdout,
+                &json!({
+                    "id": 9105,
+                    "method": "appControl/listProjects",
+                    "params": {
+                        "callerSessionId": "caller",
+                        "callId": "call-1",
+                        "workspacePath": "/w",
+                        "input": {"query": "alpha"}
+                    }
+                }),
+            );
+            fake_send(
+                stdout,
+                &json!({
+                    "id": 9106,
+                    "method": "topic/resource/read",
+                    "params": {
+                        "requestId": "t1",
+                        "taskId": "task",
+                        "inputId": "in",
+                        "authorizationId": "auth",
+                        "messageId": "m",
+                        "resourceIndex": 0
+                    }
+                }),
+            );
+            fake_send(
+                stdout,
+                &json!({"id": 9107, "method": "unknown/method", "params": {}}),
+            );
+            fake_send(
+                stdout,
+                &json!({
+                    "id": 9108,
+                    "method": "interaction/requestProviderRuntimeHeaders",
+                    "params": {}
+                }),
+            );
+            respond(stdout, id, json!({"sent": true}));
+        }
+        "test/reverseBurstProbe" => {
+            respond(stdout, id, json!({"answers": state.reverse_replies}));
         }
         "test/lastGenerate" => {
             respond(

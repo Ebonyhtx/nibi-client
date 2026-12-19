@@ -79,12 +79,15 @@ impl NativeSettings {
 }
 
 pub fn load_settings() -> NativeSettings {
-    let Some(path) = config_path() else {
-        return NativeSettings::default();
-    };
-    read_value(&path)
+    raw_json()
         .map(|value| NativeSettings::from_value(&value))
         .unwrap_or_default()
+}
+
+/// 反向请求等协议路径使用的原始 `setting.json`（每次现读，≤4 MiB）。
+pub(crate) fn raw_json() -> Option<Value> {
+    let path = config_path()?;
+    read_value(&path)
 }
 
 pub fn update_field(key: &str, value: Option<Value>) -> Result<(), String> {
