@@ -14,6 +14,7 @@ mod session;
 mod settings;
 mod subagents;
 pub(in crate::app) mod tasks;
+mod terminal;
 mod turns;
 mod workflows;
 mod workspace;

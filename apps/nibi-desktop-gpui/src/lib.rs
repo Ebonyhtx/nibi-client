@@ -38,6 +38,7 @@ mod storage;
 mod subagents;
 mod task_groups;
 mod task_index;
+pub mod terminal;
 mod theme;
 mod usage;
 mod workflows;

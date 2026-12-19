@@ -6,8 +6,10 @@ mod state;
 
 pub use state::NibiDesktopApp;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -112,6 +114,12 @@ pub struct AppLaunch {
 struct ConversationSubscription {
     session_id: String,
     subscription_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TerminalFocusTarget {
+    Bottom,
+    Side,
 }
 
 struct WorkflowArgInput {

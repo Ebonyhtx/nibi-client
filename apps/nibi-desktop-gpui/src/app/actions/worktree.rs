@@ -48,6 +48,16 @@ pub(in crate::app) fn worktree_error_label(code: &str) -> String {
 }
 
 pub(in crate::app) fn worktree_error_text(error: &ManagedWorktreeError) -> String {
+    if error.code == "worktree-in-use" {
+        match error.detail.as_deref() {
+            Some("terminal") => return "worktree 中仍有打开的终端，已保留。".to_owned(),
+            Some("creating") => return "worktree 仍在创建中，已保留。".to_owned(),
+            Some("removing") => return "worktree 正在删除中。".to_owned(),
+            Some("running") => return "worktree 中仍有运行中的任务，已保留。".to_owned(),
+            Some("tasks") => return "worktree 仍被任务引用，已保留。".to_owned(),
+            _ => {}
+        }
+    }
     worktree_error_label(&error.code)
 }
 

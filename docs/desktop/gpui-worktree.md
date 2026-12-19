@@ -26,7 +26,7 @@
 ## 3. 列表、删除、prune、回收与门禁
 
 - 管理入口：工作区菜单「Worktrees…」打开当前工作区所属项目的管理面板；「项目与分组…」面板每个项目行有独立「Worktrees」按钮。面板按源仓库分组列出 `listWorktrees`（每个 root 去重），行内展示 bucket、分支/游离 HEAD、路径、`creating` 状态、缺失目录、未提交改动与任务 chips（点击打开该任务，必要时切换工作区）；`list_tasks_by_worktree` 只统计未删除且无 CLI 删除事实的任务。
-- 删除顺序（`remove_worktree`）：项目归属与源仓库 root 校验（否则 `not-managed`）→ 创建中拒绝（`worktree-in-use/creating`）→ 同步取得 `WorktreeRemovalGate` 租约（失败 `removing`）→ `settle()` 等待租约前已通过闸门的会话操作 → 读取任务（`force && tasks > 0` 拒绝 `tasks`）→ GPUI 无终端面板，终端占用检查暂不适用 → 非 force 先做 dirty 预检（`None`→`git-failed`，`true`→`worktree-dirty`），**dirty 检查先于卸载会话**，避免被拒绝的删除留下副作用 → `releaseUnderDirectory`（失败 `session-close-failed`，busy `worktree-in-use/running`）→ `force && released > 0` 拒绝 `tasks`（覆盖尚未镜像到任务索引的同目录 fork 子会话）→ `git worktree remove [--force]`，空 bucket 一并删除；RAII `RemovalLease` 在函数退出时释放。
+- 删除顺序（`remove_worktree`）：项目归属与源仓库 root 校验（否则 `not-managed`）→ 创建中拒绝（`worktree-in-use/creating`）→ 同步取得 `WorktreeRemovalGate` 租约（失败 `removing`）→ `settle()` 等待租约前已通过闸门的会话操作 → 读取任务（`force && tasks > 0` 拒绝 `tasks`）→ 终端占用检查（W1-09 已接入：`TerminalService::has_terminals_under_path` 按启动 cwd 与 realpath 归一，命中返回 `worktree-in-use/terminal`）→ 非 force 先做 dirty 预检（`None`→`git-failed`，`true`→`worktree-dirty`），**dirty 检查先于卸载会话**，避免被拒绝的删除留下副作用 → `releaseUnderDirectory`（失败 `session-close-failed`，busy `worktree-in-use/running`）→ `force && released > 0` 拒绝 `tasks`（覆盖尚未镜像到任务索引的同目录 fork 子会话）→ `git worktree remove [--force]`，空 bucket 一并删除；RAII `RemovalLease` 在函数退出时释放。
 - 会话操作闸门：发送消息、分叉、会话冷订阅（`subscribe_session`）以及 worktree 创建/继续发送都经 `WorktreeService::run_guarded_session_operation`；取得删除租约时，路径位于受管布局内或 `cwd` 未知（任务索引尚无该行）一律拒绝 `worktree.removing`。删除成功后 `is_worktree_available` 变 false，选中该工作区任务的发送/分叉被禁用、顶栏显示「此任务所在的 worktree 已被删除，任务只读。」横幅，输入区仍可查看历史。
 - `prune`：管理面板按项目分组调用 `git worktree prune`，只允许项目 root 内路径（否则 `worktree.not-managed`）。
 - 启动期孤儿回收（`spawn_worktree_reaper`）：已登记但目录缺失的条目按源仓库 `prune`；空 bucket 直接 `rmdir`；未登记目录必须同时满足「受管布局根目录、无创建记录、无任务引用、`.git` 指针可解析回已知非删除项目 root」才删除，否则保留在 `skipped` 交给管理面板；绝不删除用户自建 worktree。
@@ -55,6 +55,5 @@
 - 尚未自动化/边界：
   - 无头 GPUI 测试尚未覆盖真实窗口点击流程（composer 开关/起点面板、创建视图按钮、管理面板删除确认、`on_window_should_close` 退出确认浮层与几何布局），需后续无头 GPUI/真机验收；
   - Git 相关单测在无 `git` 可执行文件的环境直接返回（当前本机与 CI 均实测通过）；
-  - GPUI 尚无终端面板，Node 删除流程的「终端占用 worktree」检查按既定边界暂不适用；待终端切片接入后在 `remove_worktree` 补同位置校验；
   - 会话操作删除闸门直接覆盖发送/分叉/冷订阅与 worktree 创建发送；其余 V4 命令（编辑、重试、压缩、重启、队列、目标等）的 UI 发送尚未统一包闸门，删除时仍由 `releaseUnderDirectory` 的 busy/卸载与最终 `git worktree remove` 兜底，后续统一命令管线时补齐；
   - 受管 worktree 到源仓库的 Hook trust identity 映射（Node `resolveWorkspaceHookTrustIdentity`）尚未接入 GPUI 的 Hook 信任链路（当前 Hook 审核消费内核交互请求携带的 `workspaceIdentity`）。

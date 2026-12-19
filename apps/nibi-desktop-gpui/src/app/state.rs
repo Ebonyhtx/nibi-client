@@ -301,6 +301,22 @@ pub struct NibiDesktopApp {
     pub(super) worktree_quit_allow: bool,
     pub(super) selected_worktree_root: Option<String>,
     pub(super) selected_worktree_available: bool,
+    pub(super) terminal_service: Arc<crate::terminal::TerminalService>,
+    pub(super) terminal_focus: FocusHandle,
+    pub(super) terminal_side_focus: FocusHandle,
+    pub(super) terminal_panel_open: bool,
+    pub(super) terminal_panel_height: f32,
+    pub(super) terminal_resizing: bool,
+    pub(super) terminal_drag_start_y: f32,
+    pub(super) terminal_drag_start_height: f32,
+    pub(super) terminal_scroll_remainder: f32,
+    pub(super) terminal_tabs: Vec<crate::terminal::TerminalTab>,
+    pub(super) terminal_active_tab: Option<String>,
+    pub(super) terminal_side_open: bool,
+    pub(super) terminal_side_tab: Option<crate::terminal::TerminalTab>,
+    pub(super) terminal_error: Option<String>,
+    pub(super) terminal_bottom_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) terminal_side_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) additional_directories: Vec<PathBuf>,
     pub(super) pending_quotes: Vec<PendingQuote>,
     pub(super) quote_comment_input: Entity<TextareaState>,
@@ -560,6 +576,30 @@ impl NibiDesktopApp {
             worktree_event_tx,
             true,
         );
+        let (terminal_event_tx, terminal_event_rx) = smol::channel::unbounded();
+        let terminal_service = Arc::new(crate::terminal::TerminalService::new(
+            terminal_event_tx,
+            Arc::new({
+                let worktree_service = Arc::downgrade(&worktree_service);
+                move |cwd: &str| {
+                    worktree_service
+                        .upgrade()
+                        .is_some_and(|service| service.is_removing_path(Path::new(cwd)))
+                }
+            }),
+        ));
+        worktree_service.set_terminal_checker(Arc::new({
+            let terminal_service = Arc::downgrade(&terminal_service);
+            move |path: &str| {
+                terminal_service
+                    .upgrade()
+                    .is_some_and(|service| service.has_terminals_under_path(path))
+            }
+        }));
+        let terminal_focus = cx.focus_handle();
+        let terminal_side_focus = cx.focus_handle();
+        let terminal_bottom_bounds = Rc::new(Cell::new(None));
+        let terminal_side_bounds = Rc::new(Cell::new(None));
         let initial_file_dir = workspace.clone();
         let mut app = Self {
             workspace,
@@ -852,6 +892,22 @@ impl NibiDesktopApp {
             worktree_quit_allow: false,
             selected_worktree_root: None,
             selected_worktree_available: true,
+            terminal_service,
+            terminal_focus,
+            terminal_side_focus,
+            terminal_panel_open: false,
+            terminal_panel_height: 260.0,
+            terminal_resizing: false,
+            terminal_drag_start_y: 0.0,
+            terminal_drag_start_height: 260.0,
+            terminal_scroll_remainder: 0.0,
+            terminal_tabs: Vec::new(),
+            terminal_active_tab: None,
+            terminal_side_open: false,
+            terminal_side_tab: None,
+            terminal_error: None,
+            terminal_bottom_bounds,
+            terminal_side_bounds,
             additional_directories: Vec::new(),
             pending_quotes: Vec::new(),
             quote_comment_input,
@@ -895,6 +951,7 @@ impl NibiDesktopApp {
         app.spawn_app_control_listener(app_control_inbox, cx);
         app.spawn_attachment_upload_listener(attachment_upload_rx, cx);
         app.spawn_worktree_listener(worktree_event_rx, cx);
+        app.spawn_terminal_listener(terminal_event_rx, cx);
         app.spawn_worktree_reaper(cx);
         app.install_worktree_quit_guard(window, cx);
         app.handle_launch_request(pending_launch, cx);

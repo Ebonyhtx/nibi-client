@@ -544,6 +544,7 @@ impl NibiDesktopApp {
         self.worktree_quit_confirm = false;
         self.selected_worktree_root = None;
         self.selected_worktree_available = true;
+        self.dispose_workspace_terminals();
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -1182,6 +1183,10 @@ impl NibiDesktopApp {
     /// 退出前同步清理：停掉登录子进程，清空连接状态，再关闭内核 stdin 并等待其退出。
     /// 不在此路径发新的 RPC（内核马上关闭，避免阻塞超过 GPUI 的退出预算）。
     pub(in crate::app) fn shutdown_for_quit(&mut self) {
+        self.terminal_service.dispose_all();
+        self.terminal_tabs.clear();
+        self.terminal_active_tab = None;
+        self.terminal_side_tab = None;
         self.cancel_login_process();
         self.prompt_enhance_operation_id = None;
         self.prompt_enhancing = false;

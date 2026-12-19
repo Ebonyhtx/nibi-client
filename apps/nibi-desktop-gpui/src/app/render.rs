@@ -11,6 +11,9 @@ impl Render for NibiDesktopApp {
                 state.set_selected_range(end..end, cx);
             });
         }
+        let viewport_size = window.viewport_size();
+        let viewport_height = f32::from(viewport_size.height);
+        self.sync_terminal_sizes(viewport_size);
         let palette = self.theme.palette();
         let theme_tooltip = format!("切换主题：{}", self.theme.label());
         let render_now = now_millis();
@@ -37,6 +40,14 @@ impl Render for NibiDesktopApp {
         let worktree_quit_overlay = self
             .worktree_quit_confirm
             .then(|| self.render_worktree_quit_overlay(cx));
+        let terminal_panel: Option<AnyElement> = self.terminal_panel_open.then(|| {
+            let focused = self.terminal_focus.is_focused(window);
+            self.render_terminal_panel(viewport_height, focused, cx)
+        });
+        let side_terminal_overlay: Option<AnyElement> = self.terminal_side_open.then(|| {
+            let focused = self.terminal_side_focus.is_focused(window);
+            self.render_side_terminal(focused, cx)
+        });
         let selected_title = if draft_mode {
             "新任务".to_owned()
         } else {
@@ -9054,6 +9065,16 @@ impl Render for NibiDesktopApp {
                     .gap_2()
                     .items_center()
                     .child(
+                        Button::new("sidebar-terminal-toggle")
+                            .ghost()
+                            .compact()
+                            .icon(IconName::SquareTerminal)
+                            .tooltip("侧栏终端")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_side_terminal(window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("account-panel-toggle")
                             .ghost()
                             .compact()
@@ -9147,6 +9168,17 @@ impl Render for NibiDesktopApp {
         h_flex()
             .relative()
             .size_full()
+            .on_mouse_move(cx.listener(
+                |this, event: &MouseMoveEvent, window, cx| {
+                    this.handle_terminal_resize_drag(event, window.viewport_size(), cx);
+                },
+            ))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.end_terminal_resize_drag(cx);
+                }),
+            )
             .bg(rgb(palette.paper))
             .text_color(rgb(palette.ink))
             .child(sidebar)
@@ -9485,6 +9517,16 @@ impl Render for NibiDesktopApp {
                                     .tooltip("工作区 Git 仓库")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_git_panel(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("terminal-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("终端")
+                                    .tooltip("底部终端")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_terminal_panel(window, cx);
                                     })),
                             )
                             .child(
@@ -10442,8 +10484,12 @@ impl Render for NibiDesktopApp {
                                         ),
                                 ),
                         ),
-                    ),
+                    )
+                    .when_some(terminal_panel, |this, panel| this.child(panel)),
             )
+            .when_some(side_terminal_overlay, |this, panel| {
+                this.child(panel)
+            })
             .when_some(onboarding_overlay, |this, overlay| this.child(overlay))
             .when_some(worktree_creation_overlay, |this, overlay| this.child(overlay))
             .when_some(worktree_panel_overlay, |this, panel| this.child(panel))

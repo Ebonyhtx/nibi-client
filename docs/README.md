@@ -29,6 +29,7 @@
 - [GPUI 原生壳项目、分组、未读与任务搜索](desktop/gpui-task-organization.md)：多根项目 CRUD、分组 CRUD/拖拽、未读 CAS/watermark、自动归档与取消归档例外、删除全部归档、标题/正文搜索
 - [GPUI 原生壳 Composer 完整化](desktop/gpui-composer.md)：附件状态机/V4 分块上传/并发 2/重试/取消、拖拽与粘贴、提示历史、Command 缺失字段补齐
 - [GPUI 原生壳受管 Worktree](desktop/gpui-worktree.md)：受管布局与 Git adapter、新任务/分叉创建与 `cwd`/`worktreeCreation`/`targetCwd`、失败重试/继续/放弃、面板/list/remove/prune/reaper、移除门禁、HostQuitBlocker、`worktree_root`
+- [GPUI 原生壳终端 PTY](desktop/gpui-terminal.md)：ConPTY/Unix PTY、Shell/CWD/环境探测、DSR 握手、底部多 tab 与侧栏终端、resize/输入/粘贴/复制/滚动、链接、四主题 ANSI 配色、工作区隔离/worktree 占用门禁
 - [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
 - [开发运行（Electron）](desktop/dev-runtime.md)
 - [可配置数据目录（Electron）](desktop/configurable-data-directory.md)

@@ -35,6 +35,8 @@ const SESSION_CLOSE_FAILED_ERROR: &str = "worktree.session-close-failed";
 const SESSION_ID_PREFIX: &str = "sess_";
 const OUTPUT_LIMIT_UNITS: usize = crate::worktree::MANAGED_WORKTREE_OUTPUT_LIMIT;
 
+type TerminalChecker = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// 内核上 worktree 编排需要的四个调用面（便于测试注入替身）。
 pub trait WorktreeKernel: Send + Sync {
     fn runtime_capabilities(&self) -> Result<Value, String>;
@@ -214,7 +216,9 @@ struct GateState {
 
 impl GateState {
     fn is_removing(&self, path: &Path) -> bool {
-        self.leases.iter().any(|root| is_path_inside(root, path))
+        self.leases
+            .iter()
+            .any(|root| is_path_inside(root, path) || is_path_inside_resolved(root, path))
     }
 }
 
@@ -362,6 +366,7 @@ pub struct WorktreeService {
     state: Mutex<ServiceState>,
     removal_gate: WorktreeRemovalGate,
     local_host: bool,
+    terminal_checker: Mutex<Option<TerminalChecker>>,
 }
 
 fn lock_state<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -447,11 +452,32 @@ impl WorktreeService {
             state: Mutex::new(ServiceState::default()),
             removal_gate: WorktreeRemovalGate::new(),
             local_host,
+            terminal_checker: Mutex::new(None),
         })
     }
 
     pub fn kernel_slot(&self) -> &Arc<KernelSlot> {
         &self.kernel_slot
+    }
+
+    pub fn set_terminal_checker(&self, checker: TerminalChecker) {
+        *self
+            .terminal_checker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(checker);
+    }
+
+    /// `path` 是否位于正在删除的 worktree 内（终端创建门禁）。
+    pub fn is_removing_path(&self, path: &Path) -> bool {
+        self.removal_gate.is_removing(&realpath_or(path)) || self.removal_gate.is_removing(path)
+    }
+
+    fn has_terminals_under(&self, path: &str) -> bool {
+        self.terminal_checker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|checker| checker(path))
     }
 
     /// 若 `cwd` 位于受管目录布局内，返回对应的 worktree 根（词法判断，不要求目录仍存在）。
@@ -1291,7 +1317,11 @@ impl WorktreeService {
                 ManagedWorktreeError::with_detail("worktree-in-use", "tasks"),
             ));
         }
-        // GPUI 原生壳尚无终端面板，终态占用检查恒为 false（Node 的 terminal 检查在此不适用）。
+        if self.has_terminals_under(&worktree_root_text) {
+            return Ok(RemoveManagedWorktreeResult::Err(
+                ManagedWorktreeError::with_detail("worktree-in-use", "terminal"),
+            ));
+        }
         if !force {
             match self.git.is_dirty(&managed.worktree_root) {
                 None => {
@@ -2027,6 +2057,21 @@ mod tests {
         let entry = &groups[0].worktrees[0];
         assert_eq!(entry.tasks.len(), 1);
         assert_eq!(entry.tasks[0].task_id, session_id);
+        let terminal_root = worktree_root.to_owned();
+        fixture.service.set_terminal_checker(Arc::new(move |path| {
+            same_path_resolved(Path::new(path), Path::new(&terminal_root))
+        }));
+        let blocked_by_terminal = fixture
+            .service
+            .remove_worktree(&fixture.project_id, worktree_root, false)
+            .expect("remove with terminal");
+        assert!(matches!(
+            blocked_by_terminal,
+            RemoveManagedWorktreeResult::Err(ManagedWorktreeError { ref code, detail: Some(ref detail) })
+                if code == "worktree-in-use" && detail == "terminal"
+        ));
+        assert!(Path::new(worktree_root).is_dir());
+        fixture.service.set_terminal_checker(Arc::new(|_| false));
         let force_removed = fixture
             .service
             .remove_worktree(&fixture.project_id, worktree_root, true)
