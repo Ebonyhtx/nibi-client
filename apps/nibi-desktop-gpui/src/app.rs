@@ -6646,6 +6646,73 @@ impl NibiDesktopApp {
         .detach();
     }
 
+    fn paste_clipboard_attachments(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            self.status_notice = Some("无法读取剪贴板。".to_owned());
+            cx.notify();
+            return;
+        };
+        let mut added = 0usize;
+        let mut failed = 0usize;
+        for (index, entry) in item.entries().iter().enumerate() {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    let extension = match image.format {
+                        gpui_kit::ImageFormat::Png | gpui_kit::ImageFormat::Pnm => "png",
+                        gpui_kit::ImageFormat::Jpeg => "jpg",
+                        gpui_kit::ImageFormat::Webp => "webp",
+                        gpui_kit::ImageFormat::Gif => "gif",
+                        gpui_kit::ImageFormat::Svg => "svg",
+                        gpui_kit::ImageFormat::Bmp => "bmp",
+                        gpui_kit::ImageFormat::Tiff => "tiff",
+                        gpui_kit::ImageFormat::Ico => "ico",
+                    };
+                    let dir = std::env::temp_dir().join("nibi-gpui-clipboard");
+                    if std::fs::create_dir_all(&dir).is_err() {
+                        failed += 1;
+                        continue;
+                    }
+                    let path = dir.join(format!("pasted-{}-{index}.{extension}", now_millis()));
+                    if std::fs::write(&path, &image.bytes).is_err() {
+                        failed += 1;
+                        continue;
+                    }
+                    self.push_pending_attachment(path);
+                    added += 1;
+                }
+                ClipboardEntry::ExternalPaths(paths) => {
+                    for path in &paths.0 {
+                        let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+                        if path.is_file() {
+                            self.push_pending_attachment(path);
+                            added += 1;
+                        }
+                    }
+                }
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        if added > 0 {
+            self.status_notice = None;
+        } else if failed > 0 {
+            self.status_notice = Some("粘贴剪贴板图片失败。".to_owned());
+        } else {
+            self.status_notice = Some("剪贴板里没有可粘贴的图片或文件。".to_owned());
+        }
+        cx.notify();
+    }
+
+    fn push_pending_attachment(&mut self, path: PathBuf) {
+        let attachment = PendingAttachment::from_path(path);
+        if !self
+            .attachments
+            .iter()
+            .any(|existing| existing.path == attachment.path)
+        {
+            self.attachments.push(attachment);
+        }
+    }
+
     fn attach_directories(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -16517,6 +16584,21 @@ impl Render for NibiDesktopApp {
                                                                 .on_click(cx.listener(
                                                                     |this, _, _, cx| {
                                                                         this.attach_files(cx);
+                                                                    },
+                                                                )),
+                                                        )
+                                                        .child(
+                                                            Button::new("paste-clipboard")
+                                                                .ghost()
+                                                                .compact()
+                                                                .label("粘贴")
+                                                                .tooltip("粘贴剪贴板中的图片或文件")
+                                                                .disabled(sending || stopping)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.paste_clipboard_attachments(
+                                                                            cx,
+                                                                        );
                                                                     },
                                                                 )),
                                                         )
