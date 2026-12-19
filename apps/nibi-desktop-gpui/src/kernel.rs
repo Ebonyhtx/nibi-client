@@ -19,6 +19,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender, unbounded};
 
+use crate::app_control::AppControlDispatcher;
 use crate::model::SessionSummary;
 use crate::reverse::{Responder, ReverseResponse, ReverseRouter};
 
@@ -135,8 +136,27 @@ impl KernelClient {
         Self::spawn_with_binary(&binary, workspace)
     }
 
+    /// Host 入口：内核 appControl 反向请求交给 `AppControlBridge` 投递到 UI 线程。
+    pub fn spawn_with_dispatcher(
+        workspace: &Path,
+        app_control: Option<Arc<dyn AppControlDispatcher>>,
+    ) -> Result<Arc<Self>, String> {
+        let binary = find_kernel_binary();
+        let router = Arc::new(ReverseRouter::with_app_control(app_control));
+        Self::spawn_with_binary_and_router(&binary, workspace, router)
+    }
+
     /// 用指定可执行文件拉起内核；测试用 fake kernel 走这条入口，避免改写进程级环境变量。
     pub fn spawn_with_binary(binary: &Path, workspace: &Path) -> Result<Arc<Self>, String> {
+        Self::spawn_with_binary_and_router(binary, workspace, Arc::new(ReverseRouter::new()))
+    }
+
+    /// 指定可执行文件与反向路由器（测试可注入自定义 AppControl dispatcher）。
+    pub fn spawn_with_binary_and_router(
+        binary: &Path,
+        workspace: &Path,
+        router: Arc<ReverseRouter>,
+    ) -> Result<Arc<Self>, String> {
         let mut command = Command::new(binary);
         crate::paths::apply_child_env(&mut command);
         crate::platform::hide_console(&mut command);
@@ -170,7 +190,6 @@ impl KernelClient {
 
         let stdin = Arc::new(Mutex::new(Some(stdin)));
         let pending: PendingResponses = Arc::new(Mutex::new(HashMap::new()));
-        let router = Arc::new(ReverseRouter::new());
         let (event_tx, event_rx) = unbounded();
         let reader_stdin = stdin.clone();
         let reader_pending = pending.clone();

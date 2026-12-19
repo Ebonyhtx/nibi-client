@@ -569,38 +569,42 @@ impl NibiDesktopApp {
         }
     }
 
+    /// 合并内核会话列表快照：保留内存里较新的 phase/交互/标题/活动时间，再同步任务索引。
+    pub(in crate::app) fn apply_loaded_sessions(&mut self, mut sessions: Vec<SessionSummary>) {
+        for summary in &mut sessions {
+            if let Some(existing) = self
+                .sessions
+                .iter()
+                .find(|session| session.id == summary.id)
+            {
+                if summary.phase == "idle" && existing.phase != "idle" {
+                    summary.phase = existing.phase.clone();
+                }
+                if summary.pending_kind.is_none() {
+                    summary.pending_kind = existing.pending_kind.clone();
+                    summary.pending_tool = existing.pending_tool.clone();
+                }
+                if summary.title == "未命名任务" && existing.title != "未命名任务" {
+                    summary.title = existing.title.clone();
+                }
+                if existing.last_activity_at > summary.last_activity_at {
+                    summary.last_activity_at = existing.last_activity_at;
+                }
+            }
+        }
+        self.sessions = sessions;
+        self.sync_task_index();
+    }
+
     pub(in crate::app) fn handle_sessions_loaded(
         &mut self,
         result: Result<Vec<SessionSummary>, String>,
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(mut sessions) => {
+            Ok(sessions) => {
                 self.kernel_status = KernelStatus::Ready;
-                for summary in &mut sessions {
-                    if let Some(existing) = self
-                        .sessions
-                        .iter()
-                        .find(|session| session.id == summary.id)
-                    {
-                        if summary.phase == "idle" && existing.phase != "idle" {
-                            summary.phase = existing.phase.clone();
-                        }
-                        if summary.pending_kind.is_none() {
-                            summary.pending_kind = existing.pending_kind.clone();
-                            summary.pending_tool = existing.pending_tool.clone();
-                        }
-                        if summary.title == "未命名任务" && existing.title != "未命名任务"
-                        {
-                            summary.title = existing.title.clone();
-                        }
-                        if existing.last_activity_at > summary.last_activity_at {
-                            summary.last_activity_at = existing.last_activity_at;
-                        }
-                    }
-                }
-                self.sessions = sessions;
-                self.sync_task_index();
+                self.apply_loaded_sessions(sessions);
                 self.reconcile_session_index(cx);
                 if let Some(first) = self.sessions.first() {
                     let session_id = first.id.clone();

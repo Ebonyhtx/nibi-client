@@ -212,6 +212,7 @@ pub struct NibiDesktopApp {
     pub(super) sessions: Vec<SessionSummary>,
     pub(super) session_filter: SessionFilter,
     pub(super) task_index: TaskIndex,
+    pub(super) app_control_receipts: crate::app_control::AppControlReceipts,
     pub(super) selected_session: Option<String>,
     pub(super) conversation_state: ConversationState,
     pub(super) conversation_render_dirty: bool,
@@ -458,7 +459,10 @@ impl NibiDesktopApp {
         } else {
             startup.workspace
         };
-        let host = Host::new(workspace.clone());
+        let (app_control_bridge, app_control_inbox) =
+            crate::app_control::AppControlBridge::channel(crate::app_control::APP_CONTROL_TIMEOUT);
+        let mut host = Host::new(workspace.clone());
+        host.set_app_control_dispatcher(app_control_bridge);
         if !workspace_onboarding && let Err(error) = workspace::record_workspace_opened(&workspace)
         {
             crate::logging::warn("workspace", &format!("保存工作区历史失败：{error}"));
@@ -668,6 +672,7 @@ impl NibiDesktopApp {
             sessions: Vec::new(),
             session_filter: SessionFilter::All,
             task_index,
+            app_control_receipts: crate::app_control::AppControlReceipts::default(),
             selected_session: None,
             conversation_state: ConversationState::default(),
             conversation_render_dirty: false,
@@ -745,6 +750,7 @@ impl NibiDesktopApp {
         if let Some(receiver) = launch_receiver {
             app.spawn_launch_listener(receiver, cx);
         }
+        app.spawn_app_control_listener(app_control_inbox, cx);
         app.handle_launch_request(pending_launch, cx);
         app
     }

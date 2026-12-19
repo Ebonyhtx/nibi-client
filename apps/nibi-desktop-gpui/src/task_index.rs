@@ -368,6 +368,23 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+/// `tasks` 表中的一行任务事实（仅 GPUI / AppControl 需要的只读列）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRecord {
+    pub task_id: String,
+    pub title: String,
+    pub workspace_path: String,
+    pub archived: bool,
+    pub pinned: bool,
+}
+
+/// Node `projects` 表中的一行项目（已迁移库才有该表）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRecord {
+    pub project_id: String,
+    pub title: String,
+}
+
 pub struct TaskIndex {
     archived: BTreeSet<String>,
     pinned: BTreeSet<String>,
@@ -402,7 +419,79 @@ pub fn load_task_index(workspace: &Path) -> TaskIndex {
     )
 }
 
+#[cfg(test)]
+pub(crate) fn load_task_index_at(
+    db_path: &Path,
+    legacy_json: &Path,
+    workspace: &Path,
+) -> TaskIndex {
+    load_from_parts(db_path, legacy_json, workspace)
+}
+
 impl TaskIndex {
+    /// 查询当前工作区里未删除的任务行（AppControl 解析目标与归档事实）。
+    pub fn task_record(&self, session_id: &str) -> Result<Option<TaskRecord>, String> {
+        let Some(store) = self.store.as_ref() else {
+            return Err(self.unavailable_error());
+        };
+        // Node 迁移后的库才有 cli_deleted 列：CLI 侧删除的事实也要视为已删除。
+        let cli_filter = if column_exists(&store.conn, "tasks", "cli_deleted")? {
+            " AND COALESCE(cli_deleted, 0) = 0"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT task_id, title, workspace_path, archived, pinned
+             FROM tasks
+             WHERE workspace_key = ?1 AND task_id = ?2 AND deleted = 0{cli_filter}"
+        );
+        let record = store
+            .conn
+            .query_row(&sql, params![self.workspace_path, session_id], |row| {
+                Ok(TaskRecord {
+                    task_id: row.get::<_, String>(0)?,
+                    title: row.get::<_, String>(1)?,
+                    workspace_path: row.get::<_, String>(2)?,
+                    archived: row.get::<_, i64>(3)? != 0,
+                    pinned: row.get::<_, i64>(4)? != 0,
+                })
+            })
+            .optional()
+            .map_err(db_error)?;
+        Ok(record)
+    }
+
+    /// 读取 Node 项目表（若已迁移）；返回 `None` 表示当前库尚未建立 `projects` 表。
+    pub fn read_projects(&self) -> Result<Option<Vec<ProjectRecord>>, String> {
+        let Some(store) = self.store.as_ref() else {
+            return Err(self.unavailable_error());
+        };
+        if !table_exists(&store.conn, "projects")? {
+            return Ok(None);
+        }
+        let mut statement = store
+            .conn
+            .prepare(
+                "SELECT project_id, name FROM projects
+                 WHERE deleted = 0 AND host_id = 'local'
+                 ORDER BY position ASC, project_id ASC",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(ProjectRecord {
+                    project_id: row.get(0)?,
+                    title: row.get(1)?,
+                })
+            })
+            .map_err(db_error)?;
+        let mut projects = Vec::new();
+        for row in rows {
+            projects.push(row.map_err(db_error)?);
+        }
+        Ok(Some(projects))
+    }
+
     pub fn is_archived(&self, session_id: &str) -> bool {
         self.archived.contains(session_id)
     }

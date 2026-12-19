@@ -4,6 +4,7 @@
 
 mod account;
 pub mod app;
+pub mod app_control;
 mod artifact_data;
 mod artifact_preview;
 mod attachments;

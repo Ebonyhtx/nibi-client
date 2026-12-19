@@ -1,6 +1,7 @@
 //! app 动作子模块（W0-01）：按内核/会话/设置/面板/文件/Git/工作流/Composer 分组。
 
 mod account;
+mod app_control;
 mod changes;
 mod composer;
 mod files;

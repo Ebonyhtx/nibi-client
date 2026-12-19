@@ -10,8 +10,9 @@
 //! - `interaction/requestProviderRuntimeHeaders` 是异步应答：先登记 pending，后台线程
 //!   解析凭据后回包；`interaction/providerRuntimeHeadersCancelled` 或超时会移除 pending，
 //!   迟到结果不会回传；
-//! - AppControl / Automation / Topic / Bot / Browser 在本阶段给出最小协议应答（可用的
-//!   空列表/未绑定/不可用信封），不伪造成功；后续任务（W1-03/W1-04/W2-06 等）替换为真实服务。
+//! - `appControl/*` 交给 [`AppControlDispatcher`]（GPUI Host 的 `AppControlBridge` 把请求
+//!   投递到 UI 线程；未装配 dispatcher 时保留最小协议应答）；Automation / Topic / Bot /
+//!   Browser 在本阶段给出最小协议应答，不伪造成功。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,6 +20,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+use crate::app_control::{AppControlAction, AppControlDispatcher, error_reply, ok_result};
+
+pub use crate::app_control::{
+    METHOD_APP_CONTROL_CANCEL, METHOD_APP_CONTROL_LIST_PROJECTS, METHOD_APP_CONTROL_OPEN_SESSION,
+    METHOD_APP_CONTROL_SESSION_ARCHIVED, METHOD_APP_CONTROL_SESSION_CREATED,
+    METHOD_APP_CONTROL_SET_SESSION_ARCHIVED, METHOD_APP_CONTROL_SET_SESSION_PINNED,
+};
 
 pub const METHOD_RUNTIME_PREFERENCES: &str = "session/requestRuntimePreferences";
 pub const METHOD_REPLY_LANGUAGE: &str = "session/readReplyLanguage";
@@ -35,13 +44,6 @@ pub const METHOD_AUTOMATION_CHECK_TASK_BINDING: &str = "automation/checkTaskBind
 pub const METHOD_TOPIC_READ: &str = "topic/resource/read";
 pub const METHOD_TOPIC_CANCEL: &str = "topic/resource/cancel";
 pub const METHOD_CHANNEL_REPLY: &str = "bot/channel/reply";
-pub const METHOD_APP_CONTROL_LIST_PROJECTS: &str = "appControl/listProjects";
-pub const METHOD_APP_CONTROL_OPEN_SESSION: &str = "appControl/openSession";
-pub const METHOD_APP_CONTROL_SET_SESSION_ARCHIVED: &str = "appControl/setSessionArchived";
-pub const METHOD_APP_CONTROL_SET_SESSION_PINNED: &str = "appControl/setSessionPinned";
-pub const METHOD_APP_CONTROL_SESSION_ARCHIVED: &str = "appControl/sessionArchived";
-pub const METHOD_APP_CONTROL_CANCEL: &str = "appControl/cancel";
-pub const METHOD_APP_CONTROL_SESSION_CREATED: &str = "appControl/sessionCreated";
 
 /// Host 侧等待凭据解析的上限；略小于内核的 180 s，超时先回 `headersApplied:false`。
 const PROVIDER_HEADERS_TIMEOUT: Duration = Duration::from_secs(170);
@@ -146,6 +148,7 @@ impl ProviderHeadersState {
 struct RouterInner {
     settings_loader: SettingsLoader,
     provider_headers: ProviderHeadersState,
+    app_control: Option<Arc<dyn AppControlDispatcher>>,
 }
 
 #[derive(Clone)]
@@ -159,26 +162,52 @@ impl Default for ReverseRouter {
     }
 }
 
+fn default_router_parts() -> (SettingsLoader, ProviderResolver) {
+    let settings_loader: SettingsLoader = Arc::new(crate::settings::raw_json);
+    let credential_loader: CredentialLookup = Arc::new(crate::credentials::load_credential);
+    let settings_for_resolver = settings_loader.clone();
+    let resolver: ProviderResolver = Arc::new(move |params| {
+        let settings = settings_for_resolver();
+        Ok(provider_runtime_headers_result(
+            params,
+            settings.as_ref(),
+            &credential_loader,
+        ))
+    });
+    (settings_loader, resolver)
+}
+
 impl ReverseRouter {
     pub fn new() -> Self {
-        let settings_loader: SettingsLoader = Arc::new(crate::settings::raw_json);
-        let credential_loader: CredentialLookup = Arc::new(crate::credentials::load_credential);
-        let settings_for_resolver = settings_loader.clone();
-        let resolver: ProviderResolver = Arc::new(move |params| {
-            let settings = settings_for_resolver();
-            Ok(provider_runtime_headers_result(
-                params,
-                settings.as_ref(),
-                &credential_loader,
-            ))
-        });
-        Self::with_parts(settings_loader, resolver, PROVIDER_HEADERS_TIMEOUT)
+        let (settings_loader, resolver) = default_router_parts();
+        Self::with_parts_inner(settings_loader, resolver, PROVIDER_HEADERS_TIMEOUT, None)
     }
 
+    /// 带 AppControl dispatcher 的路由器（GPUI Host 使用 `AppControlBridge`）。
+    pub fn with_app_control(app_control: Option<Arc<dyn AppControlDispatcher>>) -> Self {
+        let (settings_loader, resolver) = default_router_parts();
+        Self::with_parts_inner(
+            settings_loader,
+            resolver,
+            PROVIDER_HEADERS_TIMEOUT,
+            app_control,
+        )
+    }
+
+    #[cfg(test)]
     fn with_parts(
         settings_loader: SettingsLoader,
         resolver: ProviderResolver,
         timeout: Duration,
+    ) -> Self {
+        Self::with_parts_inner(settings_loader, resolver, timeout, None)
+    }
+
+    fn with_parts_inner(
+        settings_loader: SettingsLoader,
+        resolver: ProviderResolver,
+        timeout: Duration,
+        app_control: Option<Arc<dyn AppControlDispatcher>>,
     ) -> Self {
         Self {
             inner: Arc::new(RouterInner {
@@ -188,18 +217,47 @@ impl ReverseRouter {
                     timeout,
                     pending: Mutex::new(HashMap::new()),
                 },
+                app_control,
             }),
         }
     }
 
-    /// 处理一条内核反向请求。同步方法立即回包；Provider headers 在后台线程解析后回包。
+    /// 处理一条内核反向请求。同步方法立即回包；Provider headers 与 AppControl 异步回包。
     pub fn dispatch(&self, id: Value, method: &str, params: &Value, respond: Responder) {
         self.inner.provider_headers.expire_due(&respond);
         if method == METHOD_PROVIDER_HEADERS {
             self.dispatch_provider_headers(id, params, respond);
             return;
         }
+        if crate::app_control::is_method(method) {
+            self.dispatch_app_control(id, method, params, respond);
+            return;
+        }
         respond(self.sync_response(&id, method, params));
+    }
+
+    fn dispatch_app_control(&self, id: Value, method: &str, params: &Value, respond: Responder) {
+        match crate::app_control::parse_request(method, params) {
+            Err(message) => {
+                respond(ReverseResponse::result(
+                    id,
+                    error_reply("invalid_input", message),
+                ));
+            }
+            Ok(request) => {
+                if let Some(dispatcher) = self.inner.app_control.clone() {
+                    dispatcher.dispatch(id, request, respond);
+                    return;
+                }
+                let payload = match request.action {
+                    AppControlAction::Cancel | AppControlAction::SessionCreated { .. } => {
+                        ok_result(json!({}))
+                    }
+                    _ => error_reply("unavailable", "App control is not available in this host"),
+                };
+                respond(ReverseResponse::result(id, payload));
+            }
+        }
     }
 
     /// 处理内核发来的通知（无 `id`）。返回 `true` 表示该通知由本模块消费。
@@ -378,21 +436,6 @@ impl ReverseRouter {
                     return invalid(message);
                 }
                 ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, "Channel reply unavailable")
-            }
-            METHOD_APP_CONTROL_LIST_PROJECTS
-            | METHOD_APP_CONTROL_OPEN_SESSION
-            | METHOD_APP_CONTROL_SET_SESSION_ARCHIVED
-            | METHOD_APP_CONTROL_SET_SESSION_PINNED
-            | METHOD_APP_CONTROL_SESSION_ARCHIVED
-            | METHOD_APP_CONTROL_CANCEL
-            | METHOD_APP_CONTROL_SESSION_CREATED => {
-                match validate_and_route_app_control(method, params) {
-                    Ok(value) => result(value),
-                    Err(message) => result(json!({
-                        "ok": false,
-                        "error": {"code": "invalid_input", "message": message}
-                    })),
-                }
             }
             _ => ReverseResponse::error(
                 id.clone(),
@@ -726,59 +769,6 @@ fn validate_account_access(value: &Value) -> Result<(), String> {
         return Err("accountAccess.entitled must be a boolean".to_owned());
     }
     Ok(())
-}
-
-fn validate_app_control_envelope(method: &str, params: &Value) -> Result<(), String> {
-    if !params.is_object() {
-        return Err("params must be an object".to_owned());
-    }
-    for key in ["callerSessionId", "callId", "workspacePath"] {
-        require_non_empty_string(params, key)?;
-    }
-    let input = params
-        .get("input")
-        .filter(|value| value.is_object())
-        .ok_or_else(|| "input must be an object".to_owned())?;
-    match method {
-        METHOD_APP_CONTROL_OPEN_SESSION | METHOD_APP_CONTROL_SESSION_ARCHIVED => {
-            require_non_empty_string(input, "sessionId")?;
-        }
-        METHOD_APP_CONTROL_SET_SESSION_ARCHIVED => {
-            require_non_empty_string(input, "sessionId")?;
-            require_non_empty_string(input, "requestId")?;
-            if !input.get("archived").is_some_and(Value::is_boolean) {
-                return Err("input.archived must be a boolean".to_owned());
-            }
-        }
-        METHOD_APP_CONTROL_SET_SESSION_PINNED => {
-            require_non_empty_string(input, "sessionId")?;
-            require_non_empty_string(input, "requestId")?;
-            if !input.get("pinned").is_some_and(Value::is_boolean) {
-                return Err("input.pinned must be a boolean".to_owned());
-            }
-        }
-        METHOD_APP_CONTROL_SESSION_CREATED => {
-            require_non_empty_string(input, "sessionId")?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn validate_and_route_app_control(method: &str, params: &Value) -> Result<Value, String> {
-    validate_app_control_envelope(method, params)?;
-    Ok(match method {
-        METHOD_APP_CONTROL_CANCEL | METHOD_APP_CONTROL_SESSION_CREATED => {
-            json!({"ok": true, "result": {}})
-        }
-        _ => json!({
-            "ok": false,
-            "error": {
-                "code": "unavailable",
-                "message": "App control is not available in this host"
-            }
-        }),
-    })
 }
 
 #[cfg(test)]

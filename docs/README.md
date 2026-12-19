@@ -23,6 +23,7 @@
 - [GPUI 原生壳启动、单实例与深链](desktop/gpui-shell-launch.md)：命名互斥量/IPC 转交、`nibi://` 路由、`--open-workspace` 解析与安装器注册占位
 - [GPUI 原生壳退出清理、日志与流式渲染](desktop/gpui-shell-runtime.md)：`on_app_quit`/Job Object、内核 stderr 日志/脱敏/panic 钩子/导出、Markdown 行缓存与滚动保持、fake-kernel 契约测试
 - [GPUI 反向请求与 Provider runtime headers](desktop/gpui-reverse-requests.md)：反向请求路由器、pending/超时/取消、凭据只读解密与各协议方法最小应答
+- [GPUI 原生壳 AppControl 协议](desktop/gpui-app-control.md)：7 个 `appControl/*` 方法严格校验、幂等回执、取消/超时桥接与会话归档/置顶/打开
 - [GPUI 原生壳工作区选择与最近项目](desktop/gpui-workspace.md)：启动解析、原生目录选择、首次启动引导、`setting.json` 最近项目/最后会话持久化与移除
 - [GPUI 原生壳任务索引 SQLite 迁移](desktop/gpui-task-index.md)：`tasks-index.sqlite` schema 引导、Node 迁移兼容策略、旧 `gpui-task-index.json` 导入与会话元数据同步
 - [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择

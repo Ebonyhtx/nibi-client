@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use smol::channel::Receiver;
 
+use crate::app_control::AppControlDispatcher;
 use crate::host::bus::EventBus;
 use crate::kernel::{KernelClient, KernelEvent};
 use crate::paths::ShellPaths;
@@ -33,6 +34,7 @@ pub struct Host {
     workspace: PathBuf,
     kernel: Option<Arc<KernelClient>>,
     events: EventBus<HostEvent>,
+    app_control: Option<Arc<dyn AppControlDispatcher>>,
 }
 
 impl Host {
@@ -46,7 +48,13 @@ impl Host {
             workspace,
             kernel: None,
             events: EventBus::new(),
+            app_control: None,
         }
+    }
+
+    /// 装配 AppControl 反向请求桥（窗口层创建后、启动内核前调用）。
+    pub fn set_app_control_dispatcher(&mut self, dispatcher: Arc<dyn AppControlDispatcher>) {
+        self.app_control = Some(dispatcher);
     }
 
     #[allow(dead_code, reason = "Host 门面访问器：供后续 Host 模块与测试使用")]
@@ -77,7 +85,8 @@ impl Host {
     /// 替换当前内核进程并把它的出站事件转发到事件总线。
     pub fn spawn_kernel(&mut self, generation: u64) -> Result<Arc<KernelClient>, String> {
         self.shutdown_kernel();
-        let client = KernelClient::spawn(&self.workspace)?;
+        let client =
+            KernelClient::spawn_with_dispatcher(&self.workspace, self.app_control.clone())?;
         let kernel_events = client.events();
         let bus = self.events.clone();
         let forwarder = thread::Builder::new()

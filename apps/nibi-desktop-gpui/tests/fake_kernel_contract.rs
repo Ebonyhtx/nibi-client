@@ -12,11 +12,16 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use nibi_desktop_gpui::app_control::{
+    AppControlAction, AppControlBridge, AppControlDispatcher, ok_result,
+};
 use nibi_desktop_gpui::kernel::{KernelClient, KernelEvent};
+use nibi_desktop_gpui::reverse::ReverseRouter;
 use serde_json::{Value, json};
 use smol::channel::Receiver;
 
@@ -43,6 +48,10 @@ fn main() -> ExitCode {
         (
             "reverse_request_router_answers_host_protocol_methods",
             reverse_request_router_answers_host_protocol_methods,
+        ),
+        (
+            "app_control_bridge_routes_kernel_reverse_request",
+            app_control_bridge_routes_kernel_reverse_request,
         ),
     ];
     let mut failures = 0usize;
@@ -443,6 +452,71 @@ fn reverse_request_router_answers_host_protocol_methods() {
     assert_eq!(reply("9108")["error"]["code"], json!(-32602));
 
     drop(client);
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
+fn app_control_bridge_routes_kernel_reverse_request() {
+    let workspace = temp_workspace("app-control", json!({"scenario": "reverse"}));
+    let binary = std::env::current_exe().expect("current exe");
+    let (bridge, inbox) = AppControlBridge::channel(Duration::from_secs(2));
+    let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+    let ui = std::thread::spawn(move || {
+        while let Ok(call) = inbox.recv_blocking() {
+            let response = match call.request().action.clone() {
+                AppControlAction::ListProjects { query } => {
+                    seen_tx.send(query).expect("record query");
+                    ok_result(json!({
+                        "projects": [{
+                            "project": {"kind": "app", "projectId": "proj-1"},
+                            "title": "Alpha"
+                        }],
+                        "searchScope": {
+                            "scopes": [{"kind": "app", "scope": "host"}],
+                            "unavailableSources": []
+                        }
+                    }))
+                }
+                _ => ok_result(json!({})),
+            };
+            call.respond(response);
+        }
+    });
+    let dispatcher: Arc<dyn AppControlDispatcher> = bridge;
+    let router = Arc::new(ReverseRouter::with_app_control(Some(dispatcher)));
+    let client = KernelClient::spawn_with_binary_and_router(&binary, &workspace, router)
+        .expect("spawn fake kernel with app control dispatcher");
+    let fired = client
+        .request("test/fireReverseBurst", json!({}))
+        .expect("fire reverse burst");
+    assert_eq!(fired["sent"], json!(true));
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let answer = loop {
+        let probe = client
+            .request("test/reverseBurstProbe", json!({}))
+            .expect("reverse burst probe");
+        if let Some(answer) = probe["answers"].get("9105") {
+            break answer.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fake kernel did not collect appControl reply: {probe}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(answer["result"]["ok"], json!(true), "{answer}");
+    assert_eq!(
+        answer["result"]["result"]["projects"][0]["title"],
+        json!("Alpha")
+    );
+    assert_eq!(
+        seen_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("ui saw request"),
+        Some("alpha".to_owned())
+    );
+    client.shutdown();
+    ui.join().expect("ui thread");
     let _ = std::fs::remove_dir_all(&workspace);
 }
 

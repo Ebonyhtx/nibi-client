@@ -22,7 +22,7 @@
 | `topic/resource/read` | `-32603` 不可用说明（完整群话题随 Bot/远程阶段） |
 | `topic/resource/cancel` | 通知消费；若带 `id` 返回 `{cancelled:false}` |
 | `bot/channel/reply` | 校验 `taskId`/`inputId`/`toolCallId`/`parts`，`-32603 Channel reply unavailable` |
-| `appControl/*` 7 方法 | 校验可信信封（`callerSessionId`/`callId`/`workspacePath`/`input` 及各动作输入）；`cancel`/`sessionCreated` ack `{ok:true,result:{}}`，其余显式 `{ok:false,error:{code:"unavailable"...}}`（真实目录与幂等回执随 W1-03/W1-04） |
+| `appControl/*` 7 方法 | W1-03 起由 `src/app_control.rs` 严格解析后交给 `AppControlDispatcher`（生产为投递 UI 线程的 `AppControlBridge`）；无 dispatcher 时保留最小协议应答（`cancel`/`sessionCreated` ack，其余 `unavailable`）。详见 [`gpui-app-control.md`](gpui-app-control.md) |
 
 ## 2. Provider runtime headers（W1-02）
 
@@ -40,3 +40,7 @@
 
 - `cargo test --locked`：单测 136 passed / 3 ignored（新增 `reverse::tests` 6 项与 `credentials::tests` 3 项），fake-kernel 契约 4 passed。
 - 新增 fake-kernel 用例 `reverse_request_router_answers_host_protocol_methods`：fake 一次发 8 条反向请求，验证 runtime preferences、subagent 回退、browser list/execute、appControl 不可用信封、topic `-32603`、未知方法 `-32601`、provider headers 非法参数 `-32602` 均按线形回包。
+
+## 4. AppControl（W1-03）
+
+`appControl/*` 7 个方法的真实路由、严格校验、幂等回执、取消/超时与 UI 线程处理已接入，见 [`gpui-app-control.md`](gpui-app-control.md)。
