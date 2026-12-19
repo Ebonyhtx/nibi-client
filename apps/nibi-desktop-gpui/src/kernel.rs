@@ -242,6 +242,19 @@ impl KernelClient {
         )
     }
 
+    pub fn snooze_interaction_auto_resolution(
+        &self,
+        session_id: &str,
+        interaction_id: &str,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "snoozeInteractionAutoResolution",
+            json!({"interactionId": interaction_id}),
+            "暂停自动结束",
+        )
+    }
+
     pub fn switch_collaboration_mode(
         &self,
         session_id: &str,

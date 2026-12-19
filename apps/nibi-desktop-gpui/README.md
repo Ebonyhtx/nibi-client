@@ -28,6 +28,6 @@ cargo run
 - 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`），并从 `setting.json` 读取工具搜索、增强搜索、记忆开关、自动结束、集成终端 Shell 与回复语言等偏好。
 - 输入框通过 `v4/command` 发送 `sendText`；草稿态首条输入走 `createSession.firstInput` 创建会话并订阅。
 - 侧栏支持新建任务、切换会话与切换工作区（读取 `setting.json` 的 `recentProjects` / `lastWorkspaceSession`）；运行中可发送 `stop`。
-- 交互卡片：权限请求（允许一次/始终允许/拒绝/完全访问）、AskUserQuestion / ExitPlanMode 选项与自由文本回答（`resolveInteraction`）。
+- 交互卡片：权限请求（允许一次/始终允许/拒绝/完全访问）、AskUserQuestion / ExitPlanMode 单选与多选选项、自由文本回答（`resolveInteraction`），以及自动结束倒计时展示与首次操作暂停（`snoozeInteractionAutoResolution`）。
 - 输入区配置条：显示当前模型，支持切换权限/协作模式（`switchCollaborationMode`）与思考档位（`switchModelConfig`）。
-- 尚待迁移：跨模型选择（需要 Provider 目录）、多选问答与自动结束计时、附件与面板、设置页与主题持久化。
+- 尚待迁移：跨模型选择（需要 Provider 目录）、附件与产物面板、设置页与主题持久化。

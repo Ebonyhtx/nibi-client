@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::{
@@ -47,7 +48,9 @@ pub struct NibiDesktopApp {
     stopping: bool,
     config_busy: bool,
     interaction_busy: Option<String>,
-    interaction_answers: BTreeMap<String, String>,
+    interaction_answers: BTreeMap<String, Vec<String>>,
+    snoozed_interactions: BTreeSet<String>,
+    countdown_ticking: bool,
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
     interaction_reply: Entity<TextareaState>,
@@ -103,6 +106,8 @@ impl NibiDesktopApp {
             config_busy: false,
             interaction_busy: None,
             interaction_answers: BTreeMap::new(),
+            snoozed_interactions: BTreeSet::new(),
+            countdown_ticking: false,
             status_notice: None,
             composer,
             interaction_reply,
@@ -110,6 +115,7 @@ impl NibiDesktopApp {
             scroll_handle: ScrollHandle::new(),
             _subscriptions: vec![subscription, reply_subscription],
         };
+        app.ensure_countdown_timer(cx);
         app.start_kernel(cx);
         app
     }
@@ -187,6 +193,7 @@ impl NibiDesktopApp {
         self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
         self.conversation_state = ConversationState::default();
         self.status_notice = None;
         self.kernel_status = KernelStatus::Starting;
@@ -226,6 +233,7 @@ impl NibiDesktopApp {
         self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
         self.status_notice = None;
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
@@ -331,6 +339,7 @@ impl NibiDesktopApp {
         self.config_busy = false;
         self.interaction_busy = None;
         self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
         self.status_notice = None;
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
@@ -350,6 +359,82 @@ impl NibiDesktopApp {
         {
             self.interaction_busy = None;
         }
+    }
+
+    fn ensure_countdown_timer(&mut self, cx: &mut Context<Self>) {
+        if self.countdown_ticking {
+            return;
+        }
+        self.countdown_ticking = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Some(entity) = this.upgrade() else {
+                    break;
+                };
+                entity.update(cx, |app, cx| {
+                    let now = now_millis();
+                    if app
+                        .conversation_state
+                        .pending_interactions
+                        .iter()
+                        .any(|interaction| auto_resolution_countdown(interaction, now).is_some())
+                    {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn snooze_interaction(&mut self, interaction_id: &str, cx: &mut Context<Self>) {
+        let Some(interaction) = self
+            .conversation_state
+            .pending_interactions
+            .iter()
+            .find(|interaction| interaction["interactionId"].as_str() == Some(interaction_id))
+            .cloned()
+        else {
+            return;
+        };
+        let has_active_countdown = interaction
+            .get("autoResolution")
+            .is_some_and(|auto| !auto.is_null() && auto["state"].as_str() != Some("snoozed"));
+        if !has_active_countdown || !self.snoozed_interactions.insert(interaction_id.to_owned()) {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.snoozed_interactions.remove(interaction_id);
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.snoozed_interactions.remove(interaction_id);
+            return;
+        };
+        let generation = self.kernel_generation;
+        let interaction_for_call = interaction_id.to_owned();
+        let snoozed_key = interaction_id.to_owned();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.snooze_interaction_auto_resolution(&session_id, &interaction_for_call)
+                })
+                .await;
+            if result.is_err()
+                && let Some(entity) = this.upgrade()
+            {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation == generation
+                        && app.snoozed_interactions.remove(&snoozed_key)
+                    {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn respond_interaction(
@@ -404,40 +489,75 @@ impl NibiDesktopApp {
         question: String,
         value: String,
         questions: Vec<Value>,
+        multi_select: bool,
         cx: &mut Context<Self>,
     ) {
         if self.interaction_busy.as_deref() == Some(interaction_id.as_str()) {
             return;
         }
+        self.snooze_interaction(&interaction_id, cx);
         let key = interaction_answer_key(&interaction_id, &question);
-        self.interaction_answers.insert(key, value.clone());
-        let answer = if questions.len() <= 1 {
-            let mut answers = serde_json::Map::new();
-            answers.insert(question, Value::String(value));
-            Some(json!({"action": "accept", "content": {"answers": Value::Object(answers)}}))
-        } else {
-            let mut answers = serde_json::Map::new();
-            let mut complete = true;
-            for entry in &questions {
-                let Some(text) = entry["question"].as_str() else {
-                    continue;
-                };
-                let entry_key = interaction_answer_key(&interaction_id, text);
-                if let Some(chosen) = self.interaction_answers.get(&entry_key) {
-                    answers.insert(text.to_owned(), Value::String(chosen.clone()));
-                } else {
-                    complete = false;
-                }
+        if multi_select {
+            let selected = self.interaction_answers.entry(key).or_default();
+            if let Some(position) = selected.iter().position(|entry| entry == &value) {
+                selected.remove(position);
+            } else {
+                selected.push(value);
             }
-            complete.then(
-                || json!({"action": "accept", "content": {"answers": Value::Object(answers)}}),
-            )
+            cx.notify();
+            return;
+        }
+        self.interaction_answers.insert(key, vec![value]);
+        let has_multi = questions
+            .iter()
+            .any(|entry| entry["multiSelect"].as_bool() == Some(true));
+        let answer = if has_multi {
+            None
+        } else if questions.len() <= 1 {
+            let content =
+                build_question_content(&interaction_id, &questions, &self.interaction_answers);
+            Some(json!({"action": "accept", "content": content}))
+        } else {
+            let complete = questions.iter().all(|entry| {
+                entry["question"]
+                    .as_str()
+                    .map(|text| {
+                        self.interaction_answers
+                            .get(&interaction_answer_key(&interaction_id, text))
+                            .is_some_and(|selected| !selected.is_empty())
+                    })
+                    .unwrap_or(true)
+            });
+            complete.then(|| {
+                let content =
+                    build_question_content(&interaction_id, &questions, &self.interaction_answers);
+                json!({"action": "accept", "content": content})
+            })
         };
         if let Some(answer) = answer {
             self.respond_interaction(interaction_id, answer, cx);
         } else {
             cx.notify();
         }
+    }
+
+    fn submit_question_answers(
+        &mut self,
+        interaction_id: String,
+        questions: Vec<Value>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.interaction_busy.as_deref() == Some(interaction_id.as_str()) {
+            return;
+        }
+        self.snooze_interaction(&interaction_id, cx);
+        let content =
+            build_question_content(&interaction_id, &questions, &self.interaction_answers);
+        self.respond_interaction(
+            interaction_id,
+            json!({"action": "accept", "content": content}),
+            cx,
+        );
     }
 
     fn submit_interaction_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -463,6 +583,7 @@ impl NibiDesktopApp {
         if self.interaction_busy.as_deref() == Some(interaction_id.as_str()) {
             return;
         }
+        self.snooze_interaction(&interaction_id, cx);
         self.interaction_reply
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.respond_interaction(
@@ -707,6 +828,60 @@ fn interaction_answer_key(interaction_id: &str, question: &str) -> String {
     format!("{interaction_id}\u{0}{question}")
 }
 
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn auto_resolution_countdown(interaction: &Value, now: u64) -> Option<u64> {
+    let auto = interaction.get("autoResolution")?;
+    if auto.is_null() || auto["state"].as_str() == Some("snoozed") {
+        return None;
+    }
+    let deadline = auto["deadlineAt"].as_u64()?;
+    let remaining = deadline.checked_sub(now)?;
+    if remaining == 0 || remaining >= 60_000 {
+        return None;
+    }
+    Some((remaining / 1_000).max(1))
+}
+
+fn build_question_content(
+    interaction_id: &str,
+    questions: &[Value],
+    answers: &BTreeMap<String, Vec<String>>,
+) -> Value {
+    let mut content = serde_json::Map::new();
+    let mut answer_map = serde_json::Map::new();
+    for (index, question) in questions.iter().enumerate() {
+        let Some(question_text) = question["question"].as_str() else {
+            continue;
+        };
+        let selected = answers
+            .get(&interaction_answer_key(interaction_id, question_text))
+            .cloned()
+            .unwrap_or_default();
+        if selected.is_empty() {
+            continue;
+        }
+        answer_map.insert(question_text.to_owned(), Value::String(selected.join(", ")));
+        let multi_select = question["multiSelect"].as_bool() == Some(true);
+        let indexed = if multi_select {
+            json!(selected)
+        } else {
+            json!(selected[0])
+        };
+        content.insert(format!("answer_{index}"), indexed.clone());
+        if questions.len() == 1 {
+            content.insert("answer".to_owned(), indexed);
+        }
+    }
+    content.insert("answers".to_owned(), Value::Object(answer_map));
+    Value::Object(content)
+}
+
 fn workspace_display_name(workspace: &Path) -> String {
     workspace
         .file_name()
@@ -757,6 +932,7 @@ impl Render for NibiDesktopApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.theme.palette();
         let theme_tooltip = format!("切换主题：{}", self.theme.label());
+        let render_now = now_millis();
         let sidebar_collapsed = self.sidebar_collapsed;
         let draft_mode = self.draft_mode;
         let selected_title = if draft_mode {
@@ -965,6 +1141,16 @@ impl Render for NibiDesktopApp {
                             .text_color(rgb(palette.primary))
                             .child(title),
                     );
+                    if let Some(seconds) = auto_resolution_countdown(interaction, render_now) {
+                        panel = panel.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format!(
+                                    "将在 {seconds} 秒后自动继续 · 点击选项或提交即暂停"
+                                )),
+                        );
+                    }
                     let questions = payload["questions"].as_array().cloned().unwrap_or_default();
                     if questions.is_empty() {
                         panel = panel.child(div().text_size(px(12.)).child(prompt.to_owned()));
@@ -995,9 +1181,11 @@ impl Render for NibiDesktopApp {
                                 )
                                 .child(div().text_size(px(13.)).child(question_text.to_owned())),
                         );
-                        let selected = interaction_answers
+                        let multi_select = question["multiSelect"].as_bool() == Some(true);
+                        let selected_values = interaction_answers
                             .get(&interaction_answer_key(&interaction_id, question_text))
-                            .cloned();
+                            .cloned()
+                            .unwrap_or_default();
                         let mut buttons = Vec::new();
                         if let Some(options) = question["options"].as_array() {
                             for (option_index, option) in options.iter().enumerate() {
@@ -1009,9 +1197,16 @@ impl Render for NibiDesktopApp {
                                 if value.is_empty() {
                                     continue;
                                 }
-                                let label_base =
+                                let mut label_base =
                                     option["label"].as_str().unwrap_or(&value).to_owned();
-                                let is_selected = selected.as_deref() == Some(value.as_str());
+                                if let Some(description) =
+                                    option["description"].as_str().map(str::trim)
+                                    && !description.is_empty()
+                                {
+                                    label_base = format!("{label_base} · {description}");
+                                }
+                                let is_selected =
+                                    selected_values.iter().any(|entry| entry == &value);
                                 let label = if is_selected {
                                     format!("✓ {label_base}")
                                 } else {
@@ -1033,6 +1228,7 @@ impl Render for NibiDesktopApp {
                                         question_for_click.clone(),
                                         value.clone(),
                                         questions_for_click.clone(),
+                                        multi_select,
                                         cx,
                                     );
                                 }));
@@ -1062,6 +1258,36 @@ impl Render for NibiDesktopApp {
                         }))
                         .into_any_element(),
                     );
+                    if !questions.is_empty() {
+                        let id_for_submit = interaction_id.clone();
+                        let questions_for_submit = questions.clone();
+                        let has_selection = questions.iter().any(|question| {
+                            question["question"]
+                                .as_str()
+                                .and_then(|text| {
+                                    interaction_answers
+                                        .get(&interaction_answer_key(&interaction_id, text))
+                                })
+                                .is_some_and(|selected| !selected.is_empty())
+                        });
+                        actions.push(
+                            interaction_option_button(
+                                palette,
+                                "提交回答".to_owned(),
+                                has_selection,
+                                busy,
+                                format!("input-submit-{index}"),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.submit_question_answers(
+                                    id_for_submit.clone(),
+                                    questions_for_submit.clone(),
+                                    cx,
+                                );
+                            }))
+                            .into_any_element(),
+                        );
+                    }
                     if payload["freeText"].as_bool() == Some(true) {
                         actions.push(
                             interaction_option_button(
@@ -1487,5 +1713,69 @@ impl Render for NibiDesktopApp {
                         ),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use serde_json::json;
+
+    use super::{auto_resolution_countdown, build_question_content, interaction_answer_key};
+
+    #[test]
+    fn builds_multi_select_question_content() {
+        let questions = vec![json!({
+            "question": "选哪些？",
+            "multiSelect": true,
+            "options": [{"value": "alpha"}, {"value": "beta"}]
+        })];
+        let mut answers = BTreeMap::new();
+        answers.insert(
+            interaction_answer_key("i1", "选哪些？"),
+            vec!["alpha".to_owned(), "beta".to_owned()],
+        );
+        let content = build_question_content("i1", &questions, &answers);
+        assert_eq!(content["answers"]["选哪些？"], "alpha, beta");
+        assert_eq!(content["answer_0"], json!(["alpha", "beta"]));
+        assert_eq!(content["answer"], json!(["alpha", "beta"]));
+    }
+
+    #[test]
+    fn builds_single_select_question_content_with_fallback() {
+        let questions = vec![json!({"question": "继续吗？", "options": [{"value": "yes"}]})];
+        let mut answers = BTreeMap::new();
+        answers.insert(
+            interaction_answer_key("i2", "继续吗？"),
+            vec!["yes".to_owned()],
+        );
+        let content = build_question_content("i2", &questions, &answers);
+        assert_eq!(content["answers"]["继续吗？"], "yes");
+        assert_eq!(content["answer_0"], "yes");
+        assert_eq!(content["answer"], "yes");
+    }
+
+    #[test]
+    fn countdown_only_shows_last_minute() {
+        let now = 1_000_000;
+        let with_deadline = |deadline: u64, state: &str| json!({"autoResolution": {"state": state, "deadlineAt": deadline}});
+        assert_eq!(
+            auto_resolution_countdown(&with_deadline(now + 61_000, "visibleCountdown"), now),
+            None
+        );
+        assert_eq!(
+            auto_resolution_countdown(&with_deadline(now + 30_000, "visibleCountdown"), now),
+            Some(30)
+        );
+        assert_eq!(
+            auto_resolution_countdown(&with_deadline(now + 500, "visibleCountdown"), now),
+            Some(1)
+        );
+        assert_eq!(
+            auto_resolution_countdown(&with_deadline(now + 30_000, "snoozed"), now),
+            None
+        );
+        assert_eq!(auto_resolution_countdown(&json!({}), now), None);
     }
 }
