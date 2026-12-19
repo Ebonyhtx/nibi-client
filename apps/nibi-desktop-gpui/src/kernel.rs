@@ -225,6 +225,7 @@ impl KernelClient {
         session_id: &str,
         text: &str,
         attachments: &[Value],
+        shared_context_id: Option<&str>,
     ) -> Result<Value, String> {
         let mut payload = json!({
             "text": text,
@@ -232,6 +233,12 @@ impl KernelClient {
         });
         if !attachments.is_empty() {
             payload["attachments"] = json!(attachments);
+        }
+        if let Some(context_id) = shared_context_id {
+            payload["context_refs"] = json!([{
+                "kind": "shared_context_import",
+                "context_id": context_id,
+            }]);
         }
         let command = json!({
             "commandId": fresh_command_id(),
@@ -354,6 +361,19 @@ impl KernelClient {
             return Err(format!("内核拒绝了启动工作流：{detail}"));
         }
         Ok(result.clone())
+    }
+
+    pub fn discard_shared_context(
+        &self,
+        session_id: &str,
+        context_id: &str,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "discardSharedContext",
+            json!({"contextId": context_id}),
+            "忽略共享上下文",
+        )
     }
 
     pub fn stop_session(&self, session_id: &str) -> Result<Value, String> {

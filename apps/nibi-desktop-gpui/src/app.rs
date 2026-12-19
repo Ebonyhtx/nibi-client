@@ -251,6 +251,8 @@ pub struct NibiDesktopApp {
     interaction_busy: Option<String>,
     hook_review_busy: bool,
     hook_banner_dismissed: BTreeSet<String>,
+    shared_context_busy: bool,
+    shared_context_error: Option<String>,
     interaction_answers: BTreeMap<String, Vec<String>>,
     snoozed_interactions: BTreeSet<String>,
     attachments: Vec<PendingAttachment>,
@@ -527,6 +529,8 @@ impl NibiDesktopApp {
             interaction_busy: None,
             hook_review_busy: false,
             hook_banner_dismissed: BTreeSet::new(),
+            shared_context_busy: false,
+            shared_context_error: None,
             interaction_answers: BTreeMap::new(),
             snoozed_interactions: BTreeSet::new(),
             attachments: Vec::new(),
@@ -873,6 +877,8 @@ impl NibiDesktopApp {
         self.editing_queue_item = None;
         self.forking = false;
         self.status_notice = None;
+        self.shared_context_busy = false;
+        self.shared_context_error = None;
         self.changes_panel_open = false;
         self.changes_loading = false;
         self.changes_error = None;
@@ -1105,6 +1111,8 @@ impl NibiDesktopApp {
         self.editing_queue_item = None;
         self.forking = false;
         self.status_notice = None;
+        self.shared_context_busy = false;
+        self.shared_context_error = None;
         self.changes_panel_open = false;
         self.changes_loading = false;
         self.changes_error = None;
@@ -5135,6 +5143,10 @@ impl NibiDesktopApp {
             }
         }
         let workspace = self.workspace.clone();
+        let shared_context_id = self
+            .conversation_state
+            .pending_shared_context_id()
+            .map(str::to_owned);
         let draft_model = if target_session.is_none() {
             self.draft_model.as_ref().map(|option| {
                 (
@@ -5169,7 +5181,12 @@ impl NibiDesktopApp {
                             .map(|_| None),
                         (None, Some(_), None) => Err("编辑重发缺少会话".to_owned()),
                         (None, None, Some(session_id)) => client
-                            .send_text(&session_id, &text_for_call, &attachment_refs)
+                            .send_text(
+                                &session_id,
+                                &text_for_call,
+                                &attachment_refs,
+                                shared_context_id.as_deref(),
+                            )
                             .map(|_| None),
                         (None, None, None) => {
                             let selection =
@@ -5242,6 +5259,70 @@ impl NibiDesktopApp {
                     cx.notify();
                 })
                 .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn discard_pending_shared_context(&mut self, cx: &mut Context<Self>) {
+        if self.shared_context_busy {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(shared) = self
+            .conversation_state
+            .shared_context_import
+            .clone()
+            .filter(|state| state.is_pending())
+        else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.shared_context_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.shared_context_busy = true;
+        self.shared_context_error = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let context_for_call = shared.context_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client
+                        .discard_shared_context(&session_for_call, &context_for_call)
+                        .map(|_| ())
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session.as_deref() != Some(session_id.as_str())
+                    {
+                        return;
+                    }
+                    app.shared_context_busy = false;
+                    match result {
+                        Ok(()) => {
+                            if let Some(current) =
+                                app.conversation_state.shared_context_import.as_mut()
+                                && current.context_id == shared.context_id
+                            {
+                                current.status = "discarded".to_owned();
+                            }
+                            app.shared_context_error = None;
+                        }
+                        Err(error) => {
+                            app.shared_context_error = Some(format!("忽略共享上下文失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -6191,6 +6272,77 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             }
+        }
+        if let Some(shared) = self.conversation_state.shared_context_import.clone()
+            && shared.status != "discarded"
+        {
+            let pending = shared.is_pending();
+            let mut banner_children: Vec<AnyElement> = vec![
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_bold()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(format!("共享会话：{}", shared.title)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(if pending {
+                                format!(
+                                    "状态：{} · 下一条消息将附加该共享上下文",
+                                    shared.status_label()
+                                )
+                            } else {
+                                format!("状态：{}", shared.status_label())
+                            }),
+                    )
+                    .into_any_element(),
+            ];
+            if let Some(error) = self.shared_context_error.clone() {
+                banner_children.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if pending {
+                banner_children.push(
+                    Button::new("shared-context-discard")
+                        .ghost()
+                        .compact()
+                        .label(if self.shared_context_busy {
+                            "忽略中…"
+                        } else {
+                            "忽略"
+                        })
+                        .disabled(self.shared_context_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.discard_pending_shared_context(cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            status_banners.push(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .p_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.accent))
+                    .children(banner_children)
+                    .into_any_element(),
+            );
         }
         let settings_panel: Option<AnyElement> = if self.settings_menu_open {
             let ask_auto = self.settings.ask_auto_resolution;

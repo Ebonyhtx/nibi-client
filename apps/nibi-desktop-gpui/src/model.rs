@@ -507,6 +507,67 @@ pub fn parse_rewind_preview(value: &Value) -> RewindPreviewView {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedContextImport {
+    pub context_id: String,
+    pub title: String,
+    pub share_url: String,
+    pub status: String,
+}
+
+impl SharedContextImport {
+    pub fn is_pending(&self) -> bool {
+        self.status == "pending"
+    }
+
+    pub fn status_label(&self) -> &str {
+        match self.status.as_str() {
+            "pending" => "待附加",
+            "reserved" => "已预留",
+            "attached" => "已附加",
+            "discarded" => "已忽略",
+            other if !other.is_empty() => other,
+            _ => "未知",
+        }
+    }
+}
+
+pub fn parse_shared_context_import(value: &Value) -> Option<SharedContextImport> {
+    let object = value.as_object()?;
+    let context_id = object.get("contextId")?.as_str()?.trim();
+    if context_id.is_empty() {
+        return None;
+    }
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let share_url = object
+        .get("shareUrl")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let status = object
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    Some(SharedContextImport {
+        context_id: context_id.to_owned(),
+        title: if title.is_empty() {
+            "共享会话".to_owned()
+        } else {
+            title
+        },
+        share_url,
+        status,
+    })
+}
+
 #[derive(Debug, Default)]
 pub struct ConversationState {
     pub session_id: Option<String>,
@@ -525,6 +586,7 @@ pub struct ConversationState {
     pub pending_interactions: Vec<Value>,
     pub background_works: Vec<Value>,
     pub workspace_hook_admission: Value,
+    pub shared_context_import: Option<SharedContextImport>,
     pub first_row_id: Option<u64>,
     pub rows: BTreeMap<u64, Value>,
 }
@@ -570,6 +632,9 @@ impl ConversationState {
             .cloned()
             .unwrap_or_default();
         self.workspace_hook_admission = snapshot["workspaceHookAdmission"].clone();
+        self.shared_context_import = snapshot
+            .get("sharedContextImport")
+            .and_then(parse_shared_context_import);
         self.first_row_id = snapshot["rows"]["firstRowId"].as_u64();
         self.rows.clear();
         if let Some(window) = snapshot["rows"]["window"].as_array() {
@@ -690,6 +755,10 @@ impl ConversationState {
                         self.workspace_hook_admission = admission.clone();
                         changed = true;
                     }
+                    if let Some(shared) = patch.get("sharedContextImport") {
+                        self.shared_context_import = parse_shared_context_import(shared);
+                        changed = true;
+                    }
                     if let Some(title) = patch["meta"]["title"].as_str()
                         && self.title != title
                     {
@@ -701,6 +770,13 @@ impl ConversationState {
             }
         }
         changed
+    }
+
+    pub fn pending_shared_context_id(&self) -> Option<&str> {
+        self.shared_context_import
+            .as_ref()
+            .filter(|state| state.is_pending())
+            .map(|state| state.context_id.as_str())
     }
 
     pub fn can_stop(&self) -> bool {
@@ -2282,5 +2358,45 @@ mod tests {
         assert!(markdown.contains("> **钩子 · PreToolUse** · 完成 · 2 项"));
         assert!(markdown.contains("> - 格式检查 · 完成 · 已阻止 · 文件不符合规范 · 42ms"));
         assert!(markdown.contains("> - lint · 失败 · 失败"));
+    }
+
+    #[test]
+    fn parses_shared_context_import_and_pending_attachment() {
+        let mut state = ConversationState::default();
+        state.apply_snapshot(&json!({
+            "sessionId": "s1",
+            "sharedContextImport": {
+                "contextId": "ctx_1",
+                "title": "共享对话",
+                "shareUrl": "https://nibistudio.cn/cn/share/abc",
+                "status": "pending"
+            }
+        }));
+        let shared = state.shared_context_import.clone().expect("shared");
+        assert_eq!(shared.title, "共享对话");
+        assert!(shared.is_pending());
+        assert_eq!(shared.status_label(), "待附加");
+        assert_eq!(state.pending_shared_context_id(), Some("ctx_1"));
+
+        state.apply_deltas(&json!([
+            {"op": "state.updated", "patch": {"sharedContextImport": {
+                "contextId": "ctx_1",
+                "title": "共享对话",
+                "shareUrl": "https://nibistudio.cn/cn/share/abc",
+                "status": "attached"
+            }}}
+        ]));
+        assert_eq!(
+            state
+                .shared_context_import
+                .as_ref()
+                .map(|s| s.status_label()),
+            Some("已附加")
+        );
+        assert_eq!(state.pending_shared_context_id(), None);
+
+        assert!(parse_shared_context_import(&json!({"title": "旧格式"})).is_none());
+        state.apply_snapshot(&json!({"sharedContextImport": {"title": "旧格式"}}));
+        assert!(state.shared_context_import.is_none());
     }
 }
