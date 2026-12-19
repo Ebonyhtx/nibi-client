@@ -259,6 +259,7 @@ pub struct NibiDesktopApp {
     git_generating_message: bool,
     git_generate_operation_id: Option<String>,
     git_generate_cancelled: Option<String>,
+    git_new_branch_input: Entity<TextareaState>,
     prompt_enhancing: bool,
     prompt_enhance_operation_id: Option<String>,
     prompt_enhance_cancelled: Option<String>,
@@ -383,6 +384,11 @@ impl NibiDesktopApp {
             TextareaState::new(window, cx)
                 .placeholder("提交信息…")
                 .auto_grow(1, 2)
+        });
+        let git_new_branch_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("新分支名…")
+                .auto_grow(1, 1)
         });
         let workflow_meta_description = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -628,6 +634,7 @@ impl NibiDesktopApp {
             git_generating_message: false,
             git_generate_operation_id: None,
             git_generate_cancelled: None,
+            git_new_branch_input,
             prompt_enhancing: false,
             prompt_enhance_operation_id: None,
             prompt_enhance_cancelled: None,
@@ -3416,6 +3423,124 @@ impl NibiDesktopApp {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn git_stage_all(&mut self, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::stage_all(&workspace) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(()) => {
+                            app.git_notice = Some("已暂存全部更改。".to_owned());
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("暂存全部更改失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn git_unstage_all(&mut self, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::unstage_all(&workspace) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(()) => {
+                            app.git_notice = Some("已取消暂存全部更改。".to_owned());
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("取消暂存全部更改失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn git_create_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let name = self.git_new_branch_input.read(cx).value().trim().to_owned();
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::create_branch(&workspace, &name) })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, window, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(_) => {
+                            app.git_new_branch_input
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            app.git_branch_menu_open = false;
+                            app.git_notice = Some("已创建并切换到新分支。".to_owned());
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("创建分支失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
         })
         .detach();
         cx.notify();
@@ -12207,12 +12332,45 @@ impl Render for NibiDesktopApp {
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("切换分支"),
                             )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .rounded(px(8.))
+                                            .border_1()
+                                            .border_color(rgb(palette.border))
+                                            .bg(rgb(palette.card))
+                                            .px_2()
+                                            .py_1()
+                                            .child(
+                                                Textarea::new(&self.git_new_branch_input)
+                                                    .appearance(false)
+                                                    .bordered(false)
+                                                    .h(px(34.)),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new("git-create-branch")
+                                            .ghost()
+                                            .compact()
+                                            .label("新建分支")
+                                            .disabled(self.git_busy)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.git_create_branch(window, cx);
+                                            })),
+                                    ),
+                            )
                             .children(branch_rows)
                             .into_any_element(),
                     );
                 }
                 let staged_count = status.changes.iter().filter(|change| change.staged).count();
                 let has_staged = staged_count > 0;
+                let has_unstaged = status.changes.iter().any(|change| change.can_stage());
                 if status.changes.is_empty() {
                     sections.push(
                         div()
@@ -12223,13 +12381,39 @@ impl Render for NibiDesktopApp {
                     );
                 } else {
                     sections.push(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child(format!(
-                                "更改 · {} · 已暂存 {staged_count}",
-                                status.changes.len()
-                            ))
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!(
+                                        "更改 · {} · 已暂存 {staged_count}",
+                                        status.changes.len()
+                                    )),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("git-stage-all")
+                                    .ghost()
+                                    .compact()
+                                    .label("全部暂存")
+                                    .disabled(self.git_busy || !has_unstaged)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.git_stage_all(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("git-unstage-all")
+                                    .ghost()
+                                    .compact()
+                                    .label("全部取消暂存")
+                                    .disabled(self.git_busy || !has_staged)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.git_unstage_all(cx);
+                                    })),
+                            )
                             .into_any_element(),
                     );
                     for (index, change) in status.changes.iter().enumerate() {

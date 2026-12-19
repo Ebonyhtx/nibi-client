@@ -217,6 +217,38 @@ pub fn parse_branches(output: &str) -> Vec<GitBranch> {
         .collect()
 }
 
+pub fn create_branch(workspace: &Path, name: &str) -> Result<String, String> {
+    let name = validate_branch_name(name)?;
+    run_git(workspace, &["check-ref-format", "--branch", name])?;
+    let output = run_git(workspace, &["checkout", "-b", name])?;
+    Ok(summarize_output(
+        &output,
+        &format!("已创建并切换到分支 {name}"),
+    ))
+}
+
+fn validate_branch_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("分支名不能为空。".to_owned());
+    }
+    if name.starts_with('-') || name.chars().any(char::is_whitespace) {
+        return Err("分支名不能以 - 开头或包含空白字符。".to_owned());
+    }
+    Ok(name)
+}
+
+pub fn stage_all(workspace: &Path) -> Result<(), String> {
+    run_git(workspace, &["add", "-A"]).map(|_| ())
+}
+
+pub fn unstage_all(workspace: &Path) -> Result<(), String> {
+    if run_git(workspace, &["reset", "-q", "HEAD"]).is_ok() {
+        return Ok(());
+    }
+    run_git(workspace, &["rm", "--cached", "-r", "-q", "."]).map(|_| ())
+}
+
 pub fn checkout_branch(workspace: &Path, branch: &str) -> Result<String, String> {
     let branch = branch.trim();
     if branch.is_empty() {
@@ -379,7 +411,18 @@ fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_generated_commit_message, parse_branches, parse_status};
+    use super::{
+        clean_generated_commit_message, parse_branches, parse_status, validate_branch_name,
+    };
+
+    #[test]
+    fn validates_new_branch_names() {
+        assert_eq!(validate_branch_name(" feat/x ").expect("valid"), "feat/x");
+        assert!(validate_branch_name("").is_err());
+        assert!(validate_branch_name("  ").is_err());
+        assert!(validate_branch_name("-bad").is_err());
+        assert!(validate_branch_name("bad name").is_err());
+    }
 
     #[test]
     fn cleans_generated_commit_message() {
