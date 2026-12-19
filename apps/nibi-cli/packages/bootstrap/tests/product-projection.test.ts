@@ -7226,6 +7226,16 @@ describe("fork / modelChange marker", () => {
       fileChanges: { files: 1, additions: 2, deletions: 1, state: "active" },
     });
     expect(conversationSnapshotSchema.safeParse(snapshot).success).toBe(true);
+
+    // 冷恢复回放同样的日志：轮头摘要进入 latestFileChanges，不依赖前端尾窗。
+    const cold = new ProductProjection("session-1", "epoch-2");
+    cold.beginHydrationReplay();
+    for (const event of log.events) cold.applyHydrationEvent(event);
+    cold.completeHydrationReplay();
+    expect(cold.getSnapshot().latestFileChanges?.turnId).toBe(snapshot.latestFileChanges?.turnId);
+    expect(cold.getSnapshot().latestFileChanges?.fileChanges).toEqual(
+      snapshot.latestFileChanges?.fileChanges,
+    );
   });
 
   it("O10：subagent ModelComplete 只更新 child turn 文件摘要，不覆盖 usage", () => {
