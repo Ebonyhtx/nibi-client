@@ -166,6 +166,25 @@ impl KernelClient {
             .to_owned())
     }
 
+    pub fn subscribe_sessions_index(&self, workspace: &Path) -> Result<String, String> {
+        let topic = format!("sessions-index/{}", workspace_key(workspace));
+        let result = self.request(
+            "v4/conversation/subscribe",
+            json!({
+                "topic": topic,
+                "connectionId": self.connection_id,
+                "clientMode": "desktop-continuous",
+                "workspace": workspace_ref(workspace),
+                "workflowRunDeltas": true,
+                "historyFirst": true,
+            }),
+        )?;
+        Ok(result["ack"]["subscriptionId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    }
+
     pub fn send_text(&self, session_id: &str, text: &str) -> Result<Value, String> {
         let command = json!({
             "commandId": fresh_command_id(),

@@ -12,6 +12,10 @@ use serde_json::Value;
 pub struct SessionSummary {
     pub id: String,
     pub title: String,
+    pub phase: String,
+    pub pending_kind: Option<String>,
+    pub pending_tool: Option<String>,
+    pub last_activity_at: u64,
 }
 
 impl SessionSummary {
@@ -27,10 +31,32 @@ impl SessionSummary {
             .filter(|title| !title.is_empty())
             .unwrap_or("未命名任务")
             .to_owned();
+        let phase = value
+            .get("phase")
+            .or_else(|| value.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("idle")
+            .to_owned();
+        let pending = &value["pendingInteraction"];
+        let pending_kind = pending["kind"].as_str().map(str::to_owned);
+        let pending_tool = pending["toolName"].as_str().map(str::to_owned);
+        let last_activity_at = value["lastActivityAt"]
+            .as_u64()
+            .or_else(|| value["updatedAt"].as_u64())
+            .or_else(|| value["createdAt"].as_u64())
+            .unwrap_or(0);
         Some(Self {
             id: id.to_owned(),
             title,
+            phase,
+            pending_kind,
+            pending_tool,
+            last_activity_at,
         })
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(self.phase.as_str(), "running" | "prewarming")
     }
 }
 
@@ -450,6 +476,34 @@ fn compact_tokens(value: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn parses_session_summary_from_list_and_index_rows() {
+        let listed = SessionSummary::from_value(&json!({
+            "sessionId": "s1",
+            "title": "旧会话",
+            "status": "idle",
+            "updatedAt": 500
+        }))
+        .expect("summary");
+        assert_eq!(listed.title, "旧会话");
+        assert_eq!(listed.phase, "idle");
+        assert!(!listed.is_running());
+        assert_eq!(listed.last_activity_at, 500);
+
+        let indexed = SessionSummary::from_value(&json!({
+            "sessionId": "s2",
+            "title": "运行中",
+            "phase": "running",
+            "pendingInteraction": {"kind": "permission", "toolName": "Bash"},
+            "lastActivityAt": 900
+        }))
+        .expect("summary");
+        assert!(indexed.is_running());
+        assert_eq!(indexed.pending_kind.as_deref(), Some("permission"));
+        assert_eq!(indexed.pending_tool.as_deref(), Some("Bash"));
+        assert_eq!(indexed.last_activity_at, 900);
+    }
 
     #[test]
     fn snapshot_and_deltas_render_markdown() {

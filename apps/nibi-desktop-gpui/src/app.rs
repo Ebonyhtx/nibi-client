@@ -183,6 +183,28 @@ impl NibiDesktopApp {
                 })
                 .detach();
 
+                let index_client = client.clone();
+                let index_workspace = workspace.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(
+                            async move { index_client.subscribe_sessions_index(&index_workspace) },
+                        )
+                        .await;
+                    if let Err(error) = result
+                        && let Some(entity) = this.upgrade()
+                    {
+                        entity.update(cx, |app, cx| {
+                            if app.kernel_generation == generation {
+                                app.status_notice = Some(format!("订阅会话列表失败：{error}"));
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+
                 let list_workspace = workspace.clone();
                 cx.spawn(async move |this, cx| {
                     let workspace = list_workspace;
@@ -248,8 +270,30 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(sessions) => {
+            Ok(mut sessions) => {
                 self.kernel_status = KernelStatus::Ready;
+                for summary in &mut sessions {
+                    if let Some(existing) = self
+                        .sessions
+                        .iter()
+                        .find(|session| session.id == summary.id)
+                    {
+                        if summary.phase == "idle" && existing.phase != "idle" {
+                            summary.phase = existing.phase.clone();
+                        }
+                        if summary.pending_kind.is_none() {
+                            summary.pending_kind = existing.pending_kind.clone();
+                            summary.pending_tool = existing.pending_tool.clone();
+                        }
+                        if summary.title == "未命名任务" && existing.title != "未命名任务"
+                        {
+                            summary.title = existing.title.clone();
+                        }
+                        if existing.last_activity_at > summary.last_activity_at {
+                            summary.last_activity_at = existing.last_activity_at;
+                        }
+                    }
+                }
                 self.sessions = sessions;
                 if let Some(first) = self.sessions.first() {
                     let session_id = first.id.clone();
@@ -322,6 +366,10 @@ impl NibiDesktopApp {
                 }
             }
             KernelEvent::Frame { topic, payload } => {
+                if topic.starts_with("sessions-index/") {
+                    self.handle_sessions_index_frame(&payload, cx);
+                    return true;
+                }
                 let Some(session_id) = topic.strip_prefix("conversation/") else {
                     return true;
                 };
@@ -360,6 +408,85 @@ impl NibiDesktopApp {
             }
         }
         true
+    }
+
+    fn handle_sessions_index_frame(&mut self, payload: &Value, cx: &mut Context<Self>) {
+        match payload["kind"].as_str().unwrap_or_default() {
+            "snapshot" => {
+                let Some(items) = payload["snapshot"]["sessions"].as_array() else {
+                    return;
+                };
+                let mut sessions: Vec<SessionSummary> = items
+                    .iter()
+                    .filter_map(SessionSummary::from_value)
+                    .collect();
+                sessions.sort_by_key(|session| std::cmp::Reverse(session.last_activity_at));
+                self.sessions = sessions;
+                self.reconcile_selected_session_after_removal(cx);
+                cx.notify();
+            }
+            "deltas" => {
+                let Some(deltas) = payload["deltas"].as_array() else {
+                    return;
+                };
+                let mut changed = false;
+                for delta in deltas {
+                    match delta["op"].as_str().unwrap_or_default() {
+                        "session.upserted" => {
+                            if let Some(summary) = SessionSummary::from_value(&delta["session"]) {
+                                if let Some(existing) = self
+                                    .sessions
+                                    .iter_mut()
+                                    .find(|session| session.id == summary.id)
+                                {
+                                    *existing = summary;
+                                } else {
+                                    self.sessions.insert(0, summary);
+                                }
+                                self.sessions.sort_by_key(|session| {
+                                    std::cmp::Reverse(session.last_activity_at)
+                                });
+                                changed = true;
+                            }
+                        }
+                        "session.removed" => {
+                            if let Some(session_id) = delta["sessionId"].as_str() {
+                                let before = self.sessions.len();
+                                self.sessions.retain(|session| session.id != session_id);
+                                if self.sessions.len() != before {
+                                    changed = true;
+                                    if self.selected_session.as_deref() == Some(session_id)
+                                        && !self.draft_mode
+                                    {
+                                        self.reconcile_selected_session_after_removal(cx);
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if changed {
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn reconcile_selected_session_after_removal(&mut self, cx: &mut Context<Self>) {
+        let selected_missing = self
+            .selected_session
+            .as_ref()
+            .is_some_and(|id| !self.sessions.iter().any(|session| &session.id == id));
+        if !selected_missing || self.draft_mode {
+            return;
+        }
+        if let Some(next) = self.sessions.first().map(|session| session.id.clone()) {
+            self.activate_session(next, cx);
+        } else {
+            self.start_new_session(cx);
+        }
     }
 
     fn select_session(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1039,6 +1166,10 @@ impl NibiDesktopApp {
                                         SessionSummary {
                                             id: session_id.clone(),
                                             title,
+                                            phase: "running".to_owned(),
+                                            pending_kind: None,
+                                            pending_tool: None,
+                                            last_activity_at: now_millis(),
                                         },
                                     );
                                 }
@@ -1747,7 +1878,13 @@ impl Render for NibiDesktopApp {
         let mut session_items = Vec::with_capacity(self.sessions.len());
         for (index, session) in self.sessions.iter().enumerate() {
             let active = self.selected_session.as_deref() == Some(session.id.as_str());
-            let title = session.title.clone();
+            let title = if session.pending_kind.is_some() {
+                format!("● {}", session.title)
+            } else if session.is_running() {
+                format!("◐ {}", session.title)
+            } else {
+                session.title.clone()
+            };
             session_items.push(
                 SidebarMenuItem::new(title)
                     .icon(IconName::Inbox)
