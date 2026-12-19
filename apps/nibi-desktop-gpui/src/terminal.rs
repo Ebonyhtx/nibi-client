@@ -14,6 +14,7 @@ use std::num::NonZeroU16;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use smol::channel::Sender;
@@ -24,7 +25,7 @@ use crate::worktree::is_path_inside_resolved;
 pub const TERMINAL_CELL_WIDTH: f32 = 8.0;
 pub const TERMINAL_LINE_HEIGHT: f32 = 18.0;
 pub const TERMINAL_OUTPUT_BUFFER_LIMIT: usize = 1_048_576;
-const TERMINAL_SCROLLBACK_LIMIT: usize = 10_000;
+const TERMINAL_SCROLLBACK_LIMIT: usize = 1_000;
 
 pub const DEFAULT_TERMINAL_FONT_FAMILY: &str = "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Cascadia Mono', 'JetBrains Mono', 'MesloLGS NF', 'Hack Nerd Font', monospace";
 
@@ -1072,6 +1073,7 @@ struct TerminalBackend {
     killer: Mutex<Option<Box<dyn portable_pty::ChildKiller + Send + Sync>>>,
     output: Mutex<VecDeque<u8>>,
     data_pending: AtomicBool,
+    reader_done: AtomicBool,
     alive: AtomicBool,
     disposed: AtomicBool,
 }
@@ -1200,6 +1202,7 @@ impl TerminalService {
             killer: Mutex::new(Some(killer)),
             output: Mutex::new(VecDeque::new()),
             data_pending: AtomicBool::new(false),
+            reader_done: AtomicBool::new(false),
             alive: AtomicBool::new(true),
             disposed: AtomicBool::new(false),
         });
@@ -1233,6 +1236,7 @@ impl TerminalService {
                         Err(_) => break,
                     }
                 }
+                reader_backend.reader_done.store(true, Ordering::Release);
             });
 
         let events = self.events.clone();
@@ -1246,6 +1250,14 @@ impl TerminalService {
                     .map(|status| status.exit_code() as i32)
                     .unwrap_or(1);
                 wait_backend.alive.store(false, Ordering::Release);
+                // 先给读取线程一个短时间窗口把退出前的尾部输出读完，保证 Data 事件先于 Exit 入队；
+                // Windows ConPTY 的读取端可能直到 master 释放才 EOF，因此使用有界等待。
+                let drain_deadline = Instant::now() + Duration::from_millis(100);
+                while !wait_backend.reader_done.load(Ordering::Acquire)
+                    && Instant::now() < drain_deadline
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
                 if !wait_backend.disposed.load(Ordering::Acquire) {
                     let _ = events.try_send(TerminalEvent::Exit { id: wait_id, code });
                 }
@@ -1867,15 +1879,16 @@ mod tests {
             .expect("write");
         let started = std::time::Instant::now();
         let mut collected = Vec::new();
-        let mut responded_dsr = false;
+        let mut answered_dsr = 0usize;
         while started.elapsed() < std::time::Duration::from_secs(10) {
             let _ = rx.try_recv();
             let chunk = service.drain_output(&info.id);
             collected.extend_from_slice(&chunk);
             let text = String::from_utf8_lossy(&collected).into_owned();
-            if !responded_dsr && text.contains("\x1b[6n") {
+            let queries = text.matches("\x1b[6n").count();
+            while answered_dsr < queries {
                 let _ = service.write(&info.id, "\x1b[1;1R");
-                responded_dsr = true;
+                answered_dsr += 1;
             }
             if text.contains("NIBI_PTY_TEST") {
                 break;
@@ -1892,14 +1905,23 @@ mod tests {
         service.write(&info.id, "exit\r").expect("exit write");
         let started = std::time::Instant::now();
         let mut exit_code = None;
+        let mut exit_dsr_text = Vec::new();
         while started.elapsed() < std::time::Duration::from_secs(10) {
+            let chunk = service.drain_output(&info.id);
+            exit_dsr_text.extend_from_slice(&chunk);
+            let text = String::from_utf8_lossy(&exit_dsr_text).into_owned();
+            let queries = text.matches("\x1b[6n").count();
+            while answered_dsr < queries {
+                let _ = service.write(&info.id, "\x1b[1;1R");
+                answered_dsr += 1;
+            }
             match rx.try_recv() {
                 Ok(TerminalEvent::Exit { code, .. }) => {
                     exit_code = Some(code);
                     break;
                 }
                 Ok(TerminalEvent::Data(_)) => continue,
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(40)),
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
             }
         }
         assert!(exit_code.is_some(), "terminal did not emit exit event");

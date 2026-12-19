@@ -25,7 +25,7 @@
 
 ## 3. 终端模型、输入与链接
 
-- `TerminalTab`：持有 `vt100::Parser`（10,000 行回滚）、行列数、启动 cwd/shell/字体、滚动偏移与退出码；`resize` 同步 parser 尺寸；`scroll_by` 在 `0..=scrollback_len` 内钳制并重应用；`row()` 把单元格解析为带字节 range 的文本/样式段与列到字符映射。
+- `TerminalTab`：持有 `vt100::Parser`（1,000 行回滚（对齐 xterm 默认量级））、行列数、启动 cwd/shell/字体、滚动偏移与退出码；`resize` 同步 parser 尺寸；`scroll_by` 在 `0..=scrollback_len` 内钳制并重应用；`row()` 把单元格解析为带字节 range 的文本/样式段与列到字符映射。
 - ANSI 样式：解析默认/16 色/256 色（16–231 颜色立方体、232–255 灰阶）/24 位 RGB；`bold` 对 0–7 前景提亮为 bright；`inverse` 交换前景/背景；保留 `bold/dim/italic/underline`；光标格用 `cursor`/`cursor_accent`；宽字符跳过续格并映射到同一字符。
 - 主题：`ThemeKind::Light`/`Mist` → 浅色终端 token，`Dark`/`Obsidian` → 深色终端 token（取值与 `packages/ui/src/styles.css` 的 `--color-terminal-*` 一致，含 ANSI 16 色与光标色）；主题切换后下一帧即按新主题重绘全部单元格。
 - 键盘编码（`encode_terminal_key`）：`Enter`/`Tab`/`Shift+Tab`/`Backspace`/`Esc`/`Insert`/`Delete`/`Home`/`End`/`PageUp`/`PageDown`/方向键/F1–F12；方向键/Home/End 支持应用光标模式（`ESC O x` vs `ESC [ x`）与 Ctrl/Alt/Shift 修饰参数（如 Ctrl+↑ → `ESC[1;5A`）；`Ctrl+字母` 控制字符与 `Alt` 前缀；`key_char` 优先（Shift/Option/AltGr 与 `prefer_character_input`）；平台修饰键组合不发送给 shell。
