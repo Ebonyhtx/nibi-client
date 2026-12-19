@@ -42,6 +42,8 @@ pub struct ConversationState {
     pub log_epoch: Option<String>,
     pub phase: String,
     pub title: String,
+    pub control: Value,
+    pub pending_interactions: Vec<Value>,
     pub rows: BTreeMap<u64, Value>,
 }
 
@@ -70,6 +72,11 @@ impl ConversationState {
         if let Some(title) = snapshot["meta"]["title"].as_str() {
             self.title = title.to_owned();
         }
+        self.control = snapshot["control"].clone();
+        self.pending_interactions = snapshot["pendingInteractions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         self.rows.clear();
         if let Some(window) = snapshot["rows"]["window"].as_array() {
             for row in window {
@@ -121,6 +128,14 @@ impl ConversationState {
                         self.phase = phase.to_owned();
                         changed = true;
                     }
+                    if let Some(control) = patch.get("control") {
+                        self.control = control.clone();
+                        changed = true;
+                    }
+                    if let Some(pending) = patch.get("pendingInteractions") {
+                        self.pending_interactions = pending.as_array().cloned().unwrap_or_default();
+                        changed = true;
+                    }
                     if let Some(title) = patch["meta"]["title"].as_str()
                         && self.title != title
                     {
@@ -132,6 +147,10 @@ impl ConversationState {
             }
         }
         changed
+    }
+
+    pub fn can_stop(&self) -> bool {
+        self.control["canStop"].as_bool().unwrap_or(false)
     }
 
     pub fn phase_label(&self) -> &'static str {
@@ -285,8 +304,9 @@ mod tests {
             "seq": 4,
             "revision": 2,
             "logEpoch": "epoch-1",
-            "control": {"phase": "completedSuccess"},
+            "control": {"phase": "completedSuccess", "canStop": false},
             "meta": {"title": "测试会话"},
+            "pendingInteractions": [{"interactionId": "int_1", "kind": "permission"}],
             "rows": {
                 "window": [
                     {"rowId": 1, "kind": "turnHeader", "state": "completedSuccess"},
@@ -297,18 +317,28 @@ mod tests {
         }));
         assert_eq!(state.title, "测试会话");
         assert_eq!(state.phase_label(), "已完成");
+        assert!(!state.can_stop());
+        assert_eq!(state.pending_interactions.len(), 1);
         let markdown = state.markdown();
         assert!(markdown.contains("### 你"));
         assert!(markdown.contains("你好，我是 NIBI。"));
 
         let changed = state.apply_deltas(&json!([
             {"op": "row.delta", "rowId": 3, "path": "text", "append": "\n\n继续"},
-            {"op": "state.updated", "patch": {"revision": 3, "meta": {"title": "新标题"}}},
+            {"op": "state.updated", "patch": {
+                "revision": 3,
+                "control": {"phase": "running", "canStop": true},
+                "pendingInteractions": [],
+                "meta": {"title": "新标题"}
+            }},
             {"op": "row.appended", "row": {"rowId": 4, "kind": "userInput", "text": "第二条"}}
         ]));
         assert!(changed);
         assert_eq!(state.revision, 3);
         assert_eq!(state.title, "新标题");
+        assert_eq!(state.phase_label(), "运行中");
+        assert!(state.can_stop());
+        assert!(state.pending_interactions.is_empty());
         let markdown = state.markdown();
         assert!(markdown.contains("你好，我是 NIBI。\n\n继续"));
         assert!(markdown.contains("第二条"));

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use serde_json::{Value, json};
 
 use crate::kernel::{KernelClient, KernelEvent, default_workspace};
 use crate::model::{ConversationState, SessionSummary};
@@ -38,8 +40,12 @@ pub struct NibiDesktopApp {
     sidebar_collapsed: bool,
     draft_mode: bool,
     sending: bool,
+    stopping: bool,
+    interaction_busy: Option<String>,
+    interaction_answers: BTreeMap<String, String>,
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
+    interaction_reply: Entity<TextareaState>,
     conversation: Entity<TextViewState>,
     scroll_handle: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -53,12 +59,24 @@ impl NibiDesktopApp {
                 .auto_grow(1, 5)
                 .submit_on_enter(true)
         });
+        let interaction_reply = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("输入回答…")
+                .auto_grow(1, 3)
+                .submit_on_enter(true)
+        });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
         let subscription = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
                 this.send_message(window, cx);
             }
         });
+        let reply_subscription =
+            cx.subscribe_in(&interaction_reply, window, |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_interaction_reply(window, cx);
+                }
+            });
 
         let mut app = Self {
             workspace: default_workspace(),
@@ -70,11 +88,15 @@ impl NibiDesktopApp {
             sidebar_collapsed: false,
             draft_mode: false,
             sending: false,
+            stopping: false,
+            interaction_busy: None,
+            interaction_answers: BTreeMap::new(),
             status_notice: None,
             composer,
+            interaction_reply,
             conversation,
             scroll_handle: ScrollHandle::new(),
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, reply_subscription],
         };
         app.start_kernel(cx);
         app
@@ -153,6 +175,8 @@ impl NibiDesktopApp {
         self.draft_mode = false;
         self.selected_session = Some(session_id.clone());
         self.conversation_state.reset_for(&session_id);
+        self.interaction_busy = None;
+        self.interaction_answers.clear();
         self.status_notice = None;
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
@@ -204,6 +228,7 @@ impl NibiDesktopApp {
                     "snapshot" => {
                         if let Some(snapshot) = payload.get("snapshot") {
                             self.conversation_state.apply_snapshot(snapshot);
+                            self.sync_pending_interaction_state();
                             self.sync_selected_title();
                             self.refresh_markdown(cx);
                             self.scroll_handle.scroll_to_bottom();
@@ -214,6 +239,7 @@ impl NibiDesktopApp {
                         if let Some(deltas) = payload.get("deltas")
                             && self.conversation_state.apply_deltas(deltas)
                         {
+                            self.sync_pending_interaction_state();
                             self.sync_selected_title();
                             self.refresh_markdown(cx);
                             self.scroll_handle.scroll_to_bottom();
@@ -250,12 +276,174 @@ impl NibiDesktopApp {
         self.draft_mode = true;
         self.selected_session = None;
         self.conversation_state = ConversationState::default();
+        self.interaction_busy = None;
+        self.interaction_answers.clear();
         self.status_notice = None;
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
             self.workspace.display()
         );
         self.set_markdown(&markdown, cx);
+        cx.notify();
+    }
+
+    fn sync_pending_interaction_state(&mut self) {
+        if let Some(busy) = self.interaction_busy.clone()
+            && !self
+                .conversation_state
+                .pending_interactions
+                .iter()
+                .any(|interaction| interaction["interactionId"].as_str() == Some(busy.as_str()))
+        {
+            self.interaction_busy = None;
+        }
+    }
+
+    fn respond_interaction(
+        &mut self,
+        interaction_id: String,
+        answer: Value,
+        cx: &mut Context<Self>,
+    ) {
+        if self.interaction_busy.as_deref() == Some(interaction_id.as_str()) {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        self.interaction_busy = Some(interaction_id.clone());
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let interaction_for_call = interaction_id.clone();
+            let session_for_call = session_id;
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.resolve_interaction(&session_for_call, &interaction_for_call, answer)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.interaction_busy.as_deref() == Some(interaction_id.as_str()) {
+                        app.interaction_busy = None;
+                    }
+                    if let Err(error) = result {
+                        app.status_notice = Some(format!("提交交互应答失败：{error}"));
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn answer_question_option(
+        &mut self,
+        interaction_id: String,
+        question: String,
+        value: String,
+        questions: Vec<Value>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.interaction_busy.as_deref() == Some(interaction_id.as_str()) {
+            return;
+        }
+        let key = interaction_answer_key(&interaction_id, &question);
+        self.interaction_answers.insert(key, value.clone());
+        let answer = if questions.len() <= 1 {
+            let mut answers = serde_json::Map::new();
+            answers.insert(question, Value::String(value));
+            Some(json!({"action": "accept", "content": {"answers": Value::Object(answers)}}))
+        } else {
+            let mut answers = serde_json::Map::new();
+            let mut complete = true;
+            for entry in &questions {
+                let Some(text) = entry["question"].as_str() else {
+                    continue;
+                };
+                let entry_key = interaction_answer_key(&interaction_id, text);
+                if let Some(chosen) = self.interaction_answers.get(&entry_key) {
+                    answers.insert(text.to_owned(), Value::String(chosen.clone()));
+                } else {
+                    complete = false;
+                }
+            }
+            complete.then(
+                || json!({"action": "accept", "content": {"answers": Value::Object(answers)}}),
+            )
+        };
+        if let Some(answer) = answer {
+            self.respond_interaction(interaction_id, answer, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn submit_interaction_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.interaction_reply.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let Some(interaction) = self
+            .conversation_state
+            .pending_interactions
+            .iter()
+            .find(|interaction| {
+                interaction["kind"].as_str() == Some("userInput")
+                    && interaction["payload"]["freeText"].as_bool() == Some(true)
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let Some(interaction_id) = interaction["interactionId"].as_str().map(str::to_owned) else {
+            return;
+        };
+        if self.interaction_busy.as_deref() == Some(interaction_id.as_str()) {
+            return;
+        }
+        self.interaction_reply
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.respond_interaction(
+            interaction_id,
+            json!({"action": "accept", "content": {"answer": text}}),
+            cx,
+        );
+    }
+
+    fn stop_session(&mut self, cx: &mut Context<Self>) {
+        if self.stopping {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        self.stopping = true;
+        self.status_notice = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id;
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.stop_session(&session_for_call) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    app.stopping = false;
+                    if let Err(error) = result {
+                        app.status_notice = Some(format!("停止任务失败：{error}"));
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -384,6 +572,22 @@ fn session_title_from_input(text: &str) -> String {
     }
 }
 
+fn interaction_answer_key(interaction_id: &str, question: &str) -> String {
+    format!("{interaction_id}\u{0}{question}")
+}
+
+fn interaction_option_button(label: String, primary: bool, disabled: bool, id: String) -> Button {
+    let button = Button::new(id).label(label).disabled(disabled);
+    if primary {
+        button
+            .primary()
+            .bg(rgb(theme::PRIMARY))
+            .text_color(rgb(theme::PRIMARY_FOREGROUND))
+    } else {
+        button.secondary()
+    }
+}
+
 impl Render for NibiDesktopApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar_collapsed = self.sidebar_collapsed;
@@ -399,9 +603,13 @@ impl Render for NibiDesktopApp {
         };
         let status_notice = self.status_notice.clone();
         let sending = self.sending;
+        let stopping = self.stopping;
+        let can_stop =
+            self.selected_session.is_some() && self.conversation_state.can_stop() && !stopping;
         let can_send = matches!(self.kernel_status, KernelStatus::Ready)
             && (self.selected_session.is_some() || draft_mode)
-            && !sending;
+            && !sending
+            && !stopping;
 
         let (dot_color, status_text) = match &self.kernel_status {
             KernelStatus::Starting => (theme::BRAND, "正在连接 Rust 内核…".to_owned()),
@@ -435,6 +643,250 @@ impl Render for NibiDesktopApp {
             .and_then(|name| name.to_str())
             .unwrap_or("本地工作区")
             .to_owned();
+
+        let pending_interactions = self.conversation_state.pending_interactions.clone();
+        let interaction_busy = self.interaction_busy.clone();
+        let interaction_answers = self.interaction_answers.clone();
+        let mut interaction_panels: Vec<AnyElement> = Vec::new();
+        for (index, interaction) in pending_interactions.iter().enumerate() {
+            let interaction_id = interaction["interactionId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if interaction_id.is_empty() {
+                continue;
+            }
+            let kind = interaction["kind"].as_str().unwrap_or_default();
+            let payload = &interaction["payload"];
+            let busy = interaction_busy.as_deref() == Some(interaction_id.as_str());
+            let mut panel = v_flex()
+                .gap_2()
+                .w_full()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .bg(rgb(theme::CARD))
+                .p_3();
+
+            match kind {
+                "permission" => {
+                    let tool = payload["toolName"].as_str().unwrap_or("工具");
+                    panel = panel.child(
+                        div()
+                            .font_bold()
+                            .text_color(rgb(theme::PRIMARY))
+                            .child(format!("权限请求 · {tool}")),
+                    );
+                    if let Some(summary) = payload["summary"].as_str().map(str::trim)
+                        && !summary.is_empty()
+                    {
+                        panel = panel.child(div().text_size(px(12.)).child(summary.to_owned()));
+                    }
+                    let mut options: Vec<&Value> = payload["options"]
+                        .as_array()
+                        .map(|options| options.iter().collect())
+                        .unwrap_or_default();
+                    if let Some(full) = payload
+                        .get("fullAccessOption")
+                        .filter(|value| value.is_object())
+                    {
+                        let full_id = full["optionId"].as_str();
+                        if !options
+                            .iter()
+                            .any(|option| option["optionId"].as_str() == full_id)
+                        {
+                            options.push(full);
+                        }
+                    }
+                    let mut buttons = Vec::new();
+                    for (option_index, option) in options.into_iter().enumerate() {
+                        let option_id = option["optionId"].as_str().unwrap_or_default().to_owned();
+                        if option_id.is_empty() {
+                            continue;
+                        }
+                        let label = option["label"].as_str().unwrap_or("选项").to_owned();
+                        let primary = option["kind"].as_str() != Some("deny");
+                        let id_for_click = interaction_id.clone();
+                        let button = interaction_option_button(
+                            label,
+                            primary,
+                            busy,
+                            format!("perm-{index}-{option_index}"),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.respond_interaction(
+                                id_for_click.clone(),
+                                json!({"optionId": option_id}),
+                                cx,
+                            );
+                        }));
+                        buttons.push(button.into_any_element());
+                    }
+                    if !buttons.is_empty() {
+                        panel = panel.child(h_flex().gap_2().children(buttons));
+                    }
+                }
+                "userInput" => {
+                    let tool = payload["toolName"].as_str().unwrap_or_default();
+                    let prompt = payload["prompt"].as_str().unwrap_or("需要你的回答");
+                    let title = if tool.eq_ignore_ascii_case("exitplanmode") {
+                        "计划审批"
+                    } else if tool.eq_ignore_ascii_case("askuserquestion") {
+                        "需要你的回答"
+                    } else {
+                        "需要你的输入"
+                    };
+                    panel = panel.child(
+                        div()
+                            .font_bold()
+                            .text_color(rgb(theme::PRIMARY))
+                            .child(title),
+                    );
+                    let questions = payload["questions"].as_array().cloned().unwrap_or_default();
+                    if questions.is_empty() {
+                        panel = panel.child(div().text_size(px(12.)).child(prompt.to_owned()));
+                    } else if tool.eq_ignore_ascii_case("exitplanmode")
+                        && let Some(plan) = payload["input"]["plan"].as_str()
+                    {
+                        let preview: String = plan.chars().take(600).collect();
+                        panel = panel.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(theme::INK_SUBTLE))
+                                .child(preview),
+                        );
+                    }
+                    for (question_index, question) in questions.iter().enumerate() {
+                        let Some(question_text) = question["question"].as_str() else {
+                            continue;
+                        };
+                        let header = question["header"].as_str().unwrap_or("问题");
+                        panel = panel.child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(theme::INK_SUBTLE))
+                                        .child(header.to_owned()),
+                                )
+                                .child(div().text_size(px(13.)).child(question_text.to_owned())),
+                        );
+                        let selected = interaction_answers
+                            .get(&interaction_answer_key(&interaction_id, question_text))
+                            .cloned();
+                        let mut buttons = Vec::new();
+                        if let Some(options) = question["options"].as_array() {
+                            for (option_index, option) in options.iter().enumerate() {
+                                let value = option["value"]
+                                    .as_str()
+                                    .or_else(|| option["label"].as_str())
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                if value.is_empty() {
+                                    continue;
+                                }
+                                let label_base =
+                                    option["label"].as_str().unwrap_or(&value).to_owned();
+                                let is_selected = selected.as_deref() == Some(value.as_str());
+                                let label = if is_selected {
+                                    format!("✓ {label_base}")
+                                } else {
+                                    label_base
+                                };
+                                let id_for_click = interaction_id.clone();
+                                let question_for_click = question_text.to_owned();
+                                let questions_for_click = questions.clone();
+                                let button = interaction_option_button(
+                                    label,
+                                    is_selected,
+                                    busy,
+                                    format!("input-{index}-{question_index}-{option_index}"),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.answer_question_option(
+                                        id_for_click.clone(),
+                                        question_for_click.clone(),
+                                        value.clone(),
+                                        questions_for_click.clone(),
+                                        cx,
+                                    );
+                                }));
+                                buttons.push(button.into_any_element());
+                            }
+                        }
+                        if !buttons.is_empty() {
+                            panel = panel.child(h_flex().gap_2().children(buttons));
+                        }
+                    }
+                    let mut actions = Vec::new();
+                    let id_for_decline = interaction_id.clone();
+                    actions.push(
+                        interaction_option_button(
+                            "拒绝 / 跳过".to_owned(),
+                            false,
+                            busy,
+                            format!("input-decline-{index}"),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.respond_interaction(
+                                id_for_decline.clone(),
+                                json!({"action": "decline"}),
+                                cx,
+                            );
+                        }))
+                        .into_any_element(),
+                    );
+                    if payload["freeText"].as_bool() == Some(true) {
+                        actions.push(
+                            interaction_option_button(
+                                "发送下方输入".to_owned(),
+                                true,
+                                busy,
+                                format!("input-reply-{index}"),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.submit_interaction_reply(window, cx);
+                            }))
+                            .into_any_element(),
+                        );
+                    }
+                    panel = panel.child(h_flex().gap_2().children(actions));
+                    if payload["freeText"].as_bool() == Some(true) {
+                        panel = panel.child(
+                            div()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(theme::BORDER))
+                                .bg(rgb(theme::PAPER))
+                                .px_2()
+                                .py_1()
+                                .child(
+                                    Textarea::new(&self.interaction_reply)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .h(px(40.)),
+                                ),
+                        );
+                    }
+                }
+                "workspaceHookReview" => {
+                    panel = panel.child(
+                        div()
+                            .font_bold()
+                            .text_color(rgb(theme::PRIMARY))
+                            .child("工作区 Hook 审核"),
+                    );
+                    panel = panel.child(
+                        div()
+                            .text_size(px(12.))
+                            .child("该交互需要完整客户端中的 Hook 审核面板，原生壳暂未接入。"),
+                    );
+                }
+                _ => {}
+            }
+            interaction_panels.push(panel.into_any_element());
+        }
 
         let mut session_items = Vec::with_capacity(self.sessions.len());
         for (index, session) in self.sessions.iter().enumerate() {
@@ -626,6 +1078,18 @@ impl Render for NibiDesktopApp {
                                     ),
                             ),
                     )
+                    .when(!interaction_panels.is_empty(), |this| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                v_flex()
+                                    .gap_2()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .children(interaction_panels),
+                            ),
+                        )
+                    })
                     .child(
                         div().flex_shrink_0().px_6().pb_5().pt_3().child(
                             div()
@@ -661,21 +1125,47 @@ impl Render for NibiDesktopApp {
                                                         }),
                                                 )
                                                 .child(
-                                                    Button::new("send")
-                                                        .primary()
-                                                        .bg(rgb(theme::PRIMARY))
-                                                        .text_color(rgb(theme::PRIMARY_FOREGROUND))
-                                                        .disabled(!can_send)
-                                                        .label(if sending {
-                                                            "发送中…"
-                                                        } else {
-                                                            "发送"
+                                                    h_flex()
+                                                        .gap_2()
+                                                        .items_center()
+                                                        .when(can_stop, |this| {
+                                                            this.child(
+                                                                Button::new("stop")
+                                                                    .secondary()
+                                                                    .label(if stopping {
+                                                                        "停止中…"
+                                                                    } else {
+                                                                        "停止"
+                                                                    })
+                                                                    .disabled(stopping)
+                                                                    .on_click(cx.listener(
+                                                                        |this, _, _, cx| {
+                                                                            this.stop_session(cx);
+                                                                        },
+                                                                    )),
+                                                            )
                                                         })
-                                                        .on_click(cx.listener(
-                                                            |this, _, window, cx| {
-                                                                this.send_message(window, cx);
-                                                            },
-                                                        )),
+                                                        .child(
+                                                            Button::new("send")
+                                                                .primary()
+                                                                .bg(rgb(theme::PRIMARY))
+                                                                .text_color(rgb(
+                                                                    theme::PRIMARY_FOREGROUND,
+                                                                ))
+                                                                .disabled(!can_send)
+                                                                .label(if sending {
+                                                                    "发送中…"
+                                                                } else {
+                                                                    "发送"
+                                                                })
+                                                                .on_click(cx.listener(
+                                                                    |this, _, window, cx| {
+                                                                        this.send_message(
+                                                                            window, cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        ),
                                                 ),
                                         ),
                                 ),

@@ -223,6 +223,53 @@ impl KernelClient {
             None => Err(format!("无法识别的内核响应：{ack}")),
         }
     }
+
+    pub fn stop_session(&self, session_id: &str) -> Result<Value, String> {
+        self.session_command(session_id, "stop", json!({}), "停止任务")
+    }
+
+    pub fn resolve_interaction(
+        &self,
+        session_id: &str,
+        interaction_id: &str,
+        answer: Value,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "resolveInteraction",
+            json!({"interactionId": interaction_id, "answer": answer}),
+            "提交交互应答",
+        )
+    }
+
+    fn session_command(
+        &self,
+        session_id: &str,
+        kind: &str,
+        payload: Value,
+        action: &str,
+    ) -> Result<Value, String> {
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "type": kind,
+            "payload": payload,
+            "issuedAt": now_millis(),
+        });
+        let ack = self.request("v4/command", command)?;
+        match ack["status"].as_str() {
+            Some("accepted" | "duplicate" | "noop") => Ok(ack),
+            Some(status) => {
+                let detail = ack["message"]
+                    .as_str()
+                    .or_else(|| ack["reasonCode"].as_str())
+                    .unwrap_or("未知原因");
+                Err(format!("{action}被拒（{status}）：{detail}"))
+            }
+            None => Err(format!("无法识别的内核响应：{ack}")),
+        }
+    }
 }
 
 impl Drop for KernelClient {
