@@ -304,6 +304,58 @@ impl KernelClient {
         }
     }
 
+    pub fn create_empty_session(&self, workspace: &Path) -> Result<String, String> {
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": null,
+            "type": "createSession",
+            "payload": {"workspaceId": workspace_key(workspace)},
+            "issuedAt": now_millis(),
+        });
+        let ack = self.request("v4/command", command)?;
+        match ack["status"].as_str() {
+            Some("accepted" | "duplicate") => ack["result"]["sessionId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| "createSession 响应缺少 sessionId".to_owned()),
+            Some(status) => {
+                let detail = ack["message"]
+                    .as_str()
+                    .or_else(|| ack["reasonCode"].as_str())
+                    .unwrap_or("未知原因");
+                Err(format!("内核拒绝了新建空会话（{status}）：{detail}"))
+            }
+            None => Err(format!("无法识别的内核响应：{ack}")),
+        }
+    }
+
+    pub fn start_saved_workflow(
+        &self,
+        session_id: &str,
+        name: &str,
+        scope: &str,
+        args: Option<&Value>,
+    ) -> Result<Value, String> {
+        let mut payload = json!({"name": name, "scope": scope});
+        if let Some(args) = args
+            && args.as_object().is_some_and(|object| !object.is_empty())
+        {
+            payload["args"] = args.clone();
+        }
+        let ack = self.session_command(session_id, "startSavedWorkflow", payload, "启动工作流")?;
+        let result = &ack["result"];
+        if result["type"].as_str() != Some("startSavedWorkflow") {
+            let detail = ack["message"]
+                .as_str()
+                .or_else(|| ack["reasonCode"].as_str())
+                .unwrap_or("未知原因");
+            return Err(format!("内核拒绝了启动工作流：{detail}"));
+        }
+        Ok(result.clone())
+    }
+
     pub fn stop_session(&self, session_id: &str) -> Result<Value, String> {
         self.session_command(session_id, "stop", json!({}), "停止任务")
     }
@@ -795,6 +847,61 @@ impl KernelClient {
                 "workspace": workspace_ref(workspace),
                 "scope": scope,
                 "limit": limit,
+            }),
+        )
+    }
+
+    pub fn get_workflow(&self, workspace: &Path, name: &str, scope: &str) -> Result<Value, String> {
+        self.request(
+            "workflows/get",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "name": name,
+                "scope": scope,
+            }),
+        )
+    }
+
+    pub fn delete_workflow(
+        &self,
+        workspace: &Path,
+        name: &str,
+        scope: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "workflows/delete",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "name": name,
+                "scope": scope,
+            }),
+        )
+    }
+
+    pub fn update_workflow_meta(
+        &self,
+        workspace: &Path,
+        name: &str,
+        meta: &Value,
+        scope: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "workflows/updateMeta",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "name": name,
+                "meta": meta,
+                "scope": scope,
+            }),
+        )
+    }
+
+    pub fn move_workflow(&self, workspace: &Path, name: &str) -> Result<Value, String> {
+        self.request(
+            "workflows/move",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "name": name,
             }),
         )
     }

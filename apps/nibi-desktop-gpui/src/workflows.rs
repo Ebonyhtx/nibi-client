@@ -1,5 +1,7 @@
 //! 工作流面板：已保存工作流目录（`workflows/list`）与运行历史（`workflows/runs`）。
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
 use crate::model::format_attachment_bytes;
@@ -694,6 +696,338 @@ pub fn parse_workflow_node_result(value: &Value) -> WorkflowNodeResult {
     }
 }
 
+pub fn workflow_failure_label(reason: &str) -> &str {
+    match reason {
+        "invalid_name" => "工作流名称无效",
+        "not_found" => "未找到该工作流",
+        "parse_error" => "工作流解析失败",
+        "read_error" => "读取工作流失败",
+        "target_exists" => "目标位置已有同名工作流",
+        "run_not_found" => "未找到该运行",
+        "script_missing" => "该运行没有保存脚本",
+        "compile_failed" => "工作流编译失败",
+        "write_error" => "写入工作流失败",
+        other if !other.is_empty() => other,
+        _ => "工作流操作失败",
+    }
+}
+
+pub fn workflow_failure_message(reason: &str, detail: Option<&str>) -> String {
+    let label = workflow_failure_label(reason);
+    match detail.map(str::trim).filter(|detail| !detail.is_empty()) {
+        Some(detail) => format!("{label}：{detail}"),
+        None => label.to_owned(),
+    }
+}
+
+pub fn check_workflow_ok(value: &Value) -> Result<(), String> {
+    if value["ok"].as_bool() == Some(true) {
+        return Ok(());
+    }
+    let reason = value["reason"].as_str().unwrap_or_default();
+    let detail = value["detail"].as_str();
+    Err(workflow_failure_message(reason, detail))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedWorkflowArgType {
+    String,
+    Number,
+    Boolean,
+    Json,
+}
+
+impl SavedWorkflowArgType {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "string" => Some(Self::String),
+            "number" => Some(Self::Number),
+            "boolean" => Some(Self::Boolean),
+            "json" => Some(Self::Json),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::String => "string",
+            Self::Number => "number",
+            Self::Boolean => "boolean",
+            Self::Json => "json",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedWorkflowArgDecl {
+    pub arg_type: SavedWorkflowArgType,
+    pub description: Option<String>,
+    pub required: bool,
+    pub default: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedWorkflowMeta {
+    pub description: String,
+    pub when_to_use: Option<String>,
+    pub args: BTreeMap<String, SavedWorkflowArgDecl>,
+}
+
+impl SavedWorkflowMeta {
+    pub fn to_json(&self) -> Value {
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "description".to_owned(),
+            Value::String(self.description.trim().to_owned()),
+        );
+        if let Some(when_to_use) = self
+            .when_to_use
+            .as_deref()
+            .map(str::trim)
+            .filter(|when| !when.is_empty())
+        {
+            meta.insert(
+                "whenToUse".to_owned(),
+                Value::String(when_to_use.to_owned()),
+            );
+        }
+        if !self.args.is_empty() {
+            let mut args = serde_json::Map::new();
+            for (name, decl) in &self.args {
+                let mut entry = serde_json::Map::new();
+                entry.insert(
+                    "type".to_owned(),
+                    Value::String(decl.arg_type.label().to_owned()),
+                );
+                if let Some(description) = &decl.description {
+                    entry.insert("description".to_owned(), Value::String(description.clone()));
+                }
+                if decl.required {
+                    entry.insert("required".to_owned(), Value::Bool(true));
+                }
+                if let Some(default) = &decl.default {
+                    entry.insert("default".to_owned(), default.clone());
+                }
+                args.insert(name.clone(), Value::Object(entry));
+            }
+            meta.insert("args".to_owned(), Value::Object(args));
+        }
+        Value::Object(meta)
+    }
+}
+
+pub fn parse_saved_workflow_meta(value: &Value) -> Result<SavedWorkflowMeta, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "工作流元数据不是对象".to_owned())?;
+    let description = object
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let when_to_use = object
+        .get("whenToUse")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|when| !when.is_empty())
+        .map(str::to_owned);
+    let mut args = BTreeMap::new();
+    if let Some(entries) = object.get("args").and_then(Value::as_object) {
+        for (name, decl) in entries {
+            let Some(type_name) = decl.get("type").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(arg_type) = SavedWorkflowArgType::parse(type_name) else {
+                continue;
+            };
+            args.insert(
+                name.clone(),
+                SavedWorkflowArgDecl {
+                    arg_type,
+                    description: decl
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    required: decl.get("required").and_then(Value::as_bool) == Some(true),
+                    default: decl
+                        .get("default")
+                        .filter(|value| !value.is_null())
+                        .cloned(),
+                },
+            );
+        }
+    }
+    Ok(SavedWorkflowMeta {
+        description,
+        when_to_use,
+        args,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedWorkflowDetail {
+    pub name: String,
+    pub path: String,
+    pub scope: String,
+    pub meta: SavedWorkflowMeta,
+    pub script: String,
+}
+
+pub fn parse_saved_workflow_detail(value: &Value) -> Result<SavedWorkflowDetail, String> {
+    check_workflow_ok(value)?;
+    let name = value["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "工作流详情缺少名称".to_owned())?
+        .to_owned();
+    let meta = parse_saved_workflow_meta(&value["meta"])?;
+    Ok(SavedWorkflowDetail {
+        name,
+        path: value["path"].as_str().unwrap_or_default().trim().to_owned(),
+        scope: value["scope"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        meta,
+        script: value["script"].as_str().unwrap_or_default().to_owned(),
+    })
+}
+
+pub fn format_saved_workflow_arg_value(
+    arg_type: SavedWorkflowArgType,
+    value: Option<&Value>,
+) -> String {
+    let Some(value) = value else {
+        return if arg_type == SavedWorkflowArgType::Boolean {
+            "false".to_owned()
+        } else {
+            String::new()
+        };
+    };
+    match arg_type {
+        SavedWorkflowArgType::String => match value {
+            Value::String(text) => text.clone(),
+            other => serde_json::to_string(other).unwrap_or_default(),
+        },
+        SavedWorkflowArgType::Number => match value {
+            Value::Number(number) => number.to_string(),
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        },
+        SavedWorkflowArgType::Boolean => {
+            if value.as_bool() == Some(true) {
+                "true".to_owned()
+            } else {
+                "false".to_owned()
+            }
+        }
+        SavedWorkflowArgType::Json => match value {
+            Value::String(text) => serde_json::to_string(text).unwrap_or_default(),
+            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        },
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedWorkflowArgField {
+    pub name: String,
+    pub arg_type: SavedWorkflowArgType,
+    pub description: Option<String>,
+    pub required: bool,
+    pub has_default: bool,
+    pub value: String,
+}
+
+pub fn build_saved_workflow_arg_fields(
+    meta: &SavedWorkflowMeta,
+    initial_args: Option<&Value>,
+) -> Vec<SavedWorkflowArgField> {
+    meta.args
+        .iter()
+        .map(|(name, decl)| {
+            let initial = initial_args
+                .and_then(Value::as_object)
+                .and_then(|args| args.get(name));
+            let chosen = initial.or(decl.default.as_ref());
+            SavedWorkflowArgField {
+                name: name.clone(),
+                arg_type: decl.arg_type,
+                description: decl.description.clone(),
+                required: decl.required,
+                has_default: decl.default.is_some(),
+                value: format_saved_workflow_arg_value(decl.arg_type, chosen),
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedWorkflowArgError {
+    Required,
+    InvalidNumber,
+    InvalidJson,
+}
+
+impl SavedWorkflowArgError {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Required => "必填实参不能为空",
+            Self::InvalidNumber => "不是有效数字",
+            Self::InvalidJson => "不是有效 JSON",
+        }
+    }
+}
+
+pub fn collect_saved_workflow_args(
+    fields: &[SavedWorkflowArgField],
+) -> Result<Value, BTreeMap<String, SavedWorkflowArgError>> {
+    let mut args = serde_json::Map::new();
+    let mut errors = BTreeMap::new();
+    for field in fields {
+        if field.arg_type == SavedWorkflowArgType::Boolean {
+            args.insert(field.name.clone(), Value::Bool(field.value == "true"));
+            continue;
+        }
+        if field.value.trim().is_empty() {
+            if field.required && !field.has_default {
+                errors.insert(field.name.clone(), SavedWorkflowArgError::Required);
+            }
+            continue;
+        }
+        let parsed = match field.arg_type {
+            SavedWorkflowArgType::String => Ok(Value::String(field.value.clone())),
+            SavedWorkflowArgType::Number => field
+                .value
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .and_then(serde_json::Number::from_f64)
+                .map(Value::Number)
+                .ok_or(SavedWorkflowArgError::InvalidNumber),
+            SavedWorkflowArgType::Json => serde_json::from_str::<Value>(&field.value)
+                .map_err(|_| SavedWorkflowArgError::InvalidJson),
+            SavedWorkflowArgType::Boolean => unreachable!(),
+        };
+        match parsed {
+            Ok(value) => {
+                args.insert(field.name.clone(), value);
+            }
+            Err(error) => {
+                errors.insert(field.name.clone(), error);
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(Value::Object(args))
+    } else {
+        Err(errors)
+    }
+}
+
 pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
     if timestamp_ms == 0 {
         return "未知时间".to_owned();
@@ -716,9 +1050,11 @@ pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_NODE_RESULT_CHARS, WorkflowScope, format_relative_time, parse_workflow_artifacts,
-        parse_workflow_list, parse_workflow_node_result, parse_workflow_run_events,
-        parse_workflow_run_workspace, parse_workflow_runs,
+        MAX_NODE_RESULT_CHARS, SavedWorkflowArgError, SavedWorkflowArgField, SavedWorkflowArgType,
+        WorkflowScope, build_saved_workflow_arg_fields, check_workflow_ok,
+        collect_saved_workflow_args, format_relative_time, parse_saved_workflow_detail,
+        parse_workflow_artifacts, parse_workflow_list, parse_workflow_node_result,
+        parse_workflow_run_events, parse_workflow_run_workspace, parse_workflow_runs,
     };
     use serde_json::json;
 
@@ -974,5 +1310,160 @@ mod tests {
         assert!(long_body.contains("仅显示前"));
         assert!(long_body.chars().count() > MAX_NODE_RESULT_CHARS);
         assert!(parse_workflow_node_result(&json!({})).body_text().is_none());
+    }
+
+    #[test]
+    fn parses_saved_workflow_detail_and_arg_fields() {
+        let detail = parse_saved_workflow_detail(&json!({
+            "ok": true,
+            "name": "weekly",
+            "path": ".nibi/workflows/weekly.md",
+            "scope": "project",
+            "meta": {
+                "description": "周报工作流",
+                "whenToUse": "每周五",
+                "args": {
+                    "count": {"type": "number", "required": true, "default": 3},
+                    "flag": {"type": "boolean", "description": "是否启用"},
+                    "unknown": {"type": "wat"}
+                }
+            },
+            "script": "export default async () => {}"
+        }))
+        .expect("detail");
+        assert_eq!(detail.name, "weekly");
+        assert_eq!(detail.scope, "project");
+        assert_eq!(detail.meta.description, "周报工作流");
+        assert_eq!(detail.meta.when_to_use.as_deref(), Some("每周五"));
+        assert_eq!(detail.meta.args.len(), 2);
+        let fields = build_saved_workflow_arg_fields(&detail.meta, None);
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].name, "count");
+        assert_eq!(fields[0].value, "3");
+        assert!(fields[0].required);
+        assert!(fields[0].has_default);
+        assert_eq!(fields[1].name, "flag");
+        assert_eq!(fields[1].value, "false");
+        assert_eq!(
+            detail.meta.to_json()["args"]["count"]["required"],
+            json!(true)
+        );
+        let initial =
+            build_saved_workflow_arg_fields(&detail.meta, Some(&json!({"count": 9, "flag": true})));
+        assert_eq!(initial[0].value, "9");
+        assert_eq!(initial[1].value, "true");
+        let _ = detail.script.len();
+        assert_eq!(detail.path, ".nibi/workflows/weekly.md");
+
+        assert!(
+            parse_saved_workflow_detail(&json!({"ok": false, "reason": "not_found"}))
+                .expect_err("not found")
+                .contains("未找到该工作流")
+        );
+        assert!(
+            check_workflow_ok(&json!({"ok": false, "reason": "invalid_name", "detail": "bad"}))
+                .expect_err("invalid")
+                .contains("工作流名称无效：bad")
+        );
+        assert!(check_workflow_ok(&json!({"ok": true})).is_ok());
+    }
+
+    #[test]
+    fn validates_and_collects_saved_workflow_args() {
+        let fields = vec![
+            SavedWorkflowArgField {
+                name: "title".to_owned(),
+                arg_type: SavedWorkflowArgType::String,
+                description: None,
+                required: true,
+                has_default: false,
+                value: "  ".to_owned(),
+            },
+            SavedWorkflowArgField {
+                name: "count".to_owned(),
+                arg_type: SavedWorkflowArgType::Number,
+                description: None,
+                required: false,
+                has_default: false,
+                value: "abc".to_owned(),
+            },
+            SavedWorkflowArgField {
+                name: "payload".to_owned(),
+                arg_type: SavedWorkflowArgType::Json,
+                description: None,
+                required: false,
+                has_default: false,
+                value: "{bad".to_owned(),
+            },
+            SavedWorkflowArgField {
+                name: "optional".to_owned(),
+                arg_type: SavedWorkflowArgType::String,
+                description: None,
+                required: false,
+                has_default: true,
+                value: String::new(),
+            },
+        ];
+        let errors = collect_saved_workflow_args(&fields).expect_err("errors");
+        assert_eq!(errors.get("title"), Some(&SavedWorkflowArgError::Required));
+        assert_eq!(
+            errors.get("count"),
+            Some(&SavedWorkflowArgError::InvalidNumber)
+        );
+        assert_eq!(
+            errors.get("payload"),
+            Some(&SavedWorkflowArgError::InvalidJson)
+        );
+        assert!(!errors.contains_key("optional"));
+        assert_eq!(SavedWorkflowArgError::Required.label(), "必填实参不能为空");
+
+        let valid = vec![
+            SavedWorkflowArgField {
+                name: "title".to_owned(),
+                arg_type: SavedWorkflowArgType::String,
+                description: None,
+                required: true,
+                has_default: false,
+                value: "报告".to_owned(),
+            },
+            SavedWorkflowArgField {
+                name: "count".to_owned(),
+                arg_type: SavedWorkflowArgType::Number,
+                description: None,
+                required: false,
+                has_default: false,
+                value: "2.5".to_owned(),
+            },
+            SavedWorkflowArgField {
+                name: "flag".to_owned(),
+                arg_type: SavedWorkflowArgType::Boolean,
+                description: None,
+                required: false,
+                has_default: false,
+                value: "true".to_owned(),
+            },
+            SavedWorkflowArgField {
+                name: "payload".to_owned(),
+                arg_type: SavedWorkflowArgType::Json,
+                description: None,
+                required: false,
+                has_default: false,
+                value: "{\"a\":1}".to_owned(),
+            },
+            SavedWorkflowArgField {
+                name: "omitted".to_owned(),
+                arg_type: SavedWorkflowArgType::String,
+                description: None,
+                required: false,
+                has_default: true,
+                value: String::new(),
+            },
+        ];
+        let args = collect_saved_workflow_args(&valid).expect("args");
+        assert_eq!(args["title"], json!("报告"));
+        assert_eq!(args["count"], json!(2.5));
+        assert_eq!(args["flag"], json!(true));
+        assert_eq!(args["payload"], json!({"a": 1}));
+        assert!(args.get("omitted").is_none());
     }
 }

@@ -54,8 +54,10 @@ use crate::usage::{
     UsageRange, UsageView, format_app_usage, format_duration_ms, format_rate, format_session_usage,
 };
 use crate::workflows::{
-    WorkflowArtifact, WorkflowList, WorkflowNodeResult, WorkflowRunEntry, WorkflowRunEvents,
-    WorkflowRunWorkspace, WorkflowRuns, WorkflowScope, format_relative_time,
+    SavedWorkflowArgField, SavedWorkflowArgType, SavedWorkflowDetail, WorkflowArtifact,
+    WorkflowList, WorkflowNodeResult, WorkflowRunEntry, WorkflowRunEvents, WorkflowRunWorkspace,
+    WorkflowRuns, WorkflowScope, build_saved_workflow_arg_fields, check_workflow_ok,
+    collect_saved_workflow_args, format_relative_time, parse_saved_workflow_detail,
     parse_workflow_artifacts, parse_workflow_list, parse_workflow_node_result,
     parse_workflow_run_events, parse_workflow_run_workspace, parse_workflow_runs,
 };
@@ -65,6 +67,16 @@ enum KernelStatus {
     Starting,
     Ready,
     Error(String),
+}
+
+struct WorkflowArgInput {
+    name: String,
+    arg_type: SavedWorkflowArgType,
+    description: Option<String>,
+    required: bool,
+    has_default: bool,
+    flag: bool,
+    text: Option<Entity<TextareaState>>,
 }
 
 pub struct NibiDesktopApp {
@@ -179,6 +191,23 @@ pub struct NibiDesktopApp {
     workflow_node_loading: bool,
     workflow_node_error: Option<String>,
     workflow_node_result: Option<WorkflowNodeResult>,
+    workflow_detail_name: Option<String>,
+    workflow_detail_scope: Option<String>,
+    workflow_detail: Option<SavedWorkflowDetail>,
+    workflow_detail_loading: bool,
+    workflow_detail_error: Option<String>,
+    workflow_detail_notice: Option<String>,
+    workflow_detail_busy: bool,
+    workflow_delete_confirm: bool,
+    workflow_launch_open: bool,
+    workflow_launch_fields: Vec<WorkflowArgInput>,
+    workflow_launch_target: PathBuf,
+    workflow_launch_error: Option<String>,
+    workflow_launch_field_errors: BTreeMap<String, String>,
+    workflow_launching: bool,
+    workflow_meta_editing: bool,
+    workflow_meta_description: Entity<TextareaState>,
+    workflow_meta_when: Entity<TextareaState>,
     file_panel_open: bool,
     file_current_dir: PathBuf,
     file_entries: Vec<FileEntry>,
@@ -285,6 +314,16 @@ impl NibiDesktopApp {
             TextareaState::new(window, cx)
                 .placeholder("编辑文件内容…")
                 .auto_grow(1, 10)
+        });
+        let workflow_meta_description = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("工作流说明（必填）…")
+                .auto_grow(1, 2)
+        });
+        let workflow_meta_when = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("何时使用（可选）…")
+                .auto_grow(1, 2)
         });
         let subscription =
             cx.subscribe_in(
@@ -429,6 +468,23 @@ impl NibiDesktopApp {
             workflow_node_loading: false,
             workflow_node_error: None,
             workflow_node_result: None,
+            workflow_detail_name: None,
+            workflow_detail_scope: None,
+            workflow_detail: None,
+            workflow_detail_loading: false,
+            workflow_detail_error: None,
+            workflow_detail_notice: None,
+            workflow_detail_busy: false,
+            workflow_delete_confirm: false,
+            workflow_launch_open: false,
+            workflow_launch_fields: Vec::new(),
+            workflow_launch_target: initial_file_dir.clone(),
+            workflow_launch_error: None,
+            workflow_launch_field_errors: BTreeMap::new(),
+            workflow_launching: false,
+            workflow_meta_editing: false,
+            workflow_meta_description,
+            workflow_meta_when,
             file_panel_open: false,
             file_current_dir: initial_file_dir,
             file_entries: Vec::new(),
@@ -546,6 +602,7 @@ impl NibiDesktopApp {
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
         self.reset_workflow_events();
+        self.reset_workflow_detail();
         self.reset_storage_panel();
         self.reset_file_panel();
         self.subagent_panel_open = false;
@@ -742,6 +799,7 @@ impl NibiDesktopApp {
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
         self.reset_workflow_events();
+        self.reset_workflow_detail();
         self.provider_loading = false;
         self.provider_mutating = false;
         self.provider_testing = None;
@@ -3305,7 +3363,504 @@ impl NibiDesktopApp {
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
         self.reset_workflow_events();
+        self.reset_workflow_detail();
         self.refresh_workflows(cx);
+    }
+
+    fn reset_workflow_detail(&mut self) {
+        self.workflow_detail_name = None;
+        self.workflow_detail_scope = None;
+        self.workflow_detail = None;
+        self.workflow_detail_loading = false;
+        self.workflow_detail_error = None;
+        self.workflow_detail_notice = None;
+        self.workflow_detail_busy = false;
+        self.workflow_delete_confirm = false;
+        self.workflow_meta_editing = false;
+        self.reset_workflow_launch();
+    }
+
+    fn reset_workflow_launch(&mut self) {
+        self.workflow_launch_open = false;
+        self.workflow_launch_fields.clear();
+        self.workflow_launch_target = self.workspace.clone();
+        self.workflow_launch_error = None;
+        self.workflow_launch_field_errors.clear();
+        self.workflow_launching = false;
+    }
+
+    fn open_workflow_detail(&mut self, name: String, cx: &mut Context<Self>) {
+        let scope = self.workflow_scope.param().to_owned();
+        if self.workflow_detail_name.as_deref() == Some(name.as_str())
+            && self.workflow_detail_scope.as_deref() == Some(scope.as_str())
+            && self.workflow_detail_error.is_none()
+            && !self.workflow_detail_loading
+        {
+            self.reset_workflow_detail();
+            cx.notify();
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_detail_name = Some(name);
+            self.workflow_detail_scope = Some(scope);
+            self.workflow_detail = None;
+            self.workflow_detail_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.workflow_detail_name = Some(name.clone());
+        self.workflow_detail_scope = Some(scope.clone());
+        self.workflow_detail = None;
+        self.workflow_detail_loading = true;
+        self.workflow_detail_error = None;
+        self.workflow_detail_notice = None;
+        self.workflow_detail_busy = false;
+        self.workflow_delete_confirm = false;
+        self.reset_workflow_launch();
+        let workspace = self.workspace.clone();
+        cx.spawn(async move |this, cx| {
+            let workspace_for_call = workspace.clone();
+            let name_for_call = name.clone();
+            let scope_for_call = scope.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.get_workflow(
+                        &workspace_for_call,
+                        &name_for_call,
+                        &scope_for_call,
+                    )?;
+                    parse_saved_workflow_detail(&value)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_detail_name.as_deref() != Some(name.as_str())
+                        || app.workflow_detail_scope.as_deref() != Some(scope.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_detail_loading = false;
+                    match result {
+                        Ok(detail) => {
+                            app.workflow_detail = Some(detail);
+                            app.workflow_detail_error = None;
+                        }
+                        Err(error) => {
+                            app.workflow_detail = None;
+                            app.workflow_detail_error =
+                                Some(format!("读取工作流详情失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn begin_edit_workflow_meta(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.workflow_detail.clone() else {
+            return;
+        };
+        self.workflow_meta_description.update(cx, |state, cx| {
+            state.set_value(detail.meta.description.clone(), window, cx)
+        });
+        self.workflow_meta_when.update(cx, |state, cx| {
+            state.set_value(
+                detail.meta.when_to_use.clone().unwrap_or_default(),
+                window,
+                cx,
+            )
+        });
+        self.workflow_meta_editing = true;
+        self.workflow_detail_error = None;
+        self.workflow_detail_notice = None;
+        cx.notify();
+    }
+
+    fn save_workflow_meta(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_detail_busy {
+            return;
+        }
+        let Some(detail) = self.workflow_detail.clone() else {
+            return;
+        };
+        let description = self
+            .workflow_meta_description
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        if description.is_empty() {
+            self.workflow_detail_error = Some("工作流说明不能为空。".to_owned());
+            cx.notify();
+            return;
+        }
+        let when_raw = self.workflow_meta_when.read(cx).value().trim().to_owned();
+        let mut meta = detail.meta.clone();
+        meta.description = description;
+        meta.when_to_use = if when_raw.is_empty() {
+            None
+        } else {
+            Some(when_raw)
+        };
+        let meta_json = meta.to_json();
+        let meta_for_ui = meta.clone();
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_detail_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let workspace = self.workspace.clone();
+        let name = detail.name.clone();
+        let scope = if detail.scope.is_empty() {
+            self.workflow_scope.param().to_owned()
+        } else {
+            detail.scope.clone()
+        };
+        let target_name = self.workflow_detail_name.clone().unwrap_or_default();
+        let target_scope = self.workflow_detail_scope.clone().unwrap_or_default();
+        self.workflow_detail_busy = true;
+        self.workflow_detail_error = None;
+        self.workflow_detail_notice = None;
+        cx.spawn(async move |this, cx| {
+            let workspace_for_call = workspace.clone();
+            let name_for_call = name.clone();
+            let scope_for_call = scope.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.update_workflow_meta(
+                        &workspace_for_call,
+                        &name_for_call,
+                        &meta_json,
+                        &scope_for_call,
+                    )?;
+                    check_workflow_ok(&value)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_detail_name.as_deref() != Some(target_name.as_str())
+                        || app.workflow_detail_scope.as_deref() != Some(target_scope.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_detail_busy = false;
+                    match result {
+                        Ok(()) => {
+                            app.workflow_meta_editing = false;
+                            if let Some(current) = app.workflow_detail.as_mut() {
+                                current.meta = meta_for_ui.clone();
+                            }
+                            if let Some(entry) = app
+                                .workflow_list
+                                .workflows
+                                .iter_mut()
+                                .find(|entry| entry.name == name)
+                            {
+                                entry.description = meta_for_ui.description.clone();
+                                entry.when_to_use = meta_for_ui.when_to_use.clone();
+                            }
+                            app.workflow_detail_notice = Some("已保存工作流信息".to_owned());
+                        }
+                        Err(error) => {
+                            app.workflow_detail_error =
+                                Some(format!("保存工作流信息失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn delete_saved_workflow(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_detail_busy {
+            return;
+        }
+        let Some(name) = self.workflow_detail_name.clone() else {
+            return;
+        };
+        let scope = self
+            .workflow_detail_scope
+            .clone()
+            .unwrap_or_else(|| self.workflow_scope.param().to_owned());
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_detail_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let workspace = self.workspace.clone();
+        self.workflow_detail_busy = true;
+        self.workflow_delete_confirm = false;
+        self.workflow_detail_error = None;
+        self.workflow_detail_notice = None;
+        cx.spawn(async move |this, cx| {
+            let workspace_for_call = workspace.clone();
+            let name_for_call = name.clone();
+            let scope_for_call = scope.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.delete_workflow(
+                        &workspace_for_call,
+                        &name_for_call,
+                        &scope_for_call,
+                    )?;
+                    check_workflow_ok(&value)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_detail_name.as_deref() != Some(name.as_str())
+                        || app.workflow_detail_scope.as_deref() != Some(scope.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_detail_busy = false;
+                    match result {
+                        Ok(()) => {
+                            app.reset_workflow_detail();
+                            app.refresh_workflows(cx);
+                        }
+                        Err(error) => {
+                            app.workflow_detail_error = Some(format!("删除工作流失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn move_saved_workflow(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_detail_busy {
+            return;
+        }
+        let Some(name) = self.workflow_detail_name.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_detail_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let workspace = self.workspace.clone();
+        self.workflow_detail_busy = true;
+        self.workflow_detail_error = None;
+        self.workflow_detail_notice = None;
+        cx.spawn(async move |this, cx| {
+            let workspace_for_call = workspace.clone();
+            let name_for_call = name.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.move_workflow(&workspace_for_call, &name_for_call)?;
+                    check_workflow_ok(&value)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_detail_name.as_deref() != Some(name.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_detail_busy = false;
+                    match result {
+                        Ok(()) => {
+                            app.reset_workflow_detail();
+                            app.refresh_workflows(cx);
+                        }
+                        Err(error) => {
+                            app.workflow_detail_error = Some(format!("移动工作流失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn open_workflow_launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.workflow_detail.clone() else {
+            return;
+        };
+        let built = build_saved_workflow_arg_fields(&detail.meta, None);
+        let mut inputs = Vec::with_capacity(built.len());
+        for field in built {
+            if field.arg_type == SavedWorkflowArgType::Boolean {
+                inputs.push(WorkflowArgInput {
+                    name: field.name,
+                    arg_type: field.arg_type,
+                    description: field.description,
+                    required: field.required,
+                    has_default: field.has_default,
+                    flag: field.value == "true",
+                    text: None,
+                });
+                continue;
+            }
+            let initial_value = field.value.clone();
+            let placeholder = match field.arg_type {
+                SavedWorkflowArgType::Json => "JSON 值",
+                _ => "值",
+            };
+            let entity = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(placeholder)
+                    .auto_grow(1, 4)
+            });
+            entity.update(cx, |state, cx| {
+                state.set_value(initial_value, window, cx);
+            });
+            inputs.push(WorkflowArgInput {
+                name: field.name,
+                arg_type: field.arg_type,
+                description: field.description,
+                required: field.required,
+                has_default: field.has_default,
+                flag: false,
+                text: Some(entity),
+            });
+        }
+        self.workflow_launch_open = true;
+        self.workflow_launch_fields = inputs;
+        self.workflow_launch_error = None;
+        self.workflow_launch_field_errors.clear();
+        self.workflow_launching = false;
+        if detail.scope != "global" || !self.workspaces.contains(&self.workflow_launch_target) {
+            self.workflow_launch_target = self.workspace.clone();
+        }
+        cx.notify();
+    }
+
+    fn submit_workflow_launch(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_launching {
+            return;
+        }
+        let Some(detail) = self.workflow_detail.clone() else {
+            return;
+        };
+        let mut fields = Vec::with_capacity(self.workflow_launch_fields.len());
+        for input in &self.workflow_launch_fields {
+            let value = if let Some(text) = &input.text {
+                text.read(cx).value().to_string()
+            } else if input.flag {
+                "true".to_owned()
+            } else {
+                "false".to_owned()
+            };
+            fields.push(SavedWorkflowArgField {
+                name: input.name.clone(),
+                arg_type: input.arg_type,
+                description: input.description.clone(),
+                required: input.required,
+                has_default: input.has_default,
+                value,
+            });
+        }
+        let args = match collect_saved_workflow_args(&fields) {
+            Ok(args) => args,
+            Err(errors) => {
+                self.workflow_launch_field_errors = errors
+                    .into_iter()
+                    .map(|(name, error)| (name, error.label().to_owned()))
+                    .collect();
+                self.workflow_launch_error = Some("请修正实参表单中的错误。".to_owned());
+                cx.notify();
+                return;
+            }
+        };
+        let scope = if detail.scope.is_empty() {
+            self.workflow_scope.param().to_owned()
+        } else {
+            detail.scope.clone()
+        };
+        let target_workspace = if scope == "global" {
+            self.workflow_launch_target.clone()
+        } else {
+            self.workspace.clone()
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_launch_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let name = detail.name.clone();
+        let detail_name = self.workflow_detail_name.clone().unwrap_or_default();
+        let detail_scope = self.workflow_detail_scope.clone().unwrap_or_default();
+        self.workflow_launching = true;
+        self.workflow_launch_error = None;
+        self.workflow_launch_field_errors.clear();
+        cx.spawn(async move |this, cx| {
+            let client_for_call = client.clone();
+            let name_for_call = name.clone();
+            let scope_for_call = scope.clone();
+            let target_for_call = target_workspace.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let session_id = client_for_call.create_empty_session(&target_for_call)?;
+                    match client_for_call.start_saved_workflow(
+                        &session_id,
+                        &name_for_call,
+                        &scope_for_call,
+                        Some(&args),
+                    ) {
+                        Ok(_) => Ok(session_id),
+                        Err(error) => {
+                            let _ = client_for_call.delete_session(&session_id);
+                            Err(error)
+                        }
+                    }
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || !app.workflow_launching
+                        || app.workflow_detail_name.as_deref() != Some(detail_name.as_str())
+                        || app.workflow_detail_scope.as_deref() != Some(detail_scope.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_launching = false;
+                    match result {
+                        Ok(session_id) => {
+                            app.workflow_launch_open = false;
+                            app.workflow_launch_error = None;
+                            app.workflow_launch_field_errors.clear();
+                            app.workflow_panel_open = false;
+                            app.activate_session(session_id, cx);
+                        }
+                        Err(error) => {
+                            app.workflow_launch_error = Some(format!("启动工作流失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn reset_workflow_events(&mut self) {
@@ -9012,7 +9567,12 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             } else {
-                for item in &self.workflow_list.workflows {
+                for (index, item) in self.workflow_list.workflows.iter().enumerate() {
+                    let name_for_detail = item.name.clone();
+                    let detail_open = self.workflow_detail_name.as_deref()
+                        == Some(item.name.as_str())
+                        && self.workflow_detail_scope.as_deref()
+                            == Some(self.workflow_scope.param());
                     let mut rows: Vec<AnyElement> = vec![
                         h_flex()
                             .gap_2()
@@ -9028,6 +9588,16 @@ impl Render for NibiDesktopApp {
                                     .text_size(px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(item.scope.clone()),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new(format!("workflow-detail-open-{index}"))
+                                    .ghost()
+                                    .compact()
+                                    .label(if detail_open { "收起" } else { "详情" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_workflow_detail(name_for_detail.clone(), cx);
+                                    })),
                             )
                             .into_any_element(),
                         div()
@@ -9060,6 +9630,563 @@ impl Render for NibiDesktopApp {
                             .into_any_element(),
                     );
                 }
+            }
+            if let Some(detail_name) = self.workflow_detail_name.clone() {
+                let detail_scope = self
+                    .workflow_detail_scope
+                    .clone()
+                    .unwrap_or_else(|| self.workflow_scope.param().to_owned());
+                let detail_busy = self.workflow_detail_busy;
+                let mut detail_children: Vec<AnyElement> = Vec::new();
+                detail_children.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .font_bold()
+                                .text_size(px(12.))
+                                .child(detail_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(detail_scope.clone()),
+                        )
+                        .child(div().flex_1())
+                        .when(
+                            self.workflow_detail.is_some() && !self.workflow_meta_editing,
+                            |this| {
+                                this.child(
+                                    Button::new("workflow-meta-edit")
+                                        .ghost()
+                                        .compact()
+                                        .label("编辑")
+                                        .disabled(detail_busy || self.workflow_launching)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.begin_edit_workflow_meta(window, cx);
+                                        })),
+                                )
+                            },
+                        )
+                        .child(
+                            Button::new("workflow-detail-run")
+                                .secondary()
+                                .compact()
+                                .label("运行")
+                                .disabled(
+                                    self.workflow_detail.is_none()
+                                        || self.workflow_detail_loading
+                                        || detail_busy
+                                        || self.workflow_launching,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_workflow_launch(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("workflow-detail-close")
+                                .ghost()
+                                .compact()
+                                .label("收起")
+                                .disabled(self.workflow_launching)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.reset_workflow_detail();
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                );
+                if let Some(error) = self.workflow_detail_error.clone() {
+                    detail_children.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.error))
+                            .child(error)
+                            .into_any_element(),
+                    );
+                }
+                if let Some(notice) = self.workflow_detail_notice.clone() {
+                    detail_children.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.success))
+                            .child(notice)
+                            .into_any_element(),
+                    );
+                }
+                if self.workflow_detail_loading {
+                    detail_children.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("正在读取工作流详情…")
+                            .into_any_element(),
+                    );
+                }
+                if let Some(detail) = self.workflow_detail.clone() {
+                    if !detail.path.is_empty() {
+                        detail_children.push(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(detail.path.clone())
+                                .into_any_element(),
+                        );
+                    }
+                    if self.workflow_meta_editing {
+                        detail_children.push(
+                            v_flex()
+                                .gap_2()
+                                .p_2()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.card))
+                                .child(
+                                    v_flex()
+                                        .gap_1()
+                                        .child(div().text_size(px(10.)).child("说明"))
+                                        .child(
+                                            div()
+                                                .rounded(px(6.))
+                                                .border_1()
+                                                .border_color(rgb(palette.border))
+                                                .bg(rgb(palette.paper))
+                                                .p_1()
+                                                .child(
+                                                    Textarea::new(&self.workflow_meta_description)
+                                                        .appearance(false)
+                                                        .bordered(false),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .gap_1()
+                                        .child(div().text_size(px(10.)).child("何时使用"))
+                                        .child(
+                                            div()
+                                                .rounded(px(6.))
+                                                .border_1()
+                                                .border_color(rgb(palette.border))
+                                                .bg(rgb(palette.paper))
+                                                .p_1()
+                                                .child(
+                                                    Textarea::new(&self.workflow_meta_when)
+                                                        .appearance(false)
+                                                        .bordered(false),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            Button::new("workflow-meta-save")
+                                                .secondary()
+                                                .compact()
+                                                .label(if detail_busy {
+                                                    "保存中…"
+                                                } else {
+                                                    "保存"
+                                                })
+                                                .disabled(detail_busy)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.save_workflow_meta(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("workflow-meta-cancel")
+                                                .ghost()
+                                                .compact()
+                                                .label("取消")
+                                                .disabled(detail_busy)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.workflow_meta_editing = false;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                                .into_any_element(),
+                        );
+                    } else {
+                        if !detail.meta.description.trim().is_empty() {
+                            detail_children.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .child(detail.meta.description.clone())
+                                    .into_any_element(),
+                            );
+                        }
+                        if let Some(when) = detail.meta.when_to_use.clone() {
+                            detail_children.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!("适用：{when}"))
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                    if !detail.meta.args.is_empty() {
+                        let mut arg_lines: Vec<AnyElement> = Vec::new();
+                        for (name, decl) in &detail.meta.args {
+                            let mut parts = vec![name.clone(), decl.arg_type.label().to_owned()];
+                            if decl.required {
+                                parts.push("必填".to_owned());
+                            }
+                            if decl.default.is_some() {
+                                parts.push("有默认值".to_owned());
+                            }
+                            let mut line = format!("实参 · {}", parts.join(" · "));
+                            if let Some(description) = &decl.description
+                                && !description.trim().is_empty()
+                            {
+                                line.push_str(&format!(" — {}", description.trim()));
+                            }
+                            arg_lines.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(line)
+                                    .into_any_element(),
+                            );
+                        }
+                        detail_children
+                            .push(v_flex().gap_1().children(arg_lines).into_any_element());
+                    }
+                    if !detail.script.is_empty() {
+                        detail_children.push(
+                            div()
+                                .text_size(px(11.))
+                                .font_bold()
+                                .child("脚本")
+                                .into_any_element(),
+                        );
+                        detail_children.push(
+                            div()
+                                .id("workflow-detail-script")
+                                .max_h(px(180.))
+                                .overflow_y_scroll()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.card))
+                                .p_2()
+                                .child(div().text_size(px(10.)).child(detail.script.clone()))
+                                .into_any_element(),
+                        );
+                    }
+                    let mut actions: Vec<AnyElement> = Vec::new();
+                    if detail_busy {
+                        actions.push(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("正在处理…")
+                                .into_any_element(),
+                        );
+                    } else if self.workflow_delete_confirm {
+                        actions.push(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.error))
+                                .child("确认删除这个工作流？此操作不可恢复。")
+                                .into_any_element(),
+                        );
+                        actions.push(
+                            Button::new("workflow-delete-confirm")
+                                .secondary()
+                                .compact()
+                                .label("确认删除")
+                                .disabled(detail_busy || self.workflow_launching)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.delete_saved_workflow(cx);
+                                }))
+                                .into_any_element(),
+                        );
+                        actions.push(
+                            Button::new("workflow-delete-cancel")
+                                .ghost()
+                                .compact()
+                                .label("取消")
+                                .disabled(self.workflow_launching)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.workflow_delete_confirm = false;
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    } else {
+                        actions.push(
+                            Button::new("workflow-delete-request")
+                                .ghost()
+                                .compact()
+                                .label("删除")
+                                .disabled(detail_busy || self.workflow_launching)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.workflow_delete_confirm = true;
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                        if detail.scope == "global" {
+                            actions.push(
+                                Button::new("workflow-move-request")
+                                    .ghost()
+                                    .compact()
+                                    .label("移到当前项目")
+                                    .disabled(detail_busy || self.workflow_launching)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.move_saved_workflow(cx);
+                                    }))
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                    detail_children.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .children(actions)
+                            .into_any_element(),
+                    );
+                    if self.workflow_launch_open {
+                        let mut launch_children: Vec<AnyElement> = Vec::new();
+                        launch_children.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .font_bold()
+                                        .text_size(px(11.))
+                                        .child(format!("运行 · {}", detail.name)),
+                                )
+                                .child(div().flex_1())
+                                .child(
+                                    Button::new("workflow-launch-cancel-header")
+                                        .ghost()
+                                        .compact()
+                                        .label("关闭")
+                                        .disabled(self.workflow_launching)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.workflow_launch_open = false;
+                                            this.workflow_launch_error = None;
+                                            this.workflow_launch_field_errors.clear();
+                                            cx.notify();
+                                        })),
+                                )
+                                .into_any_element(),
+                        );
+                        let launch_scope = if detail.scope.is_empty() {
+                            self.workflow_scope.param().to_owned()
+                        } else {
+                            detail.scope.clone()
+                        };
+                        if launch_scope == "global" {
+                            let mut target_buttons: Vec<AnyElement> = Vec::new();
+                            for (index, path) in self.workspaces.iter().enumerate() {
+                                let target_path = path.clone();
+                                let active = *path == self.workflow_launch_target;
+                                let label = path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| path.display().to_string());
+                                let button = Button::new(format!("workflow-launch-target-{index}"))
+                                    .label(label)
+                                    .compact()
+                                    .disabled(self.workflow_launching)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.workflow_launch_target = target_path.clone();
+                                        cx.notify();
+                                    }));
+                                target_buttons.push(if active {
+                                    button.secondary().into_any_element()
+                                } else {
+                                    button.ghost().into_any_element()
+                                });
+                            }
+                            launch_children.push(
+                                v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child("运行于"),
+                                    )
+                                    .child(h_flex().gap_1().flex_wrap().children(target_buttons))
+                                    .into_any_element(),
+                            );
+                        } else {
+                            launch_children.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("将在当前工作区的新会话中运行。")
+                                    .into_any_element(),
+                            );
+                        }
+                        if self.workflow_launch_fields.is_empty() {
+                            launch_children.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("该工作流没有声明实参。")
+                                    .into_any_element(),
+                            );
+                        }
+                        for (index, input) in self.workflow_launch_fields.iter().enumerate() {
+                            let error = self.workflow_launch_field_errors.get(&input.name).cloned();
+                            let mut parts =
+                                vec![input.name.clone(), input.arg_type.label().to_owned()];
+                            if input.required {
+                                parts.push("必填".to_owned());
+                            }
+                            if input.has_default {
+                                parts.push("有默认值".to_owned());
+                            }
+                            let mut field_children: Vec<AnyElement> = vec![
+                                div()
+                                    .text_size(px(11.))
+                                    .font_bold()
+                                    .child(parts.join(" · "))
+                                    .into_any_element(),
+                            ];
+                            if let Some(description) = &input.description
+                                && !description.trim().is_empty()
+                            {
+                                field_children.push(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(description.clone())
+                                        .into_any_element(),
+                                );
+                            }
+                            if let Some(text) = &input.text {
+                                field_children.push(
+                                    div()
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(rgb(palette.border))
+                                        .bg(rgb(palette.paper))
+                                        .p_1()
+                                        .child(
+                                            Textarea::new(text).appearance(false).bordered(false),
+                                        )
+                                        .into_any_element(),
+                                );
+                            } else {
+                                let flag = input.flag;
+                                field_children.push(
+                                    Button::new(format!("workflow-launch-toggle-{index}"))
+                                        .secondary()
+                                        .compact()
+                                        .label(if flag { "true" } else { "false" })
+                                        .disabled(self.workflow_launching)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(input) =
+                                                this.workflow_launch_fields.get_mut(index)
+                                            {
+                                                input.flag = !input.flag;
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .into_any_element(),
+                                );
+                            }
+                            if let Some(error) = error {
+                                field_children.push(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.error))
+                                        .child(error)
+                                        .into_any_element(),
+                                );
+                            }
+                            launch_children.push(
+                                v_flex()
+                                    .gap_1()
+                                    .p_2()
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .children(field_children)
+                                    .into_any_element(),
+                            );
+                        }
+                        if let Some(error) = self.workflow_launch_error.clone() {
+                            launch_children.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.error))
+                                    .child(error)
+                                    .into_any_element(),
+                            );
+                        }
+                        launch_children.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new("workflow-launch-submit")
+                                        .secondary()
+                                        .compact()
+                                        .label(if self.workflow_launching {
+                                            "启动中…"
+                                        } else {
+                                            "启动工作流"
+                                        })
+                                        .disabled(self.workflow_launching)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.submit_workflow_launch(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("workflow-launch-cancel")
+                                        .ghost()
+                                        .compact()
+                                        .label("取消")
+                                        .disabled(self.workflow_launching)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.workflow_launch_open = false;
+                                            this.workflow_launch_error = None;
+                                            this.workflow_launch_field_errors.clear();
+                                            cx.notify();
+                                        })),
+                                )
+                                .into_any_element(),
+                        );
+                        detail_children.push(
+                            v_flex()
+                                .gap_2()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.card))
+                                .children(launch_children)
+                                .into_any_element(),
+                        );
+                    }
+                }
+                sections.push(
+                    v_flex()
+                        .gap_2()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.paper))
+                        .children(detail_children)
+                        .into_any_element(),
+                );
             }
             if !self.workflow_list.invalid.is_empty() {
                 sections.push(
