@@ -499,6 +499,24 @@ impl KernelClient {
         self.request("v4/conversation/plans", json!({"sessionId": session_id}))
     }
 
+    pub fn workflow_run_events(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        after_sequence: Option<u64>,
+        limit: u64,
+    ) -> Result<Value, String> {
+        let mut params = json!({
+            "sessionId": session_id,
+            "runId": run_id,
+            "limit": limit,
+        });
+        if let Some(after) = after_sequence {
+            params["afterSequence"] = json!(after);
+        }
+        self.request("v4/conversation/workflowRunEvents", params)
+    }
+
     pub fn conversation_attachment_read(
         &self,
         session_id: &str,

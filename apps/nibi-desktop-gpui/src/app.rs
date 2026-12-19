@@ -48,8 +48,8 @@ use crate::usage::{
     UsageRange, UsageView, format_app_usage, format_duration_ms, format_rate, format_session_usage,
 };
 use crate::workflows::{
-    WorkflowList, WorkflowRuns, WorkflowScope, format_relative_time, parse_workflow_list,
-    parse_workflow_runs,
+    WorkflowList, WorkflowRunEntry, WorkflowRunEvents, WorkflowRuns, WorkflowScope,
+    format_relative_time, parse_workflow_list, parse_workflow_run_events, parse_workflow_runs,
 };
 
 #[derive(Debug, Clone)]
@@ -140,6 +140,12 @@ pub struct NibiDesktopApp {
     workflow_scope: WorkflowScope,
     workflow_list: WorkflowList,
     workflow_runs: WorkflowRuns,
+    workflow_events_run_id: Option<String>,
+    workflow_events_session_id: Option<String>,
+    workflow_events: WorkflowRunEvents,
+    workflow_events_loading: bool,
+    workflow_events_more_loading: bool,
+    workflow_events_error: Option<String>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -345,6 +351,12 @@ impl NibiDesktopApp {
             workflow_scope: WorkflowScope::Project,
             workflow_list: WorkflowList::default(),
             workflow_runs: WorkflowRuns::default(),
+            workflow_events_run_id: None,
+            workflow_events_session_id: None,
+            workflow_events: WorkflowRunEvents::default(),
+            workflow_events_loading: false,
+            workflow_events_more_loading: false,
+            workflow_events_error: None,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -453,6 +465,7 @@ impl NibiDesktopApp {
         self.workflow_scope = WorkflowScope::Project;
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
+        self.reset_workflow_events();
         self.reset_storage_panel();
         self.subagent_panel_open = false;
         self.subagent_loading = false;
@@ -647,6 +660,7 @@ impl NibiDesktopApp {
         self.workflow_scope = WorkflowScope::Project;
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
+        self.reset_workflow_events();
         self.provider_loading = false;
         self.provider_mutating = false;
         self.provider_testing = None;
@@ -3059,7 +3073,112 @@ impl NibiDesktopApp {
         self.workflow_scope = self.workflow_scope.next();
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
+        self.reset_workflow_events();
         self.refresh_workflows(cx);
+    }
+
+    fn reset_workflow_events(&mut self) {
+        self.workflow_events_run_id = None;
+        self.workflow_events_session_id = None;
+        self.workflow_events = WorkflowRunEvents::default();
+        self.workflow_events_loading = false;
+        self.workflow_events_more_loading = false;
+        self.workflow_events_error = None;
+    }
+
+    fn toggle_workflow_run_events(&mut self, run: WorkflowRunEntry, cx: &mut Context<Self>) {
+        if self.workflow_events_run_id.as_deref() == Some(run.run_id.as_str())
+            && self.workflow_events_error.is_none()
+            && !self.workflow_events_loading
+            && !self.workflow_events_more_loading
+        {
+            self.reset_workflow_events();
+            cx.notify();
+            return;
+        }
+        let session_id = run
+            .parent_session_id
+            .clone()
+            .or_else(|| self.selected_session.clone());
+        let Some(session_id) = session_id else {
+            self.reset_workflow_events();
+            self.workflow_events_run_id = Some(run.run_id.clone());
+            self.workflow_events_error = Some("该运行没有关联会话，无法读取事件日志。".to_owned());
+            cx.notify();
+            return;
+        };
+        self.load_workflow_events(run.run_id.clone(), session_id, None, cx);
+    }
+
+    fn load_workflow_events(
+        &mut self,
+        run_id: String,
+        session_id: String,
+        after_sequence: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workflow_events_loading || self.workflow_events_more_loading {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_events_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        if after_sequence.is_some() {
+            self.workflow_events_more_loading = true;
+        } else {
+            self.workflow_events_run_id = Some(run_id.clone());
+            self.workflow_events_session_id = Some(session_id.clone());
+            self.workflow_events = WorkflowRunEvents::default();
+            self.workflow_events_loading = true;
+        }
+        self.workflow_events_error = None;
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.workflow_run_events(
+                        &session_for_call,
+                        &run_for_call,
+                        after_sequence,
+                        100,
+                    )?;
+                    Ok::<_, String>(parse_workflow_run_events(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_events_run_id.as_deref() != Some(run_id.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_events_loading = false;
+                    app.workflow_events_more_loading = false;
+                    match result {
+                        Ok(page) => {
+                            if after_sequence.is_some() {
+                                app.workflow_events.events.extend(page.events);
+                                app.workflow_events.has_more = page.has_more;
+                            } else {
+                                app.workflow_events = page;
+                            }
+                            app.workflow_events_error = None;
+                        }
+                        Err(error) => {
+                            app.workflow_events_error = Some(format!("读取运行事件失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn refresh_workflows(&mut self, cx: &mut Context<Self>) {
@@ -8034,6 +8153,9 @@ impl Render for NibiDesktopApp {
                     {
                         meta_parts.push(cwd.clone());
                     }
+                    let showing_events =
+                        self.workflow_events_run_id.as_deref() == Some(run.run_id.as_str());
+                    let run_for_events = run.clone();
                     let mut head: Vec<AnyElement> = vec![
                         div()
                             .flex_1()
@@ -8067,6 +8189,22 @@ impl Render for NibiDesktopApp {
                                 .into_any_element(),
                         );
                     }
+                    if run.parent_session_id.is_some() || self.selected_session.is_some() {
+                        head.push(
+                            Button::new(format!("workflow-run-events-{}", run.run_id))
+                                .ghost()
+                                .compact()
+                                .label(if showing_events {
+                                    "收起事件"
+                                } else {
+                                    "查看事件"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_workflow_run_events(run_for_events.clone(), cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    }
                     sections.push(
                         v_flex()
                             .gap_1()
@@ -8089,6 +8227,111 @@ impl Render for NibiDesktopApp {
                             )
                             .into_any_element(),
                     );
+                    if showing_events {
+                        let mut event_lines: Vec<AnyElement> = Vec::new();
+                        if let Some(error) = self.workflow_events_error.clone() {
+                            event_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.error))
+                                    .child(error)
+                                    .into_any_element(),
+                            );
+                        }
+                        if self.workflow_events_loading {
+                            event_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("正在读取运行事件…")
+                                    .into_any_element(),
+                            );
+                        } else if self.workflow_events.events.is_empty()
+                            && self.workflow_events_error.is_none()
+                        {
+                            event_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("这个运行还没有事件日志。")
+                                    .into_any_element(),
+                            );
+                        }
+                        for event in &self.workflow_events.events {
+                            event_lines.push(
+                                v_flex()
+                                    .gap_1()
+                                    .p_2()
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.paper))
+                                    .child(
+                                        div().text_size(px(10.)).font_bold().child(event.label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(event.payload_label()),
+                                    )
+                                    .into_any_element(),
+                            );
+                        }
+                        if self.workflow_events.has_more && !self.workflow_events_loading {
+                            let session_for_more = self
+                                .workflow_events_session_id
+                                .clone()
+                                .or_else(|| run.parent_session_id.clone())
+                                .or_else(|| self.selected_session.clone());
+                            let last_sequence = self
+                                .workflow_events
+                                .events
+                                .last()
+                                .map(|event| event.sequence)
+                                .unwrap_or(0);
+                            if let Some(session_id) = session_for_more
+                                && last_sequence > 0
+                            {
+                                let run_id_for_more = run.run_id.clone();
+                                event_lines.push(
+                                    Button::new(format!("workflow-run-events-more-{}", run.run_id))
+                                        .secondary()
+                                        .compact()
+                                        .label(if self.workflow_events_more_loading {
+                                            "加载中…"
+                                        } else {
+                                            "加载更多事件"
+                                        })
+                                        .disabled(self.workflow_events_more_loading)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.load_workflow_events(
+                                                run_id_for_more.clone(),
+                                                session_id.clone(),
+                                                Some(last_sequence),
+                                                cx,
+                                            );
+                                        }))
+                                        .into_any_element(),
+                                );
+                            }
+                        }
+                        sections.push(
+                            v_flex()
+                                .gap_2()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.card))
+                                .child(div().text_size(px(11.)).font_bold().child(format!(
+                                    "运行事件 · {}",
+                                    self.workflow_events.events.len()
+                                )))
+                                .children(event_lines)
+                                .into_any_element(),
+                        );
+                    }
                 }
             }
             Some(

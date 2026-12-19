@@ -211,6 +211,79 @@ pub fn parse_workflow_runs(value: &Value) -> WorkflowRuns {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowRunEvent {
+    pub sequence: u64,
+    pub event_type: String,
+    pub payload_preview: String,
+    pub payload_truncated: bool,
+}
+
+impl WorkflowRunEvent {
+    pub fn label(&self) -> String {
+        format!("#{} · {}", self.sequence, self.event_type)
+    }
+
+    pub fn payload_label(&self) -> String {
+        if self.payload_truncated {
+            format!("{}…（已截断）", self.payload_preview)
+        } else {
+            self.payload_preview.clone()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkflowRunEvents {
+    pub events: Vec<WorkflowRunEvent>,
+    pub has_more: bool,
+}
+
+fn event_payload_preview(payload: &Value, truncated: bool) -> (String, bool) {
+    let raw = match payload {
+        Value::String(text) => text.clone(),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    };
+    if raw.chars().count() > 300 {
+        let preview: String = raw.chars().take(300).collect();
+        (preview, true)
+    } else {
+        (raw, truncated)
+    }
+}
+
+pub fn parse_workflow_run_events(value: &Value) -> WorkflowRunEvents {
+    let events = value["events"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let sequence = item["sequence"].as_u64()?;
+                    let event_type = item["type"].as_str()?.trim();
+                    if event_type.is_empty() {
+                        return None;
+                    }
+                    let (payload_preview, payload_truncated) = event_payload_preview(
+                        &item["payload"],
+                        item["truncated"].as_bool() == Some(true),
+                    );
+                    Some(WorkflowRunEvent {
+                        sequence,
+                        event_type: event_type.to_owned(),
+                        payload_preview,
+                        payload_truncated,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    WorkflowRunEvents {
+        events,
+        has_more: value["hasMore"].as_bool() == Some(true),
+    }
+}
+
 pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
     if timestamp_ms == 0 {
         return "未知时间".to_owned();
@@ -232,7 +305,10 @@ pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{WorkflowScope, format_relative_time, parse_workflow_list, parse_workflow_runs};
+    use super::{
+        WorkflowScope, format_relative_time, parse_workflow_list, parse_workflow_run_events,
+        parse_workflow_runs,
+    };
     use serde_json::json;
 
     #[test]
@@ -310,5 +386,27 @@ mod tests {
         assert_eq!(format_relative_time(now - 5 * 60_000, now), "5 分钟前");
         assert_eq!(format_relative_time(now - 2 * 3_600_000, now), "2 小时前");
         assert_eq!(format_relative_time(now - 3 * 86_400_000, now), "3 天前");
+    }
+
+    #[test]
+    fn parses_workflow_run_events_and_truncates_payload_preview() {
+        let long_payload = json!({"kind": "report", "text": "x".repeat(400)});
+        let page = parse_workflow_run_events(&json!({
+            "hasMore": true,
+            "events": [
+                {"sequence": 1, "type": "run.started", "payload": {"node": "a"}},
+                {"sequence": 2, "type": "node.output", "payload": long_payload, "truncated": true},
+                {"sequence": 3, "type": "  ", "payload": {}},
+                {"type": "missing-sequence"}
+            ]
+        }));
+        assert!(page.has_more);
+        assert_eq!(page.events.len(), 2);
+        assert_eq!(page.events[0].label(), "#1 · run.started");
+        assert_eq!(page.events[0].payload_label(), "{\"node\":\"a\"}");
+        assert!(page.events[1].payload_truncated);
+        assert_eq!(page.events[1].payload_preview.chars().count(), 300);
+        assert!(page.events[1].payload_label().ends_with("…（已截断）"));
+        assert!(parse_workflow_run_events(&json!({})).events.is_empty());
     }
 }

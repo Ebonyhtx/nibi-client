@@ -44,6 +44,6 @@ cargo run
 - 顶栏「计划」面板读取 `v4/conversation/plans` 的终态 `ExitPlanMode` 目录（完整投影、最新优先），展示每份历史计划的标题、通过状态与行数，并用 Markdown 视图回看选中计划正文。
 - 顶栏「诊断」面板读取 `session/debug` 与 `process/childProcesses`，展示缓存汇总（请求轮次 / 平均命中率 / 输入与缓存读取 Token）、逐轮用量（输入/输出/总量/思考/缓存读写/命中率/TPS，最新在前）、网络事件卡片（请求状态、模型/Provider/尝试/HTTP 状态/耗时/重试延迟/原因/消息与请求响应头）以及当前运行中的 MCP 子进程（名称/PID/来源/插件）。
 - 侧栏标题区「会话附件」图标打开附件面板，汇总当前会话用户消息携带的附件（名称、类型、大小）；选中条目后按目标行授权分块读取 `v4/conversation/attachmentRead`，图片经 `Image::from_bytes` 内嵌预览（上限 16 MB），话题/剪贴板纯文本按 UTF-8 预览（超过 128 KB 截断提示），其余类型明确提示暂不支持内嵌预览。
-- 侧栏标题区「本会话产物」图标打开产物面板，汇总会话 `artifact` 行的名称、类型、MIME、大小与引用。侧栏标题区「工作流」按钮打开工作流面板：按「项目 / 全局」范围读取 `workflows/list` 与 `workflows/runs`，展示已保存工作流（含无法解析条目）与最近 30 条运行历史（状态、停止原因、Token、产物数、相对时间），运行归属当前已列出的会话时可直接打开该会话。
+- 侧栏标题区「本会话产物」图标打开产物面板，汇总会话 `artifact` 行的名称、类型、MIME、大小与引用。侧栏标题区「工作流」按钮打开工作流面板：按「项目 / 全局」范围读取 `workflows/list` 与 `workflows/runs`，展示已保存工作流（含无法解析条目）与最近 30 条运行历史（状态、停止原因、Token、产物数、相对时间），运行归属当前已列出的会话时可直接打开该会话；每条运行可展开读取 `v4/conversation/workflowRunEvents` 事件日志（序号、类型、截断的载荷预览，支持按游标加载更多）。
 - 顶栏「Provider」面板读取 `nibi-rs provider list --json`（经本机 CLI 合并内置与个人规则），展示 Provider 状态/协议/模型清单；可从嵌入的内置模板目录（`config/provider/nibi-builtin.json`，37 个模板）按模板添加、通过 stdin 传递 API Key 更新密钥、设为默认（`provider use`）以及二段确认删除个人 Provider；个人 Provider 可用「测试」按首个模型调用 `provider/testModelConnectivity` 做一次 1 token 连通性探测。
 - 尚待迁移：手机远控等（账号登录/退出、产物面板、子代理目录与附件预览已落地）。
