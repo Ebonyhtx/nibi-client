@@ -945,7 +945,17 @@ impl Projection {
         ) {
             self.refresh_actions(&mut out);
         }
-        self.update_latest_file_changes(&mut patch);
+        // 只有轮头行变化（或整段删除）才可能改变最近文件摘要，避免流式事件反复扫全表。
+        let latest_dirty = out.iter().any(|delta| match delta["op"].as_str() {
+            Some("row.removed") => true,
+            Some("row.appended" | "row.upserted") => {
+                delta["row"]["kind"].as_str() == Some("turnHeader")
+            }
+            _ => false,
+        });
+        if latest_dirty {
+            self.update_latest_file_changes(&mut patch);
+        }
         if !patch.is_empty() {
             out.push(json!({"op": "state.updated", "patch": patch}));
         }
