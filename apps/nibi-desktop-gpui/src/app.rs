@@ -21,6 +21,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::account::{self, LoginOutcome};
+use crate::artifact_preview::load_artifact_preview as load_workflow_artifact_preview;
 use crate::attachments::{AttachmentPreview, load_preview as load_attachment_preview};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::debug::{ChildProcessEntry, SessionDebug, parse_child_processes, parse_session_debug};
@@ -148,9 +149,15 @@ pub struct NibiDesktopApp {
     workflow_events_more_loading: bool,
     workflow_events_error: Option<String>,
     workflow_artifacts_run_id: Option<String>,
+    workflow_artifacts_session_id: Option<String>,
     workflow_artifacts: Vec<WorkflowArtifact>,
     workflow_artifacts_loading: bool,
     workflow_artifacts_error: Option<String>,
+    artifact_preview_selected: Option<String>,
+    artifact_preview_request_id: u64,
+    artifact_preview_loading: bool,
+    artifact_preview_error: Option<String>,
+    artifact_preview: Option<AttachmentPreview>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -363,9 +370,15 @@ impl NibiDesktopApp {
             workflow_events_more_loading: false,
             workflow_events_error: None,
             workflow_artifacts_run_id: None,
+            workflow_artifacts_session_id: None,
             workflow_artifacts: Vec::new(),
             workflow_artifacts_loading: false,
             workflow_artifacts_error: None,
+            artifact_preview_selected: None,
+            artifact_preview_request_id: 0,
+            artifact_preview_loading: false,
+            artifact_preview_error: None,
+            artifact_preview: None,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -3094,9 +3107,19 @@ impl NibiDesktopApp {
         self.workflow_events_more_loading = false;
         self.workflow_events_error = None;
         self.workflow_artifacts_run_id = None;
+        self.workflow_artifacts_session_id = None;
         self.workflow_artifacts.clear();
         self.workflow_artifacts_loading = false;
         self.workflow_artifacts_error = None;
+        self.reset_workflow_artifact_preview();
+    }
+
+    fn reset_workflow_artifact_preview(&mut self) {
+        self.artifact_preview_request_id = self.artifact_preview_request_id.wrapping_add(1);
+        self.artifact_preview_selected = None;
+        self.artifact_preview_loading = false;
+        self.artifact_preview_error = None;
+        self.artifact_preview = None;
     }
 
     fn toggle_workflow_run_artifacts(&mut self, run: WorkflowRunEntry, cx: &mut Context<Self>) {
@@ -3105,8 +3128,10 @@ impl NibiDesktopApp {
             && !self.workflow_artifacts_loading
         {
             self.workflow_artifacts_run_id = None;
+            self.workflow_artifacts_session_id = None;
             self.workflow_artifacts.clear();
             self.workflow_artifacts_error = None;
+            self.reset_workflow_artifact_preview();
             cx.notify();
             return;
         }
@@ -3116,7 +3141,9 @@ impl NibiDesktopApp {
             .or_else(|| self.selected_session.clone());
         let Some(session_id) = session_id else {
             self.workflow_artifacts_run_id = Some(run.run_id.clone());
+            self.workflow_artifacts_session_id = None;
             self.workflow_artifacts.clear();
+            self.reset_workflow_artifact_preview();
             self.workflow_artifacts_error =
                 Some("该运行没有关联会话，无法读取产物清单。".to_owned());
             cx.notify();
@@ -3141,9 +3168,11 @@ impl NibiDesktopApp {
         };
         let generation = self.kernel_generation;
         self.workflow_artifacts_run_id = Some(run_id.clone());
+        self.workflow_artifacts_session_id = Some(session_id.clone());
         self.workflow_artifacts.clear();
         self.workflow_artifacts_loading = true;
         self.workflow_artifacts_error = None;
+        self.reset_workflow_artifact_preview();
         cx.spawn(async move |this, cx| {
             let run_for_call = run_id.clone();
             let session_for_call = session_id.clone();
@@ -3170,6 +3199,88 @@ impl NibiDesktopApp {
                         Err(error) => {
                             app.workflow_artifacts_error =
                                 Some(format!("读取运行产物失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toggle_workflow_artifact_preview(&mut self, artifact_id: String, cx: &mut Context<Self>) {
+        if self.artifact_preview_selected.as_deref() == Some(artifact_id.as_str())
+            && self.artifact_preview_error.is_none()
+            && !self.artifact_preview_loading
+        {
+            self.reset_workflow_artifact_preview();
+            cx.notify();
+            return;
+        }
+        let Some(run_id) = self.workflow_artifacts_run_id.clone() else {
+            return;
+        };
+        let Some(session_id) = self.workflow_artifacts_session_id.clone() else {
+            self.artifact_preview_selected = Some(artifact_id);
+            self.artifact_preview = None;
+            self.artifact_preview_error = Some("缺少关联会话，无法读取产物内容。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(artifact) = self
+            .workflow_artifacts
+            .iter()
+            .find(|artifact| artifact.id == artifact_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.artifact_preview_selected = Some(artifact_id);
+            self.artifact_preview = None;
+            self.artifact_preview_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        self.artifact_preview_request_id = self.artifact_preview_request_id.wrapping_add(1);
+        let request_id = self.artifact_preview_request_id;
+        self.artifact_preview_selected = Some(artifact_id);
+        self.artifact_preview_loading = true;
+        self.artifact_preview_error = None;
+        self.artifact_preview = None;
+        let generation = self.kernel_generation;
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    load_workflow_artifact_preview(
+                        &client,
+                        &session_for_call,
+                        &run_for_call,
+                        &artifact,
+                    )
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.artifact_preview_request_id != request_id
+                        || app.workflow_artifacts_run_id.as_deref() != Some(run_id.as_str())
+                    {
+                        return;
+                    }
+                    app.artifact_preview_loading = false;
+                    match result {
+                        Ok(preview) => {
+                            app.artifact_preview = Some(preview);
+                            app.artifact_preview_error = None;
+                        }
+                        Err(error) => {
+                            app.artifact_preview = None;
+                            app.artifact_preview_error = Some(error);
                         }
                     }
                     cx.notify();
@@ -8422,6 +8533,98 @@ impl Render for NibiDesktopApp {
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(detail.join(" · ")),
                                 );
+                            }
+                            if artifact.kind == "file" || artifact.kind == "markdown" {
+                                let artifact_id = artifact.id.clone();
+                                let selected = self.artifact_preview_selected.as_deref()
+                                    == Some(artifact.id.as_str());
+                                card = card.child(
+                                    Button::new(format!(
+                                        "workflow-artifact-preview-{}",
+                                        artifact.id
+                                    ))
+                                    .ghost()
+                                    .compact()
+                                    .label(if selected {
+                                        "收起预览"
+                                    } else {
+                                        "预览内容"
+                                    })
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.toggle_workflow_artifact_preview(
+                                                artifact_id.clone(),
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                                );
+                                if selected {
+                                    let mut preview_children: Vec<AnyElement> = Vec::new();
+                                    if let Some(error) = self.artifact_preview_error.clone() {
+                                        preview_children.push(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.error))
+                                                .child(error)
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    if self.artifact_preview_loading {
+                                        preview_children.push(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child("正在读取产物内容…")
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    if let Some(preview) = self.artifact_preview.clone() {
+                                        if let Some(caption) = preview.caption() {
+                                            preview_children.push(
+                                                div()
+                                                    .text_size(px(10.))
+                                                    .text_color(rgb(palette.ink_subtle))
+                                                    .child(caption)
+                                                    .into_any_element(),
+                                            );
+                                        }
+                                        match preview {
+                                            AttachmentPreview::Image { image, .. } => {
+                                                preview_children.push(
+                                                    img(image)
+                                                        .w_full()
+                                                        .max_h(px(260.))
+                                                        .rounded(px(8.))
+                                                        .into_any_element(),
+                                                );
+                                            }
+                                            AttachmentPreview::Text { text, .. } => {
+                                                preview_children.push(
+                                                    div()
+                                                        .id(format!(
+                                                            "workflow-artifact-text-{}",
+                                                            artifact.id
+                                                        ))
+                                                        .max_h(px(220.))
+                                                        .overflow_y_scroll()
+                                                        .rounded(px(8.))
+                                                        .border_1()
+                                                        .border_color(rgb(palette.border))
+                                                        .bg(rgb(palette.card))
+                                                        .p_2()
+                                                        .child(div().text_size(px(11.)).child(text))
+                                                        .into_any_element(),
+                                                );
+                                            }
+                                            AttachmentPreview::Unsupported { .. } => {}
+                                        }
+                                    }
+                                    if !preview_children.is_empty() {
+                                        card =
+                                            card.child(v_flex().gap_1().children(preview_children));
+                                    }
+                                }
                             }
                             artifact_lines.push(card.into_any_element());
                         }

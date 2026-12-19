@@ -524,6 +524,28 @@ impl KernelClient {
         )
     }
 
+    pub fn workflow_run_artifact_read(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        artifact_id: &str,
+        version: u64,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/conversation/workflowRunArtifactRead",
+            json!({
+                "sessionId": session_id,
+                "runId": run_id,
+                "artifactId": artifact_id,
+                "version": version,
+                "offset": offset,
+                "limit": limit,
+            }),
+        )
+    }
+
     pub fn conversation_attachment_read(
         &self,
         session_id: &str,
