@@ -6,6 +6,7 @@ mod models;
 mod resources;
 mod settings;
 mod theme;
+mod usage;
 
 use gpui_kit::assets::Assets;
 use gpui_kit::*;

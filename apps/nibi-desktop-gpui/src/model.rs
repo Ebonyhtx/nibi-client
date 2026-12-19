@@ -649,7 +649,7 @@ fn truncate_chars(text: &str, max: usize) -> String {
     }
 }
 
-fn compact_tokens(value: u64) -> String {
+pub(crate) fn compact_tokens(value: u64) -> String {
     if value >= 1_000_000 {
         let scaled = value as f64 / 1_000_000.0;
         if (scaled.fract() * 10.0).round() == 0.0 {

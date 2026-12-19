@@ -354,6 +354,14 @@ impl KernelClient {
         )
     }
 
+    pub fn conversation_usage(&self, session_id: &str) -> Result<Value, String> {
+        self.request("v4/conversation/usage", json!({"sessionId": session_id}))
+    }
+
+    pub fn usage_stats(&self, range: &str) -> Result<Value, String> {
+        self.request("v4/usage/stats", json!({"range": range}))
+    }
+
     pub fn rows_range(
         &self,
         session_id: &str,
@@ -1127,6 +1135,18 @@ mod tests {
                 range["hasMore"].is_boolean(),
                 "unexpected rowsRange: {range}"
             );
+            let usage = client
+                .conversation_usage(&session.id)
+                .expect("v4/conversation/usage");
+            assert!(
+                usage["totalTokens"].is_u64(),
+                "unexpected conversation usage: {usage}"
+            );
         }
+        let stats = client.usage_stats("7d").expect("v4/usage/stats");
+        assert!(
+            stats["summary"].is_object(),
+            "unexpected usage stats: {stats}"
+        );
     }
 }

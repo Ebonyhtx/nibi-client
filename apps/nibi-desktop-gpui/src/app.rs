@@ -27,6 +27,7 @@ use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
 use crate::theme;
+use crate::usage::{UsageRange, UsageView, format_app_usage, format_session_usage};
 
 #[derive(Debug, Clone)]
 enum KernelStatus {
@@ -48,6 +49,11 @@ pub struct NibiDesktopApp {
     resource_loading: bool,
     resource_error: Option<String>,
     resources: ResourceSnapshot,
+    usage_panel_open: bool,
+    usage_loading: bool,
+    usage_error: Option<String>,
+    usage_range: UsageRange,
+    usage_view: Option<UsageView>,
     slash_commands: Vec<SlashCommand>,
     kernel: Option<Arc<KernelClient>>,
     kernel_generation: u64,
@@ -161,6 +167,11 @@ impl NibiDesktopApp {
             resource_loading: false,
             resource_error: None,
             resources: ResourceSnapshot::default(),
+            usage_panel_open: false,
+            usage_loading: false,
+            usage_error: None,
+            usage_range: UsageRange::Session,
+            usage_view: None,
             slash_commands: Vec::new(),
             kernel: None,
             kernel_generation: 0,
@@ -337,6 +348,10 @@ impl NibiDesktopApp {
         self.resource_loading = false;
         self.resource_error = None;
         self.resources = ResourceSnapshot::default();
+        self.usage_panel_open = false;
+        self.usage_loading = false;
+        self.usage_error = None;
+        self.usage_view = None;
         self.kernel_status = KernelStatus::Starting;
         self.set_markdown("正在连接 Rust 内核…", cx);
         self.start_kernel(cx);
@@ -433,6 +448,9 @@ impl NibiDesktopApp {
             }
         })
         .detach();
+        if self.usage_panel_open && self.usage_range == UsageRange::Session {
+            self.refresh_usage(cx);
+        }
         cx.notify();
     }
 
@@ -607,6 +625,9 @@ impl NibiDesktopApp {
             self.workspace.display()
         );
         self.set_markdown(&markdown, cx);
+        if self.usage_panel_open && self.usage_range == UsageRange::Session {
+            self.refresh_usage(cx);
+        }
         cx.notify();
     }
 
@@ -1300,6 +1321,92 @@ impl NibiDesktopApp {
                 self.status_notice = Some(format!("保存回复语言失败：{error}"));
             }
         }
+        cx.notify();
+    }
+
+    fn toggle_usage_panel(&mut self, cx: &mut Context<Self>) {
+        self.usage_panel_open = !self.usage_panel_open;
+        if self.usage_panel_open {
+            self.refresh_usage(cx);
+        }
+        cx.notify();
+    }
+
+    fn cycle_usage_range(&mut self, cx: &mut Context<Self>) {
+        self.usage_range = self.usage_range.next();
+        self.usage_view = None;
+        self.refresh_usage(cx);
+    }
+
+    fn refresh_usage(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.kernel.clone() else {
+            self.usage_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let range = self.usage_range;
+        let session_id = if range == UsageRange::Session {
+            self.selected_session.clone().filter(|_| !self.draft_mode)
+        } else {
+            None
+        };
+        if range == UsageRange::Session && session_id.is_none() {
+            self.usage_loading = false;
+            self.usage_view = None;
+            self.usage_error = Some("请先打开一个会话查看本会话用量。".to_owned());
+            cx.notify();
+            return;
+        }
+        let generation = self.kernel_generation;
+        self.usage_loading = true;
+        self.usage_error = None;
+        cx.spawn(async move |this, cx| {
+            let requested_session = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match range.stats_range() {
+                        Some(key) => client
+                            .usage_stats(key)
+                            .map(|value| format_app_usage(range.label(), &value)),
+                        None => {
+                            let sid = requested_session.unwrap_or_default();
+                            client
+                                .conversation_usage(&sid)
+                                .map(|value| format_session_usage(&sid, &value))
+                        }
+                    }
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation || app.usage_range != range {
+                        return;
+                    }
+                    if range == UsageRange::Session {
+                        let current = if app.draft_mode {
+                            None
+                        } else {
+                            app.selected_session.clone()
+                        };
+                        if current != session_id {
+                            return;
+                        }
+                    }
+                    app.usage_loading = false;
+                    match result {
+                        Ok(view) => {
+                            app.usage_view = Some(view);
+                        }
+                        Err(error) => {
+                            app.usage_error = Some(format!("读取用量失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -2690,6 +2797,194 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let usage_panel: Option<AnyElement> = if self.usage_panel_open {
+            let loading = self.usage_loading;
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.usage_error.clone() {
+                sections.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if loading {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在读取用量…")
+                        .into_any_element(),
+                );
+            }
+            if let Some(view) = &self.usage_view {
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(view.heading.clone())
+                        .into_any_element(),
+                );
+                let metrics: Vec<AnyElement> = view
+                    .metrics
+                    .iter()
+                    .map(|(label, value)| {
+                        h_flex()
+                            .gap_3()
+                            .items_start()
+                            .child(
+                                div()
+                                    .w(px(150.))
+                                    .flex_shrink_0()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(label.clone()),
+                            )
+                            .child(div().text_size(px(12.)).child(value.clone()))
+                            .into_any_element()
+                    })
+                    .collect();
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.paper))
+                        .children(metrics)
+                        .into_any_element(),
+                );
+                if !view.models.is_empty() {
+                    sections.push(
+                        div()
+                            .pt_1()
+                            .font_bold()
+                            .text_size(px(12.))
+                            .child("模型")
+                            .into_any_element(),
+                    );
+                    let rows: Vec<AnyElement> = view
+                        .models
+                        .iter()
+                        .map(|(name, detail)| {
+                            h_flex()
+                                .gap_3()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(12.))
+                                        .child(name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(detail.clone()),
+                                )
+                                .into_any_element()
+                        })
+                        .collect();
+                    sections.push(v_flex().gap_1().children(rows).into_any_element());
+                }
+                if !view.tools.is_empty() {
+                    sections.push(
+                        div()
+                            .pt_1()
+                            .font_bold()
+                            .text_size(px(12.))
+                            .child("工具")
+                            .into_any_element(),
+                    );
+                    let rows: Vec<AnyElement> = view
+                        .tools
+                        .iter()
+                        .map(|(name, detail)| {
+                            h_flex()
+                                .gap_3()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(12.))
+                                        .child(name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(detail.clone()),
+                                )
+                                .into_any_element()
+                        })
+                        .collect();
+                    sections.push(v_flex().gap_1().children(rows).into_any_element());
+                }
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_bold().child("用量"))
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("usage-cycle-range")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!("范围：{}", self.usage_range.label()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_usage_range(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("usage-refresh")
+                                    .secondary()
+                                    .compact()
+                                    .label("刷新")
+                                    .disabled(loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_usage(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("usage-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.usage_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("usage-panel-scroll")
+                            .max_h(px(300.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(sections)),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let composer_value = self.composer.read(cx).value().to_string();
         let slash_panel: Option<AnyElement> = if let Some(query) = slash_query(&composer_value) {
             let matches = filter_slash_commands(&self.slash_commands, query);
@@ -3372,6 +3667,15 @@ impl Render for NibiDesktopApp {
                                 )
                             })
                             .child(
+                                Button::new("usage-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("用量")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_usage_panel(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("resource-panel-toggle")
                                     .ghost()
                                     .compact()
@@ -3544,6 +3848,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(resources_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(usage_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()
