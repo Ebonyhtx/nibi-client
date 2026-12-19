@@ -1150,7 +1150,26 @@ impl ConversationState {
                 "artifact" => {
                     let name = row["displayName"].as_str().unwrap_or("未命名产物");
                     let kind = row["artifactType"].as_str().unwrap_or("file");
-                    let _ = writeln!(out, "> **产物** · {name}（{kind}）\n");
+                    let mut details: Vec<String> = Vec::new();
+                    if let Some(mime) = row["mimeType"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|mime| !mime.is_empty())
+                    {
+                        details.push(mime.to_owned());
+                    }
+                    if let Some(size) = row["sizeBytes"].as_u64().filter(|size| *size > 0) {
+                        details.push(format_attachment_bytes(size));
+                    }
+                    if details.is_empty() {
+                        let _ = writeln!(out, "> **产物** · {name}（{kind}）\n");
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "> **产物** · {name}（{kind} · {}）\n",
+                            details.join(" · ")
+                        );
+                    }
                 }
                 "subagent" => {
                     let label = row["title"]
@@ -1158,7 +1177,26 @@ impl ConversationState {
                         .or_else(|| row["agentName"].as_str())
                         .or_else(|| row["subagentType"].as_str())
                         .unwrap_or("子代理");
-                    let _ = writeln!(out, "> **子代理** · {label}\n");
+                    let status_label = match row["status"].as_str().unwrap_or_default() {
+                        "running" => "运行中",
+                        "success" => "成功",
+                        "failed" => "失败",
+                        "cancelled" => "已取消",
+                        _ => "",
+                    };
+                    if status_label.is_empty() {
+                        let _ = writeln!(out, "> **子代理** · {label}");
+                    } else {
+                        let _ = writeln!(out, "> **子代理** · {label} · {status_label}");
+                    }
+                    if let Some(summary) = row["summaryText"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|summary| !summary.is_empty())
+                    {
+                        let _ = writeln!(out, "> {}", truncate_chars(summary, 300));
+                    }
+                    out.push('\n');
                 }
                 "unreadable" => {
                     let _ = writeln!(out, "> 有一条消息无法解析。\n");
@@ -1819,5 +1857,21 @@ mod tests {
         assert_eq!(artifacts[1].type_label(), "图表");
         assert_eq!(artifacts[1].meta_label(), "图表 · image/png · 2 KB");
         assert_eq!(artifacts[1].reference, "nibi-artifact://a1");
+
+        state.rows.insert(
+            7,
+            json!({
+                "rowId": 7,
+                "kind": "subagent",
+                "subagentType": "explore",
+                "status": "running",
+                "summaryText": "正在检查协议"
+            }),
+        );
+        let markdown = state.markdown();
+        assert!(markdown.contains("> **产物** · 图表一（chart · image/png · 2 KB）"));
+        assert!(markdown.contains("> **产物** · 结果表（table · text/csv）"));
+        assert!(markdown.contains("> **子代理** · explore · 运行中"));
+        assert!(markdown.contains("> 正在检查协议"));
     }
 }
