@@ -24,7 +24,8 @@ use crate::worktree::{
     CreateManagedWorktreeRequest, CreateManagedWorktreeResult, ManagedWorktreeEntry,
     ManagedWorktreeError, ManagedWorktreeGit, ManagedWorktreeGroup, ManagedWorktreeInfo,
     ManagedWorktreeStartRefs, RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult,
-    WorktreeStore, is_path_inside, is_same_path, map_project_roots_into_worktree,
+    WorktreeStore, is_path_inside, is_path_inside_resolved, is_same_path,
+    map_project_roots_into_worktree, realpath_or, same_path_resolved,
 };
 
 const COMMAND_QUERY_UNAVAILABLE_REASON: &str = "fault.command.queryUnavailable";
@@ -455,8 +456,13 @@ impl WorktreeService {
 
     /// 若 `cwd` 位于受管目录布局内，返回对应的 worktree 根（词法判断，不要求目录仍存在）。
     pub fn worktree_root_for_cwd(&self, cwd: &str) -> Option<String> {
-        let managed_root = crate::worktree::resolve_managed_worktree_root(self.git.data_base_dir());
-        let parts = crate::worktree::parse_managed_worktree_path(&managed_root, Path::new(cwd))?;
+        let managed_root = realpath_or(&crate::worktree::resolve_managed_worktree_root(
+            self.git.data_base_dir(),
+        ));
+        let parts = crate::worktree::parse_managed_worktree_path(
+            &managed_root,
+            &realpath_or(Path::new(cwd)),
+        )?;
         Some(parts.worktree_root.to_string_lossy().into_owned())
     }
 
@@ -502,7 +508,7 @@ impl WorktreeService {
             record
                 .worktree_path
                 .as_deref()
-                .is_some_and(|worktree| is_same_path(Path::new(worktree), path))
+                .is_some_and(|worktree| same_path_resolved(Path::new(worktree), path))
         })
     }
 
@@ -686,7 +692,7 @@ impl WorktreeService {
             .find(|root| root.is_primary)
             .map(|root| root.root_path.as_str());
         if !primary.is_some_and(|primary| {
-            is_same_path(Path::new(primary), Path::new(&request.workspace_path))
+            same_path_resolved(Path::new(primary), Path::new(&request.workspace_path))
         }) {
             return Err(ManagedWorktreeError::new("worktree.not-primary-root"));
         }
@@ -1227,7 +1233,7 @@ impl WorktreeService {
             for worktree in listed.worktrees {
                 let creating = owned
                     .iter()
-                    .any(|path| is_same_path(Path::new(path), Path::new(&worktree.path)));
+                    .any(|path| same_path_resolved(Path::new(path), Path::new(&worktree.path)));
                 let tasks = self.store.list_tasks_by_worktree(&worktree.path)?;
                 worktrees.push(ManagedWorktreeEntry {
                     info: worktree,
@@ -1256,11 +1262,9 @@ impl WorktreeService {
                 "not-managed",
             )));
         };
-        if !project
-            .roots
-            .iter()
-            .any(|root| is_path_inside(Path::new(&managed.source_root), Path::new(&root.root_path)))
-        {
+        if !project.roots.iter().any(|root| {
+            is_path_inside_resolved(Path::new(&managed.source_root), Path::new(&root.root_path))
+        }) {
             return Ok(RemoveManagedWorktreeResult::Err(ManagedWorktreeError::new(
                 "not-managed",
             )));
@@ -1345,7 +1349,7 @@ impl WorktreeService {
         if !project
             .roots
             .iter()
-            .any(|root| is_path_inside(Path::new(source_root), Path::new(&root.root_path)))
+            .any(|root| is_path_inside_resolved(Path::new(source_root), Path::new(&root.root_path)))
         {
             return Err("worktree.not-managed".to_owned());
         }
@@ -1820,6 +1824,7 @@ mod tests {
             git_ok(&workspace, &["init", "-q"]);
             git_ok(&workspace, &["config", "user.email", "test@example.com"]);
             git_ok(&workspace, &["config", "user.name", "Test"]);
+            git_ok(&workspace, &["config", "core.autocrlf", "false"]);
             fs::write(workspace.join("README.md"), "hello\n").expect("readme");
             git_ok(&workspace, &["add", "README.md"]);
             git_ok(&workspace, &["commit", "-q", "-m", "init"]);

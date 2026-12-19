@@ -4,7 +4,7 @@
 
 use crate::app::*;
 use crate::project_storage::TaskRef;
-use crate::worktree::{ManagedWorktreeEntry, ManagedWorktreeGroup, is_same_path};
+use crate::worktree::{ManagedWorktreeEntry, ManagedWorktreeGroup, same_path_resolved};
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 
 const SIDEBAR_WIDTH_EXPANDED: f32 = 256.0;
@@ -169,7 +169,7 @@ impl NibiDesktopApp {
                     }
                     self.worktree_creation_action_error = None;
                     self.worktree_output_expanded = false;
-                    if is_same_path(Path::new(&workspace_path), &self.workspace) {
+                    if same_path_resolved(Path::new(&workspace_path), &self.workspace) {
                         let title = record
                             .and_then(|creation| creation.prompt_text)
                             .map(|text| session_title_from_input(&text))
@@ -216,7 +216,9 @@ impl NibiDesktopApp {
                     }
                     self.worktree_creation_action_error = None;
                     self.worktree_output_expanded = false;
-                    if active_matches && is_same_path(Path::new(&workspace_path), &self.workspace) {
+                    if active_matches
+                        && same_path_resolved(Path::new(&workspace_path), &self.workspace)
+                    {
                         self.start_new_session(cx);
                         self.draft_worktree_enabled = false;
                         self.draft_worktree_ref = None;
@@ -280,7 +282,7 @@ impl NibiDesktopApp {
                         .iter()
                         .find(|root| root.is_primary)
                         .is_some_and(|root| {
-                            is_same_path(Path::new(&root.root_path), &self.workspace)
+                            same_path_resolved(Path::new(&root.root_path), &self.workspace)
                         })
             })
             .map(|project| project.project_id.clone())
@@ -302,7 +304,7 @@ impl NibiDesktopApp {
                     && project
                         .roots
                         .iter()
-                        .any(|root| is_same_path(Path::new(&root.root_path), &self.workspace))
+                        .any(|root| same_path_resolved(Path::new(&root.root_path), &self.workspace))
             })
             .map(|project| (project.project_id.clone(), project.name.clone()))
     }
@@ -931,7 +933,7 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) {
         self.worktree_panel_open = false;
-        if is_same_path(Path::new(&workspace_path), &self.workspace) {
+        if same_path_resolved(Path::new(&workspace_path), &self.workspace) {
             self.activate_session(task_id, cx);
         } else {
             self.pending_session_to_open = Some(task_id);

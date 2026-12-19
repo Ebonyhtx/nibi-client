@@ -9025,7 +9025,7 @@ impl Render for NibiDesktopApp {
             .worktree_creations
             .iter()
             .filter(|creation| {
-                crate::worktree::is_same_path(
+                crate::worktree::same_path_resolved(
                     Path::new(creation.workspace_path.as_str()),
                     &self.workspace,
                 )

@@ -5,7 +5,7 @@
 ## 1. 受管布局与事实源
 
 - 受管根目录：`<dataBaseDir>/.nibi/worktrees/<4 位小写 hex bucket>/<源仓库 basename>`；唯一事实源是 `git worktree list --porcelain -z` + 受管目录布局，不持久化任何 worktree 副本。
-- 只接管普通非 bare 仓库（common dir 必须是 `<toplevel>/.git`）；Windows 路径比较大小写不敏感，并剥离 `\\?\` 与 UNC 前缀；`is_same_path` / `is_path_inside` 用于所有布局、归属和删除校验。
+- 只接管普通非 bare 仓库（common dir 必须是 `<toplevel>/.git`）；Windows 路径比较大小写不敏感，并剥离 `\\?\` 与 UNC 前缀；受管布局、根目录归属、创建记录与任务 cwd 比较在词法比较之外还经 `same_path_resolved` / `is_path_inside_resolved` 做 realpath 别名归一（已删除路径按仍存在的最长祖先规范化，覆盖 macOS `/var`→`/private/var` 与 Windows 短路径别名）。
 - `ManagedWorktreeGit` 运行 git 时清除 `GIT_DIR`/`GIT_WORK_TREE`/`GIT_COMMON_DIR`/`GIT_INDEX_FILE`/`GIT_OBJECT_DIRECTORY`/`GIT_ALTERNATE_OBJECT_DIRECTORIES`/`GIT_QUARANTINE_PATH`，设置 `GIT_TERMINAL_PROMPT=0`/`GIT_PAGER=cat`，并隐藏 Windows 控制台窗口；输出与耗时均有上限（`worktree add` 10 分钟、`worktree remove` 5 分钟、列表/补丁 32 MiB 级上限）。
 - `list` 只返回受管根内且 `.git` 为文件的条目；目录缺失标为 `missing`。`listStartRefs` 先取当前 `HEAD`（含分支名或游离 HEAD sha），再列出本地分支与远端分支（排除 `*/HEAD`，最多展示 30 条）。
 - 项目多根路径映射按 `mapProjectRootsIntoWorktree` 把源仓库内 root 映射到新 worktree，去重并去掉与 cwd 相同的项；新任务额外目录仅保留实际存在的目录。

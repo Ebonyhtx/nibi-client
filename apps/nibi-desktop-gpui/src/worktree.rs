@@ -183,9 +183,31 @@ pub fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 }
 
 pub fn realpath_or(path: &Path) -> PathBuf {
-    fs::canonicalize(path)
-        .map(strip_verbatim_prefix)
-        .unwrap_or_else(|_| path.to_path_buf())
+    if let Ok(real) = fs::canonicalize(path) {
+        return strip_verbatim_prefix(real);
+    }
+    // 路径已不存在（例如刚被删除的 worktree 目录）时，规范化仍存在的最长祖先并接回剩余段，
+    // 避免 `/var` vs `/private/var`（macOS）或 Windows 短路径别名导致布局解析与归属判断失配。
+    let mut tail = Vec::new();
+    let mut cursor = path.to_path_buf();
+    while let Some(name) = cursor.file_name().map(|name| name.to_os_string()) {
+        tail.push(name);
+        let Some(parent) = cursor.parent().map(Path::to_path_buf) else {
+            break;
+        };
+        if parent.as_os_str().is_empty() || parent == cursor {
+            break;
+        }
+        if let Ok(real) = fs::canonicalize(&parent) {
+            let mut joined = strip_verbatim_prefix(real);
+            for part in tail.iter().rev() {
+                joined.push(part);
+            }
+            return joined;
+        }
+        cursor = parent;
+    }
+    path.to_path_buf()
 }
 
 fn component_key(component: Component<'_>) -> String {
@@ -275,6 +297,17 @@ pub fn is_path_inside(parent: &Path, candidate: &Path) -> bool {
     path_relative(parent, candidate).is_some()
 }
 
+/// 词法或 realpath 别名（macOS `/var` → `/private/var`、Windows 短路径）下是否同一路径。
+pub fn same_path_resolved(left: &Path, right: &Path) -> bool {
+    is_same_path(left, right) || is_same_path(&realpath_or(left), &realpath_or(right))
+}
+
+/// 词法或 realpath 别名下 `candidate` 是否位于 `parent` 之内（含相等）。
+pub fn is_path_inside_resolved(parent: &Path, candidate: &Path) -> bool {
+    is_path_inside(parent, candidate)
+        || is_path_inside(&realpath_or(parent), &realpath_or(candidate))
+}
+
 /// 解析 `<managedRoot>/<bucket>/<name>[/<relativePath>]`。调用方负责先 realpath。
 pub fn parse_managed_worktree_path(
     managed_root: &Path,
@@ -320,19 +353,27 @@ pub fn map_project_roots_into_worktree(
     worktree_root: &Path,
     cwd: &Path,
 ) -> Vec<String> {
+    let real_source = realpath_or(source_root);
+    let real_cwd = realpath_or(cwd);
     let mut mapped: Vec<String> = Vec::new();
     for root in roots {
         let root_path = Path::new(root);
-        let target = match path_relative(source_root, root_path) {
+        let real_root = realpath_or(root_path);
+        let target = match path_relative(&real_source, &real_root)
+            .or_else(|| path_relative(source_root, root_path))
+        {
             Some(relative) if relative.as_os_str().is_empty() => worktree_root.to_path_buf(),
             Some(relative) => worktree_root.join(relative),
             None => root_path.to_path_buf(),
         };
-        if is_same_path(&target, cwd) {
+        if is_same_path(&target, cwd) || is_same_path(&realpath_or(&target), &real_cwd) {
             continue;
         }
         let text = target.to_string_lossy().into_owned();
-        if !mapped.iter().any(|existing| existing == &text) {
+        if !mapped
+            .iter()
+            .any(|existing| same_path_resolved(Path::new(existing), &target))
+        {
             mapped.push(text);
         }
     }
@@ -1325,17 +1366,15 @@ impl ManagedWorktreeGit {
                 .into_owned();
             if !known_source_roots
                 .iter()
-                .any(|known| is_same_path(Path::new(known), Path::new(&real_source)))
+                .any(|known| same_path_resolved(Path::new(known), Path::new(&real_source)))
             {
                 known_source_roots.push(real_source.clone());
             }
             for worktree in listed.worktrees {
                 if worktree.state == ManagedWorktreeState::Missing {
-                    if !result
-                        .pruned
-                        .iter()
-                        .any(|root| is_same_path(Path::new(root), Path::new(&listed_source_root)))
-                    {
+                    if !result.pruned.iter().any(|root| {
+                        same_path_resolved(Path::new(root), Path::new(&listed_source_root))
+                    }) {
                         let _ = self.prune(Path::new(&listed_source_root));
                         result.pruned.push(listed_source_root.clone());
                     }
@@ -1386,7 +1425,7 @@ impl ManagedWorktreeGit {
                 let candidate_text = candidate.to_string_lossy().into_owned();
                 if registered
                     .keys()
-                    .any(|path| is_same_path(Path::new(path), &candidate))
+                    .any(|path| same_path_resolved(Path::new(path), &candidate))
                 {
                     continue;
                 }
@@ -1411,7 +1450,7 @@ impl ManagedWorktreeGit {
                     continue;
                 };
                 if !known_source_roots.iter().any(|known| {
-                    is_same_path(Path::new(known.as_str()), Path::new(source_root.as_str()))
+                    same_path_resolved(Path::new(known.as_str()), Path::new(source_root.as_str()))
                 }) {
                     result.skipped.push(worktree_text);
                     continue;
@@ -1720,6 +1759,7 @@ mod tests {
         run_git_ok(&repo, &["init", "-q"]);
         run_git_ok(&repo, &["config", "user.email", "test@example.com"]);
         run_git_ok(&repo, &["config", "user.name", "Test"]);
+        run_git_ok(&repo, &["config", "core.autocrlf", "false"]);
         fs::write(repo.join("README.md"), "hello\n").expect("write readme");
         run_git_ok(&repo, &["add", "README.md"]);
         run_git_ok(&repo, &["commit", "-q", "-m", "init"]);
