@@ -164,6 +164,8 @@ pub struct NibiDesktopApp {
     workflow_scope: WorkflowScope,
     workflow_list: WorkflowList,
     workflow_runs: WorkflowRuns,
+    workflow_run_busy: bool,
+    workflow_run_notice: Option<String>,
     workflow_events_run_id: Option<String>,
     workflow_events_session_id: Option<String>,
     workflow_events: WorkflowRunEvents,
@@ -446,6 +448,8 @@ impl NibiDesktopApp {
             workflow_scope: WorkflowScope::Project,
             workflow_list: WorkflowList::default(),
             workflow_runs: WorkflowRuns::default(),
+            workflow_run_busy: false,
+            workflow_run_notice: None,
             workflow_events_run_id: None,
             workflow_events_session_id: None,
             workflow_events: WorkflowRunEvents::default(),
@@ -3423,6 +3427,8 @@ impl NibiDesktopApp {
         self.workflow_detail_busy = false;
         self.workflow_delete_confirm = false;
         self.workflow_meta_editing = false;
+        self.workflow_run_busy = false;
+        self.workflow_run_notice = None;
         self.reset_workflow_launch();
     }
 
@@ -4505,6 +4511,59 @@ impl NibiDesktopApp {
                         }
                         Err(error) => {
                             app.workflow_error = Some(format!("读取工作流失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn resume_workflow_run(
+        &mut self,
+        run_id: String,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workflow_run_busy {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.workflow_run_notice = Some("请先选择一个会话，再恢复工作流运行。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_run_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.workflow_run_busy = true;
+        self.workflow_run_notice = None;
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.resume_workflow_run(&session_id, &run_for_call, name.as_deref())
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation {
+                        return;
+                    }
+                    app.workflow_run_busy = false;
+                    match result {
+                        Ok(_) => {
+                            app.workflow_run_notice = Some(format!("已恢复工作流运行：{run_id}"));
+                            app.refresh_workflows(cx);
+                        }
+                        Err(error) => {
+                            app.workflow_run_notice = Some(format!("恢复工作流运行失败：{error}"));
                         }
                     }
                     cx.notify();
@@ -11034,6 +11093,20 @@ impl Render for NibiDesktopApp {
                     .child(run_heading)
                     .into_any_element(),
             );
+            if let Some(notice) = self.workflow_run_notice.clone() {
+                let error = notice.starts_with("恢复工作流运行失败");
+                sections.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(if error {
+                            palette.error
+                        } else {
+                            palette.ink_subtle
+                        }))
+                        .child(notice)
+                        .into_any_element(),
+                );
+            }
             if self.workflow_runs.runs.is_empty() {
                 sections.push(
                     div()
@@ -11081,6 +11154,9 @@ impl Render for NibiDesktopApp {
                     let showing_workspace =
                         self.workflow_workspace_run_id.as_deref() == Some(run.run_id.as_str());
                     let run_for_workspace = run.clone();
+                    let resumable = self.conversation_state.workflow_run_resumable(&run.run_id);
+                    let resume_id = run.run_id.clone();
+                    let resume_name = run.name.clone();
                     let mut head: Vec<AnyElement> = vec![
                         div()
                             .flex_1()
@@ -11097,6 +11173,27 @@ impl Render for NibiDesktopApp {
                             .child(run.status_label().to_owned())
                             .into_any_element(),
                     ];
+                    if resumable {
+                        head.push(
+                            Button::new(format!("workflow-run-resume-{}", run.run_id))
+                                .ghost()
+                                .compact()
+                                .label(if self.workflow_run_busy {
+                                    "恢复中…"
+                                } else {
+                                    "恢复"
+                                })
+                                .disabled(self.workflow_run_busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.resume_workflow_run(
+                                        resume_id.clone(),
+                                        resume_name.clone(),
+                                        cx,
+                                    );
+                                }))
+                                .into_any_element(),
+                        );
+                    }
                     let known_session = run
                         .parent_session_id
                         .clone()

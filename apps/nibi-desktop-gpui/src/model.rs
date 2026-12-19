@@ -604,6 +604,7 @@ pub struct ConversationState {
     pub pending_interactions: Vec<Value>,
     pub background_works: Vec<Value>,
     pub workspace_hook_admission: Value,
+    pub workflow_runs: Value,
     pub shared_context_import: Option<SharedContextImport>,
     pub first_row_id: Option<u64>,
     pub rows: BTreeMap<u64, Value>,
@@ -651,6 +652,7 @@ impl ConversationState {
             .cloned()
             .unwrap_or_default();
         self.workspace_hook_admission = snapshot["workspaceHookAdmission"].clone();
+        self.workflow_runs = snapshot["workflowRuns"].clone();
         self.shared_context_import = snapshot
             .get("sharedContextImport")
             .and_then(parse_shared_context_import);
@@ -776,6 +778,10 @@ impl ConversationState {
                     }
                     if let Some(admission) = patch.get("workspaceHookAdmission") {
                         self.workspace_hook_admission = admission.clone();
+                        changed = true;
+                    }
+                    if let Some(runs) = patch.get("workflowRuns") {
+                        self.workflow_runs = runs.clone();
                         changed = true;
                     }
                     if let Some(shared) = patch.get("sharedContextImport") {
@@ -914,6 +920,19 @@ impl ConversationState {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    pub fn workflow_run_live(&self, run_id: &str) -> Option<&Value> {
+        self.workflow_runs["runs"]
+            .as_array()?
+            .iter()
+            .find(|run| run["runId"].as_str() == Some(run_id))
+    }
+
+    pub fn workflow_run_resumable(&self, run_id: &str) -> bool {
+        self.workflow_run_live(run_id)
+            .and_then(|run| run["resumable"].as_bool())
+            .unwrap_or(false)
     }
 
     pub fn queue_item_edit_lock(&self, queue_item_id: &str) -> Option<QueueEditLock> {
@@ -2596,5 +2615,33 @@ mod tests {
             input_origin: None,
         };
         assert_eq!(unknown.origin_label(), "其他端");
+    }
+
+    #[test]
+    fn tracks_live_workflow_runs_and_resumable_flag() {
+        let mut state = ConversationState::default();
+        assert!(state.workflow_run_live("run_1").is_none());
+        assert!(!state.workflow_run_resumable("run_1"));
+        state.apply_snapshot(&json!({
+            "workflowRuns": {"revision": 1, "runs": [
+                {"runId": "run_1", "status": "stopped", "resumable": true},
+                {"runId": "run_2", "status": "running"}
+            ]}
+        }));
+        assert_eq!(
+            state
+                .workflow_run_live("run_1")
+                .map(|run| run["status"].clone()),
+            Some(json!("stopped"))
+        );
+        assert!(state.workflow_run_resumable("run_1"));
+        assert!(!state.workflow_run_resumable("run_2"));
+        state.apply_deltas(&json!([
+            {"op": "state.updated", "patch": {"workflowRuns": {"revision": 2, "runs": [
+                {"runId": "run_1", "status": "running"}
+            ]}}}
+        ]));
+        assert!(!state.workflow_run_resumable("run_1"));
+        assert!(state.workflow_run_live("run_2").is_none());
     }
 }

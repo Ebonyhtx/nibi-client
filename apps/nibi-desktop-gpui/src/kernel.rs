@@ -966,6 +966,19 @@ impl KernelClient {
         )
     }
 
+    pub fn resume_workflow_run(
+        &self,
+        session_id: &str,
+        work_id: &str,
+        name: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut payload = json!({"workId": work_id});
+        if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+            payload["name"] = json!(name);
+        }
+        self.session_command(session_id, "resumeWorkflowRun", payload, "恢复工作流运行")
+    }
+
     pub fn list_workflow_runs(
         &self,
         workspace: &Path,
