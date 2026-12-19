@@ -38,7 +38,10 @@ pub struct PathEnv {
 impl PathEnv {
     pub fn from_process() -> Self {
         let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        #[cfg(windows)]
         let mut home = std::env::var(home_var).ok();
+        #[cfg(not(windows))]
+        let home = std::env::var(home_var).ok();
         #[cfg(windows)]
         {
             if home.as_deref().map(str::trim).is_none_or(str::is_empty)
