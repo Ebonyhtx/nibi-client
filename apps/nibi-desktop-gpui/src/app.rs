@@ -57,6 +57,7 @@ pub struct NibiDesktopApp {
     interaction_busy: Option<String>,
     interaction_answers: BTreeMap<String, Vec<String>>,
     snoozed_interactions: BTreeSet<String>,
+    attachments: Vec<PendingAttachment>,
     countdown_ticking: bool,
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
@@ -139,6 +140,7 @@ impl NibiDesktopApp {
             interaction_busy: None,
             interaction_answers: BTreeMap::new(),
             snoozed_interactions: BTreeSet::new(),
+            attachments: Vec::new(),
             countdown_ticking: false,
             status_notice: None,
             composer,
@@ -256,6 +258,7 @@ impl NibiDesktopApp {
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
+        self.attachments.clear();
         self.conversation_state = ConversationState::default();
         self.status_notice = None;
         self.kernel_status = KernelStatus::Starting;
@@ -322,6 +325,7 @@ impl NibiDesktopApp {
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
+        self.attachments.clear();
         self.status_notice = None;
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
@@ -518,6 +522,7 @@ impl NibiDesktopApp {
         self.interaction_busy = None;
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
+        self.attachments.clear();
         self.status_notice = None;
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
@@ -1099,9 +1104,51 @@ impl NibiDesktopApp {
         self.set_markdown(&markdown, cx);
     }
 
+    fn attach_files(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("选择要附加的文件".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    let mut changed = false;
+                    for path in paths {
+                        let attachment = PendingAttachment::from_path(path);
+                        if !app
+                            .attachments
+                            .iter()
+                            .any(|existing| existing.path == attachment.path)
+                        {
+                            app.attachments.push(attachment);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        app.status_notice = None;
+                        cx.notify();
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    app.status_notice = Some(format!("打开文件选择器失败：{error}"));
+                    cx.notify();
+                }
+                Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
     fn send_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() || self.sending {
+        if (text.is_empty() && self.attachments.is_empty()) || self.sending {
             return;
         }
         let target_session = self.selected_session.clone();
@@ -1125,6 +1172,11 @@ impl NibiDesktopApp {
         self.sending = true;
         self.status_notice = None;
         let text_for_clear = text.clone();
+        let attachment_refs: Vec<Value> = self
+            .attachments
+            .iter()
+            .map(PendingAttachment::to_ref)
+            .collect();
         let workspace = self.workspace.clone();
         let draft_model = if target_session.is_none() {
             self.draft_model.as_ref().map(|option| {
@@ -1144,16 +1196,21 @@ impl NibiDesktopApp {
                 .background_executor()
                 .spawn(async move {
                     match target_session {
-                        Some(session_id) => {
-                            client.send_text(&session_id, &text_for_call).map(|_| None)
-                        }
+                        Some(session_id) => client
+                            .send_text(&session_id, &text_for_call, &attachment_refs)
+                            .map(|_| None),
                         None => {
                             let selection =
                                 draft_model.as_ref().map(|(provider, model, thought)| {
                                     (provider.as_str(), model.as_str(), thought.as_str())
                                 });
                             client
-                                .create_session(&workspace_for_call, &text_for_call, selection)
+                                .create_session(
+                                    &workspace_for_call,
+                                    &text_for_call,
+                                    selection,
+                                    &attachment_refs,
+                                )
                                 .map(Some)
                         }
                     }
@@ -1176,6 +1233,7 @@ impl NibiDesktopApp {
                                     .update(cx, |state, cx| state.set_value("", window, cx));
                             }
                             app.status_notice = None;
+                            app.attachments.clear();
                             if let Some(session_id) = created_session {
                                 let title = session_title_from_input(&text_for_clear);
                                 if !app.sessions.iter().any(|session| session.id == session_id) {
@@ -1204,6 +1262,76 @@ impl NibiDesktopApp {
         })
         .detach();
         cx.notify();
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PendingAttachment {
+    path: PathBuf,
+    name: String,
+    mime: String,
+    bytes: u64,
+}
+
+impl PendingAttachment {
+    fn from_path(path: PathBuf) -> Self {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| path.display().to_string());
+        let mime = guess_mime(&path).to_owned();
+        Self {
+            path,
+            name,
+            mime,
+            bytes,
+        }
+    }
+
+    fn to_ref(&self) -> Value {
+        json!({
+            "ref": self.path.to_string_lossy(),
+            "fileName": self.name,
+            "mime": self.mime,
+            "bytes": self.bytes,
+        })
+    }
+
+    fn display_label(&self) -> String {
+        format!("{} · {}", self.name, format_bytes(self.bytes))
+    }
+}
+
+fn guess_mime(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" | "md" | "json" | "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "toml" | "yaml"
+        | "yml" | "html" | "css" | "csv" | "log" | "sh" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -1533,6 +1661,44 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let attachment_chips: Vec<AnyElement> = self
+            .attachments
+            .iter()
+            .enumerate()
+            .map(|(index, attachment)| {
+                let remove_id = format!("remove-attachment-{index}");
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.accent))
+                    .child(
+                        div()
+                            .max_w(px(260.))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(11.))
+                            .child(attachment.display_label()),
+                    )
+                    .child(
+                        Button::new(remove_id)
+                            .ghost()
+                            .compact()
+                            .label("×")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if index < this.attachments.len() {
+                                    this.attachments.remove(index);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
         let thought_levels = self.conversation_state.thought_levels();
         let current_thought = self.conversation_state.thought().to_owned();
         let current_mode = self.conversation_state.collaboration_mode();
@@ -2332,6 +2498,14 @@ impl Render for NibiDesktopApp {
                                         .when_some(model_picker_panel, |this, panel| {
                                             this.child(panel)
                                         })
+                                        .when(!attachment_chips.is_empty(), move |this| {
+                                            this.child(
+                                                h_flex()
+                                                    .flex_wrap()
+                                                    .gap_2()
+                                                    .children(attachment_chips),
+                                            )
+                                        })
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -2342,6 +2516,19 @@ impl Render for NibiDesktopApp {
                                                         .gap_1()
                                                         .items_center()
                                                         .min_w_0()
+                                                        .child(
+                                                            Button::new("attach-files")
+                                                                .ghost()
+                                                                .compact()
+                                                                .label("附件")
+                                                                .tooltip("添加附件")
+                                                                .disabled(sending || stopping)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.attach_files(cx);
+                                                                    },
+                                                                )),
+                                                        )
                                                         .child(
                                                             Button::new("model-picker")
                                                                 .ghost()
@@ -2498,10 +2685,27 @@ impl Render for NibiDesktopApp {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::path::Path;
 
     use serde_json::json;
 
-    use super::{auto_resolution_countdown, build_question_content, interaction_answer_key};
+    use super::{
+        auto_resolution_countdown, build_question_content, format_bytes, guess_mime,
+        interaction_answer_key,
+    };
+
+    #[test]
+    fn attachment_metadata_helpers() {
+        assert_eq!(guess_mime(Path::new("photo.PNG")), "image/png");
+        assert_eq!(guess_mime(Path::new("notes.md")), "text/plain");
+        assert_eq!(
+            guess_mime(Path::new("archive.bin")),
+            "application/octet-stream"
+        );
+        assert_eq!(format_bytes(999), "999 B");
+        assert_eq!(format_bytes(2048), "2 KB");
+        assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MB");
+    }
 
     #[test]
     fn builds_multi_select_question_content() {

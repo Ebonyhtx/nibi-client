@@ -185,16 +185,25 @@ impl KernelClient {
             .to_owned())
     }
 
-    pub fn send_text(&self, session_id: &str, text: &str) -> Result<Value, String> {
+    pub fn send_text(
+        &self,
+        session_id: &str,
+        text: &str,
+        attachments: &[Value],
+    ) -> Result<Value, String> {
+        let mut payload = json!({
+            "text": text,
+            "inputOrigin": "desktop",
+        });
+        if !attachments.is_empty() {
+            payload["attachments"] = json!(attachments);
+        }
         let command = json!({
             "commandId": fresh_command_id(),
             "clientId": CLIENT_ID,
             "sessionId": session_id,
             "type": "sendText",
-            "payload": {
-                "text": text,
-                "inputOrigin": "desktop",
-            },
+            "payload": payload,
             "issuedAt": now_millis(),
         });
         let ack = self.request("v4/command", command)?;
@@ -216,6 +225,7 @@ impl KernelClient {
         workspace: &Path,
         first_text: &str,
         model: Option<(&str, &str, &str)>,
+        attachments: &[Value],
     ) -> Result<String, String> {
         let mut first_input = json!({"text": first_text});
         if let Some((provider, model, thought)) = model {
@@ -224,6 +234,9 @@ impl KernelClient {
                 "modelId": model,
                 "options": {"reasoningLevel": thought},
             });
+        }
+        if !attachments.is_empty() {
+            first_input["attachments"] = json!(attachments);
         }
         let command = json!({
             "commandId": fresh_command_id(),
