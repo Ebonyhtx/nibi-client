@@ -23,8 +23,9 @@ use serde_json::{Value, json};
 use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
 use crate::kernel::{KernelClient, KernelEvent, default_workspace, recent_workspaces};
 use crate::model::{
-    ConversationState, EditableQuery, FileChangeDetail, SessionFilter, SessionSummary,
-    format_elapsed, parse_file_changes_report,
+    ConversationState, EditableQuery, FileChangeDetail, RewindPreviewView, SessionFilter,
+    SessionSummary, TurnChangeEntry, format_elapsed, parse_file_changes_report,
+    parse_rewind_preview,
 };
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
 use crate::providers::{self, ProviderEntry, ProviderTemplate};
@@ -64,6 +65,11 @@ pub struct NibiDesktopApp {
     changes_error: Option<String>,
     changes_selected: Option<u64>,
     changes_report: Vec<FileChangeDetail>,
+    rewind_preview: Option<RewindPreviewView>,
+    rewind_error: Option<String>,
+    rewind_confirm: bool,
+    rewinding: bool,
+    rewind_notice: Option<String>,
     provider_panel_open: bool,
     provider_loading: bool,
     provider_mutating: bool,
@@ -207,6 +213,11 @@ impl NibiDesktopApp {
             changes_error: None,
             changes_selected: None,
             changes_report: Vec::new(),
+            rewind_preview: None,
+            rewind_error: None,
+            rewind_confirm: false,
+            rewinding: false,
+            rewind_notice: None,
             provider_panel_open: false,
             provider_loading: false,
             provider_mutating: false,
@@ -296,6 +307,11 @@ impl NibiDesktopApp {
         self.changes_error = None;
         self.changes_selected = None;
         self.changes_report.clear();
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_confirm = false;
+        self.rewinding = false;
+        self.rewind_notice = None;
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -451,6 +467,11 @@ impl NibiDesktopApp {
         self.changes_error = None;
         self.changes_selected = None;
         self.changes_report.clear();
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_confirm = false;
+        self.rewinding = false;
+        self.rewind_notice = None;
         self.provider_loading = false;
         self.provider_mutating = false;
         self.kernel_status = KernelStatus::Starting;
@@ -528,6 +549,11 @@ impl NibiDesktopApp {
         self.changes_error = None;
         self.changes_selected = None;
         self.changes_report.clear();
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_confirm = false;
+        self.rewinding = false;
+        self.rewind_notice = None;
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
             self.status_notice = Some("Rust 内核未连接。".to_owned());
@@ -737,6 +763,11 @@ impl NibiDesktopApp {
         self.changes_error = None;
         self.changes_selected = None;
         self.changes_report.clear();
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_confirm = false;
+        self.rewinding = false;
+        self.rewind_notice = None;
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
             self.workspace.display()
@@ -1798,6 +1829,7 @@ impl NibiDesktopApp {
 
     fn toggle_changes_panel(&mut self, cx: &mut Context<Self>) {
         self.changes_panel_open = !self.changes_panel_open;
+        self.rewind_confirm = false;
         if self.changes_panel_open {
             self.changes_error = None;
             self.refresh_changes(None, cx);
@@ -1805,7 +1837,19 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn selected_change_entry(&self) -> Option<TurnChangeEntry> {
+        let selected = self.changes_selected?;
+        self.conversation_state
+            .turn_change_entries()
+            .into_iter()
+            .find(|entry| entry.row_id == selected)
+    }
+
     fn refresh_changes(&mut self, row_id: Option<u64>, cx: &mut Context<Self>) {
+        self.rewind_confirm = false;
+        self.rewind_preview = None;
+        self.rewind_error = None;
+        self.rewind_notice = None;
         if self.draft_mode {
             self.changes_loading = false;
             self.changes_selected = None;
@@ -1857,6 +1901,7 @@ impl NibiDesktopApp {
         let generation = self.kernel_generation;
         let target_row_id = entry.row_id;
         let target_entity_id = entry.entity_id.clone();
+        let can_rewind = entry.can_rewind;
         let selected_session = session_id.clone();
         self.changes_selected = Some(target_row_id);
         self.changes_loading = true;
@@ -1872,7 +1917,23 @@ impl NibiDesktopApp {
                         revision,
                         &epoch,
                     )?;
-                    Ok::<_, String>(parse_file_changes_report(&value))
+                    let report = parse_file_changes_report(&value);
+                    let mut preview = None;
+                    let mut preview_error = None;
+                    if can_rewind {
+                        match client.conversation_file_rewind_preview(
+                            &session_id,
+                            (target_row_id, target_entity_id.as_str()),
+                            revision,
+                            &epoch,
+                        ) {
+                            Ok(value) => preview = Some(parse_rewind_preview(&value)),
+                            Err(error) => {
+                                preview_error = Some(format!("读取回退预览失败：{error}"));
+                            }
+                        }
+                    }
+                    Ok::<_, String>((report, preview, preview_error))
                 })
                 .await;
             if let Some(entity) = this.upgrade() {
@@ -1885,13 +1946,129 @@ impl NibiDesktopApp {
                     }
                     app.changes_loading = false;
                     match result {
-                        Ok(report) => {
+                        Ok((report, preview, preview_error)) => {
                             app.changes_report = report;
+                            app.rewind_preview = preview;
+                            app.rewind_error = preview_error;
                             app.changes_error = None;
                         }
                         Err(error) => {
                             app.changes_report.clear();
                             app.changes_error = Some(format!("读取文件改动失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn request_rewind_files(&mut self, cx: &mut Context<Self>) {
+        if self.rewinding {
+            return;
+        }
+        let Some(preview) = self.rewind_preview.as_ref() else {
+            return;
+        };
+        if !preview.can_apply || preview.safe_files.is_empty() {
+            return;
+        }
+        let safe_count = preview.safe_files.len();
+        if !self.rewind_confirm {
+            self.rewind_confirm = true;
+            cx.notify();
+            return;
+        }
+        let Some(entry) = self
+            .selected_change_entry()
+            .filter(|entry| entry.can_rewind)
+        else {
+            self.rewind_confirm = false;
+            self.rewind_error = Some("当前选中的轮次不可回退，请刷新后重试。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(session_id) = self.selected_session.clone() else {
+            self.rewind_confirm = false;
+            self.rewind_error = Some("请先打开一个会话。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.rewind_confirm = false;
+            self.rewind_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let epoch = self
+            .conversation_state
+            .log_epoch
+            .clone()
+            .unwrap_or_default();
+        if epoch.is_empty() {
+            self.rewind_confirm = false;
+            self.rewind_error = Some("会话日志代际未知，请刷新后再试。".to_owned());
+            cx.notify();
+            return;
+        }
+        let revision = self.conversation_state.revision;
+        let generation = self.kernel_generation;
+        let target_row_id = entry.row_id;
+        let target_entity_id = entry.entity_id;
+        let selected_session = session_id.clone();
+        self.rewind_confirm = false;
+        self.rewinding = true;
+        self.rewind_error = None;
+        self.rewind_notice = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.apply_file_rewind(
+                        &session_id,
+                        (target_row_id, target_entity_id.as_str()),
+                        revision,
+                        &epoch,
+                    )
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session != Some(selected_session)
+                        || app.changes_selected != Some(target_row_id)
+                    {
+                        return;
+                    }
+                    app.rewinding = false;
+                    match result {
+                        Ok(value) => {
+                            if value["applied"].as_bool() == Some(true) {
+                                app.rewind_preview = None;
+                                app.rewind_error = None;
+                                app.rewind_notice = Some(format!(
+                                    "已回退 {safe_count} 个文件，可点击刷新查看最新状态。"
+                                ));
+                            } else {
+                                let response = value["response"]
+                                    .as_str()
+                                    .map(str::trim)
+                                    .unwrap_or_default();
+                                app.rewind_error = Some(if response.is_empty() {
+                                    "未应用回退：存在无法安全回退的文件。".to_owned()
+                                } else {
+                                    format!("未应用回退：{response}")
+                                });
+                                if !value["preview"].is_null() {
+                                    app.rewind_preview =
+                                        Some(parse_rewind_preview(&value["preview"]));
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            app.rewind_error = Some(format!("回退文件失败：{error}"));
                         }
                     }
                     cx.notify();
@@ -4299,6 +4476,8 @@ impl Render for NibiDesktopApp {
         let changes_panel: Option<AnyElement> = if self.changes_panel_open {
             let turn_changes = self.conversation_state.turn_change_entries();
             let selected = self.changes_selected;
+            let selected_entry = selected
+                .and_then(|row_id| turn_changes.iter().find(|entry| entry.row_id == row_id));
             let loading = self.changes_loading;
             let mut sections: Vec<AnyElement> = Vec::new();
             if let Some(error) = self.changes_error.clone() {
@@ -4445,6 +4624,217 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             }
+            if let Some(entry) = selected_entry {
+                if !entry.can_rewind {
+                    sections.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("此轮改动当前不可回退（运行中或已回退）。")
+                            .into_any_element(),
+                    );
+                } else {
+                    if let Some(error) = self.rewind_error.clone() {
+                        sections.push(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(palette.error))
+                                .child(error)
+                                .into_any_element(),
+                        );
+                    }
+                    if let Some(notice) = self.rewind_notice.clone() {
+                        sections.push(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(palette.success))
+                                .child(notice)
+                                .into_any_element(),
+                        );
+                    }
+                    if let Some(preview) = &self.rewind_preview {
+                        let rewinding = self.rewinding;
+                        let confirm = self.rewind_confirm;
+                        let mut rewind_rows: Vec<AnyElement> = Vec::new();
+                        let status = if preview.can_apply {
+                            "可应用"
+                        } else {
+                            "存在冲突"
+                        };
+                        rewind_rows.push(
+                            div()
+                                .font_bold()
+                                .text_size(px(12.))
+                                .child(format!("文件回退 · {status}"))
+                                .into_any_element(),
+                        );
+                        if !preview.safe_files.is_empty() {
+                            rewind_rows.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!("可安全回退 · {}", preview.safe_files.len()))
+                                    .into_any_element(),
+                            );
+                            for item in &preview.safe_files {
+                                rewind_rows.push(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(12.))
+                                                .child(item.path.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.success))
+                                                .child(item.action_label().to_owned()),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
+                        }
+                        if !preview.unsafe_files.is_empty() {
+                            rewind_rows.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!("无法安全回退 · {}", preview.unsafe_files.len()))
+                                    .into_any_element(),
+                            );
+                            for item in &preview.unsafe_files {
+                                let reason = item.reason_label().unwrap_or("无法回退").to_owned();
+                                let detail = match &item.message {
+                                    Some(message) if !message.trim().is_empty() => {
+                                        format!("{reason} · {}", message.trim())
+                                    }
+                                    _ => reason,
+                                };
+                                rewind_rows.push(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(12.))
+                                                .child(item.path.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.error))
+                                                .child(detail),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
+                        }
+                        if !preview.ignored_files.is_empty() {
+                            rewind_rows.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!("将忽略 · {}", preview.ignored_files.len()))
+                                    .into_any_element(),
+                            );
+                            for item in &preview.ignored_files {
+                                let reason = item.reason_label().unwrap_or("已忽略").to_owned();
+                                rewind_rows.push(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(12.))
+                                                .child(item.path.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(reason),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
+                        }
+                        if !preview.can_apply {
+                            rewind_rows.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("存在不安全或冲突项，无法直接应用回退。")
+                                    .into_any_element(),
+                            );
+                        }
+                        let apply_disabled =
+                            rewinding || !preview.can_apply || preview.safe_files.is_empty();
+                        let apply_label = if rewinding {
+                            "回退中…".to_owned()
+                        } else if confirm {
+                            format!("确认回退 {} 个文件", preview.safe_files.len())
+                        } else {
+                            format!("回退 {} 个文件", preview.safe_files.len())
+                        };
+                        let mut controls: Vec<AnyElement> = vec![
+                            Button::new("rewind-apply")
+                                .secondary()
+                                .compact()
+                                .label(apply_label)
+                                .disabled(apply_disabled)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.request_rewind_files(cx);
+                                }))
+                                .into_any_element(),
+                        ];
+                        if confirm {
+                            controls.push(
+                                Button::new("rewind-cancel")
+                                    .ghost()
+                                    .compact()
+                                    .label("取消")
+                                    .disabled(rewinding)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.rewind_confirm = false;
+                                        cx.notify();
+                                    }))
+                                    .into_any_element(),
+                            );
+                        }
+                        rewind_rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .children(controls)
+                                .into_any_element(),
+                        );
+                        sections.push(
+                            v_flex()
+                                .gap_1()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .children(rewind_rows)
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
             Some(
                 v_flex()
                     .gap_2()
@@ -4464,7 +4854,7 @@ impl Render for NibiDesktopApp {
                                     .secondary()
                                     .compact()
                                     .label("刷新")
-                                    .disabled(loading)
+                                    .disabled(loading || self.rewinding)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_changes(None, cx);
                                     })),

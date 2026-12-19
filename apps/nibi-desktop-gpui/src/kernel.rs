@@ -375,6 +375,47 @@ impl KernelClient {
         )
     }
 
+    pub fn conversation_file_rewind_preview(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        base_revision: u64,
+        base_log_epoch: &str,
+    ) -> Result<Value, String> {
+        let (row_id, entity_id) = target;
+        self.request(
+            "v4/conversation/fileRewindPreview",
+            json!({
+                "sessionId": session_id,
+                "target": {"rowId": row_id, "entityId": entity_id},
+                "baseRevision": base_revision,
+                "baseLogEpoch": base_log_epoch,
+            }),
+        )
+    }
+
+    pub fn apply_file_rewind(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        base_revision: u64,
+        base_log_epoch: &str,
+    ) -> Result<Value, String> {
+        let (row_id, entity_id) = target;
+        let command = json!({
+            "commandId": fresh_command_id(),
+            "clientId": CLIENT_ID,
+            "sessionId": session_id,
+            "baseRevision": base_revision,
+            "baseLogEpoch": base_log_epoch,
+            "type": "applyFileRewind",
+            "payload": {"target": {"rowId": row_id, "entityId": entity_id}},
+            "issuedAt": now_millis(),
+        });
+        let ack = self.command_ack(command, "回退文件")?;
+        Ok(ack["result"].clone())
+    }
+
     pub fn pause_goal(&self, session_id: &str) -> Result<Value, String> {
         self.session_command(session_id, "pauseGoal", json!({}), "暂停目标")
     }

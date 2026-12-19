@@ -192,6 +192,7 @@ pub struct TurnChangeEntry {
     pub additions: u64,
     pub deletions: u64,
     pub reverted: bool,
+    pub can_rewind: bool,
 }
 
 impl TurnChangeEntry {
@@ -277,6 +278,91 @@ pub fn parse_file_changes_report(value: &Value) -> Vec<FileChangeDetail> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewindFileEntry {
+    pub path: String,
+    pub action: String,
+    pub operation_count: u32,
+    pub tool_names: Vec<String>,
+    pub reason: Option<String>,
+    pub message: Option<String>,
+}
+
+impl RewindFileEntry {
+    pub fn action_label(&self) -> &str {
+        match self.action.as_str() {
+            "restore" => "恢复内容",
+            "delete" => "删除文件",
+            other if !other.is_empty() => other,
+            _ => "回退",
+        }
+    }
+
+    pub fn reason_label(&self) -> Option<&str> {
+        let reason = self.reason.as_deref()?;
+        Some(match reason {
+            "checkpoint_missing" => "缺少检查点",
+            "checkpoint_unreadable" => "检查点不可读",
+            "external_modified" => "文件已被外部修改",
+            "file_read_failed" => "读取文件失败",
+            "unsupported_checkpoint" => "不支持的回退检查点",
+            "bash_ignored" => "Shell 写入，未跟踪检查点",
+            other => other,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RewindPreviewView {
+    pub can_apply: bool,
+    pub safe_files: Vec<RewindFileEntry>,
+    pub unsafe_files: Vec<RewindFileEntry>,
+    pub ignored_files: Vec<RewindFileEntry>,
+}
+
+fn parse_rewind_entries(value: &Value) -> Vec<RewindFileEntry> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let path = item["path"].as_str()?.trim();
+                    if path.is_empty() {
+                        return None;
+                    }
+                    Some(RewindFileEntry {
+                        path: path.to_owned(),
+                        action: item["action"].as_str().unwrap_or_default().to_owned(),
+                        operation_count: item["operationCount"].as_u64().unwrap_or(0) as u32,
+                        tool_names: item["toolNames"]
+                            .as_array()
+                            .map(|names| {
+                                names
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        reason: item["reason"].as_str().map(str::to_owned),
+                        message: item["message"].as_str().map(str::to_owned),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn parse_rewind_preview(value: &Value) -> RewindPreviewView {
+    RewindPreviewView {
+        can_apply: value["canApply"].as_bool().unwrap_or(false),
+        safe_files: parse_rewind_entries(&value["safeFiles"]),
+        unsafe_files: parse_rewind_entries(&value["unsafeFiles"]),
+        ignored_files: parse_rewind_entries(&value["ignoredFiles"]),
+    }
 }
 
 #[derive(Debug, Default)]
@@ -773,6 +859,7 @@ impl ConversationState {
                     additions: changes["additions"].as_u64().unwrap_or(0),
                     deletions: changes["deletions"].as_u64().unwrap_or(0),
                     reverted: changes["state"].as_str() == Some("reverted"),
+                    can_rewind: row["actions"]["canRewindFiles"].as_bool() == Some(true),
                 })
             })
             .collect();
@@ -1363,6 +1450,7 @@ mod tests {
                 "rowId": 2,
                 "kind": "turnHeader",
                 "entityId": "turn-1",
+                "actions": {"canRewindFiles": true},
                 "fileChanges": {"files": 2, "additions": 7, "deletions": 1}
             }),
         );
@@ -1389,8 +1477,10 @@ mod tests {
         assert_eq!(entries[0].entity_id, "turn-2");
         assert!(entries[0].reverted);
         assert_eq!(entries[0].summary(), "1 个文件 · +3 −0 · 已回退");
+        assert!(!entries[0].can_rewind);
         assert_eq!(entries[1].row_id, 2);
         assert_eq!(entries[1].summary(), "2 个文件 · +7 −1");
+        assert!(entries[1].can_rewind);
 
         let details = parse_file_changes_report(&json!({
             "files": 2,
@@ -1418,5 +1508,37 @@ mod tests {
         assert!(details[1].tool_names.is_empty());
         assert_eq!(details[1].tools_label(), "写入 1 次");
         assert!(parse_file_changes_report(&json!({})).is_empty());
+
+        let preview = parse_rewind_preview(&json!({
+            "canApply": false,
+            "safeFiles": [
+                {"action": "restore", "operationCount": 2, "path": "src/app.rs", "toolNames": ["Edit"]},
+                {"action": "delete", "operationCount": 1, "path": "tmp.txt", "toolNames": ["Write"]}
+            ],
+            "unsafeFiles": [
+                {"path": "Cargo.lock", "reason": "external_modified", "operationCount": 1, "toolNames": ["Edit"], "message": "hash mismatch"}
+            ],
+            "ignoredFiles": [
+                {"path": "build/out", "reason": "bash_ignored", "operationCount": 1, "toolNames": ["Bash"]}
+            ]
+        }));
+        assert!(!preview.can_apply);
+        assert_eq!(preview.safe_files.len(), 2);
+        assert_eq!(preview.safe_files[0].action_label(), "恢复内容");
+        assert_eq!(preview.safe_files[1].action_label(), "删除文件");
+        assert_eq!(preview.unsafe_files.len(), 1);
+        assert_eq!(
+            preview.unsafe_files[0].reason_label(),
+            Some("文件已被外部修改")
+        );
+        assert_eq!(
+            preview.unsafe_files[0].message.as_deref(),
+            Some("hash mismatch")
+        );
+        assert_eq!(
+            preview.ignored_files[0].reason_label(),
+            Some("Shell 写入，未跟踪检查点")
+        );
+        assert!(parse_rewind_preview(&json!({})).safe_files.is_empty());
     }
 }

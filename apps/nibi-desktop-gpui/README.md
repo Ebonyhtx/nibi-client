@@ -35,7 +35,7 @@ cargo run
 - 顶栏「插件/MCP」面板读取 `mcp/list`（状态快照与「连接 MCP」）、`plugins/referenceCatalogWithCategory` 与 `skills/referenceCatalog`，展示 MCP 服务器状态/错误、插件启用态与能力数量、以及技能列表。
 - 输入框以 `/` 开头时展示 `workspace/readPresentation` 返回的斜杠命令目录（内置 `goal`/`workflow`/`compact`/`init` 与工作区自定义命令），按前缀过滤，点击填入命令名。
 - 顶栏「用量」面板在「本会话 / 近 7 天 / 近 30 天 / 全部」间切换，读取 `v4/conversation/usage` 与 `v4/usage/stats`，展示 Token / 缓存 / 请求 / 错误率 / 活跃天数以及模型与工具用量排行。
-- 顶栏「改动」面板汇总会话各轮的文件改动摘要（轮头 `fileChanges`），选中某一轮后读取 `v4/conversation/fileChanges` 展示逐文件增删行、写入次数/工具与补丁预览（长补丁截断提示）。
+- 顶栏「改动」面板汇总会话各轮的文件改动摘要（轮头 `fileChanges`），选中某一轮后读取 `v4/conversation/fileChanges` 展示逐文件增删行、写入次数/工具与补丁预览（长补丁截断提示）；可回退轮次同时读取 `v4/conversation/fileRewindPreview`，列出可安全回退 / 无法回退 / 将忽略的文件，并在二次确认后通过 `applyFileRewind` 仅回退文件（不改聊天记录）。
 - 内核进程退出或存储启动失败时，顶栏显示错误状态与「重连」按钮，重置本页会话状态并重新拉起内核。
 - 顶栏「Provider」面板读取 `nibi-rs provider list --json`（经本机 CLI 合并内置与个人规则），展示 Provider 状态/协议/模型清单；可从嵌入的内置模板目录（`config/provider/nibi-builtin.json`，37 个模板）按模板添加、通过 stdin 传递 API Key 更新密钥、设为默认（`provider use`）以及二段确认删除个人 Provider。
 - 尚待迁移：账号 overlay、产物面板、登录与远控。
