@@ -692,19 +692,37 @@ impl KernelClient {
         )
     }
 
-    pub fn pause_goal(&self, session_id: &str) -> Result<Value, String> {
-        self.session_command(session_id, "pauseGoal", json!({}), "暂停目标")
+    pub fn pause_goal(&self, session_id: &str, base_revision: u64) -> Result<Value, String> {
+        self.cas_session_command(
+            session_id,
+            "pauseGoal",
+            json!({}),
+            base_revision,
+            "暂停目标",
+        )
     }
 
-    pub fn resume_goal(&self, session_id: &str) -> Result<Value, String> {
-        self.session_command(session_id, "resumeGoal", json!({}), "恢复目标")
+    pub fn resume_goal(&self, session_id: &str, base_revision: u64) -> Result<Value, String> {
+        self.cas_session_command(
+            session_id,
+            "resumeGoal",
+            json!({}),
+            base_revision,
+            "恢复目标",
+        )
     }
 
-    pub fn send_queued_now(&self, session_id: &str, queue_item_id: &str) -> Result<Value, String> {
-        self.session_command(
+    pub fn send_queued_now(
+        &self,
+        session_id: &str,
+        queue_item_id: &str,
+        base_revision: u64,
+    ) -> Result<Value, String> {
+        self.cas_session_command(
             session_id,
             "sendQueuedNow",
             json!({"queueItemId": queue_item_id}),
+            base_revision,
             "立即发送队列项",
         )
     }
@@ -713,11 +731,13 @@ impl KernelClient {
         &self,
         session_id: &str,
         queue_item_id: &str,
+        base_revision: u64,
     ) -> Result<Value, String> {
-        self.session_command(
+        self.cas_session_command(
             session_id,
             "deleteQueueItem",
             json!({"queueItemId": queue_item_id}),
+            base_revision,
             "删除队列项",
         )
     }
@@ -741,24 +761,46 @@ impl KernelClient {
         session_id: &str,
         queue_item_id: &str,
         before_queue_item_id: Option<&str>,
+        base_revision: u64,
     ) -> Result<Value, String> {
-        self.session_command(
+        self.cas_session_command(
             session_id,
             "reorderQueueItem",
             json!({
                 "queueItemId": queue_item_id,
                 "beforeQueueItemId": before_queue_item_id,
             }),
+            base_revision,
             "调整队列顺序",
         )
     }
 
-    pub fn set_auto_drain(&self, session_id: &str, auto_drain: bool) -> Result<Value, String> {
-        self.session_command(
+    pub fn set_auto_drain(
+        &self,
+        session_id: &str,
+        auto_drain: bool,
+        base_revision: u64,
+    ) -> Result<Value, String> {
+        self.cas_session_command(
             session_id,
             "setAutoDrain",
             json!({"autoDrain": auto_drain}),
+            base_revision,
             "切换自动发送",
+        )
+    }
+
+    pub fn send_goal_command(
+        &self,
+        session_id: &str,
+        objective: &str,
+        display_text: &str,
+    ) -> Result<Value, String> {
+        self.session_command(
+            session_id,
+            "sendGoalCommand",
+            json!({"text": objective, "displayText": display_text}),
+            "发送目标",
         )
     }
 

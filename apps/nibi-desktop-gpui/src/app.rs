@@ -27,7 +27,10 @@ use crate::artifact_data::{
 };
 use crate::artifact_preview::load_artifact_preview as load_workflow_artifact_preview;
 use crate::attachments::{AttachmentPreview, load_preview as load_attachment_preview};
-use crate::commands::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
+use crate::commands::{
+    SlashCommand, VisibleSlashCommand, filter_slash_commands, parse_slash_commands,
+    parse_visible_slash_command, slash_query,
+};
 use crate::debug::{ChildProcessEntry, SessionDebug, parse_child_processes, parse_session_debug};
 use crate::files::{self, FileEntry, FilePreview};
 use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace_hook_admission};
@@ -1799,14 +1802,14 @@ impl NibiDesktopApp {
     }
 
     fn pause_goal(&mut self, cx: &mut Context<Self>) {
-        self.run_config_command("暂停目标", cx, |client, session_id, _revision| {
-            client.pause_goal(&session_id)
+        self.run_config_command("暂停目标", cx, |client, session_id, revision| {
+            client.pause_goal(&session_id, revision)
         });
     }
 
     fn resume_goal(&mut self, cx: &mut Context<Self>) {
-        self.run_config_command("恢复目标", cx, |client, session_id, _revision| {
-            client.resume_goal(&session_id)
+        self.run_config_command("恢复目标", cx, |client, session_id, revision| {
+            client.resume_goal(&session_id, revision)
         });
     }
 
@@ -1814,8 +1817,8 @@ impl NibiDesktopApp {
         self.run_config_command(
             "立即发送队列项",
             cx,
-            move |client, session_id, _revision| {
-                client.send_queued_now(&session_id, &queue_item_id)
+            move |client, session_id, revision| {
+                client.send_queued_now(&session_id, &queue_item_id, revision)
             },
         );
     }
@@ -1824,8 +1827,8 @@ impl NibiDesktopApp {
         self.run_config_command(
             "删除队列项",
             cx,
-            move |client, session_id, _revision| {
-                client.delete_queue_item(&session_id, &queue_item_id)
+            move |client, session_id, revision| {
+                client.delete_queue_item(&session_id, &queue_item_id, revision)
             },
         );
     }
@@ -1839,11 +1842,12 @@ impl NibiDesktopApp {
         self.run_config_command(
             "调整队列顺序",
             cx,
-            move |client, session_id, _revision| {
+            move |client, session_id, revision| {
                 client.reorder_queue_item(
                     &session_id,
                     &queue_item_id,
                     before_queue_item_id.as_deref(),
+                    revision,
                 )
             },
         );
@@ -1853,7 +1857,9 @@ impl NibiDesktopApp {
         self.run_config_command(
             "切换自动发送",
             cx,
-            move |client, session_id, _revision| client.set_auto_drain(&session_id, auto_drain),
+            move |client, session_id, revision| {
+                client.set_auto_drain(&session_id, auto_drain, revision)
+            },
         );
     }
 
@@ -5018,6 +5024,137 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    fn dispatch_visible_slash_command(
+        &mut self,
+        text: String,
+        action: VisibleSlashCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_session = self.selected_session.clone();
+        match &action {
+            VisibleSlashCommand::EmptyGoal => {
+                self.status_notice = Some("请在 /goal 后填写目标文本。".to_owned());
+                cx.notify();
+                return;
+            }
+            VisibleSlashCommand::UnsupportedGoal { action } => {
+                self.status_notice = Some(format!(
+                    "暂不支持 /goal {action}；可使用目标暂停/恢复按钮。"
+                ));
+                cx.notify();
+                return;
+            }
+            VisibleSlashCommand::Compact | VisibleSlashCommand::ResumeGoal
+                if target_session.is_none() =>
+            {
+                self.status_notice =
+                    Some("请先打开发送过消息的会话，再执行该斜杠命令。".to_owned());
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+        if target_session.is_none() && !self.draft_mode {
+            self.status_notice = Some("请先选择一个会话，或新建任务。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        if !matches!(self.kernel_status, KernelStatus::Ready) {
+            self.status_notice = Some("Rust 内核尚未就绪。".to_owned());
+            cx.notify();
+            return;
+        }
+        let generation = self.kernel_generation;
+        let base_revision = self.conversation_state.revision;
+        let workspace = self.workspace.clone();
+        let failure_prefix = match &action {
+            VisibleSlashCommand::Compact => "压缩上下文",
+            VisibleSlashCommand::ResumeGoal => "恢复目标",
+            _ => "发送目标",
+        };
+        let text_for_clear = text;
+        self.sending = true;
+        self.status_notice = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let text_for_call = text_for_clear.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match action {
+                        VisibleSlashCommand::Compact => {
+                            let session_id = target_session
+                                .ok_or_else(|| "缺少会话，无法压缩上下文。".to_owned())?;
+                            client.compact_session(&session_id)?;
+                            Ok::<_, String>(None)
+                        }
+                        VisibleSlashCommand::ResumeGoal => {
+                            let session_id =
+                                target_session.ok_or_else(|| "缺少会话。".to_owned())?;
+                            client.resume_goal(&session_id, base_revision)?;
+                            Ok(None)
+                        }
+                        VisibleSlashCommand::SendGoal {
+                            objective,
+                            display_text,
+                        } => {
+                            if let Some(session_id) = target_session {
+                                client.send_goal_command(&session_id, &objective, &display_text)?;
+                                Ok(None)
+                            } else {
+                                let session_id = client.create_empty_session(&workspace)?;
+                                if let Err(error) =
+                                    client.send_goal_command(&session_id, &objective, &display_text)
+                                {
+                                    let _ = client.delete_session(&session_id);
+                                    return Err(error);
+                                }
+                                Ok(Some(session_id))
+                            }
+                        }
+                        VisibleSlashCommand::EmptyGoal
+                        | VisibleSlashCommand::UnsupportedGoal { .. } => Ok(None),
+                    }
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity
+                    .update_in(cx, |app, window, cx| {
+                        if app.kernel_generation != generation {
+                            return;
+                        }
+                        app.sending = false;
+                        match result {
+                            Ok(created_session) => {
+                                let current = app.composer.read(cx).value().trim().to_string();
+                                if current == text_for_call {
+                                    app.composer.update(cx, |state, cx| {
+                                        state.set_value("", window, cx);
+                                    });
+                                }
+                                app.status_notice = None;
+                                if let Some(session_id) = created_session {
+                                    app.activate_session(session_id, cx);
+                                }
+                            }
+                            Err(error) => {
+                                app.status_notice = Some(format!("{failure_prefix}失败：{error}"));
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn attach_files(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -5074,6 +5211,18 @@ impl NibiDesktopApp {
             && !is_queue_edit)
             || self.sending
         {
+            return;
+        }
+        if edit_target.is_none()
+            && queue_edit_id.is_none()
+            && self.attachments.is_empty()
+            && self
+                .conversation_state
+                .pending_shared_context_id()
+                .is_none()
+            && let Some(action) = parse_visible_slash_command(&text, false)
+        {
+            self.dispatch_visible_slash_command(text, action, window, cx);
             return;
         }
         let target_session = self.selected_session.clone();

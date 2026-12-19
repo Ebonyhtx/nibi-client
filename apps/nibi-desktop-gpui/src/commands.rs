@@ -45,6 +45,74 @@ pub fn parse_slash_commands(value: &Value) -> Vec<SlashCommand> {
         .unwrap_or_default()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VisibleSlashCommand {
+    Compact,
+    SendGoal {
+        objective: String,
+        display_text: String,
+    },
+    ResumeGoal,
+    EmptyGoal,
+    UnsupportedGoal {
+        action: String,
+    },
+}
+
+/// 识别 v4 可见斜杠命令（`/compact`、`/compress`、`/goal`、`/target`）。
+/// 有附件或上下文附件时返回 None，让输入按普通消息发送。
+pub fn parse_visible_slash_command(
+    content: &str,
+    has_attachments: bool,
+) -> Option<VisibleSlashCommand> {
+    if has_attachments {
+        return None;
+    }
+    let display_text = content.trim();
+    if !display_text.starts_with('/') {
+        return None;
+    }
+    let body = &display_text[1..];
+    let mut parts = body.splitn(2, char::is_whitespace);
+    let command = parts.next()?.to_ascii_lowercase();
+    let args = parts.next().unwrap_or_default().trim();
+    if command == "compact" || command == "compress" {
+        return Some(VisibleSlashCommand::Compact);
+    }
+    if command != "goal" && command != "target" {
+        return None;
+    }
+    if args.is_empty() {
+        return Some(VisibleSlashCommand::EmptyGoal);
+    }
+    let action = args
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if action == "resume" {
+        return Some(VisibleSlashCommand::ResumeGoal);
+    }
+    if matches!(action.as_str(), "pause" | "clear" | "show") {
+        return Some(VisibleSlashCommand::UnsupportedGoal { action });
+    }
+    let objective = if action == "replace" {
+        args.strip_prefix(args.split_whitespace().next().unwrap_or_default())
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    } else {
+        args.to_owned()
+    };
+    if objective.is_empty() {
+        return Some(VisibleSlashCommand::EmptyGoal);
+    }
+    Some(VisibleSlashCommand::SendGoal {
+        objective,
+        display_text: display_text.to_owned(),
+    })
+}
+
 /// 输入处于「正在键入命令名」阶段时返回当前查询（`/` 之后、首个空白之前）；
 /// 已经输入参数或不是斜杠开头时返回 None。
 pub fn slash_query(input: &str) -> Option<&str> {
@@ -71,7 +139,10 @@ pub fn filter_slash_commands<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{SlashCommand, filter_slash_commands, parse_slash_commands, slash_query};
+    use super::{
+        SlashCommand, VisibleSlashCommand, filter_slash_commands, parse_slash_commands,
+        parse_visible_slash_command, slash_query,
+    };
     use serde_json::json;
 
     #[test]
@@ -131,5 +202,52 @@ mod tests {
             .collect();
         assert_eq!(co, vec!["compact"]);
         assert!(filter_slash_commands(&commands, "zzz").is_empty());
+    }
+
+    #[test]
+    fn parses_visible_goal_and_compact_slash_commands() {
+        assert_eq!(
+            parse_visible_slash_command("/compact", false),
+            Some(VisibleSlashCommand::Compact)
+        );
+        assert_eq!(
+            parse_visible_slash_command("/compress now", false),
+            Some(VisibleSlashCommand::Compact)
+        );
+        assert_eq!(parse_visible_slash_command("/compact", true), None);
+        assert_eq!(
+            parse_visible_slash_command("/goal ship it", false),
+            Some(VisibleSlashCommand::SendGoal {
+                objective: "ship it".to_owned(),
+                display_text: "/goal ship it".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_visible_slash_command("/TARGET replace finish docs", false),
+            Some(VisibleSlashCommand::SendGoal {
+                objective: "finish docs".to_owned(),
+                display_text: "/TARGET replace finish docs".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_visible_slash_command("/goal", false),
+            Some(VisibleSlashCommand::EmptyGoal)
+        );
+        assert_eq!(
+            parse_visible_slash_command("/goal replace", false),
+            Some(VisibleSlashCommand::EmptyGoal)
+        );
+        assert_eq!(
+            parse_visible_slash_command("/goal resume", false),
+            Some(VisibleSlashCommand::ResumeGoal)
+        );
+        assert_eq!(
+            parse_visible_slash_command("/goal pause", false),
+            Some(VisibleSlashCommand::UnsupportedGoal {
+                action: "pause".to_owned()
+            })
+        );
+        assert_eq!(parse_visible_slash_command("/custom arg", false), None);
+        assert_eq!(parse_visible_slash_command("hello /goal x", false), None);
     }
 }

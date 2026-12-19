@@ -35,7 +35,8 @@ cargo run
 - 输入区底部显示上下文占用、目标状态/轮次与计划完成度（读取快照 `usage` / `goal` / `plan` 并随 `state.updated` 增量更新）；点击上下文占用可展开上下文明细面板，展示 `contextWindow.breakdown` 各来源占比（消息 / 系统提示 / 技能 / 工具定义 / MCP 工具等）与 `cache.hitRate` 缓存命中率。目标存在时在输入区上方展示完整目标文本、状态、轮次与用时，计划存在时展示逐项清单（已完成 / 进行中 / 待办）。输入区上方还显示会话级错误（`control.lastError`）与模型接口重试进度（`control.apiRetry`），以及后台任务列表（`backgroundWorks`，含停滞标记与 `cancelBackgroundWork` 取消）；后台命令项可展开读取 `v4/conversation/backgroundBashOutput` 展示输出尾窗（含截断标记与输出文件路径）。
 - 运行中产生的发送队列显示在输入区上方：逐项编辑（`editQueueItem`，把队列项载入输入框并在保存时更新排队内容）、上移/下移（`reorderQueueItem`）、立即发送（`sendQueuedNow`）、删除（`deleteQueueItem`）以及暂停/恢复自动发送（`setAutoDrain`）。
 - 顶栏「插件/MCP」面板读取 `mcp/list`（状态快照与「连接 MCP」）、`plugins/referenceCatalogWithCategory` 与 `skills/referenceCatalog`，展示 MCP 服务器状态/错误、插件启用态与能力数量、以及技能列表。
-- 输入框以 `/` 开头时展示 `workspace/readPresentation` 返回的斜杠命令目录（内置 `goal`/`workflow`/`compact`/`init` 与工作区自定义命令），按前缀过滤，点击填入命令名。
+- 输入框以 `/` 开头时展示 `workspace/readPresentation` 返回的斜杠命令目录（内置 `goal`/`workflow`/`compact`/`init` 与工作区自定义命令），按前缀过滤，点击填入命令名；发送 `/compact`（或 `/compress`）走 `compact` 命令，`/goal <目标>` / `/target <目标>` 走 `sendGoalCommand`（支持 `replace` 前缀；草稿态会先建空会话再发送并切到新会话；`/goal resume` 走 `resumeGoal`，空目标与 `pause`/`clear`/`show` 给出提示）。
+- 目标与队列类 CAS 命令（`pauseGoal` / `resumeGoal` / `sendQueuedNow` / `deleteQueueItem` / `reorderQueueItem` / `setAutoDrain` / `switchModelConfig` / `switchCollaborationMode`）在信封中携带当前 `baseRevision`。
 - 顶栏「用量」面板在「本会话 / 近 7 天 / 近 30 天 / 全部」间切换，读取 `v4/conversation/usage` 与 `v4/usage/stats`，展示 Token / 缓存 / 请求 / 错误率 / 活跃天数以及模型与工具用量排行。
 - 顶栏「改动」面板汇总会话各轮的文件改动摘要（轮头 `fileChanges`），选中某一轮后读取 `v4/conversation/fileChanges` 展示逐文件增删行、写入次数/工具与补丁预览（长补丁截断提示）；可回退轮次同时读取 `v4/conversation/fileRewindPreview`，列出可安全回退 / 无法回退 / 将忽略的文件，并在二次确认后通过 `applyFileRewind` 仅回退文件（不改聊天记录）。
 - 设置面板的「存储清理…」打开存储清理面板：通过 `v4/storage/sessionData/measure` 测量当前工作区会话存储（含后代会话）与工作区记忆占用，默认勾选非运行中且有字节的会话与有字节的目录（运行中会话不可勾选）；经二次确认后调用 `v4/storage/sessionData/purge` 永久删除所选数据，并展示释放字节数、内核保留项（运行中/被引用）与失败项。
