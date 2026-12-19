@@ -134,12 +134,7 @@ pub struct Palette {
 }
 
 fn config_path() -> Option<PathBuf> {
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE")
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(PathBuf::from(home).join(".nibi/v2/gpui-desktop.json"))
+    crate::paths::ShellPaths::resolve().map(|paths| paths.theme_file())
 }
 
 pub fn load_theme() -> ThemeKind {

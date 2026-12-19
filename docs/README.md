@@ -19,6 +19,8 @@
 
 - [GPUI 原生壳（feat/gpui-desktop）](../apps/nibi-desktop-gpui/README.md)
 - [GPUI 桌面端迁移实施计划](desktop/gpui-desktop-migration-plan.md)：协议覆盖缺口、Host 服务清单、Phase 0–4 与验收矩阵
+- [GPUI 原生壳统一路径解析](desktop/gpui-shell-paths.md)：`ShellPaths`、`NIBI_*` 环境变量与旧 `dataBaseDir` bootstrap 映射
+- [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
 - [开发运行（Electron）](desktop/dev-runtime.md)
 - [可配置数据目录（Electron）](desktop/configurable-data-directory.md)
 - [Deep link](desktop/dev-deep-link.md)

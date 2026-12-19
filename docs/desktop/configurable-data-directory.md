@@ -1,6 +1,6 @@
 # 可配置数据存储目录
 
-> 适用范围：仅适用于 Electron 桌面壳（`packages/desktop` + Host）。GPUI 原生壳尚未接入 `dataBaseDir` 迁移，主题/设置/任务索引/模型仍固定用户家目录 `~/.nibi/v2`，仅凭据探测读取 `NIBI_DATA_BASE_DIR`；统一方案见 `docs/desktop/gpui-desktop-migration-plan.md` W0-02。
+> 适用范围：Electron 桌面壳（`packages/desktop` + Host）的完整迁移流程与 UI。GPUI 原生壳已在 W0-02 接入统一路径解析（`docs/desktop/gpui-shell-paths.md`）：`setting.json` 锚定 `NIBI_SETTINGS_DIR`/家目录，`NIBI_DATA_BASE_DIR` 与旧 `setting.json.dataBaseDir` bootstrap 映射到 `<dataBaseDir>/.nibi/v2`（主题/任务索引/Provider 配置/凭据），缺失的是设置页里的数据目录迁移与确认 UI（Phase 1/2）。
 
 ## 概述
 

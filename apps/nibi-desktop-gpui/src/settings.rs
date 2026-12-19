@@ -1,4 +1,4 @@
-//! 原生壳读取与写回 `~/.nibi/v2/setting.json` 的少量偏好。
+//! 原生壳读取与写回 `setting.json`（路径由 `paths::ShellPaths` 解析）的少量偏好。
 //!
 //! 反向请求每次都会重新读取 setting.json，因此写回后新会话与回复语言立即生效；
 //! AskUserQuestion 自动结束开关与完整保留模型 I/O 开关另外通知内核刷新偏好。
@@ -114,12 +114,7 @@ fn set_field(map: &mut Map<String, Value>, key: &str, value: Option<Value>) {
 }
 
 fn config_path() -> Option<PathBuf> {
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE")
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(PathBuf::from(home).join(".nibi/v2/setting.json"))
+    crate::paths::ShellPaths::resolve().map(|paths| paths.settings_file())
 }
 
 fn read_value(path: &PathBuf) -> Option<Value> {

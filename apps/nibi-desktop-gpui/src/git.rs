@@ -389,11 +389,7 @@ fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PAGER", "cat");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.creation_flags(0x0800_0000);
-    }
+    crate::platform::hide_console(&mut command);
     let output = command
         .output()
         .map_err(|error| format!("无法运行 git：{error}"))?;

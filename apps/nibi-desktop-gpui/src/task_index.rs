@@ -1,6 +1,6 @@
 //! 原生壳本地会话任务索引：归档与置顶状态（不影响内核会话存储）。
 //!
-//! 状态保存在 `~/.nibi/v2/gpui-task-index.json`。归档会话在「全部 / 运行中 / 待交互」
+//! 状态保存在 `config_dir/gpui-task-index.json`（路径由 `paths::ShellPaths` 解析）。归档会话在「全部 / 运行中 / 待交互」
 //! 视图中隐藏，只在「归档」筛选下显示；置顶会话在普通视图中排在前面。
 
 use std::collections::BTreeSet;
@@ -116,12 +116,7 @@ fn parse_set(value: &Value) -> BTreeSet<String> {
 }
 
 fn config_path() -> Option<PathBuf> {
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE")
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(PathBuf::from(home).join(".nibi/v2/gpui-task-index.json"))
+    crate::paths::ShellPaths::resolve().map(|paths| paths.task_index_file())
 }
 
 #[cfg(test)]

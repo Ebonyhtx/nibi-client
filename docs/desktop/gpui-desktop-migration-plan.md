@@ -166,9 +166,9 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
 |---|---|---|---|---|
 | W0-01 | 拆分 `app.rs` 与 Host façade | `app/`、`host/` 模块落地；应用状态/动作/渲染分离；Host facade 与事件总线可测 | — | [ ] |
-| W0-02 | 统一数据目录与路径解析 | 新增路径模块；主题/设置/任务索引/模型/账号探测统一遵守 `NIBI_STORAGE_DIR`/`NIBI_DATA_BASE_DIR`/`NIBI_SETTINGS_DIR`（兼容 Electron `dataBaseDir` bootstrap 映射）；含迁移/回退测试 | W0-01 | [ ] |
-| W0-03 | 内核随包发现与布局 | 优先解析 exe 旁 `resources/rust-kernel/nibi-rs[.exe]`；开发模式回退源码树/PATH；发布布局文档化 | — | [ ] |
-| W0-04 | Windows GUI 形态与进程隐藏 | `windows_subsystem="windows"`；嵌入图标/版本资源；`set_app_identity`/AUMID；所有子进程 `CREATE_NO_WINDOW`（含内核） | — | [ ] |
+| W0-02 | 统一数据目录与路径解析 | 新增路径模块；主题/设置/任务索引/模型/账号探测统一遵守 `NIBI_STORAGE_DIR`/`NIBI_DATA_BASE_DIR`/`NIBI_SETTINGS_DIR`（兼容 Electron `dataBaseDir` bootstrap 映射）；含迁移/回退测试 | W0-01 | [x] |
+| W0-03 | 内核随包发现与布局 | 优先解析 exe 旁 `resources/rust-kernel/nibi-rs[.exe]`；开发模式回退源码树/PATH；发布布局文档化 | — | [x] |
+| W0-04 | Windows GUI 形态与进程隐藏 | `windows_subsystem="windows"`；嵌入图标/版本资源；`set_app_identity`/AUMID；所有子进程 `CREATE_NO_WINDOW`（含内核） | — | [x] |
 | W0-05 | 单实例、deep link、文件关联 | 命名互斥量/本地 IPC 第二实例转交；`nibi://` 冷/热启动路由；打开文件夹/文件 argv 解析；安装器注册占位 | W0-04 | [ ] |
 | W0-06 | 优雅退出与进程清理 | `on_app_quit` 异步清理；协议关闭/等待子进程/超时 kill；覆盖 Windows 关机、macOS Cmd+Q、Linux 退出路径 | W0-04 | [ ] |
 | W0-07 | 日志与崩溃基础 | 内核 stderr 落日志文件；日志目录/保留/脱敏；panic/崩溃捕获钩子；导出日志入口 | W0-02 | [ ] |
@@ -176,7 +176,7 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | W0-09 | 流式渲染与滚动性能 | 每帧合并增量渲染；长会话不全量重建；用户上翻时保持位置；性能基准入 CI | — | [ ] |
 | W0-10 | fake-kernel 契约测试 | fake `nibi-rs app-server --stdio` fixture：帧/分片/增量/分页/反向请求/CAS/取消/崩溃重连 | W0-01 | [ ] |
 | W0-11 | CI 三平台与依赖门禁 | Windows/macOS/Linux `fmt/clippy/test --locked`；`cargo deny/audit`；GPUI CI path filter 加入 kernel 协议/共享契约；`test-support` 仅 dev-dependency | — | [ ] |
-| W0-12 | WebView2 可行性 spike | 时间盒验证 GPUI + WebView2：z-order/尺寸/焦点/DPI/IME/IPC 隔离；输出可集成或替代方案结论 | — | [ ] |
+| W0-12 | WebView2 可行性 spike | 时间盒验证 GPUI + WebView2：z-order/尺寸/焦点/DPI/IME/IPC 隔离；输出可集成或替代方案结论 | — | [x] |
 
 **Phase 0 退出门禁 G0**
 
@@ -424,3 +424,5 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 |---|---|---|
 | 2026-12-20 | 完成三路只读审计并落盘本计划 | 基线 `fc06f8a6`；详见第 2 节 |
 | 2026-12-20 | 同步文档与记忆漂移审计 | 修正 README/架构/parity/desktop 文档中的过期声明（Build 命令、数据目录、范围说明、parity 事实）；文档死链 0；记忆 335 条断链 0 |
+| 2026-12-20 | W0-12 WebView2 spike 完成 | 结论：GPUI `NativeView` 仅 macOS；`Window` 实现 `HasWindowHandle` 可取 HWND，推荐子 HWND 嵌入（webview2-com/wry），airspace 需弹层隐藏策略；见 `docs/desktop/webview2-spike.md` |
+| 2026-12-20 | W0-02/03/04 完成 | 新增 `src/paths.rs`（`ShellPaths`，统一 `NIBI_*` 与 `dataBaseDir` bootstrap 映射，6 组路径单测）；内核发现优先 `resources/rust-kernel`；release `windows_subsystem`、图标/版本资源、AUMID、子进程 `CREATE_NO_WINDOW`；`cargo fmt/clippy/test` 通过（99 passed / 3 ignored） |

@@ -96,7 +96,10 @@ pub struct KernelClient {
 impl KernelClient {
     pub fn spawn(workspace: &Path) -> Result<Arc<Self>, String> {
         let binary = find_kernel_binary();
-        let mut child = Command::new(&binary)
+        let mut command = Command::new(&binary);
+        crate::paths::apply_child_env(&mut command);
+        crate::platform::hide_console(&mut command);
+        let mut child = command
             .args(["app-server", "--stdio", "--surface", "desktop"])
             .current_dir(workspace)
             .stdin(Stdio::piped())
@@ -1526,12 +1529,7 @@ pub fn recent_workspaces(current: &Path) -> Vec<PathBuf> {
 }
 
 fn read_settings_json() -> Option<Value> {
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE")
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    let path = PathBuf::from(home).join(".nibi/v2/setting.json");
+    let path = crate::paths::ShellPaths::resolve()?.settings_file();
     let metadata = std::fs::metadata(&path).ok()?;
     if metadata.len() > 4 * 1024 * 1024 {
         return None;
@@ -1601,6 +1599,7 @@ fn fresh_command_id() -> String {
 pub(crate) fn run_provider_cli(args: &[&str], stdin_line: Option<&str>) -> Result<String, String> {
     let binary = find_kernel_binary();
     let mut command = Command::new(&binary);
+    crate::paths::apply_child_env(&mut command);
     command.arg("provider").args(args);
     command.stdin(if stdin_line.is_some() {
         Stdio::piped()
@@ -1608,11 +1607,7 @@ pub(crate) fn run_provider_cli(args: &[&str], stdin_line: Option<&str>) -> Resul
         Stdio::null()
     });
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.creation_flags(0x0800_0000);
-    }
+    crate::platform::hide_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("启动 provider CLI 失败：{error}"))?;
@@ -1647,16 +1642,13 @@ pub(crate) fn run_provider_cli(args: &[&str], stdin_line: Option<&str>) -> Resul
 pub(crate) fn start_login_process() -> Result<LoginProcess, String> {
     let binary = find_kernel_binary();
     let mut command = Command::new(&binary);
+    crate::paths::apply_child_env(&mut command);
     command.args(["login", "--no-browser", "--json"]);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.creation_flags(0x0800_0000);
-    }
+    crate::platform::hide_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("启动登录进程失败（{}）：{error}", binary.display()))?;
@@ -1794,16 +1786,13 @@ pub(crate) fn start_login_process() -> Result<LoginProcess, String> {
 pub(crate) fn logout_nibi_cli() -> Result<String, String> {
     let binary = find_kernel_binary();
     let mut command = Command::new(&binary);
+    crate::paths::apply_child_env(&mut command);
     command.args(["logout", "--json"]);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.creation_flags(0x0800_0000);
-    }
+    crate::platform::hide_console(&mut command);
     let output = command
         .output()
         .map_err(|error| format!("启动退出登录失败：{error}"))?;
@@ -1824,18 +1813,65 @@ pub(crate) fn logout_nibi_cli() -> Result<String, String> {
     }
 }
 
-fn find_kernel_binary() -> PathBuf {
-    if let Some(configured) = std::env::var_os("NIBI_KERNEL_BIN") {
-        return PathBuf::from(configured);
-    }
-    let name = if cfg!(windows) {
+fn kernel_executable_name() -> &'static str {
+    if cfg!(windows) {
         "nibi-rs.exe"
     } else {
         "nibi-rs"
-    };
-    for root in search_roots() {
+    }
+}
+
+/// 发布/随包布局：`<exe 目录>/resources/rust-kernel/nibi-rs[.exe]`
+/// （macOS 额外检查 `.app/Contents/Resources/rust-kernel`）。
+pub(crate) fn bundled_kernel_candidates(exe_dir: &Path) -> Vec<PathBuf> {
+    let name = kernel_executable_name();
+    let bundled = exe_dir.join("resources").join("rust-kernel").join(name);
+    #[cfg(not(target_os = "macos"))]
+    {
+        vec![bundled]
+    }
+    #[cfg(target_os = "macos")]
+    {
+        vec![
+            bundled,
+            exe_dir
+                .join("..")
+                .join("Resources")
+                .join("rust-kernel")
+                .join(name),
+        ]
+    }
+}
+
+fn find_kernel_binary() -> PathBuf {
+    let configured = std::env::var_os("NIBI_KERNEL_BIN");
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let cwd = std::env::current_dir().ok();
+    resolve_kernel_binary(configured.as_deref(), exe_dir.as_deref(), cwd.as_deref())
+}
+
+/// 优先级：`NIBI_KERNEL_BIN` → 随包 `resources/rust-kernel` → 源码树 `kernel/target/{release,debug}` → PATH。
+fn resolve_kernel_binary(
+    configured: Option<&std::ffi::OsStr>,
+    exe_dir: Option<&Path>,
+    cwd: Option<&Path>,
+) -> PathBuf {
+    if let Some(configured) = configured.filter(|value| !value.is_empty()) {
+        return PathBuf::from(configured);
+    }
+    if let Some(dir) = exe_dir {
+        for candidate in bundled_kernel_candidates(dir) {
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    let name = kernel_executable_name();
+    for root in search_roots(cwd, exe_dir) {
         for profile in ["release", "debug"] {
-            let candidate = root.join("kernel/target").join(profile).join(name);
+            let candidate = root.join("kernel").join("target").join(profile).join(name);
             if candidate.is_file() {
                 return candidate;
             }
@@ -1844,13 +1880,13 @@ fn find_kernel_binary() -> PathBuf {
     PathBuf::from(name)
 }
 
-fn search_roots() -> Vec<PathBuf> {
+fn search_roots(cwd: Option<&Path>, exe_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
+    if let Some(cwd) = cwd {
         roots.extend(cwd.ancestors().map(Path::to_path_buf));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        roots.extend(exe.ancestors().skip(1).map(Path::to_path_buf));
+    if let Some(exe_dir) = exe_dir {
+        roots.extend(exe_dir.ancestors().map(Path::to_path_buf));
     }
     roots
 }
@@ -2332,5 +2368,81 @@ mod tests {
             stats["summary"].is_object(),
             "unexpected usage stats: {stats}"
         );
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|time| time.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "nibi-gpui-kernel-discovery-{label}-{}-{suffix}",
+            std::process::id()
+        ))
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, b"").expect("write");
+    }
+
+    #[test]
+    fn kernel_discovery_prefers_bin_override_then_bundled_then_source_tree() {
+        let dir = temp_dir("priority");
+        let exe_dir = dir.join("install");
+        let repo = dir.join("repo");
+        let name = kernel_executable_name();
+        let bundled = exe_dir.join("resources").join("rust-kernel").join(name);
+        let source = repo
+            .join("kernel")
+            .join("target")
+            .join("release")
+            .join(name);
+
+        // 全都没有：回退到 PATH 名字。
+        assert_eq!(
+            resolve_kernel_binary(None, Some(&exe_dir), Some(&repo)),
+            PathBuf::from(name)
+        );
+
+        // 只有源码树：开发模式命中 release。
+        touch(&source);
+        assert_eq!(
+            resolve_kernel_binary(None, Some(&exe_dir), Some(&repo)),
+            source
+        );
+
+        // 随包二进制优先于源码树。
+        touch(&bundled);
+        assert_eq!(
+            resolve_kernel_binary(None, Some(&exe_dir), Some(&repo)),
+            bundled
+        );
+
+        // 显式 NIBI_KERNEL_BIN 优先于一切（即使文件不存在也按配置值使用）。
+        let custom = dir.join("custom").join(name);
+        assert_eq!(
+            resolve_kernel_binary(Some(custom.as_os_str()), Some(&exe_dir), Some(&repo)),
+            custom
+        );
+        assert_eq!(
+            resolve_kernel_binary(Some(std::ffi::OsStr::new("")), Some(&exe_dir), Some(&repo)),
+            bundled
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kernel_discovery_falls_back_to_debug_tree_and_cwd_ancestors() {
+        let dir = temp_dir("debug");
+        let repo = dir.join("repo");
+        let nested = repo.join("apps").join("nibi-desktop-gpui");
+        let name = kernel_executable_name();
+        let debug = repo.join("kernel").join("target").join("debug").join(name);
+        touch(&debug);
+        std::fs::create_dir_all(&nested).expect("mkdir");
+        assert_eq!(resolve_kernel_binary(None, None, Some(&nested)), debug);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -923,7 +923,7 @@ impl NibiDesktopApp {
             Err(error) => {
                 self.kernel_status = KernelStatus::Error(error.clone());
                 let markdown = format!(
-                    "# 无法启动 Rust 内核\n\n{error}\n\n请先在 `kernel/` 目录构建内核二进制（`cargo build -p nibi-kernel-cli --bin nibi-rs --release`），或设置 `NIBI_KERNEL_BIN` 与 `NIBI_WORKSPACE`。\n\n当前工作区：`{}`",
+                    "# 无法启动 Rust 内核\n\n{error}\n\n请先在 `kernel/` 目录构建内核二进制（`cargo build -p nibi-kernel-cli --bin nibi-rs --release`），或设置 `NIBI_KERNEL_BIN` 与 `NIBI_WORKSPACE`；发布包应随包提供 `resources/rust-kernel/nibi-rs` 与 `resources/rust-kernel/nibi-rs.exe`。\n\n当前工作区：`{}`",
                     workspace.display()
                 );
                 self.set_markdown(&markdown, cx);
@@ -9804,7 +9804,7 @@ impl Render for NibiDesktopApp {
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("写入 ~/.nibi/v2/setting.json；自动结束与完整保留模型 I/O 同时通知 Rust 内核刷新偏好。"),
+                            .child("写入 setting.json（统一数据目录）；自动结束与完整保留模型 I/O 同时通知 Rust 内核刷新偏好。"),
                     )
                     .into_any_element(),
             )

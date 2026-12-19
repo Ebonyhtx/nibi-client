@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod account;
 mod app;
 mod artifact_data;
@@ -13,7 +15,9 @@ mod kernel;
 mod mentions;
 mod model;
 mod models;
+mod paths;
 mod plans;
+mod platform;
 mod providers;
 mod resources;
 mod settings;
@@ -30,6 +34,7 @@ use gpui_kit::*;
 fn main() {
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
+        cx.set_app_identity(platform::app_user_model_id(), platform::APP_NAME);
         cx.activate(true);
 
         let window_options = WindowOptions {

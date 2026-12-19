@@ -3,7 +3,6 @@
 //! 账号 overlay 与内置模板由后续原生 Provider 层补齐；这里先覆盖本机已配置的 api-key Provider。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -35,12 +34,7 @@ pub fn default_thought_for(levels: &[String], current: &str) -> String {
 }
 
 fn read_provider_config() -> Option<Value> {
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE")
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    let path = PathBuf::from(home).join(".nibi/v2/provider_config.json");
+    let path = crate::paths::ShellPaths::resolve()?.provider_config_file();
     let metadata = std::fs::metadata(&path).ok()?;
     if metadata.len() > 8 * 1024 * 1024 {
         return None;

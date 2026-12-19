@@ -109,27 +109,8 @@ pub fn parse_logout_result(text: &str) -> Result<Option<String>, String> {
     Ok(non_empty(&value, "credentialsPath").map(str::to_owned))
 }
 
-fn home_dir() -> Option<PathBuf> {
-    if cfg!(windows) {
-        std::env::var_os("USERPROFILE").map(PathBuf::from)
-    } else {
-        std::env::var_os("HOME").map(PathBuf::from)
-    }
-}
-
-fn credential_path_for(home: &std::path::Path, data_base: Option<&str>) -> PathBuf {
-    let base = data_base
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.to_path_buf());
-    base.join(".nibi/v2/credentials.json")
-}
-
 pub fn credentials_path() -> Option<PathBuf> {
-    let home = home_dir()?;
-    let data_base = std::env::var("NIBI_DATA_BASE_DIR").ok();
-    Some(credential_path_for(&home, data_base.as_deref()))
+    crate::paths::ShellPaths::resolve().map(|paths| paths.credentials_file())
 }
 
 /// 本机凭据文件里是否已有 NIBI 账号条目（不读取令牌内容，只判断键是否存在）。
@@ -179,11 +160,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.creation_flags(0x0800_0000);
-    }
+    crate::platform::hide_console(&mut command);
     command
         .spawn()
         .map(drop)
@@ -192,9 +169,8 @@ pub fn open_url(url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoginOutcome, credential_path_for, parse_login_result, parse_logout_result};
+    use super::{LoginOutcome, parse_login_result, parse_logout_result};
     use serde_json::json;
-    use std::path::Path;
 
     #[test]
     fn parses_signed_in_result_and_membership() {
@@ -255,13 +231,5 @@ mod tests {
             Some("/c.json".to_owned())
         );
         assert!(parse_logout_result(&json!({"status": "signed_in"}).to_string()).is_err());
-        assert_eq!(
-            credential_path_for(Path::new("/home/u"), None),
-            Path::new("/home/u/.nibi/v2/credentials.json")
-        );
-        assert_eq!(
-            credential_path_for(Path::new("/home/u"), Some(" /data/base ")),
-            Path::new("/data/base/.nibi/v2/credentials.json")
-        );
     }
 }

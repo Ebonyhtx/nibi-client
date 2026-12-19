@@ -19,13 +19,15 @@ cargo run
 环境变量：
 
 - `NIBI_WORKSPACE`：要打开的工作区；未设置时使用当前目录（从 `apps/nibi-desktop-gpui` 启动时回退到仓库根目录）。
-- `NIBI_KERNEL_BIN`：指定 `nibi-rs` 可执行文件；未设置时在仓库内按 `kernel/target/release` → `kernel/target/debug` 查找 `nibi-rs[.exe]`，最后回退到 `PATH`。
-- 内核路径由 `NIBI_DATA_BASE_DIR`（`<base>/.nibi/v2`：凭据、provider、settings）、`NIBI_STORAGE_DIR`（`<root>/cli`：会话库、插件、日志）和 `NIBI_SETTINGS_DIR`（单独覆盖 settings 目录）控制；内核不读取 `NIBI_HOME`。当前 GPUI 壳自身的主题/设置/任务索引/模型读取仍固定在用户家目录 `~/.nibi/v2`（账号凭据探测读取 `NIBI_DATA_BASE_DIR`），统一数据目录方案见迁移计划 `W0-02`。
+- `NIBI_KERNEL_BIN`：指定 `nibi-rs` 可执行文件；未设置时按发布布局（`<exe 目录>/resources/rust-kernel/nibi-rs[.exe]`，macOS 另查 `../Resources/rust-kernel`）→ 开发模式源码树（`kernel/target/release` → `kernel/target/debug`）→ `PATH` 查找。
+- 内核路径由 `NIBI_DATA_BASE_DIR`（`<base>/.nibi/v2`：凭据、provider、settings）、`NIBI_STORAGE_DIR`（`<root>/cli`：会话库、插件、日志）和 `NIBI_SETTINGS_DIR`（单独覆盖 settings 目录）控制；内核不读取 `NIBI_HOME`。GPUI 壳的主题/设置/任务索引/模型与账号凭据探测已统一走 `src/paths.rs`（`ShellPaths`）：`setting.json` 固定在 `NIBI_SETTINGS_DIR` 或 `<home>/.nibi/v2`，其余壳配置与凭据位于 `<dataBaseDir>/.nibi/v2`，未设置 `NIBI_DATA_BASE_DIR` 时读取旧 Electron `setting.json.dataBaseDir` 并映射给内核/CLI 子进程；完整规则见 [`docs/desktop/gpui-shell-paths.md`](../../docs/desktop/gpui-shell-paths.md)。
+
+Windows 形态（`W0-04`）：release 构建使用 `windows_subsystem = "windows"`（无控制台窗口），debug 保留控制台便于开发；`build.rs` 在 Windows 目标嵌入产品图标（`packages/desktop/build/icon.ico`）与版本资源（ProductName/FileDescription/FileVersion 等，版本取 crate 版本），DPI 感知 manifest 由 rustc 默认内嵌（PerMonitorV2）；启动时通过 `App::set_app_identity` 设置 AUMID（debug 为 `dev.nibi.app.gpui.dev`，release 为 `dev.nibi.app.gpui`，与 Electron 并行期间独立）；所有子进程（内核、登录/退出、provider CLI、git、打开浏览器）统一带 `CREATE_NO_WINDOW`。随包内核布局与查找顺序见上。
 
 ## 当前范围
 
-- 原生三栏工作区：会话侧栏、Markdown 会话区、输入区；顶栏可循环切换 Folio Desk 四主题（宣纸浅 / 雾色 / 墨夜深 / 曜石），选择保存到 `~/.nibi/v2/gpui-desktop.json`。
-- 通过 `session/list` 读取当前工作区的真实会话列表，并订阅 `sessions-index/<workspaceId>` 实时更新标题、运行/待交互状态与外部增删；侧栏支持按标题实时搜索，并按状态筛选（全部 / 运行中 / 待交互 / 归档），标题显示过滤后的会话计数；顶栏支持「置顶 / 取消置顶」（置顶会话带 ★ 排在普通视图前部）与「归档 / 取消归档」（归档后从普通视图隐藏，在「归档」筛选下可见，状态持久化到 `~/.nibi/v2/gpui-task-index.json`）；归档会话的删除走永久删除：先调用 `v4/storage/sessionData/deletionPreview` 展示将删除的会话/分支数量、文件数、保留附件引用与阻塞原因，再确认后调用 `deletionExecute` 永久删除并同步清理列表与任务索引。
+- 原生三栏工作区：会话侧栏、Markdown 会话区、输入区；顶栏可循环切换 Folio Desk 四主题（宣纸浅 / 雾色 / 墨夜深 / 曜石），选择保存到统一数据目录的 `gpui-desktop.json`。
+- 通过 `session/list` 读取当前工作区的真实会话列表，并订阅 `sessions-index/<workspaceId>` 实时更新标题、运行/待交互状态与外部增删；侧栏支持按标题实时搜索，并按状态筛选（全部 / 运行中 / 待交互 / 归档），标题显示过滤后的会话计数；顶栏支持「置顶 / 取消置顶」（置顶会话带 ★ 排在普通视图前部）与「归档 / 取消归档」（归档后从普通视图隐藏，在「归档」筛选下可见，状态持久化到统一数据目录的 `gpui-task-index.json`）；归档会话的删除走永久删除：先调用 `v4/storage/sessionData/deletionPreview` 展示将删除的会话/分支数量、文件数、保留附件引用与阻塞原因，再确认后调用 `deletionExecute` 永久删除并同步清理列表与任务索引。
 - 通过 `v4/conversation/subscribe` 订阅会话，处理 `v4/conversation/frame` 的完整帧与分片帧，渲染快照并应用行增量；快照尾部窗口之前还有历史行时，会话区顶部提供「加载更早消息」（`v4/conversation/rowsRange` 游标分页并按 rowId 合并）。会话区同时渲染每轮文件改动摘要（文件数 / 增删行 / 已回退）、时间线标记（上下文压缩、模型切换、目标设置/验证、重试、分叉、工作树、检查点恢复）与钩子执行记录。
 - 应答内核的反向请求（`session/requestRuntimePreferences`、`session/readReplyLanguage`），并从 `setting.json` 读取工具搜索、增强搜索、记忆开关、自动结束、集成终端 Shell 与回复语言等偏好；顶栏「设置」面板可切换自动结束提问（同时调用 `workspace/updateInteractionPreferences`）、完整保留模型 I/O（同时调用 `workspace/updateModelIoPreferences`）、记忆开关、增强搜索、工具搜索、动态工作流模式（始终开启 / 按需 / 关闭，写回 `setting.json` 的 `dynamicWorkflowMode`；内核启动/切换时调用 `workspace/updateDynamicWorkflowPolicy` 并刷新斜杠命令目录，新建会话携带 `dynamicWorkflowEnabled` 与 `dynamicWorkflowMode`）与回复语言，并写回 `setting.json`。
 - 会话快照带 `sharedContextImport` 时在会话区顶部显示「共享会话」横幅（标题与状态）；状态为 `pending` 时下一条 `sendText` 自动携带 `context_refs`（`shared_context_import`），并可点击「忽略」发送 `discardSharedContext` 将该导入标为 `discarded`。
