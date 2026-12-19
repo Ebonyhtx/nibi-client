@@ -93,3 +93,8 @@ export function useTabStoreApi(): TabStore {
   }
   return store;
 }
+
+/** 供可独立渲染的组件订阅；不在 TabStoreProvider 内时返回 null。 */
+export function useOptionalTabStoreApi(): TabStore | null {
+  return useContext(TabStoreContext);
+}

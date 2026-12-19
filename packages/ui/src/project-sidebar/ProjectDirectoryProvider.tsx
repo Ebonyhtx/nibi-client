@@ -20,7 +20,7 @@ import { useNibiStoreWithDefault } from "@/store/StoreProvider.js";
 import { useTaskGroups } from "@/project-sidebar/useTaskGroups.js";
 import { selectSortedProjects } from "@/project-sidebar/view.js";
 import type { ProjectTaskRef, TaskRevealRequest } from "@/project-sidebar/contract.js";
-import { useTabStoreApi } from "@/store/TabStoreProvider.js";
+import { useOptionalTabStoreApi } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
 import { useNibiSessionStore } from "@/store/nibiSessionStore.js";
 import { matchesRevealTask } from "@/project-sidebar/task-reveal.js";
@@ -40,13 +40,14 @@ function useDirectoryState(isDesktop: boolean, hideProjectRowDeviceName: boolean
     result.availability,
   );
   const [revealRequest, setRevealRequest] = useState<TaskRevealRequest | null>(null);
-  const tabs = useTabStoreApi();
+  const tabs = useOptionalTabStoreApi();
   const viewRef = useRef(preferences.view);
   useLayoutEffect(() => {
     viewRef.current = preferences.view;
   }, [preferences.view]);
   const isActiveRevealTarget = useCallback(
     (target: ProjectTaskRef) => {
+      if (!tabs) return false;
       const { activeTabId, tabs: openTabs } = tabs.getState();
       const tab = openTabs.find((item) => item.id === activeTabId);
       if (!tab || !isWorkspaceTab(tab)) return false;
@@ -88,11 +89,11 @@ function useDirectoryState(isDesktop: boolean, hideProjectRowDeviceName: boolean
       if (!isActiveRevealTarget(revealRequest.target) || viewRef.current !== revealRequest.view)
         finishReveal(revealRequest);
     };
-    const unsubscribeTabs = tabs.subscribe(check);
+    const unsubscribeTabs = tabs?.subscribe(check);
     const unsubscribeSessions = useNibiSessionStore.subscribe(check);
     check();
     return () => {
-      unsubscribeTabs();
+      unsubscribeTabs?.();
       unsubscribeSessions();
     };
   }, [revealRequest, preferences.view, tabs, isActiveRevealTarget, finishReveal]);
