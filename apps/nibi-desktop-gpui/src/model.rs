@@ -59,6 +59,15 @@ impl SessionSummary {
     pub fn is_running(&self) -> bool {
         matches!(self.phase.as_str(), "running" | "prewarming")
     }
+
+    /// 与 Node `nibiTaskIndexSyncer.isTerminalPhase` 对齐：终态以外都算活动任务，
+    /// 自动归档扫描据此保护 `draft`/`prewarming`/`running` 会话。
+    pub fn is_terminal_phase(&self) -> bool {
+        matches!(
+            self.phase.as_str(),
+            "completedSuccess" | "completedInterrupted" | "error"
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

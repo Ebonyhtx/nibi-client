@@ -16,6 +16,8 @@ pub struct NativeSettings {
     pub tool_search_mode: String,
     pub dynamic_workflow_mode: String,
     pub reply_language: String,
+    pub task_auto_archive_enabled: bool,
+    pub task_auto_archive_older_than_days: u32,
 }
 
 impl Default for NativeSettings {
@@ -28,6 +30,8 @@ impl Default for NativeSettings {
             tool_search_mode: "off".to_owned(),
             dynamic_workflow_mode: "alwaysOn".to_owned(),
             reply_language: String::new(),
+            task_auto_archive_enabled: false,
+            task_auto_archive_older_than_days: 30,
         }
     }
 }
@@ -58,6 +62,11 @@ impl NativeSettings {
                 .unwrap_or_default()
                 .trim()
                 .to_owned(),
+            task_auto_archive_enabled: value["taskAutoArchiveEnabled"].as_bool().unwrap_or(false),
+            task_auto_archive_older_than_days: value["taskAutoArchiveOlderThanDays"]
+                .as_u64()
+                .map(|days| days.max(1) as u32)
+                .unwrap_or(30),
         }
     }
 
@@ -74,6 +83,15 @@ impl NativeSettings {
             "alwaysOn" => "onDemand",
             "onDemand" => "disabled",
             _ => "alwaysOn",
+        }
+    }
+
+    pub fn next_auto_archive_days(&self) -> u32 {
+        match self.task_auto_archive_older_than_days {
+            0..=3 => 7,
+            4..=7 => 14,
+            8..=14 => 30,
+            _ => 3,
         }
     }
 }
@@ -167,7 +185,9 @@ mod tests {
             "modelIoFullRetentionEnabled": true,
             "toolSearchMode": "local",
             "dynamicWorkflowMode": "onDemand",
-            "replyLanguage": " 简体中文 "
+            "replyLanguage": " 简体中文 ",
+            "taskAutoArchiveEnabled": true,
+            "taskAutoArchiveOlderThanDays": 14
         }));
         assert!(settings.memory_enabled);
         assert!(!settings.ask_auto_resolution);
@@ -178,6 +198,20 @@ mod tests {
         assert_eq!(settings.next_tool_search_mode(), "auto");
         assert_eq!(settings.dynamic_workflow_mode, "onDemand");
         assert_eq!(settings.next_dynamic_workflow_mode(), "disabled");
+        assert!(settings.task_auto_archive_enabled);
+        assert_eq!(settings.task_auto_archive_older_than_days, 14);
+        assert_eq!(settings.next_auto_archive_days(), 30);
+        assert!(!NativeSettings::default().task_auto_archive_enabled);
+        assert_eq!(
+            NativeSettings::default().task_auto_archive_older_than_days,
+            30
+        );
+        assert_eq!(
+            NativeSettings::from_value(&json!({"taskAutoArchiveOlderThanDays": 0}))
+                .task_auto_archive_older_than_days,
+            1
+        );
+        assert_eq!(NativeSettings::default().next_auto_archive_days(), 3);
         assert_eq!(NativeSettings::default().next_tool_search_mode(), "local");
         assert_eq!(NativeSettings::default().dynamic_workflow_mode, "alwaysOn");
         assert_eq!(

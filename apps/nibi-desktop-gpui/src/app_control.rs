@@ -500,8 +500,9 @@ pub fn session_archived_response(task_index: &TaskIndex, session_id: &str) -> Va
     }
 }
 
-/// 计算 `listProjects` 成功回执：优先读取 Node 迁移后的 `projects` 表；
-/// 表还不存在（GPUI 先建库）时把当前工作区投影为 Node 旧版单根项目 id。
+/// 计算 `listProjects` 成功回执：读取 Node 迁移后的 `projects` 表（`deleted=0` 且
+/// `host_id='local'`，按 `position, project_id` 排序）；仅当表尚不存在时才把当前
+/// 工作区投影为 Node 旧版单根项目 id。
 pub fn list_projects_response(
     task_index: &TaskIndex,
     workspace: &Path,
@@ -1038,7 +1039,7 @@ mod tests {
     }
 
     #[test]
-    fn list_projects_projects_workspace_then_reads_migrated_projects_table() {
+    fn list_projects_reads_migrated_projects_table_and_filters() {
         let root = temp_root("projects");
         let db_path = root.join("tasks-index.sqlite");
         let workspace = root.join("demo-workspace");
@@ -1046,48 +1047,26 @@ mod tests {
         let index =
             crate::task_index::load_task_index_at(&db_path, &root.join("legacy.json"), &workspace);
 
-        let fallback = list_projects_response(&index, &workspace, None);
-        assert_eq!(fallback["ok"], true);
-        let project = &fallback["result"]["projects"][0];
-        assert_eq!(project["title"], "demo-workspace");
-        assert!(
-            project["project"]["projectId"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("legacy-single-root:"))
-        );
+        // Node CONTRACT：settings 缺失时不推断项目，迁移后的 projects 表为空即返回空列表。
+        let empty = list_projects_response(&index, &workspace, None);
+        assert_eq!(empty["ok"], true);
+        assert_eq!(empty["result"]["projects"], json!([]));
         assert_eq!(
-            fallback["result"]["searchScope"],
+            empty["result"]["searchScope"],
             json!({"scopes": [{"kind": "app", "scope": "host"}], "unavailableSources": []})
         );
-        assert_eq!(
-            list_projects_response(&index, &workspace, Some(" nope "))["result"]["projects"],
-            json!([])
-        );
-        assert_eq!(
-            list_projects_response(&index, &workspace, Some("DEMO"))["result"]["projects"]
-                .as_array()
-                .map(Vec::len),
-            Some(1)
-        );
-        drop(index);
 
         let conn = Connection::open(&db_path).expect("open db");
         conn.execute_batch(
-            "CREATE TABLE projects (
-               project_id TEXT PRIMARY KEY, host_id TEXT NOT NULL, name TEXT NOT NULL,
-               name_overridden INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL,
-               pinned INTEGER NOT NULL DEFAULT 0, pinned_at INTEGER,
-               deleted INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER,
-               created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-             INSERT INTO projects(project_id,host_id,name,position,created_at,updated_at)
+            "INSERT INTO projects(project_id,host_id,name,position,created_at,updated_at)
                VALUES ('beta-2','local','Beta',2,1,1),
                       ('alpha-1','local','Alpha',1,1,1),
                       ('deleted-1','local','Deleted',0,1,1);
              UPDATE projects SET deleted=1 WHERE project_id='deleted-1';",
         )
-        .expect("create projects");
-        let index =
-            crate::task_index::load_task_index_at(&db_path, &root.join("legacy.json"), &workspace);
+        .expect("seed projects");
+        drop(conn);
+
         let listed = list_projects_response(&index, &workspace, None);
         assert_eq!(
             listed["result"]["projects"],
@@ -1095,6 +1074,10 @@ mod tests {
                 {"project": {"kind": "app", "projectId": "alpha-1"}, "title": "Alpha"},
                 {"project": {"kind": "app", "projectId": "beta-2"}, "title": "Beta"},
             ])
+        );
+        assert_eq!(
+            list_projects_response(&index, &workspace, Some(" nope "))["result"]["projects"],
+            json!([])
         );
         let filtered = list_projects_response(&index, &workspace, Some("beta-2"));
         assert_eq!(

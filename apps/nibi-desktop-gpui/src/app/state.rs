@@ -212,6 +212,21 @@ pub struct NibiDesktopApp {
     pub(super) sessions: Vec<SessionSummary>,
     pub(super) session_filter: SessionFilter,
     pub(super) task_index: TaskIndex,
+    pub(super) auto_archive_scheduler_started: bool,
+    pub(super) projects_panel_open: bool,
+    pub(super) projects: Vec<crate::project_storage::VirtualProject>,
+    pub(super) groups: crate::task_groups::TaskGroupStructure,
+    pub(super) organization_error: Option<String>,
+    pub(super) organization_notice: Option<String>,
+    pub(super) project_editing_id: Option<String>,
+    pub(super) project_name_input: Entity<TextareaState>,
+    pub(super) project_roots_input: Entity<TextareaState>,
+    pub(super) group_editing_id: Option<String>,
+    pub(super) group_title_input: Entity<TextareaState>,
+    pub(super) group_color: String,
+    pub(super) grouped_view_enabled: bool,
+    pub(super) delete_archived_confirm: bool,
+    pub(super) delete_archived_busy: bool,
     pub(super) app_control_receipts: crate::app_control::AppControlReceipts,
     pub(super) selected_session: Option<String>,
     pub(super) conversation_state: ConversationState,
@@ -325,6 +340,21 @@ impl NibiDesktopApp {
         let file_search = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("过滤当前目录…")
+                .auto_grow(1, 1)
+        });
+        let project_name_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("项目名称（留空使用根目录名）…")
+                .auto_grow(1, 1)
+        });
+        let project_roots_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("根目录（每行一个绝对路径，第一行为主根）…")
+                .auto_grow(2, 5)
+        });
+        let group_title_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("分组名称…")
                 .auto_grow(1, 1)
         });
         let provider_key_input = cx.new(|cx| {
@@ -672,6 +702,21 @@ impl NibiDesktopApp {
             sessions: Vec::new(),
             session_filter: SessionFilter::All,
             task_index,
+            auto_archive_scheduler_started: false,
+            projects_panel_open: false,
+            projects: Vec::new(),
+            groups: crate::task_groups::TaskGroupStructure::default(),
+            organization_error: None,
+            organization_notice: None,
+            project_editing_id: None,
+            project_name_input,
+            project_roots_input,
+            group_editing_id: None,
+            group_title_input,
+            group_color: "gray".to_owned(),
+            grouped_view_enabled: true,
+            delete_archived_confirm: false,
+            delete_archived_busy: false,
             app_control_receipts: crate::app_control::AppControlReceipts::default(),
             selected_session: None,
             conversation_state: ConversationState::default(),
@@ -746,6 +791,8 @@ impl NibiDesktopApp {
             ],
         };
         app.ensure_countdown_timer(cx);
+        app.refresh_task_views();
+        app.ensure_auto_archive_scheduler(cx);
         app.start_kernel(cx);
         if let Some(receiver) = launch_receiver {
             app.spawn_launch_listener(receiver, cx);

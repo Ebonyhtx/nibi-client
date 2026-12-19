@@ -459,6 +459,9 @@ impl NibiDesktopApp {
         self.workspace = workspace;
         self.workspace_onboarding = false;
         self.task_index = crate::task_index::load_task_index(&self.workspace);
+        self.refresh_task_views();
+        self.delete_archived_confirm = false;
+        self.delete_archived_busy = false;
         self.file_current_dir = self.workspace.clone();
         let persistence_error = match crate::workspace::record_workspace_opened(&self.workspace) {
             Ok(_) => None,
@@ -567,6 +570,7 @@ impl NibiDesktopApp {
         if let Err(error) = self.task_index.sync_sessions(&self.sessions) {
             crate::logging::warn("task-index", &format!("同步任务索引失败：{error}"));
         }
+        self.refresh_task_views();
     }
 
     /// 合并内核会话列表快照：保留内存里较新的 phase/交互/标题/活动时间，再同步任务索引。
@@ -641,6 +645,7 @@ impl NibiDesktopApp {
         self.retry_confirm = false;
         self.retrying_turn = false;
         self.selected_session = Some(session_id.clone());
+        self.clear_session_unread(&session_id);
         self.conversation_state.reset_for(&session_id);
         self.reset_conversation_render_queue(true);
         self.config_busy = false;
@@ -744,6 +749,7 @@ impl NibiDesktopApp {
                             self.conversation_state.seq = self.conversation_state.seq.max(to_seq);
                             self.sync_pending_interaction_state();
                             self.sync_selected_title();
+                            self.sync_searchable_text();
                             let scroll_to_bottom = self.conversation_force_bottom
                                 || self.conversation_sticks_to_bottom();
                             self.conversation_force_bottom = false;
@@ -762,6 +768,9 @@ impl NibiDesktopApp {
                         if changed {
                             self.sync_pending_interaction_state();
                             self.sync_selected_title();
+                            if self.conversation_state.phase != "running" {
+                                self.sync_searchable_text();
+                            }
                             let scroll_to_bottom = self.conversation_scroll_to_bottom
                                 || self.conversation_sticks_to_bottom();
                             self.schedule_conversation_refresh(scroll_to_bottom, cx);

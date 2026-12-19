@@ -43,6 +43,18 @@ impl Render for NibiDesktopApp {
                 .selected_session
                 .as_deref()
                 .is_some_and(|id| self.task_index.is_pinned(id));
+        let selected_unread = show_session_actions
+            && self
+                .selected_session
+                .as_deref()
+                .is_some_and(|id| self.task_index.unread_at(id).is_some());
+        let archived_session_count = self
+            .sessions
+            .iter()
+            .filter(|session| self.task_index.is_archived(&session.id))
+            .count();
+        let delete_archived_confirm = self.delete_archived_confirm;
+        let delete_archived_busy = self.delete_archived_busy;
         let deletion_panel: Option<AnyElement> = if self.deletion_loading
             || self.deletion_preview.is_some()
             || self.deletion_error.is_some()
@@ -1302,6 +1314,8 @@ impl Render for NibiDesktopApp {
                 "onDemand" => "按需",
                 _ => "关闭",
             };
+            let auto_archive_enabled = self.settings.task_auto_archive_enabled;
+            let auto_archive_days = self.settings.task_auto_archive_older_than_days;
             Some(
                 v_flex()
                     .gap_2()
@@ -1416,6 +1430,28 @@ impl Render for NibiDesktopApp {
                                     .tooltip("控制 /workflow 与动态工作流工具；对新会话生效")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cycle_dynamic_workflow_mode(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-task-auto-archive")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!(
+                                        "自动归档旧会话：{}",
+                                        if auto_archive_enabled { "开" } else { "关" }
+                                    ))
+                                    .tooltip("由定时扫描归档超过保留时长且未置顶/未运行的旧会话")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_task_auto_archive(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-task-auto-archive-days")
+                                    .secondary()
+                                    .compact()
+                                    .label(format!("自动归档保留：{auto_archive_days} 天"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_task_auto_archive_days(cx);
                                     })),
                             ),
                     )
@@ -8371,6 +8407,24 @@ impl Render for NibiDesktopApp {
         }
 
         let search_query = self.session_search.read(cx).value().trim().to_lowercase();
+        let search_hits: BTreeMap<String, String> = if search_query.is_empty() {
+            BTreeMap::new()
+        } else {
+            self.task_index
+                .search_tasks(
+                    &search_query,
+                    self.session_filter == SessionFilter::Archived,
+                )
+                .unwrap_or_default()
+                .into_iter()
+                .map(|hit| {
+                    (
+                        hit.task_id,
+                        hit.snippets.into_iter().next().unwrap_or_default(),
+                    )
+                })
+                .collect()
+        };
         let mut display_indices: Vec<usize> = self
             .sessions
             .iter()
@@ -8387,39 +8441,191 @@ impl Render for NibiDesktopApp {
                 }
                 if !search_query.is_empty()
                     && !session.title.to_lowercase().contains(search_query.as_str())
+                    && !search_hits.contains_key(&session.id)
                 {
                     return None;
                 }
                 Some(index)
             })
             .collect();
-        display_indices
-            .sort_by_key(|&index| (!self.task_index.is_pinned(&self.sessions[index].id), index));
-        let mut session_items = Vec::with_capacity(display_indices.len());
-        let mut visible_session_count = 0;
-        for index in display_indices {
-            let session = &self.sessions[index];
-            visible_session_count += 1;
-            let active = self.selected_session.as_deref() == Some(session.id.as_str());
-            let pinned = self.task_index.is_pinned(&session.id);
-            let mut title = if session.pending_kind.is_some() {
-                format!("● {}", session.title)
-            } else if session.is_running() {
-                format!("◐ {}", session.title)
-            } else {
-                session.title.clone()
-            };
-            if pinned {
-                title = format!("★ {title}");
+        let visible_session_count = display_indices.len();
+        let search_hint = |session_id: &str| {
+            search_hits
+                .get(session_id)
+                .filter(|snippet| !snippet.is_empty())
+                .cloned()
+        };
+        let grouped_active = self.grouped_view_enabled
+            && !self.groups.groups.is_empty()
+            && search_query.is_empty()
+            && self.session_filter == SessionFilter::All;
+        let mut grouped_sections: Vec<SidebarGroup<SidebarMenu>> = Vec::new();
+        let mut flat_session_items: Vec<SidebarMenuItem> = Vec::new();
+        if grouped_active {
+            let mut pinned_indices: Vec<usize> = display_indices
+                .iter()
+                .copied()
+                .filter(|&index| self.task_index.is_pinned(&self.sessions[index].id))
+                .collect();
+            pinned_indices.sort_unstable();
+            if !pinned_indices.is_empty() {
+                let items: Vec<SidebarMenuItem> = pinned_indices
+                    .iter()
+                    .map(|&index| self.session_menu_item(index, None, cx))
+                    .collect();
+                grouped_sections.push(
+                    SidebarGroup::new(format!("置顶 · {}", items.len()))
+                        .child(SidebarMenu::new().children(items)),
+                );
             }
-            session_items.push(
-                SidebarMenuItem::new(title)
-                    .icon(IconName::Inbox)
-                    .active(active)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_session(index, cx);
-                    })),
+            let candidates: Vec<usize> = display_indices
+                .iter()
+                .copied()
+                .filter(|&index| !self.task_index.is_pinned(&self.sessions[index].id))
+                .collect();
+            let workspace_key = self.task_index.workspace_path().to_owned();
+            let rows = crate::task_groups::project_grouped_rows(
+                &candidates,
+                &self.groups,
+                |&index| {
+                    serde_json::to_string(&json!([workspace_key, self.sessions[index].id]))
+                        .unwrap_or_default()
+                },
+                |_| true,
             );
+            let mut ungrouped_indices = Vec::new();
+            for row in rows {
+                match row {
+                    crate::task_groups::GroupedRow::Group { group, tasks } => {
+                        let task_count = tasks.len();
+                        let group_id = group.id.clone();
+                        let edit_group_id = group_id.clone();
+                        let ungroup_id = group_id.clone();
+                        let up_group_id = group_id.clone();
+                        let down_group_id = group_id.clone();
+                        let entity = cx.entity();
+                        let suffix_entity = entity.clone();
+                        let suffix_group_id = group_id.clone();
+                        let mut items: Vec<SidebarMenuItem> = tasks
+                            .into_iter()
+                            .map(|index| {
+                                self.session_menu_item(
+                                    index,
+                                    search_hint(&self.sessions[index].id),
+                                    cx,
+                                )
+                            })
+                            .collect();
+                        if items.is_empty() {
+                            items.push(SidebarMenuItem::new("（空分组）").disable(true));
+                        }
+                        let label = format!("{} · {}", group.title, task_count);
+                        grouped_sections.push(
+                            SidebarGroup::new(label)
+                                .suffix(move |_, _| {
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .child(
+                                            Button::new(format!("group-up-{suffix_group_id}"))
+                                                .ghost()
+                                                .compact()
+                                                .label("↑")
+                                                .on_click({
+                                                    let id = up_group_id.clone();
+                                                    let entity = entity.clone();
+                                                    move |_, _, cx| {
+                                                        entity.update(cx, |app, cx| {
+                                                            app.move_group_order(
+                                                                id.clone(),
+                                                                -1,
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(format!("group-down-{suffix_group_id}"))
+                                                .ghost()
+                                                .compact()
+                                                .label("↓")
+                                                .on_click({
+                                                    let id = down_group_id.clone();
+                                                    let entity = entity.clone();
+                                                    move |_, _, cx| {
+                                                        entity.update(cx, |app, cx| {
+                                                            app.move_group_order(id.clone(), 1, cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(format!("group-edit-{suffix_group_id}"))
+                                                .ghost()
+                                                .compact()
+                                                .label("改")
+                                                .on_click({
+                                                    let id = edit_group_id.clone();
+                                                    let entity = suffix_entity.clone();
+                                                    move |_, window, cx| {
+                                                        entity.update(cx, |app, cx| {
+                                                            app.begin_edit_group(
+                                                                id.clone(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(format!("group-ungroup-{suffix_group_id}"))
+                                                .ghost()
+                                                .compact()
+                                                .label("解除")
+                                                .on_click({
+                                                    let id = ungroup_id.clone();
+                                                    let entity = suffix_entity.clone();
+                                                    move |_, _, cx| {
+                                                        entity.update(cx, |app, cx| {
+                                                            app.ungroup_tasks(id.clone(), cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .into_any_element()
+                                })
+                                .child(SidebarMenu::new().children(items)),
+                        );
+                    }
+                    crate::task_groups::GroupedRow::Task { task: index } => {
+                        ungrouped_indices.push(index);
+                    }
+                }
+            }
+            if !ungrouped_indices.is_empty() {
+                let items: Vec<SidebarMenuItem> = ungrouped_indices
+                    .iter()
+                    .map(|&index| {
+                        self.session_menu_item(index, search_hint(&self.sessions[index].id), cx)
+                    })
+                    .collect();
+                grouped_sections.push(
+                    SidebarGroup::new(format!("未分组 · {}", items.len()))
+                        .child(SidebarMenu::new().children(items)),
+                );
+            }
+        } else {
+            display_indices.sort_by_key(|&index| {
+                (!self.task_index.is_pinned(&self.sessions[index].id), index)
+            });
+            flat_session_items = display_indices
+                .iter()
+                .map(|&index| {
+                    self.session_menu_item(index, search_hint(&self.sessions[index].id), cx)
+                })
+                .collect();
         }
 
         let mut workspace_items = Vec::new();
@@ -8431,6 +8637,19 @@ impl Render for NibiDesktopApp {
                     .icon(IconName::Folder)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.pick_workspace_directory(cx);
+                    })),
+            );
+            workspace_items.push(
+                SidebarMenuItem::new("项目与分组…")
+                    .id("workspace-organization-panel")
+                    .icon(IconName::Settings)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.workspace_menu_open = false;
+                        if !this.projects_panel_open {
+                            this.toggle_organization_panel(window, cx);
+                        } else {
+                            cx.notify();
+                        }
                     })),
             );
             for (index, workspace) in self.workspaces.iter().enumerate() {
@@ -8491,6 +8710,33 @@ impl Render for NibiDesktopApp {
                     .into_any_element(),
             );
         }
+
+        let grouped_view_active = self.grouped_view_enabled;
+        let group_toggle = Button::new("session-grouped-view-toggle")
+            .compact()
+            .label("分组")
+            .tooltip("按分组显示会话（可拖拽排序）");
+        let group_toggle = if grouped_view_active {
+            group_toggle
+                .secondary()
+                .bg(rgb(palette.accent))
+                .text_color(rgb(palette.ink))
+        } else {
+            group_toggle.ghost()
+        };
+        filter_buttons.push(
+            group_toggle
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.grouped_view_enabled = !this.grouped_view_enabled;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        let organization_panel: Option<AnyElement> = if self.projects_panel_open {
+            Some(render_organization_panel(self, cx))
+        } else {
+            None
+        };
 
         let mut sidebar = Sidebar::new("nibi-sidebar")
             .collapsible(SidebarCollapsible::Icon)
@@ -8615,52 +8861,73 @@ impl Render for NibiDesktopApp {
         } else {
             format!("会话 · {visible_session_count}/{}", self.sessions.len())
         };
-        let sidebar = sidebar
-            .child(
-                SidebarGroup::new(session_header).child(SidebarMenu::new().children(session_items)),
-            )
-            .footer(
-                SidebarFooter::new().child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            Button::new("account-panel-toggle")
-                                .ghost()
-                                .compact()
-                                .icon(IconName::CircleUser)
-                                .tooltip("NIBI 账号")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_account_panel(cx);
-                                })),
+        if grouped_active {
+            sidebar = sidebar.children(grouped_sections);
+        } else {
+            let mut session_group = SidebarGroup::new(session_header)
+                .child(SidebarMenu::new().children(flat_session_items));
+            if self.session_filter == SessionFilter::Archived {
+                let entity = cx.entity();
+                session_group = session_group.suffix(move |_, _| {
+                    Button::new("delete-all-archived-open")
+                        .ghost()
+                        .compact()
+                        .label("删除全部归档…")
+                        .disabled(archived_session_count == 0 || delete_archived_busy)
+                        .on_click({
+                            let entity = entity.clone();
+                            move |_, _, cx| {
+                                entity.update(cx, |app, cx| {
+                                    app.request_delete_all_archived(cx);
+                                });
+                            }
+                        })
+                        .into_any_element()
+                });
+            }
+            sidebar = sidebar.child(session_group);
+        }
+        let sidebar = sidebar.footer(
+            SidebarFooter::new().child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Button::new("account-panel-toggle")
+                            .ghost()
+                            .compact()
+                            .icon(IconName::CircleUser)
+                            .tooltip("NIBI 账号")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_account_panel(cx);
+                            })),
+                    )
+                    .when(!sidebar_collapsed, |this| {
+                        this.child(
+                            v_flex()
+                                .flex_1()
+                                .overflow_hidden()
+                                .child(
+                                    Button::new("workspace-switcher")
+                                        .ghost()
+                                        .icon(IconName::Folder)
+                                        .label(workspace_name)
+                                        .tooltip("切换工作区")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.workspace_menu_open = !this.workspace_menu_open;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(kernel_footer),
+                                ),
                         )
-                        .when(!sidebar_collapsed, |this| {
-                            this.child(
-                                v_flex()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .child(
-                                        Button::new("workspace-switcher")
-                                            .ghost()
-                                            .icon(IconName::Folder)
-                                            .label(workspace_name)
-                                            .tooltip("切换工作区")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.workspace_menu_open =
-                                                    !this.workspace_menu_open;
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.))
-                                            .text_color(rgb(palette.ink_subtle))
-                                            .child(kernel_footer),
-                                    ),
-                            )
-                        }),
-                ),
-            );
+                    }),
+            ),
+        );
 
         let onboarding_overlay: Option<AnyElement> = self.workspace_onboarding.then(|| {
             let fallback_name = workspace_display_name(&self.workspace);
@@ -8923,6 +9190,20 @@ impl Render for NibiDesktopApp {
                                         .disabled(!can_edit_session || sending || stopping)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_pin_session(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("unread-session")
+                                        .ghost()
+                                        .compact()
+                                        .label(if selected_unread {
+                                            "标记已读"
+                                        } else {
+                                            "标记未读"
+                                        })
+                                        .disabled(!can_edit_session || sending || stopping)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_unread_selected(cx);
                                         })),
                                 )
                                 .child(
@@ -9200,6 +9481,52 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(deletion_panel, |this, panel| this.child(panel))
+                    .when(delete_archived_confirm, |this| {
+                        this.child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_2()
+                                .px_5()
+                                .py_2()
+                                .bg(rgb(palette.error_bg))
+                                .border_b_1()
+                                .border_color(rgb(palette.border))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(palette.error))
+                                        .child(format!(
+                                            "确认删除全部 {archived_session_count} 个归档会话？此操作会逐个关闭并永久删除会话数据，不可恢复。"
+                                        )),
+                                )
+                                .child(
+                                    Button::new("delete-all-archived-cancel")
+                                        .secondary()
+                                        .compact()
+                                        .label("取消")
+                                        .disabled(delete_archived_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_delete_all_archived(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("delete-all-archived-confirm")
+                                        .secondary()
+                                        .compact()
+                                        .label(if delete_archived_busy {
+                                            "删除中…"
+                                        } else {
+                                            "确认全部删除"
+                                        })
+                                        .disabled(delete_archived_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.delete_all_archived_sessions(cx);
+                                        })),
+                                ),
+                        )
+                    })
                     .when_some(status_notice, |this, notice| {
                         this.child(
                             div()
@@ -9215,6 +9542,17 @@ impl Render for NibiDesktopApp {
                                         .text_color(rgb(palette.error))
                                         .child(notice),
                                 ),
+                        )
+                    })
+                    .when_some(organization_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
                         )
                     })
                     .when_some(settings_panel, |this, panel| {
@@ -9862,6 +10200,615 @@ impl Render for NibiDesktopApp {
             )
             .when_some(onboarding_overlay, |this, overlay| this.child(overlay))
     }
+}
+
+fn group_color_hex(color: &str) -> u32 {
+    match color {
+        "red" => 0xdc2626,
+        "orange" => 0xea580c,
+        "yellow" => 0xca8a04,
+        "green" => 0x16a34a,
+        "blue" => 0x2563eb,
+        "purple" => 0x7c3aed,
+        _ => 0x9ca3af,
+    }
+}
+
+fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopApp>) -> AnyElement {
+    let palette = app.theme.palette();
+    let editing_project = app.project_editing_id.is_some();
+    let editing_group = app.group_editing_id.is_some();
+    let mut children: Vec<AnyElement> = Vec::new();
+    children.push(
+        h_flex()
+            .items_center()
+            .gap_2()
+            .child(div().font_bold().child("项目与分组"))
+            .child(div().flex_1())
+            .child(
+                Button::new("org-panel-close")
+                    .ghost()
+                    .compact()
+                    .label("收起")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.projects_panel_open = false;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element(),
+    );
+    if let Some(error) = app.organization_error.clone() {
+        children.push(
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(palette.error))
+                .child(error)
+                .into_any_element(),
+        );
+    }
+    if let Some(notice) = app.organization_notice.clone() {
+        children.push(
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(notice)
+                .into_any_element(),
+        );
+    }
+
+    // 项目区
+    children.push(
+        h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .font_bold()
+                    .text_size(px(13.))
+                    .child("项目（多根工作区）"),
+            )
+            .child(
+                Button::new("org-add-current-workspace")
+                    .secondary()
+                    .compact()
+                    .label("添加当前工作区")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.add_current_workspace_as_project(cx);
+                    })),
+            )
+            .child(
+                Button::new("org-new-project")
+                    .ghost()
+                    .compact()
+                    .label("新建项目")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.begin_new_project(window, cx);
+                    })),
+            )
+            .into_any_element(),
+    );
+    children.push(
+        h_flex()
+            .items_start()
+            .gap_2()
+            .child(
+                v_flex()
+                    .w(px(220.))
+                    .gap_1()
+                    .child(div().text_size(px(11.)).child("项目名称"))
+                    .child(
+                        Textarea::new(&app.project_name_input)
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(36.)),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .child("根目录（每行一个，第一行为主根）"),
+                    )
+                    .child(
+                        Textarea::new(&app.project_roots_input)
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(64.)),
+                    ),
+            )
+            .child(
+                Button::new("org-save-project")
+                    .secondary()
+                    .compact()
+                    .label(if editing_project {
+                        "保存修改"
+                    } else {
+                        "保存项目"
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.save_project_form(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("org-clear-project")
+                    .ghost()
+                    .compact()
+                    .label("清空")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.clear_project_form(window, cx);
+                    })),
+            )
+            .into_any_element(),
+    );
+    if app.projects.is_empty() {
+        children.push(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(palette.ink_subtle))
+                .child("暂无项目；可把当前工作区添加为项目，或新建多根项目。")
+                .into_any_element(),
+        );
+    } else {
+        let mut project_rows: Vec<AnyElement> = Vec::new();
+        let project_count = app.projects.len();
+        for (index, project) in app.projects.iter().enumerate() {
+            let project_id = project.project_id.clone();
+            let roots: Vec<String> = project
+                .roots
+                .iter()
+                .map(|root| root.root_path.clone())
+                .collect();
+            let is_editing = app.project_editing_id.as_deref() == Some(project_id.as_str());
+            let pin_label = if project.pinned {
+                "取消置顶"
+            } else {
+                "置顶"
+            };
+            let edit_id = project_id.clone();
+            let pin_id = project_id.clone();
+            let open_id = project_id.clone();
+            let delete_id = project_id.clone();
+            let up_id = project_id.clone();
+            let down_id = project_id.clone();
+            let row = v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(if is_editing {
+                    palette.accent
+                } else {
+                    palette.border
+                }))
+                .bg(rgb(palette.card))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().font_bold().text_size(px(12.)).child(format!(
+                            "{}{}",
+                            if project.pinned { "★ " } else { "" },
+                            project.name
+                        )))
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format!("{} 个根", roots.len())),
+                        )
+                        .child(div().flex_1())
+                        .when(index > 0, |this| {
+                            this.child(
+                                Button::new(format!("org-project-up-{project_id}"))
+                                    .ghost()
+                                    .compact()
+                                    .label("↑")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.move_project_order(up_id.clone(), -1, cx);
+                                    })),
+                            )
+                        })
+                        .when(index + 1 < project_count, |this| {
+                            this.child(
+                                Button::new(format!("org-project-down-{project_id}"))
+                                    .ghost()
+                                    .compact()
+                                    .label("↓")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.move_project_order(down_id.clone(), 1, cx);
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new(format!("org-project-edit-{project_id}"))
+                                .ghost()
+                                .compact()
+                                .label("编辑")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.begin_edit_project(edit_id.clone(), window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(format!("org-project-pin-{project_id}"))
+                                .ghost()
+                                .compact()
+                                .label(pin_label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_project_pinned(pin_id.clone(), cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(format!("org-project-open-{project_id}"))
+                                .ghost()
+                                .compact()
+                                .label("打开")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_project_root(open_id.clone(), cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(format!("org-project-delete-{project_id}"))
+                                .ghost()
+                                .compact()
+                                .label("删除")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.delete_project_by_id(delete_id.clone(), cx);
+                                })),
+                        ),
+                );
+            let row = if roots.is_empty() {
+                row.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("（无根目录）"),
+                )
+            } else {
+                row.children(roots.into_iter().map(|root| {
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(root)
+                        .into_any_element()
+                }))
+            };
+            project_rows.push(row.into_any_element());
+        }
+        children.push(v_flex().gap_2().children(project_rows).into_any_element());
+    }
+
+    // 分组区
+    children.push(
+        h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .font_bold()
+                    .text_size(px(13.))
+                    .child("分组（拖拽任务或分组调整顺序）"),
+            )
+            .child(
+                Button::new("org-new-group")
+                    .ghost()
+                    .compact()
+                    .label("新建分组")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.begin_new_group(window, cx);
+                    })),
+            )
+            .into_any_element(),
+    );
+    children.push(
+        h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                v_flex()
+                    .w(px(220.))
+                    .gap_1()
+                    .child(div().text_size(px(11.)).child("分组名称"))
+                    .child(
+                        Textarea::new(&app.group_title_input)
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(36.)),
+                    ),
+            )
+            .child(
+                Button::new("org-group-color")
+                    .secondary()
+                    .compact()
+                    .label(format!("颜色：{}", app.group_color))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_group_color(cx);
+                    })),
+            )
+            .child(
+                Button::new("org-save-group")
+                    .secondary()
+                    .compact()
+                    .label(if editing_group {
+                        "保存修改"
+                    } else {
+                        "保存分组"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_group_form(cx);
+                    })),
+            )
+            .into_any_element(),
+    );
+
+    let mut group_rows: Vec<AnyElement> = Vec::new();
+    let workspace_path = app.task_index.workspace_path().to_owned();
+    for group_id in app.group_root_order() {
+        let Some(group) = app.groups.group(&group_id).cloned() else {
+            continue;
+        };
+        let group_drag = crate::app::actions::tasks::GroupNodeDrag {
+            node: crate::task_groups::GroupNode::Group {
+                group_id: group.id.clone(),
+            },
+            label: format!("分组：{}", group.title),
+        };
+        let drop_group_id = group.id.clone();
+        let edit_group_id = group.id.clone();
+        let ungroup_id = group.id.clone();
+        let up_group_id = group.id.clone();
+        let down_group_id = group.id.clone();
+        let member_rows: Vec<&crate::task_groups::TaskGroupMember> = app
+            .groups
+            .members
+            .iter()
+            .filter(|member| member.group_id == group.id)
+            .collect();
+        let member_count = member_rows.len();
+        let mut group_children: Vec<AnyElement> = Vec::new();
+        group_children.push(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .size_2()
+                        .rounded(px(999.))
+                        .bg(rgb(group_color_hex(&group.color))),
+                )
+                .child(
+                    div()
+                        .font_bold()
+                        .text_size(px(12.))
+                        .child(format!("{} · {}", group.title, member_count)),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new(format!("org-group-up-{}", group.id))
+                        .ghost()
+                        .compact()
+                        .label("↑")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.move_group_order(up_group_id.clone(), -1, cx);
+                        })),
+                )
+                .child(
+                    Button::new(format!("org-group-down-{}", group.id))
+                        .ghost()
+                        .compact()
+                        .label("↓")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.move_group_order(down_group_id.clone(), 1, cx);
+                        })),
+                )
+                .child(
+                    Button::new(format!("org-group-edit-{}", group.id))
+                        .ghost()
+                        .compact()
+                        .label("改")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.begin_edit_group(edit_group_id.clone(), window, cx);
+                        })),
+                )
+                .child(
+                    Button::new(format!("org-group-ungroup-{}", group.id))
+                        .ghost()
+                        .compact()
+                        .label("解除")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ungroup_tasks(ungroup_id.clone(), cx);
+                        })),
+                )
+                .into_any_element(),
+        );
+        if member_rows.is_empty() {
+            group_children.push(
+                div()
+                    .p_2()
+                    .text_size(px(11.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child("（空分组，可把任务拖到这里）")
+                    .into_any_element(),
+            );
+        }
+        for member in member_rows {
+            let title = app
+                .sessions
+                .iter()
+                .find(|session| session.id == member.task_id)
+                .map(|session| session.title.clone())
+                .unwrap_or_else(|| member.task_id.clone());
+            let drag = crate::app::actions::tasks::GroupNodeDrag {
+                node: crate::task_groups::GroupNode::Task {
+                    task: crate::task_groups::GroupTaskRef {
+                        host_id: "local".to_owned(),
+                        workspace_path: member.workspace_path.clone(),
+                        workspace_identity: member.workspace_identity.clone(),
+                        task_id: member.task_id.clone(),
+                    },
+                },
+                label: format!("任务：{title}"),
+            };
+            let drop_task_id = member.task_id.clone();
+            let drop_task_group_id = group.id.clone();
+            let remove_task_id = member.task_id.clone();
+            group_children.push(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .bg(rgb(palette.sidebar))
+                    .id(format!("org-group-task-{}-{}", group.id, member.task_id))
+                    .on_drag(drag, |drag, _, _, cx| {
+                        cx.new(|_| crate::app::actions::tasks::GroupDragPreview {
+                            label: drag.label.clone(),
+                        })
+                    })
+                    .child(div().text_size(px(11.)).child(format!("⋮⋮ {title}")))
+                    .child(div().flex_1())
+                    .child(
+                        Button::new(format!("org-group-remove-{}-{}", group.id, member.task_id))
+                            .ghost()
+                            .compact()
+                            .label("移出")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.move_task_to_group(remove_task_id.clone(), None, cx);
+                            })),
+                    )
+                    .on_drop(cx.listener(
+                        move |this, drag: &crate::app::actions::tasks::GroupNodeDrag, _, cx| {
+                            this.drop_group_node_on_task(
+                                drag,
+                                drop_task_id.clone(),
+                                Some(drop_task_group_id.clone()),
+                                cx,
+                            );
+                        },
+                    ))
+                    .into_any_element(),
+            );
+        }
+        let group_row = v_flex()
+            .gap_1()
+            .p_2()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.card))
+            .id(format!("org-group-row-{}", group.id))
+            .on_drag(group_drag, |drag, _, _, cx| {
+                cx.new(|_| crate::app::actions::tasks::GroupDragPreview {
+                    label: drag.label.clone(),
+                })
+            })
+            .on_drop(cx.listener(
+                move |this, drag: &crate::app::actions::tasks::GroupNodeDrag, _, cx| {
+                    this.drop_group_node_on_group(drag, drop_group_id.clone(), cx);
+                },
+            ))
+            .children(group_children);
+        group_rows.push(group_row.into_any_element());
+    }
+    if group_rows.is_empty() {
+        children.push(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(palette.ink_subtle))
+                .child("暂无分组；新建分组后可把会话拖入分组，或使用“移到分组”。")
+                .into_any_element(),
+        );
+    } else {
+        children.push(v_flex().gap_2().children(group_rows).into_any_element());
+    }
+
+    // 未分组任务
+    let mut ungrouped: Vec<(String, String)> = app
+        .sessions
+        .iter()
+        .filter(|session| {
+            !app.task_index.is_archived(&session.id)
+                && app.groups.parent_of(&workspace_path, &session.id).is_none()
+        })
+        .map(|session| (session.id.clone(), session.title.clone()))
+        .collect();
+    ungrouped.sort_by(|a, b| a.1.cmp(&b.1));
+    children.push(
+        div()
+            .font_bold()
+            .text_size(px(13.))
+            .child(format!("未分组任务（{}）", ungrouped.len()))
+            .into_any_element(),
+    );
+    children.push(
+        v_flex()
+            .gap_1()
+            .p_2()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .on_drop(cx.listener(
+                |this, drag: &crate::app::actions::tasks::GroupNodeDrag, _, cx| {
+                    this.drop_group_node_to_root(drag, cx);
+                },
+            ))
+            .when(ungrouped.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("（没有未分组任务；把任务拖到这里可移出分组）"),
+                )
+            })
+            .children(ungrouped.into_iter().map(|(task_id, title)| {
+                let drag = crate::app::actions::tasks::GroupNodeDrag {
+                    node: crate::task_groups::GroupNode::Task {
+                        task: crate::task_groups::GroupTaskRef {
+                            host_id: "local".to_owned(),
+                            workspace_path: workspace_path.clone(),
+                            workspace_identity: None,
+                            task_id: task_id.clone(),
+                        },
+                    },
+                    label: format!("任务：{title}"),
+                };
+                let drop_task_id = task_id.clone();
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .bg(rgb(palette.sidebar))
+                    .id(format!("org-ungrouped-{task_id}"))
+                    .on_drag(drag, |drag, _, _, cx| {
+                        cx.new(|_| crate::app::actions::tasks::GroupDragPreview {
+                            label: drag.label.clone(),
+                        })
+                    })
+                    .child(div().text_size(px(11.)).child(format!("⋮⋮ {title}")))
+                    .on_drop(cx.listener(
+                        move |this, drag: &crate::app::actions::tasks::GroupNodeDrag, _, cx| {
+                            this.drop_group_node_on_task(drag, drop_task_id.clone(), None, cx);
+                        },
+                    ))
+                    .into_any_element()
+            }))
+            .into_any_element(),
+    );
+
+    v_flex()
+        .gap_2()
+        .p_3()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.card))
+        .children(children)
+        .into_any_element()
 }
 
 const ARTIFACT_SERIES_COLORS: [u32; 8] = [
