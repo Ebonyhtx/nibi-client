@@ -546,6 +546,31 @@ impl KernelClient {
         )
     }
 
+    pub fn workflow_run_workspace(&self, session_id: &str, run_id: &str) -> Result<Value, String> {
+        self.request(
+            "v4/conversation/workflowRunWorkspace",
+            json!({"sessionId": session_id, "runId": run_id}),
+        )
+    }
+
+    pub fn workflow_run_node_result(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        site_id: &str,
+        ordinal: u64,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/conversation/workflowRunNodeResult",
+            json!({
+                "sessionId": session_id,
+                "runId": run_id,
+                "siteId": site_id,
+                "ordinal": ordinal,
+            }),
+        )
+    }
+
     pub fn conversation_attachment_read(
         &self,
         session_id: &str,

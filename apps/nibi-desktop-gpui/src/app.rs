@@ -50,9 +50,10 @@ use crate::usage::{
     UsageRange, UsageView, format_app_usage, format_duration_ms, format_rate, format_session_usage,
 };
 use crate::workflows::{
-    WorkflowArtifact, WorkflowList, WorkflowRunEntry, WorkflowRunEvents, WorkflowRuns,
-    WorkflowScope, format_relative_time, parse_workflow_artifacts, parse_workflow_list,
-    parse_workflow_run_events, parse_workflow_runs,
+    WorkflowArtifact, WorkflowList, WorkflowNodeResult, WorkflowRunEntry, WorkflowRunEvents,
+    WorkflowRunWorkspace, WorkflowRuns, WorkflowScope, format_relative_time,
+    parse_workflow_artifacts, parse_workflow_list, parse_workflow_node_result,
+    parse_workflow_run_events, parse_workflow_run_workspace, parse_workflow_runs,
 };
 
 #[derive(Debug, Clone)]
@@ -159,6 +160,16 @@ pub struct NibiDesktopApp {
     artifact_preview_loading: bool,
     artifact_preview_error: Option<String>,
     artifact_preview: Option<AttachmentPreview>,
+    workflow_workspace_run_id: Option<String>,
+    workflow_workspace_session_id: Option<String>,
+    workflow_workspace: WorkflowRunWorkspace,
+    workflow_workspace_loading: bool,
+    workflow_workspace_error: Option<String>,
+    workflow_node_selected: Option<(String, u64)>,
+    workflow_node_request_id: u64,
+    workflow_node_loading: bool,
+    workflow_node_error: Option<String>,
+    workflow_node_result: Option<WorkflowNodeResult>,
     file_panel_open: bool,
     file_current_dir: PathBuf,
     file_entries: Vec<FileEntry>,
@@ -394,6 +405,16 @@ impl NibiDesktopApp {
             artifact_preview_loading: false,
             artifact_preview_error: None,
             artifact_preview: None,
+            workflow_workspace_run_id: None,
+            workflow_workspace_session_id: None,
+            workflow_workspace: WorkflowRunWorkspace::default(),
+            workflow_workspace_loading: false,
+            workflow_workspace_error: None,
+            workflow_node_selected: None,
+            workflow_node_request_id: 0,
+            workflow_node_loading: false,
+            workflow_node_error: None,
+            workflow_node_result: None,
             file_panel_open: false,
             file_current_dir: initial_file_dir,
             file_entries: Vec::new(),
@@ -3286,6 +3307,24 @@ impl NibiDesktopApp {
         self.workflow_artifacts_loading = false;
         self.workflow_artifacts_error = None;
         self.reset_workflow_artifact_preview();
+        self.reset_workflow_workspace();
+    }
+
+    fn reset_workflow_workspace(&mut self) {
+        self.workflow_workspace_run_id = None;
+        self.workflow_workspace_session_id = None;
+        self.workflow_workspace = WorkflowRunWorkspace::default();
+        self.workflow_workspace_loading = false;
+        self.workflow_workspace_error = None;
+        self.reset_workflow_node_result();
+    }
+
+    fn reset_workflow_node_result(&mut self) {
+        self.workflow_node_request_id = self.workflow_node_request_id.wrapping_add(1);
+        self.workflow_node_selected = None;
+        self.workflow_node_loading = false;
+        self.workflow_node_error = None;
+        self.workflow_node_result = None;
     }
 
     fn reset_workflow_artifact_preview(&mut self) {
@@ -3550,6 +3589,173 @@ impl NibiDesktopApp {
                         }
                         Err(error) => {
                             app.workflow_events_error = Some(format!("读取运行事件失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toggle_workflow_run_workspace(&mut self, run: WorkflowRunEntry, cx: &mut Context<Self>) {
+        if self.workflow_workspace_run_id.as_deref() == Some(run.run_id.as_str())
+            && self.workflow_workspace_error.is_none()
+            && !self.workflow_workspace_loading
+        {
+            self.reset_workflow_workspace();
+            cx.notify();
+            return;
+        }
+        let session_id = run
+            .parent_session_id
+            .clone()
+            .or_else(|| self.selected_session.clone());
+        let Some(session_id) = session_id else {
+            self.reset_workflow_workspace();
+            self.workflow_workspace_run_id = Some(run.run_id.clone());
+            self.workflow_workspace_error =
+                Some("该运行没有关联会话，无法读取脚本步骤。".to_owned());
+            cx.notify();
+            return;
+        };
+        self.load_workflow_workspace(run.run_id.clone(), session_id, cx);
+    }
+
+    fn load_workflow_workspace(
+        &mut self,
+        run_id: String,
+        session_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workflow_workspace_loading {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_workspace_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.workflow_workspace_run_id = Some(run_id.clone());
+        self.workflow_workspace_session_id = Some(session_id.clone());
+        self.workflow_workspace = WorkflowRunWorkspace::default();
+        self.workflow_workspace_loading = true;
+        self.workflow_workspace_error = None;
+        self.reset_workflow_node_result();
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.workflow_run_workspace(&session_for_call, &run_for_call)?;
+                    Ok::<_, String>(parse_workflow_run_workspace(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_workspace_run_id.as_deref() != Some(run_id.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_workspace_loading = false;
+                    match result {
+                        Ok(workspace) => {
+                            app.workflow_workspace = workspace;
+                            app.workflow_workspace_error = None;
+                        }
+                        Err(error) => {
+                            app.workflow_workspace_error =
+                                Some(format!("读取脚本步骤失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toggle_workflow_node_result(
+        &mut self,
+        site_id: String,
+        ordinal: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (site_id.clone(), ordinal);
+        if self.workflow_node_selected.as_ref() == Some(&key)
+            && self.workflow_node_error.is_none()
+            && !self.workflow_node_loading
+        {
+            self.reset_workflow_node_result();
+            cx.notify();
+            return;
+        }
+        let Some(run_id) = self.workflow_workspace_run_id.clone() else {
+            return;
+        };
+        let Some(session_id) = self
+            .workflow_workspace_session_id
+            .clone()
+            .or_else(|| self.selected_session.clone())
+        else {
+            self.workflow_node_selected = Some(key);
+            self.workflow_node_result = None;
+            self.workflow_node_error = Some("缺少关联会话，无法读取节点正文。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.workflow_node_selected = Some(key);
+            self.workflow_node_result = None;
+            self.workflow_node_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        self.workflow_node_request_id = self.workflow_node_request_id.wrapping_add(1);
+        let request_id = self.workflow_node_request_id;
+        self.workflow_node_selected = Some(key);
+        self.workflow_node_loading = true;
+        self.workflow_node_error = None;
+        self.workflow_node_result = None;
+        let generation = self.kernel_generation;
+        cx.spawn(async move |this, cx| {
+            let run_for_call = run_id.clone();
+            let session_for_call = session_id.clone();
+            let site_for_call = site_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.workflow_run_node_result(
+                        &session_for_call,
+                        &run_for_call,
+                        &site_for_call,
+                        ordinal,
+                    )?;
+                    Ok::<_, String>(parse_workflow_node_result(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.workflow_node_request_id != request_id
+                        || app.workflow_workspace_run_id.as_deref() != Some(run_id.as_str())
+                    {
+                        return;
+                    }
+                    app.workflow_node_loading = false;
+                    match result {
+                        Ok(node_result) => {
+                            app.workflow_node_result = Some(node_result);
+                            app.workflow_node_error = None;
+                        }
+                        Err(error) => {
+                            app.workflow_node_result = None;
+                            app.workflow_node_error = Some(format!("读取节点正文失败：{error}"));
                         }
                     }
                     cx.notify();
@@ -8836,6 +9042,9 @@ impl Render for NibiDesktopApp {
                     let showing_artifacts =
                         self.workflow_artifacts_run_id.as_deref() == Some(run.run_id.as_str());
                     let run_for_artifacts = run.clone();
+                    let showing_workspace =
+                        self.workflow_workspace_run_id.as_deref() == Some(run.run_id.as_str());
+                    let run_for_workspace = run.clone();
                     let mut head: Vec<AnyElement> = vec![
                         div()
                             .flex_1()
@@ -8882,6 +9091,23 @@ impl Render for NibiDesktopApp {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_workflow_run_artifacts(
                                         run_for_artifacts.clone(),
+                                        cx,
+                                    );
+                                }))
+                                .into_any_element(),
+                        );
+                        head.push(
+                            Button::new(format!("workflow-run-workspace-{}", run.run_id))
+                                .ghost()
+                                .compact()
+                                .label(if showing_workspace {
+                                    "收起步骤"
+                                } else {
+                                    "脚本步骤"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_workflow_run_workspace(
+                                        run_for_workspace.clone(),
                                         cx,
                                     );
                                 }))
@@ -9220,6 +9446,214 @@ impl Render for NibiDesktopApp {
                                     self.workflow_events.events.len()
                                 )))
                                 .children(event_lines)
+                                .into_any_element(),
+                        );
+                    }
+                    if showing_workspace {
+                        let mut workspace_lines: Vec<AnyElement> = Vec::new();
+                        if let Some(error) = self.workflow_workspace_error.clone() {
+                            workspace_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.error))
+                                    .child(error)
+                                    .into_any_element(),
+                            );
+                        }
+                        if self.workflow_workspace_loading {
+                            workspace_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("正在读取脚本步骤…")
+                                    .into_any_element(),
+                            );
+                        } else if self.workflow_workspace.nodes.is_empty()
+                            && self.workflow_workspace_error.is_none()
+                        {
+                            workspace_lines.push(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("这个运行还没有脚本步骤记录（或当前内核不支持读取）。")
+                                    .into_any_element(),
+                            );
+                        }
+                        if self.workflow_workspace.truncated {
+                            workspace_lines.push(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child("步骤列表过长，仅显示前 2000 条。")
+                                    .into_any_element(),
+                            );
+                        }
+                        for (index, node) in self.workflow_workspace.nodes.iter().enumerate() {
+                            let status_color = match node.status.as_str() {
+                                "running" => palette.brand,
+                                "completed" => palette.success,
+                                "failed" => palette.error,
+                                _ => palette.ink_subtle,
+                            };
+                            let mut meta_parts =
+                                vec![node.node_ref(), node.kind_label().to_owned()];
+                            if let Some(duration) = node.duration_label() {
+                                meta_parts.push(duration);
+                            }
+                            let mut card = v_flex()
+                                .gap_1()
+                                .p_2()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.paper))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(11.))
+                                                .font_bold()
+                                                .child(node.display_title()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(status_color))
+                                                .child(node.status_label().to_owned()),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(meta_parts.join(" · ")),
+                                );
+                            let args = node.args_label();
+                            if !args.is_empty() {
+                                card = card.child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format!("参数：{args}")),
+                                );
+                            }
+                            if let Some(summary) = &node.summary {
+                                card = card.child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format!("摘要：{}", summary.label())),
+                                );
+                            }
+                            if let Some(error) = &node.error {
+                                card = card.child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.error))
+                                        .child(error.label()),
+                                );
+                            }
+                            if node.status != "running" {
+                                let selected = self.workflow_node_selected.as_ref().is_some_and(
+                                    |(site_id, ordinal)| {
+                                        site_id == &node.site_id && *ordinal == node.ordinal
+                                    },
+                                );
+                                let site_for_click = node.site_id.clone();
+                                let node_ordinal = node.ordinal;
+                                card = card.child(
+                                    Button::new(format!("workflow-node-result-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label(if selected {
+                                            "收起正文"
+                                        } else {
+                                            "查看正文"
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_workflow_node_result(
+                                                site_for_click.clone(),
+                                                node_ordinal,
+                                                cx,
+                                            );
+                                        })),
+                                );
+                                if selected {
+                                    let mut result_lines: Vec<AnyElement> = Vec::new();
+                                    if let Some(error) = self.workflow_node_error.clone() {
+                                        result_lines.push(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.error))
+                                                .child(error)
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    if self.workflow_node_loading {
+                                        result_lines.push(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child("正在读取节点正文…")
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    if let Some(node_result) = self.workflow_node_result.clone() {
+                                        result_lines.push(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    node_result.status_label(),
+                                                    node_result.footer_label()
+                                                ))
+                                                .into_any_element(),
+                                        );
+                                        if let Some(body) = node_result.body_text() {
+                                            result_lines.push(
+                                                div()
+                                                    .id(format!(
+                                                        "workflow-node-result-body-{index}"
+                                                    ))
+                                                    .max_h(px(220.))
+                                                    .overflow_y_scroll()
+                                                    .rounded(px(6.))
+                                                    .border_1()
+                                                    .border_color(rgb(palette.border))
+                                                    .bg(rgb(palette.card))
+                                                    .p_2()
+                                                    .child(div().text_size(px(11.)).child(body))
+                                                    .into_any_element(),
+                                            );
+                                        }
+                                    }
+                                    if !result_lines.is_empty() {
+                                        card = card.child(v_flex().gap_1().children(result_lines));
+                                    }
+                                }
+                            }
+                            workspace_lines.push(card.into_any_element());
+                        }
+                        sections.push(
+                            v_flex()
+                                .gap_2()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.card))
+                                .child(div().text_size(px(11.)).font_bold().child(format!(
+                                    "脚本步骤 · {}",
+                                    self.workflow_workspace.nodes.len()
+                                )))
+                                .children(workspace_lines)
                                 .into_any_element(),
                         );
                     }

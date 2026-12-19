@@ -422,6 +422,276 @@ pub fn parse_workflow_artifacts(value: &Value) -> Vec<WorkflowArtifact> {
         .unwrap_or_default()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowWorkspaceError {
+    pub code: String,
+    pub message: String,
+}
+
+impl WorkflowWorkspaceError {
+    pub fn label(&self) -> String {
+        if self.message.trim().is_empty() {
+            self.code.clone()
+        } else if self.code.trim().is_empty() {
+            self.message.clone()
+        } else {
+            format!("{}：{}", self.code, self.message)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkflowWorkspaceSummary {
+    pub result_bytes: u64,
+    pub result_count: Option<u64>,
+    pub exit_code: Option<i64>,
+    pub stdout_bytes: Option<u64>,
+    pub stderr_bytes: Option<u64>,
+}
+
+impl WorkflowWorkspaceSummary {
+    pub fn label(&self) -> String {
+        let mut parts = vec![format_attachment_bytes(self.result_bytes)];
+        if let Some(count) = self.result_count {
+            parts.push(format!("{count} 项"));
+        }
+        if let Some(exit_code) = self.exit_code {
+            parts.push(format!("退出码 {exit_code}"));
+        }
+        if let Some(stdout_bytes) = self.stdout_bytes {
+            parts.push(format!("stdout {}", format_attachment_bytes(stdout_bytes)));
+        }
+        if let Some(stderr_bytes) = self.stderr_bytes {
+            parts.push(format!("stderr {}", format_attachment_bytes(stderr_bytes)));
+        }
+        parts.join(" · ")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkflowWorkspaceNode {
+    pub site_id: String,
+    pub ordinal: u64,
+    pub kind: String,
+    pub op: Option<String>,
+    pub args: Option<Vec<Value>>,
+    pub input_truncated: bool,
+    pub status: String,
+    pub error: Option<WorkflowWorkspaceError>,
+    pub summary: Option<WorkflowWorkspaceSummary>,
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+
+pub fn workspace_status_label(status: &str) -> &str {
+    match status {
+        "running" => "运行中",
+        "completed" => "已完成",
+        "failed" => "失败",
+        other if !other.is_empty() => other,
+        _ => "未知",
+    }
+}
+
+impl WorkflowWorkspaceNode {
+    pub fn kind_label(&self) -> &str {
+        match self.kind.as_str() {
+            "world-read" => "脚本读取",
+            "world-run" => "脚本执行",
+            other if !other.is_empty() => other,
+            _ => "脚本步骤",
+        }
+    }
+
+    pub fn display_title(&self) -> String {
+        self.op
+            .as_deref()
+            .filter(|op| !op.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.kind_label().to_owned())
+    }
+
+    pub fn node_ref(&self) -> String {
+        format!("{}@{}", self.site_id, self.ordinal)
+    }
+
+    pub fn status_label(&self) -> &str {
+        workspace_status_label(&self.status)
+    }
+
+    pub fn args_label(&self) -> String {
+        let Some(args) = &self.args else {
+            return String::new();
+        };
+        let mut parts = Vec::new();
+        for arg in args {
+            let raw = match arg {
+                Value::String(text) => text.clone(),
+                other => serde_json::to_string(other).unwrap_or_default(),
+            };
+            if raw.chars().count() > 120 {
+                let preview: String = raw.chars().take(120).collect();
+                parts.push(format!("{preview}…"));
+            } else {
+                parts.push(raw);
+            }
+        }
+        let mut label = parts.join(" ");
+        if self.input_truncated {
+            if !label.is_empty() {
+                label.push(' ');
+            }
+            label.push_str("…（参数已截断）");
+        }
+        label
+    }
+
+    pub fn duration_label(&self) -> Option<String> {
+        if self.updated_at <= self.created_at || self.created_at == 0 {
+            return None;
+        }
+        let millis = self.updated_at.saturating_sub(self.created_at);
+        if millis < 1_000 {
+            Some(format!("{millis} ms"))
+        } else {
+            Some(format!("{:.1} 秒", millis as f64 / 1_000.0))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkflowRunWorkspace {
+    pub nodes: Vec<WorkflowWorkspaceNode>,
+    pub truncated: bool,
+}
+
+fn parse_workspace_error(value: &Value) -> Option<WorkflowWorkspaceError> {
+    let code = optional_trimmed(&value["code"])?;
+    let message = value["message"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    Some(WorkflowWorkspaceError { code, message })
+}
+
+fn parse_workspace_summary(value: &Value) -> Option<WorkflowWorkspaceSummary> {
+    let result_bytes = value["resultBytes"].as_u64()?;
+    Some(WorkflowWorkspaceSummary {
+        result_bytes,
+        result_count: value["resultCount"].as_u64(),
+        exit_code: value["exitCode"].as_i64(),
+        stdout_bytes: value["stdoutBytes"].as_u64(),
+        stderr_bytes: value["stderrBytes"].as_u64(),
+    })
+}
+
+pub fn parse_workflow_run_workspace(value: &Value) -> WorkflowRunWorkspace {
+    let nodes = value["nodes"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let site_id = item["siteId"].as_str()?.trim();
+                    if site_id.is_empty() || site_id.len() > 64 {
+                        return None;
+                    }
+                    let ordinal = item["ordinal"].as_u64()?;
+                    let kind = item["kind"].as_str()?.trim();
+                    let status = item["status"].as_str()?.trim();
+                    if kind.is_empty() || status.is_empty() {
+                        return None;
+                    }
+                    let args = item["args"].as_array().map(|args| args.to_vec());
+                    Some(WorkflowWorkspaceNode {
+                        site_id: site_id.to_owned(),
+                        ordinal,
+                        kind: kind.to_owned(),
+                        op: optional_trimmed(&item["op"]),
+                        args,
+                        input_truncated: item["inputTruncated"].as_bool() == Some(true),
+                        status: status.to_owned(),
+                        error: parse_workspace_error(&item["error"]),
+                        summary: parse_workspace_summary(&item["summary"]),
+                        created_at: item["createdAt"].as_u64().unwrap_or(0),
+                        updated_at: item["updatedAt"].as_u64().unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    WorkflowRunWorkspace {
+        nodes,
+        truncated: value["truncated"].as_bool() == Some(true),
+    }
+}
+
+pub const MAX_NODE_RESULT_CHARS: usize = 4_000;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkflowNodeResult {
+    pub status: String,
+    pub result: Option<Value>,
+    pub error: Option<WorkflowWorkspaceError>,
+    pub truncated: bool,
+    pub total_bytes: u64,
+}
+
+impl WorkflowNodeResult {
+    pub fn status_label(&self) -> &str {
+        workspace_status_label(&self.status)
+    }
+
+    pub fn body_text(&self) -> Option<String> {
+        if let Some(error) = &self.error {
+            return Some(error.label());
+        }
+        let result = self.result.as_ref()?;
+        let raw = match result {
+            Value::String(text) => text.clone(),
+            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        };
+        if raw.chars().count() > MAX_NODE_RESULT_CHARS {
+            let preview: String = raw.chars().take(MAX_NODE_RESULT_CHARS).collect();
+            Some(format!(
+                "{preview}\n…（正文较长，仅显示前 {MAX_NODE_RESULT_CHARS} 字符）"
+            ))
+        } else {
+            Some(raw)
+        }
+    }
+
+    pub fn footer_label(&self) -> String {
+        let mut label = format_attachment_bytes(self.total_bytes);
+        if self.truncated {
+            label.push_str(" · 内核按上限截断");
+        } else {
+            label.push_str(" · 完整正文");
+        }
+        label
+    }
+}
+
+pub fn parse_workflow_node_result(value: &Value) -> WorkflowNodeResult {
+    let result = value
+        .get("result")
+        .filter(|result| !result.is_null())
+        .cloned();
+    WorkflowNodeResult {
+        status: value["status"]
+            .as_str()
+            .map(str::trim)
+            .filter(|status| !status.is_empty())
+            .unwrap_or("unknown")
+            .to_owned(),
+        result,
+        error: parse_workspace_error(&value["error"]),
+        truncated: value["truncated"].as_bool() == Some(true),
+        total_bytes: value["totalBytes"].as_u64().unwrap_or(0),
+    }
+}
+
 pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
     if timestamp_ms == 0 {
         return "未知时间".to_owned();
@@ -444,8 +714,9 @@ pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        WorkflowScope, format_relative_time, parse_workflow_artifacts, parse_workflow_list,
-        parse_workflow_run_events, parse_workflow_runs,
+        MAX_NODE_RESULT_CHARS, WorkflowScope, format_relative_time, parse_workflow_artifacts,
+        parse_workflow_list, parse_workflow_node_result, parse_workflow_run_events,
+        parse_workflow_run_workspace, parse_workflow_runs,
     };
     use serde_json::json;
 
@@ -591,5 +862,115 @@ mod tests {
         assert_eq!(artifacts[1].kind_label(), "图表");
         assert_eq!(artifacts[1].meta_label(), "图表 · v1 · 12 条数据");
         assert!(parse_workflow_artifacts(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn parses_workspace_nodes_summaries_and_args() {
+        let workspace = parse_workflow_run_workspace(&json!({
+            "truncated": true,
+            "nodes": [
+                {
+                    "siteId": "gather",
+                    "ordinal": 0,
+                    "kind": "world-read",
+                    "op": "files.read",
+                    "args": ["a.md", {"recursive": true}],
+                    "status": "completed",
+                    "summary": {"resultBytes": 2048, "resultCount": 2},
+                    "createdAt": 1000,
+                    "updatedAt": 2500
+                },
+                {
+                    "siteId": "run",
+                    "ordinal": 3,
+                    "kind": "world-run",
+                    "status": "failed",
+                    "error": {"code": "exit_nonzero", "message": "命令失败"},
+                    "summary": {
+                        "resultBytes": 512,
+                        "exitCode": 2,
+                        "stdoutBytes": 128,
+                        "stderrBytes": 384
+                    },
+                    "createdAt": 3000,
+                    "updatedAt": 3450
+                },
+                {"siteId": "", "ordinal": 0, "kind": "world-read", "status": "failed"},
+                {"siteId": "missing-status", "ordinal": 0, "kind": "world-read"}
+            ]
+        }));
+        assert!(workspace.truncated);
+        assert_eq!(workspace.nodes.len(), 2);
+        let read_node = &workspace.nodes[0];
+        assert_eq!(read_node.kind_label(), "脚本读取");
+        assert_eq!(read_node.display_title(), "files.read");
+        assert_eq!(read_node.node_ref(), "gather@0");
+        assert_eq!(read_node.status_label(), "已完成");
+        assert_eq!(read_node.args_label(), "a.md {\"recursive\":true}");
+        assert_eq!(read_node.duration_label().as_deref(), Some("1.5 秒"));
+        assert_eq!(
+            read_node.summary.as_ref().map(|summary| summary.label()),
+            Some("2 KB · 2 项".to_owned())
+        );
+        let run_node = &workspace.nodes[1];
+        assert_eq!(run_node.display_title(), "脚本执行");
+        assert_eq!(run_node.status_label(), "失败");
+        assert_eq!(
+            run_node.error.as_ref().map(|error| error.label()),
+            Some("exit_nonzero：命令失败".to_owned())
+        );
+        assert_eq!(
+            run_node.summary.as_ref().map(|summary| summary.label()),
+            Some("512 B · 退出码 2 · stdout 128 B · stderr 384 B".to_owned())
+        );
+        assert_eq!(run_node.duration_label().as_deref(), Some("450 ms"));
+        assert!(parse_workflow_run_workspace(&json!({})).nodes.is_empty());
+    }
+
+    #[test]
+    fn parses_workspace_node_results_with_bounds() {
+        let completed = parse_workflow_node_result(&json!({
+            "status": "completed",
+            "result": {"rows": [1, 2, 3]},
+            "truncated": true,
+            "totalBytes": 40960
+        }));
+        assert_eq!(completed.status_label(), "已完成");
+        assert_eq!(completed.footer_label(), "40 KB · 内核按上限截断");
+        let body = completed.body_text().expect("body");
+        assert!(body.contains("\"rows\""));
+        assert!(body.contains("1,"));
+
+        let text = parse_workflow_node_result(&json!({
+            "status": "completed",
+            "result": "plain output",
+            "truncated": false,
+            "totalBytes": 12
+        }));
+        assert_eq!(text.body_text().as_deref(), Some("plain output"));
+        assert_eq!(text.footer_label(), "12 B · 完整正文");
+
+        let failed = parse_workflow_node_result(&json!({
+            "status": "failed",
+            "error": {"code": "missing_file", "message": "文件不存在"},
+            "truncated": false,
+            "totalBytes": 0
+        }));
+        assert_eq!(failed.status_label(), "失败");
+        assert_eq!(
+            failed.body_text().as_deref(),
+            Some("missing_file：文件不存在")
+        );
+
+        let long = parse_workflow_node_result(&json!({
+            "status": "completed",
+            "result": "x".repeat(MAX_NODE_RESULT_CHARS + 50),
+            "truncated": false,
+            "totalBytes": 4050
+        }));
+        let long_body = long.body_text().expect("long body");
+        assert!(long_body.contains("仅显示前"));
+        assert!(long_body.chars().count() > MAX_NODE_RESULT_CHARS);
+        assert!(parse_workflow_node_result(&json!({})).body_text().is_none());
     }
 }
