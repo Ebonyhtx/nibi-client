@@ -298,6 +298,7 @@ pub struct NibiDesktopApp {
     interaction_answers: BTreeMap<String, Vec<String>>,
     snoozed_interactions: BTreeSet<String>,
     attachments: Vec<PendingAttachment>,
+    additional_directories: Vec<PathBuf>,
     countdown_ticking: bool,
     status_notice: Option<String>,
     composer: Entity<TextareaState>,
@@ -642,6 +643,7 @@ impl NibiDesktopApp {
             interaction_answers: BTreeMap::new(),
             snoozed_interactions: BTreeSet::new(),
             attachments: Vec::new(),
+            additional_directories: Vec::new(),
             countdown_ticking: false,
             status_notice: None,
             composer,
@@ -689,6 +691,7 @@ impl NibiDesktopApp {
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
         self.attachments.clear();
+        self.additional_directories.clear();
         self.conversation_state = ConversationState::default();
         self.status_notice = None;
         self.resource_loading = false;
@@ -866,6 +869,7 @@ impl NibiDesktopApp {
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
         self.attachments.clear();
+        self.additional_directories.clear();
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -993,6 +997,7 @@ impl NibiDesktopApp {
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
         self.attachments.clear();
+        self.additional_directories.clear();
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -1232,6 +1237,7 @@ impl NibiDesktopApp {
         self.interaction_answers.clear();
         self.snoozed_interactions.clear();
         self.attachments.clear();
+        self.additional_directories.clear();
         self.editing_query = None;
         self.editing_queue_item = None;
         self.held_queue_confirm = None;
@@ -4733,7 +4739,7 @@ impl NibiDesktopApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let session_id = client_for_call.create_empty_session(&target_for_call)?;
+                    let session_id = client_for_call.create_empty_session(&target_for_call, &[])?;
                     match client_for_call.start_saved_workflow(
                         &session_id,
                         &name_for_call,
@@ -6359,6 +6365,14 @@ impl NibiDesktopApp {
             VisibleSlashCommand::ResumeGoal => "恢复目标",
             _ => "发送目标",
         };
+        let additional_dirs_for_call: Vec<String> = if target_session.is_none() {
+            self.additional_directories
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let text_for_clear = text;
         self.sending = true;
         self.status_notice = None;
@@ -6404,7 +6418,8 @@ impl NibiDesktopApp {
                                 )?;
                                 Ok(None)
                             } else {
-                                let session_id = client.create_empty_session(&workspace)?;
+                                let session_id = client
+                                    .create_empty_session(&workspace, &additional_dirs_for_call)?;
                                 if let Err(error) = client.send_goal_command(
                                     &session_id,
                                     &objective,
@@ -6491,6 +6506,57 @@ impl NibiDesktopApp {
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
                     app.status_notice = Some(format!("打开文件选择器失败：{error}"));
+                    cx.notify();
+                }
+                Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    fn attach_directories(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("选择附加工作目录".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    let mut changed = false;
+                    let mut skipped = false;
+                    for path in paths {
+                        let path = std::fs::canonicalize(&path).unwrap_or(path);
+                        if path.starts_with(&app.workspace) {
+                            skipped = true;
+                            continue;
+                        }
+                        if app.additional_directories.contains(&path) {
+                            continue;
+                        }
+                        if app.additional_directories.len() >= 256 {
+                            app.status_notice = Some("附加目录最多 256 个。".to_owned());
+                            break;
+                        }
+                        app.additional_directories.push(path);
+                        changed = true;
+                    }
+                    if changed {
+                        app.status_notice = None;
+                    } else if skipped {
+                        app.status_notice =
+                            Some("已忽略工作区内的目录（无需重复添加）。".to_owned());
+                    }
+                    cx.notify();
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    app.status_notice = Some(format!("打开目录选择器失败：{error}"));
                     cx.notify();
                 }
                 Err(_) => {}
@@ -6681,6 +6747,14 @@ impl NibiDesktopApp {
         } else {
             None
         };
+        let additional_dirs_for_call: Vec<String> = if target_session.is_none() {
+            self.additional_directories
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect()
+        } else {
+            Vec::new()
+        };
         cx.spawn_in(window, async move |this, cx| {
             let text_for_call = text;
             let workspace_for_call = workspace;
@@ -6729,6 +6803,7 @@ impl NibiDesktopApp {
                                     &text_for_call,
                                     selection,
                                     &attachment_refs,
+                                    &additional_dirs_for_call,
                                 )
                                 .map(Some)
                         }
@@ -7336,6 +7411,49 @@ impl Render for NibiDesktopApp {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if index < this.attachments.len() {
                                     this.attachments.remove(index);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let additional_directory_chips: Vec<AnyElement> = self
+            .additional_directories
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                let remove_id = format!("remove-additional-dir-{index}");
+                let label = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| path.display().to_string());
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        div()
+                            .max_w(px(260.))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(11.))
+                            .child(format!("目录 · {label}")),
+                    )
+                    .child(
+                        Button::new(remove_id)
+                            .ghost()
+                            .compact()
+                            .label("×")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if index < this.additional_directories.len() {
+                                    this.additional_directories.remove(index);
                                     cx.notify();
                                 }
                             })),
@@ -15710,6 +15828,14 @@ impl Render for NibiDesktopApp {
                                                     .children(attachment_chips),
                                             )
                                         })
+                                        .when(!additional_directory_chips.is_empty(), move |this| {
+                                            this.child(
+                                                h_flex()
+                                                    .flex_wrap()
+                                                    .gap_2()
+                                                    .children(additional_directory_chips),
+                                            )
+                                        })
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -15733,6 +15859,23 @@ impl Render for NibiDesktopApp {
                                                                     },
                                                                 )),
                                                         )
+                                                        .when(draft_mode, |this| {
+                                                            this.child(
+                                                                Button::new("attach-directories")
+                                                                    .ghost()
+                                                                    .compact()
+                                                                    .label("附加目录")
+                                                                    .tooltip("为新会话添加附加工作目录")
+                                                                    .disabled(sending || stopping)
+                                                                    .on_click(cx.listener(
+                                                                        |this, _, _, cx| {
+                                                                            this.attach_directories(
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    )),
+                                                            )
+                                                        })
                                                         .child(
                                                             Button::new("model-picker")
                                                                 .ghost()

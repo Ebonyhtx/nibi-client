@@ -315,6 +315,7 @@ impl KernelClient {
         first_text: &str,
         model: Option<(&str, &str, &str)>,
         attachments: &[Value],
+        additional_directories: &[String],
     ) -> Result<String, String> {
         let mut first_input = json!({"text": first_text});
         if let Some((provider, model, thought)) = model {
@@ -331,6 +332,9 @@ impl KernelClient {
             "workspaceId": workspace_key(workspace),
             "firstInput": first_input,
         });
+        if !additional_directories.is_empty() {
+            payload["additionalDirectories"] = json!(additional_directories);
+        }
         self.apply_dynamic_workflow_flags(&mut payload);
         let command = json!({
             "commandId": fresh_command_id(),
@@ -360,8 +364,15 @@ impl KernelClient {
         }
     }
 
-    pub fn create_empty_session(&self, workspace: &Path) -> Result<String, String> {
+    pub fn create_empty_session(
+        &self,
+        workspace: &Path,
+        additional_directories: &[String],
+    ) -> Result<String, String> {
         let mut payload = json!({"workspaceId": workspace_key(workspace)});
+        if !additional_directories.is_empty() {
+            payload["additionalDirectories"] = json!(additional_directories);
+        }
         self.apply_dynamic_workflow_flags(&mut payload);
         let command = json!({
             "commandId": fresh_command_id(),
