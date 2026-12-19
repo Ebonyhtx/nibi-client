@@ -33,6 +33,7 @@ use crate::commands::{
     parse_visible_slash_command, slash_query,
 };
 use crate::debug::{ChildProcessEntry, SessionDebug, parse_child_processes, parse_session_debug};
+use crate::deletion::{self, DeletionPreviewView};
 use crate::files::{self, FileEntry, FilePreview};
 use crate::git;
 use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace_hook_admission};
@@ -290,6 +291,11 @@ pub struct NibiDesktopApp {
     sending: bool,
     stopping: bool,
     deleting: bool,
+    deletion_preview: Option<DeletionPreviewView>,
+    deletion_loading: bool,
+    deletion_busy: bool,
+    deletion_error: Option<String>,
+    deletion_request_seq: u64,
     loading_older: bool,
     forking: bool,
     feedback_busy: bool,
@@ -689,6 +695,11 @@ impl NibiDesktopApp {
             sending: false,
             stopping: false,
             deleting: false,
+            deletion_preview: None,
+            deletion_loading: false,
+            deletion_busy: false,
+            deletion_error: None,
+            deletion_request_seq: 0,
             loading_older: false,
             forking: false,
             feedback_busy: false,
@@ -932,6 +943,7 @@ impl NibiDesktopApp {
         self.models = load_model_catalog();
         self.draft_model = None;
         self.deleting = false;
+        self.clear_deletion_state();
         self.loading_older = false;
         self.rename_mode = false;
         self.delete_confirm = false;
@@ -1066,6 +1078,7 @@ impl NibiDesktopApp {
         if self.selected_session.as_deref() != Some(session_id.as_str()) {
             self.release_editing_queue_lock(cx);
         }
+        self.clear_deletion_state();
         self.draft_mode = false;
         self.model_menu_open = false;
         self.draft_model = None;
@@ -1283,7 +1296,12 @@ impl NibiDesktopApp {
         if !selected_missing || self.draft_mode {
             return;
         }
-        if let Some(next) = self.sessions.first().map(|session| session.id.clone()) {
+        let next = self
+            .sessions
+            .iter()
+            .find(|session| !self.task_index.is_archived(&session.id))
+            .map(|session| session.id.clone());
+        if let Some(next) = next {
             self.activate_session(next, cx);
         } else {
             self.start_new_session(cx);
@@ -1368,6 +1386,7 @@ impl NibiDesktopApp {
             return;
         }
         self.release_editing_queue_lock(cx);
+        self.clear_deletion_state();
         self.draft_mode = true;
         self.model_menu_open = false;
         self.draft_model = None;
@@ -1931,6 +1950,198 @@ impl NibiDesktopApp {
         })
         .detach();
         cx.notify();
+    }
+
+    fn clear_deletion_state(&mut self) {
+        self.deletion_preview = None;
+        self.deletion_loading = false;
+        self.deletion_busy = false;
+        self.deletion_error = None;
+        self.deletion_request_seq = self.deletion_request_seq.wrapping_add(1);
+    }
+
+    fn preview_session_deletion(&mut self, cx: &mut Context<Self>) {
+        if self.deletion_loading || self.deletion_busy {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        if self.draft_mode {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.deletion_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        self.delete_confirm = false;
+        self.deletion_loading = true;
+        self.deletion_error = None;
+        self.deletion_preview = None;
+        self.deletion_request_seq = self.deletion_request_seq.wrapping_add(1);
+        let request_id = self.deletion_request_seq;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let workspace_for_call = workspace.clone();
+            let result = cx
+                .background_executor()
+                .spawn(
+                    async move { client.deletion_preview(&workspace_for_call, &session_for_call) },
+                )
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.deletion_request_seq != request_id
+                        || app.workspace != workspace
+                    {
+                        return;
+                    }
+                    app.deletion_loading = false;
+                    match result {
+                        Ok(value) => match deletion::parse_deletion_preview(&value) {
+                            Ok(preview) => {
+                                app.deletion_preview = Some(preview);
+                                app.deletion_error = None;
+                            }
+                            Err(error) => {
+                                app.deletion_preview = None;
+                                app.deletion_error = Some(error);
+                            }
+                        },
+                        Err(error) => {
+                            app.deletion_preview = None;
+                            app.deletion_error = Some(format!("删除预检失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn execute_permanent_deletion(&mut self, cx: &mut Context<Self>) {
+        if self.deletion_busy {
+            return;
+        }
+        let Some(preview) = self.deletion_preview.clone() else {
+            return;
+        };
+        if !preview.can_execute() {
+            return;
+        }
+        let session_id = if preview.session_id.is_empty() {
+            self.selected_session.clone().unwrap_or_default()
+        } else {
+            preview.session_id.clone()
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.deletion_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        let request_id = self.deletion_request_seq;
+        let operation_id = format!("gpui-delete-{}", now_millis());
+        self.deletion_busy = true;
+        self.deletion_error = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let workspace_for_call = workspace.clone();
+            let revision = preview.revision.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client.deletion_execute(
+                        &workspace_for_call,
+                        &session_for_call,
+                        &revision,
+                        &operation_id,
+                    )
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.deletion_request_seq != request_id
+                        || app.workspace != workspace
+                    {
+                        return;
+                    }
+                    app.deletion_busy = false;
+                    match result {
+                        Ok(value) => {
+                            let executed = deletion::parse_deletion_execute(&value);
+                            if executed.status == "deleted" {
+                                let mut ids = executed.session_ids.clone();
+                                if ids.is_empty() {
+                                    ids.push(session_id.clone());
+                                }
+                                for id in &ids {
+                                    let _ = app.task_index.forget(id);
+                                }
+                                app.sessions.retain(|session| !ids.contains(&session.id));
+                                app.deletion_preview = None;
+                                app.deletion_error = None;
+                                app.delete_confirm = false;
+                                let selected_removed = app
+                                    .selected_session
+                                    .as_deref()
+                                    .is_some_and(|selected| ids.iter().any(|id| id == selected));
+                                if selected_removed {
+                                    app.select_next_after_deletion(cx);
+                                }
+                                app.status_notice = Some(format!(
+                                    "已永久删除 {} 个会话（保留 {} 个附件引用）。",
+                                    ids.len(),
+                                    executed.retained_artifacts
+                                ));
+                            } else {
+                                let reason = executed
+                                    .reason
+                                    .clone()
+                                    .unwrap_or_else(|| "未知原因".to_owned());
+                                app.deletion_error = Some(format!(
+                                    "永久删除未完成（{}）：{reason}",
+                                    executed.status
+                                ));
+                            }
+                        }
+                        Err(error) => {
+                            app.deletion_error = Some(format!("永久删除失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn select_next_after_deletion(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .sessions
+            .iter()
+            .find(|session| {
+                if self.session_filter == SessionFilter::Archived {
+                    self.task_index.is_archived(&session.id)
+                } else {
+                    !self.task_index.is_archived(&session.id)
+                }
+            })
+            .map(|session| session.id.clone());
+        if let Some(next) = next {
+            self.activate_session(next, cx);
+        } else {
+            self.start_new_session(cx);
+        }
     }
 
     fn delete_selected_session(&mut self, cx: &mut Context<Self>) {
@@ -8178,6 +8389,174 @@ impl Render for NibiDesktopApp {
                 .selected_session
                 .as_deref()
                 .is_some_and(|id| self.task_index.is_pinned(id));
+        let deletion_panel: Option<AnyElement> = if self.deletion_loading
+            || self.deletion_preview.is_some()
+            || self.deletion_error.is_some()
+        {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if self.deletion_loading {
+                rows.push(
+                    div()
+                        .text_size(px(12.))
+                        .child("正在预检永久删除…")
+                        .into_any_element(),
+                );
+            }
+            if let Some(error) = self.deletion_error.clone() {
+                rows.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if let Some(preview) = self.deletion_preview.clone() {
+                let title = if preview.session_id.is_empty() {
+                    delete_title.clone()
+                } else {
+                    preview.session_id.clone()
+                };
+                rows.push(
+                    div()
+                        .font_bold()
+                        .text_size(px(12.))
+                        .child(format!("永久删除预检 · {title}"))
+                        .into_any_element(),
+                );
+                if let Some(label) = preview.blocked_label() {
+                    rows.push(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(palette.error))
+                            .child(format!("无法删除：{label}"))
+                            .into_any_element(),
+                    );
+                }
+                if preview.incomplete {
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("上次删除未完成，将继续完成删除。")
+                            .into_any_element(),
+                    );
+                }
+                if preview.completed {
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("删除已完成。")
+                            .into_any_element(),
+                    );
+                }
+                rows.push(
+                    div()
+                        .text_size(px(12.))
+                        .child(format!(
+                            "会话 {} 个（含分支 {} 个）· 删除文件 {} 个 · 保留附件引用 {} 个",
+                            preview.session_ids.len(),
+                            preview.forks.len(),
+                            preview.deleted_files,
+                            preview.retained_artifacts.len()
+                        ))
+                        .into_any_element(),
+                );
+                for fork in preview.forks.iter().take(5) {
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("分支 · {} · {}", fork.title, fork.session_id))
+                            .into_any_element(),
+                    );
+                }
+                for retained in preview.retained_artifacts.iter().take(5) {
+                    let referrers: Vec<String> = retained
+                        .referrers
+                        .iter()
+                        .map(|referrer| referrer.title.clone())
+                        .collect();
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!(
+                                "保留附件 · {}（引用方 {}）",
+                                if retained.file_name.is_empty() {
+                                    &retained.artifact_id
+                                } else {
+                                    &retained.file_name
+                                },
+                                if referrers.is_empty() {
+                                    "无".to_owned()
+                                } else {
+                                    referrers.join("、")
+                                }
+                            ))
+                            .into_any_element(),
+                    );
+                }
+                let busy = self.deletion_busy;
+                let can_execute = preview.can_execute() && !busy;
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("deletion-cancel")
+                                .secondary()
+                                .compact()
+                                .label("取消")
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.clear_deletion_state();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("deletion-refresh")
+                                .ghost()
+                                .compact()
+                                .label("重新预检")
+                                .disabled(busy || self.deletion_loading)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.preview_session_deletion(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("deletion-execute")
+                                .secondary()
+                                .compact()
+                                .label(if busy {
+                                    "删除中…"
+                                } else {
+                                    "确认永久删除"
+                                })
+                                .disabled(!can_execute)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.execute_permanent_deletion(cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .px_5()
+                    .py_3()
+                    .bg(rgb(palette.error_bg))
+                    .border_b_1()
+                    .border_color(rgb(palette.border))
+                    .children(rows)
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let restarting = self.restarting;
         let restart_confirm = self.restart_confirm;
         let can_restart_session = can_edit_session && !sending && !stopping && !restarting;
@@ -16955,6 +17334,7 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when(delete_confirm, |this| {
+                        let confirm_archived = selected_archived;
                         this.child(
                             h_flex()
                                 .flex_shrink_0()
@@ -16970,9 +17350,15 @@ impl Render for NibiDesktopApp {
                                         .flex_1()
                                         .text_size(px(12.))
                                         .text_color(rgb(palette.error))
-                                        .child(format!(
-                                            "确认删除会话「{delete_title}」？此操作会关闭会话并将其软删除。"
-                                        )),
+                                        .child(if confirm_archived {
+                                            format!(
+                                                "确认永久删除归档会话「{delete_title}」？此操作会删除会话数据与文件且不可恢复。"
+                                            )
+                                        } else {
+                                            format!(
+                                                "确认删除会话「{delete_title}」？此操作会关闭会话并将其软删除。"
+                                            )
+                                        }),
                                 )
                                 .child(
                                     Button::new("delete-cancel")
@@ -16988,13 +17374,22 @@ impl Render for NibiDesktopApp {
                                     Button::new("delete-confirm")
                                         .secondary()
                                         .compact()
-                                        .label("确认删除")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.delete_selected_session(cx);
+                                        .label(if confirm_archived {
+                                            "预览并永久删除"
+                                        } else {
+                                            "确认删除"
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if confirm_archived {
+                                                this.preview_session_deletion(cx);
+                                            } else {
+                                                this.delete_selected_session(cx);
+                                            }
                                         })),
                                 ),
                         )
                     })
+                    .when_some(deletion_panel, |this, panel| this.child(panel))
                     .when_some(status_notice, |this, notice| {
                         this.child(
                             div()

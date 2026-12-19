@@ -691,6 +691,34 @@ impl KernelClient {
         self.request("process/childProcesses", json!({}))
     }
 
+    pub fn deletion_preview(&self, workspace: &Path, session_id: &str) -> Result<Value, String> {
+        self.request(
+            "v4/storage/sessionData/deletionPreview",
+            json!({
+                "sessionId": session_id,
+                "workspace": {"workspacePath": workspace_key(workspace)},
+            }),
+        )
+    }
+
+    pub fn deletion_execute(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        revision: &str,
+        operation_id: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/storage/sessionData/deletionExecute",
+            json!({
+                "sessionId": session_id,
+                "workspace": {"workspacePath": workspace_key(workspace)},
+                "revision": revision,
+                "operationId": operation_id,
+            }),
+        )
+    }
+
     pub fn storage_measure(
         &self,
         session_ids: &[String],
