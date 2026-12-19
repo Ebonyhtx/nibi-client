@@ -5,6 +5,7 @@ mod commands;
 mod kernel;
 mod model;
 mod models;
+mod plans;
 mod providers;
 mod resources;
 mod settings;

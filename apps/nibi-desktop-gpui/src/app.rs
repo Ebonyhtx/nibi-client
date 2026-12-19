@@ -32,6 +32,7 @@ use crate::model::{
     parse_file_changes_report, parse_rewind_preview,
 };
 use crate::models::{ModelOption, default_thought_for, load_model_catalog};
+use crate::plans::{PlanHistory, parse_plan_history};
 use crate::providers::{self, ProviderEntry, ProviderTemplate};
 use crate::resources::{ResourceSnapshot, parse_mcp_servers, parse_plugins, parse_skills};
 use crate::settings::{self, NativeSettings};
@@ -75,6 +76,11 @@ pub struct NibiDesktopApp {
     attachment_loading: bool,
     attachment_error: Option<String>,
     attachment_preview: Option<AttachmentPreview>,
+    plans_panel_open: bool,
+    plans_loading: bool,
+    plans_error: Option<String>,
+    plan_history: PlanHistory,
+    plan_history_selected: Option<u64>,
     artifact_panel_open: bool,
     subagent_panel_open: bool,
     subagent_loading: bool,
@@ -157,6 +163,7 @@ pub struct NibiDesktopApp {
     reply_language_input: Entity<TextareaState>,
     session_search: Entity<TextareaState>,
     conversation: Entity<TextViewState>,
+    plan_detail: Entity<TextViewState>,
     scroll_handle: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -202,6 +209,7 @@ impl NibiDesktopApp {
                 .masked(true)
         });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
+        let plan_detail = cx.new(|cx| TextViewState::markdown("", cx));
         let subscription =
             cx.subscribe_in(
                 &composer,
@@ -257,6 +265,11 @@ impl NibiDesktopApp {
             attachment_loading: false,
             attachment_error: None,
             attachment_preview: None,
+            plans_panel_open: false,
+            plans_loading: false,
+            plans_error: None,
+            plan_history: PlanHistory::default(),
+            plan_history_selected: None,
             artifact_panel_open: false,
             subagent_panel_open: false,
             subagent_loading: false,
@@ -339,6 +352,7 @@ impl NibiDesktopApp {
             session_search,
             provider_key_input,
             conversation,
+            plan_detail,
             scroll_handle: ScrollHandle::new(),
             _subscriptions: vec![
                 subscription,
@@ -560,6 +574,8 @@ impl NibiDesktopApp {
         self.account_panel_open = false;
         self.attachment_panel_open = false;
         self.reset_attachment_preview();
+        self.plans_panel_open = false;
+        self.reset_plan_history(cx);
         self.artifact_panel_open = false;
         self.subagent_panel_open = false;
         self.subagent_loading = false;
@@ -678,6 +694,7 @@ impl NibiDesktopApp {
         self.subagent_return_session = None;
         self.subagent_loading_more = false;
         self.reset_attachment_preview();
+        self.reset_plan_history(cx);
         self.set_markdown("正在加载会话…", cx);
         let Some(client) = self.kernel.clone() else {
             self.status_notice = Some("Rust 内核未连接。".to_owned());
@@ -712,6 +729,9 @@ impl NibiDesktopApp {
         }
         if self.subagent_panel_open {
             self.refresh_subagents(cx);
+        }
+        if self.plans_panel_open {
+            self.refresh_plans(cx);
         }
         cx.notify();
     }
@@ -905,6 +925,7 @@ impl NibiDesktopApp {
         self.subagent_directory = SubagentDirectory::default();
         self.subagent_return_session = None;
         self.reset_attachment_preview();
+        self.reset_plan_history(cx);
         let markdown = format!(
             "### 新任务\n\n在下方输入第一条任务，发送后会创建会话。\n\n工作区：`{}`",
             self.workspace.display()
@@ -2161,6 +2182,112 @@ impl NibiDesktopApp {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn reset_plan_history(&mut self, cx: &mut Context<Self>) {
+        self.plans_loading = false;
+        self.plans_error = None;
+        self.plan_history = PlanHistory::default();
+        self.plan_history_selected = None;
+        self.plan_detail
+            .update(cx, |state, cx| state.set_text("", cx));
+    }
+
+    fn toggle_plans_panel(&mut self, cx: &mut Context<Self>) {
+        self.plans_panel_open = !self.plans_panel_open;
+        if self.plans_panel_open {
+            self.refresh_plans(cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_plans(&mut self, cx: &mut Context<Self>) {
+        if self.plans_loading {
+            return;
+        }
+        if self.draft_mode {
+            self.plan_history = PlanHistory::default();
+            self.plan_history_selected = None;
+            self.plan_detail
+                .update(cx, |state, cx| state.set_text("", cx));
+            self.plans_error = Some("请先打开一个会话查看历史计划。".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            self.plans_error = Some("请先打开一个会话查看历史计划。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.plans_error = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        let selected_session = session_id.clone();
+        self.plans_loading = true;
+        self.plans_error = None;
+        cx.spawn(async move |this, cx| {
+            let session_for_call = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let value = client.conversation_plans(&session_for_call)?;
+                    Ok::<_, String>(parse_plan_history(&value))
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.kernel_generation != generation
+                        || app.selected_session.as_deref() != Some(selected_session.as_str())
+                    {
+                        return;
+                    }
+                    app.plans_loading = false;
+                    match result {
+                        Ok(history) => {
+                            let selected = app
+                                .plan_history_selected
+                                .filter(|row_id| history.entry(*row_id).is_some())
+                                .or_else(|| history.plans.first().map(|entry| entry.row_id));
+                            app.plan_history = history;
+                            app.plan_history_selected = selected;
+                            let markdown = selected
+                                .and_then(|row_id| {
+                                    app.plan_history
+                                        .entry(row_id)
+                                        .map(|entry| entry.markdown.clone())
+                                })
+                                .unwrap_or_default();
+                            app.plan_detail
+                                .update(cx, |state, cx| state.set_text(&markdown, cx));
+                            app.plans_error = None;
+                        }
+                        Err(error) => {
+                            app.plans_error = Some(format!("读取历史计划失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn select_plan_history(&mut self, row_id: u64, cx: &mut Context<Self>) {
+        let Some(markdown) = self
+            .plan_history
+            .entry(row_id)
+            .map(|entry| entry.markdown.clone())
+        else {
+            return;
+        };
+        self.plan_history_selected = Some(row_id);
+        self.plan_detail
+            .update(cx, |state, cx| state.set_text(&markdown, cx));
         cx.notify();
     }
 
@@ -6110,6 +6237,173 @@ impl Render for NibiDesktopApp {
         } else {
             None
         };
+        let plans_panel: Option<AnyElement> = if self.plans_panel_open {
+            let plans = &self.plan_history;
+            let selected = self
+                .plan_history_selected
+                .filter(|row_id| plans.entry(*row_id).is_some());
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if let Some(error) = self.plans_error.clone() {
+                rows.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if plans.plans.is_empty() && self.plans_loading {
+                rows.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("正在读取历史计划…")
+                        .into_any_element(),
+                );
+            } else if plans.plans.is_empty() && self.plans_error.is_none() {
+                rows.push(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前会话还没有终态的计划。")
+                        .into_any_element(),
+                );
+            }
+            for (index, entry) in plans.plans.iter().enumerate() {
+                let row_id = entry.row_id;
+                let is_selected = selected == Some(row_id);
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(if is_selected {
+                            palette.primary
+                        } else {
+                            palette.border
+                        }))
+                        .when(is_selected, |this| this.bg(rgb(palette.accent)))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(12.))
+                                        .font_bold()
+                                        .child(entry.title()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format!(
+                                            "计划 {} · {} · {} 行",
+                                            index + 1,
+                                            entry.status_label(),
+                                            entry.line_count()
+                                        )),
+                                ),
+                        )
+                        .child(
+                            Button::new(format!("plan-history-select-{row_id}"))
+                                .ghost()
+                                .compact()
+                                .label(if is_selected { "当前" } else { "查看" })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_plan_history(row_id, cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_bold()
+                                    .child(format!("历史计划 · {}", plans.plans.len())),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("plans-refresh")
+                                    .ghost()
+                                    .compact()
+                                    .label(if self.plans_loading {
+                                        "刷新中…"
+                                    } else {
+                                        "刷新"
+                                    })
+                                    .disabled(self.plans_loading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_plans(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("plans-close")
+                                    .ghost()
+                                    .compact()
+                                    .label("收起")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.plans_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("plans-panel-scroll")
+                            .max_h(px(180.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_2().children(rows)),
+                    )
+                    .when(selected.is_some(), |this| {
+                        this.child(
+                            v_flex()
+                                .gap_1()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(rgb(palette.border))
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child("计划正文"),
+                                )
+                                .child(
+                                    div()
+                                        .id("plan-history-preview")
+                                        .max_h(px(280.))
+                                        .overflow_y_scroll()
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(rgb(palette.border))
+                                        .bg(rgb(palette.paper))
+                                        .p_3()
+                                        .child(TextView::new(&self.plan_detail).selectable(true)),
+                                ),
+                        )
+                    })
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let artifact_panel: Option<AnyElement> = if self.artifact_panel_open {
             let artifacts = self.conversation_state.artifacts();
             let mut rows: Vec<AnyElement> = Vec::new();
@@ -7698,6 +7992,16 @@ impl Render for NibiDesktopApp {
                                     })),
                             )
                             .child(
+                                Button::new("plans-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label("计划")
+                                    .tooltip("历史计划")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_plans_panel(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("changes-panel-toggle")
                                     .ghost()
                                     .compact()
@@ -7934,6 +8238,17 @@ impl Render for NibiDesktopApp {
                         )
                     })
                     .when_some(attachment_panel, |this, panel| {
+                        this.child(
+                            div().flex_shrink_0().px_6().pt_3().child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(820.))
+                                    .mx_auto()
+                                    .child(panel),
+                            ),
+                        )
+                    })
+                    .when_some(plans_panel, |this, panel| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
                                 div()
