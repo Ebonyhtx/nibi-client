@@ -182,7 +182,11 @@ impl NibiDesktopApp {
         .detach();
     }
 
-    fn persist_window_size(&mut self, size: WindowSizeSettings, cx: &mut Context<Self>) {
+    pub(in crate::app) fn persist_window_size(
+        &mut self,
+        size: WindowSizeSettings,
+        cx: &mut Context<Self>,
+    ) {
         self.window_size_persist_generation = self.window_size_persist_generation.wrapping_add(1);
         let value = json!({
             "width": size.width,
@@ -589,8 +593,7 @@ impl NibiDesktopApp {
                 self.native_shell_notice("shortcuts.unavailable", cx);
             }
             ShortcutCommand::OpenOnboarding => {
-                self.workspace_onboarding = !self.workspace_onboarding;
-                cx.notify();
+                self.toggle_onboarding_from_shortcut(cx);
             }
         }
     }
@@ -1141,143 +1144,22 @@ impl NibiDesktopApp {
         }
     }
 
-    // ── 设置面板：系统与通知 / 缩放 / 快捷键 ───────────────────────────────────
+    // ── 设置面板：快捷键分区（W2-01，W2-02 迁入分区视图）──────────────────────
 
-    pub(in crate::app) fn render_native_shell_settings(
+    pub(in crate::app) fn render_shortcuts_settings(
         &self,
         palette: theme::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.locale;
-        let on = t(locale, "settings.on");
-        let off = t(locale, "settings.off");
-        let on_off = |enabled: bool| if enabled { on } else { off };
-        let zoom_label = crate::window_state::zoom_percent_label(self.zoom_level);
         let mut section = v_flex()
-            .id("native-shell-settings")
+            .id("shortcuts-settings")
             .gap_2()
             .p_2()
             .rounded(px(8.))
             .border_1()
             .border_color(rgb(palette.border))
-            .bg(rgb(palette.paper))
-            .child(
-                div()
-                    .font_bold()
-                    .text_size(ui_px(12.))
-                    .child(t(locale, "settings.native_shell.title")),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        Button::new("setting-close-to-tray")
-                            .secondary()
-                            .compact()
-                            .label(i18n_format(
-                                locale,
-                                "settings.close_to_tray",
-                                &[("state", on_off(self.settings.close_to_tray_on_windows))],
-                            ))
-                            .tooltip(t(locale, "settings.close_to_tray_tooltip"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_close_to_tray(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("setting-keep-awake")
-                            .secondary()
-                            .compact()
-                            .label(i18n_format(
-                                locale,
-                                "settings.keep_awake",
-                                &[("state", on_off(self.settings.keep_awake_while_running))],
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_keep_awake(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("setting-task-notifications")
-                            .secondary()
-                            .compact()
-                            .label(i18n_format(
-                                locale,
-                                "settings.notifications",
-                                &[("state", on_off(self.settings.task_notification_enabled))],
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_task_notifications(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("setting-notification-sound")
-                            .secondary()
-                            .compact()
-                            .label(i18n_format(
-                                locale,
-                                "settings.notification_sound",
-                                &[(
-                                    "state",
-                                    on_off(self.settings.task_notification_sound_enabled),
-                                )],
-                            ))
-                            .disabled(!self.settings.task_notification_enabled)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_notification_sound(cx);
-                            })),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(ui_px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child(i18n_format(
-                                locale,
-                                "settings.zoom",
-                                &[("zoom", zoom_label.as_str())],
-                            )),
-                    )
-                    .child(
-                        Button::new("setting-zoom-out")
-                            .secondary()
-                            .compact()
-                            .label(t(locale, "settings.zoom_out"))
-                            .disabled(self.zoom_level <= crate::window_state::ZOOM_MIN_LEVEL)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom_out(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("setting-zoom-in")
-                            .secondary()
-                            .compact()
-                            .label(t(locale, "settings.zoom_in"))
-                            .disabled(self.zoom_level >= crate::window_state::ZOOM_MAX_LEVEL)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom_in(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("setting-zoom-reset")
-                            .secondary()
-                            .compact()
-                            .label(t(locale, "settings.zoom_reset"))
-                            .disabled(self.zoom_level == 0)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.reset_zoom(cx);
-                            })),
-                    ),
-            );
-
-        // 快捷键区
+            .bg(rgb(palette.paper));
         let platform = shortcuts::current_platform();
         let effective = shortcuts::resolve_effective_bindings(&self.settings.shortcut_bindings);
         section = section.child(

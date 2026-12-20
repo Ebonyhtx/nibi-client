@@ -531,6 +531,27 @@ impl NibiDesktopApp {
                 .unwrap_or_default();
             self.terminal_font_input
                 .update(cx, |state, cx| state.set_value(terminal_font, window, cx));
+            let proxy = self.settings.http_proxy.clone().unwrap_or_default();
+            self.http_proxy_input
+                .update(cx, |state, cx| state.set_value(proxy, window, cx));
+            let no_proxy = self
+                .settings
+                .http_proxy_no_proxy
+                .clone()
+                .unwrap_or_default();
+            self.http_proxy_no_proxy_input
+                .update(cx, |state, cx| state.set_value(no_proxy, window, cx));
+            let ca_path = self
+                .settings
+                .http_proxy_ca_cert_path
+                .clone()
+                .unwrap_or_default();
+            self.http_proxy_ca_cert_path_input
+                .update(cx, |state, cx| state.set_value(ca_path, window, cx));
+            self.settings_search_input
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            self.settings_highlight = None;
+            self.terminal_shell_options = settings::list_integrated_terminal_shell_options();
             self.data_base_dir_pending = None;
             if let Some(tray) = self.tray.as_mut() {
                 tray.set_locale(self.locale);

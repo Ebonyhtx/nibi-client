@@ -24,6 +24,36 @@ pub struct WindowSizeSettings {
     pub maximized: bool,
 }
 
+/// 旧桌面 `integratedTerminalShell`：`None` 视为 `auto`（移除覆盖）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegratedTerminalShellSelection {
+    pub dialect: String,
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
+impl IntegratedTerminalShellSelection {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "mode": "shell",
+            "dialect": self.dialect,
+            "id": self.id,
+            "label": self.label,
+            "path": self.path,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegratedTerminalShellOption {
+    pub dialect: String,
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    pub source: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeSettings {
     pub memory_enabled: bool,
@@ -40,6 +70,7 @@ pub struct NativeSettings {
     pub shortcut_bindings: BTreeMap<String, Vec<String>>,
     pub terminal_inherit_system_profile: bool,
     pub terminal_font_family: Option<String>,
+    pub integrated_terminal_shell: Option<IntegratedTerminalShellSelection>,
     pub http_proxy_mode: Option<String>,
     pub http_proxy: Option<String>,
     pub http_proxy_no_proxy: Option<String>,
@@ -63,6 +94,7 @@ pub struct NativeSettings {
     pub receive_preview_updates: bool,
     pub auto_download_and_install_updates: bool,
     pub data_base_dir: Option<String>,
+    pub last_settings_section: Option<String>,
 }
 
 impl Default for NativeSettings {
@@ -82,6 +114,7 @@ impl Default for NativeSettings {
             shortcut_bindings: BTreeMap::new(),
             terminal_inherit_system_profile: true,
             terminal_font_family: None,
+            integrated_terminal_shell: None,
             http_proxy_mode: None,
             http_proxy: None,
             http_proxy_no_proxy: None,
@@ -105,6 +138,7 @@ impl Default for NativeSettings {
             receive_preview_updates: false,
             auto_download_and_install_updates: false,
             data_base_dir: None,
+            last_settings_section: None,
         }
     }
 }
@@ -146,6 +180,9 @@ impl NativeSettings {
                 true,
             ),
             terminal_font_family: optional_trimmed(value, "terminalFontFamily"),
+            integrated_terminal_shell: parse_integrated_terminal_shell(
+                value.get("integratedTerminalShell"),
+            ),
             http_proxy_mode: match value["httpProxyMode"].as_str() {
                 Some(mode @ ("system" | "manual")) => Some(mode.to_owned()),
                 _ => None,
@@ -202,6 +239,7 @@ impl NativeSettings {
                 false,
             ),
             data_base_dir: optional_trimmed(value, "dataBaseDir"),
+            last_settings_section: optional_trimmed(value, "lastSettingsSection"),
         }
     }
 
@@ -233,6 +271,55 @@ impl NativeSettings {
             _ => 3,
         }
     }
+
+    /// 生效代理方式：显式值优先；缺失时按旧语义推断（填了地址 = manual，否则 system）。
+    pub fn resolved_http_proxy_mode(&self) -> &'static str {
+        match self.http_proxy_mode.as_deref() {
+            Some("manual") => "manual",
+            Some("system") => "system",
+            _ => {
+                if self
+                    .http_proxy
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty())
+                {
+                    "manual"
+                } else {
+                    "system"
+                }
+            }
+        }
+    }
+}
+
+/// 生效代理方式（供网络 env 构建复用）。
+pub fn resolve_http_proxy_mode(settings: &NativeSettings) -> &'static str {
+    settings.resolved_http_proxy_mode()
+}
+
+fn parse_integrated_terminal_shell(
+    value: Option<&Value>,
+) -> Option<IntegratedTerminalShellSelection> {
+    let value = value?;
+    if value["mode"].as_str() != Some("shell") {
+        return None;
+    }
+    let dialect = value["dialect"].as_str()?.trim();
+    if !matches!(dialect, "cmd" | "git-bash") {
+        return None;
+    }
+    let id = value["id"].as_str()?.trim();
+    let label = value["label"].as_str()?.trim();
+    let path = value["path"].as_str()?.trim();
+    if id.is_empty() || label.is_empty() || path.is_empty() {
+        return None;
+    }
+    Some(IntegratedTerminalShellSelection {
+        dialect: dialect.to_owned(),
+        id: id.to_owned(),
+        label: label.to_owned(),
+        path: path.to_owned(),
+    })
 }
 
 fn bool_field(value: &Value, key: &str, default: bool) -> bool {
@@ -382,6 +469,150 @@ pub fn update_terminal_font_family(font_family: Option<&str>) -> Result<bool, St
         trimmed.map(|value| json!(value.chars().take(256).collect::<String>())),
     )
     .map(|_| true)
+}
+
+/// 写入/移除可空字符串字段（空串或纯空白等价于移除）。
+pub fn update_optional_string_field(key: &str, value: Option<&str>) -> Result<(), String> {
+    let trimmed = value.map(str::trim).filter(|value| !value.is_empty());
+    update_field(
+        key,
+        trimmed.map(|value| json!(value.chars().take(1024).collect::<String>())),
+    )
+}
+
+pub fn update_integrated_terminal_shell(
+    selection: Option<&IntegratedTerminalShellSelection>,
+) -> Result<(), String> {
+    update_field(
+        "integratedTerminalShell",
+        selection.map(IntegratedTerminalShellSelection::to_json),
+    )
+}
+
+/// Windows 集成终端 Shell 选项探测；非 Windows 返回空列表。
+pub fn list_integrated_terminal_shell_options() -> Vec<IntegratedTerminalShellOption> {
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    discover_integrated_terminal_shell_options(cfg!(target_os = "windows"), &env, &|path| {
+        std::path::Path::new(path).is_file()
+    })
+}
+
+/// 纯探测逻辑：按旧 `integratedTerminalShells.ts` 依次给出 CMD 与 Git Bash。
+pub fn discover_integrated_terminal_shell_options(
+    is_windows: bool,
+    env: &BTreeMap<String, String>,
+    is_executable: &dyn Fn(&str) -> bool,
+) -> Vec<IntegratedTerminalShellOption> {
+    if !is_windows {
+        return Vec::new();
+    }
+    fn env_value(env: &BTreeMap<String, String>, key: &str) -> Option<String> {
+        env.iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+            .map(|(_, value)| value.clone())
+    }
+    fn normalize_windows_path(raw: &str) -> String {
+        let replaced = raw.replace('/', "\\");
+        let (unc, rest) = match replaced.strip_prefix("\\\\") {
+            Some(rest) => (true, rest),
+            None => (false, replaced.as_str()),
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        for part in rest.split('\\') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    if parts.len() > 1 {
+                        parts.pop();
+                    }
+                }
+                segment => parts.push(segment),
+            }
+        }
+        if parts.is_empty() {
+            return String::new();
+        }
+        let joined = parts.join("\\");
+        if unc { format!("\\\\{joined}") } else { joined }
+    }
+    fn windows_join(base: &str, name: &str) -> String {
+        format!("{base}\\{name}")
+    }
+
+    let comspec = env_value(env, "ComSpec")
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "cmd.exe".to_owned());
+    let mut options = vec![IntegratedTerminalShellOption {
+        dialect: "cmd".to_owned(),
+        id: format!("cmd:{comspec}"),
+        label: "CMD".to_owned(),
+        path: comspec,
+        source: "system".to_owned(),
+    }];
+
+    let mut git_bash: Option<(String, &'static str)> = None;
+    for candidate in [
+        "C:\\Program Files\\Git\\bin\\bash.exe",
+        "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+    ] {
+        if is_executable(candidate) {
+            git_bash = Some((candidate.to_owned(), "system"));
+            break;
+        }
+    }
+    if git_bash.is_none()
+        && let Some(path_value) = env_value(env, "PATH")
+    {
+        let extensions: Vec<String> = {
+            let raw = env_value(env, "PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_owned());
+            let mut normalized: Vec<String> = raw
+                .split(';')
+                .map(|extension| extension.trim().to_lowercase())
+                .filter(|extension| !extension.is_empty())
+                .collect();
+            if !normalized.iter().any(|extension| extension == ".exe") {
+                normalized.insert(0, ".exe".to_owned());
+            }
+            normalized
+        };
+        let git_exe = path_value
+            .split(';')
+            .filter(|entry| !entry.trim().is_empty())
+            .flat_map(|entry| {
+                extensions
+                    .iter()
+                    .map(move |extension| windows_join(entry.trim(), &format!("git{extension}")))
+            })
+            .find(|candidate| is_executable(candidate));
+        if let Some(git_exe) = git_exe {
+            let normalized = normalize_windows_path(&git_exe);
+            let git_dir = normalized
+                .rfind('\\')
+                .map(|index| &normalized[..index])
+                .unwrap_or(normalized.as_str());
+            let candidates = [
+                normalize_windows_path(&format!("{git_dir}\\..\\bin\\bash.exe")),
+                normalize_windows_path(&format!("{git_dir}\\..\\..\\bin\\bash.exe")),
+            ];
+            if let Some(found) = candidates
+                .into_iter()
+                .find(|candidate| is_executable(candidate))
+            {
+                git_bash = Some((found, "path"));
+            }
+        }
+    }
+    if let Some((path, source)) = git_bash {
+        options.push(IntegratedTerminalShellOption {
+            dialect: "git-bash".to_owned(),
+            id: format!("git-bash:{path}"),
+            label: "Git Bash".to_owned(),
+            path,
+            source: source.to_owned(),
+        });
+    }
+    options
 }
 
 /// 读-改-写 `setting.json`；仅当 `mutate` 返回 `true` 时原子替换落盘。
@@ -764,6 +995,129 @@ mod tests {
         );
         assert_eq!(parsed.locale, Locale::EnUs);
         assert_eq!(parsed.locale_preference, LocalePreference::EnUs);
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn parses_terminal_shell_last_section_and_proxy_mode() {
+        let settings = NativeSettings::from_value(&json!({
+            "integratedTerminalShell": {
+                "mode": "shell",
+                "dialect": "git-bash",
+                "id": "git-bash:C:\\Program Files\\Git\\bin\\bash.exe",
+                "label": "Git Bash",
+                "path": "C:\\Program Files\\Git\\bin\\bash.exe"
+            },
+            "lastSettingsSection": " agentBehavior ",
+            "httpProxyMode": "system",
+            "httpProxy": "http://127.0.0.1:7890"
+        }));
+        assert_eq!(
+            settings.integrated_terminal_shell,
+            Some(IntegratedTerminalShellSelection {
+                dialect: "git-bash".to_owned(),
+                id: "git-bash:C:\\Program Files\\Git\\bin\\bash.exe".to_owned(),
+                label: "Git Bash".to_owned(),
+                path: "C:\\Program Files\\Git\\bin\\bash.exe".to_owned(),
+            })
+        );
+        assert_eq!(
+            settings.last_settings_section.as_deref(),
+            Some("agentBehavior")
+        );
+        // 显式 system 模式压过残留的 httpProxy 地址。
+        assert_eq!(settings.resolved_http_proxy_mode(), "system");
+
+        let auto =
+            NativeSettings::from_value(&json!({"integratedTerminalShell": {"mode": "auto"}}));
+        assert_eq!(auto.integrated_terminal_shell, None);
+        let invalid = NativeSettings::from_value(&json!({
+            "integratedTerminalShell": {"mode": "shell", "dialect": "powershell", "id": "x", "label": "x", "path": "x"}
+        }));
+        assert_eq!(invalid.integrated_terminal_shell, None);
+
+        let legacy = NativeSettings::from_value(&json!({"httpProxy": "127.0.0.1:7890"}));
+        assert_eq!(legacy.resolved_http_proxy_mode(), "manual");
+        assert_eq!(
+            NativeSettings::from_value(&json!({})).resolved_http_proxy_mode(),
+            "system"
+        );
+    }
+
+    #[test]
+    fn discovers_windows_integrated_terminal_shell_options() {
+        let mut env = BTreeMap::new();
+        env.insert(
+            "ComSpec".to_owned(),
+            "C:\\Windows\\System32\\cmd.exe".to_owned(),
+        );
+        let no_git = discover_integrated_terminal_shell_options(true, &env, &|_| false);
+        assert_eq!(no_git.len(), 1);
+        assert_eq!(no_git[0].dialect, "cmd");
+        assert_eq!(no_git[0].label, "CMD");
+        assert_eq!(no_git[0].path, "C:\\Windows\\System32\\cmd.exe");
+        assert_eq!(no_git[0].id, "cmd:C:\\Windows\\System32\\cmd.exe");
+
+        let system_git = discover_integrated_terminal_shell_options(true, &env, &|path| {
+            path == "C:\\Program Files\\Git\\bin\\bash.exe"
+        });
+        assert_eq!(system_git.len(), 2);
+        assert_eq!(system_git[1].dialect, "git-bash");
+        assert_eq!(system_git[1].source, "system");
+        assert_eq!(system_git[1].path, "C:\\Program Files\\Git\\bin\\bash.exe");
+
+        let mut path_env = env.clone();
+        path_env.insert(
+            "PATH".to_owned(),
+            "C:\\Tools;D:\\Tools\\Git\\cmd".to_owned(),
+        );
+        path_env.insert("PATHEXT".to_owned(), ".EXE;.CMD".to_owned());
+        let path_git = discover_integrated_terminal_shell_options(true, &path_env, &|path| {
+            path == "D:\\Tools\\Git\\cmd\\git.exe" || path == "D:\\Tools\\Git\\bin\\bash.exe"
+        });
+        assert_eq!(path_git.len(), 2);
+        assert_eq!(path_git[1].source, "path");
+        assert_eq!(path_git[1].path, "D:\\Tools\\Git\\bin\\bash.exe");
+
+        assert!(
+            discover_integrated_terminal_shell_options(false, &env, &|_| true).is_empty(),
+            "non-Windows returns no integrated shell options"
+        );
+    }
+
+    #[test]
+    fn terminal_shell_and_optional_fields_write_and_remove() {
+        let path = temp_settings_path("terminal-shell");
+        write_value(&path, &json!({"keep": true})).expect("seed");
+        let selection = IntegratedTerminalShellSelection {
+            dialect: "cmd".to_owned(),
+            id: "cmd:cmd.exe".to_owned(),
+            label: "CMD".to_owned(),
+            path: "cmd.exe".to_owned(),
+        };
+        update_if_changed_at(&path, |root| {
+            apply_field(root, "integratedTerminalShell", Some(selection.to_json()));
+            apply_field(root, "lastSettingsSection", Some(json!("general")));
+            true
+        })
+        .expect("write shell");
+        let parsed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(parsed["integratedTerminalShell"]["mode"], "shell");
+        assert_eq!(parsed["integratedTerminalShell"]["dialect"], "cmd");
+        assert_eq!(parsed["lastSettingsSection"], "general");
+
+        update_if_changed_at(&path, |root| {
+            apply_field(root, "integratedTerminalShell", None);
+            apply_field(root, "lastSettingsSection", None);
+            true
+        })
+        .expect("clear");
+        let parsed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert!(parsed.get("integratedTerminalShell").is_none());
+        assert!(parsed.get("lastSettingsSection").is_none());
+        assert_eq!(parsed["keep"], true);
         let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

@@ -13,6 +13,7 @@ mod panels;
 mod resources;
 mod session;
 mod settings;
+mod settings_integration;
 mod subagents;
 pub(in crate::app) mod tasks;
 mod terminal;

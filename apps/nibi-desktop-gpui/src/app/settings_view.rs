@@ -1,0 +1,1483 @@
+//! 设置页分区视图（W2-02）：搜索、分组导航与各分区表单。
+//!
+//! 分区/搜索/跳转的纯逻辑在 `settings_nav.rs`；本模块只负责 GPUI 渲染与事件绑定。
+//! 旧桌面 20 个可见分区全部出现在左侧导航；已迁入的设置行完整可操作，其余分区给出
+//! 后续任务编号边界或跳转到已落地的独立面板（Provider、资源、用量、子代理、存储）。
+
+use crate::app::*;
+use crate::i18n::{format as i18n_format, t};
+use crate::settings_nav::{
+    self, SettingsPlatform, SettingsSearchEntry, SettingsSection, SettingsSectionGroup,
+};
+use gpui_kit::component::StyledExt as _;
+
+impl NibiDesktopApp {
+    pub(in crate::app) fn render_settings_panel(
+        &self,
+        palette: theme::Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let query = self.settings_search_input.read(cx).value();
+        let searching = !query.trim().is_empty();
+        let mut panel = v_flex()
+            .id("settings-panel")
+            .role(Role::Region)
+            .aria_label(self.tr("a11y.settings"))
+            .gap_3()
+            .p_3()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.card))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .font_bold()
+                            .text_size(ui_px(14.))
+                            .child(self.tr("settings.title")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
+                            .px_2()
+                            .py_1()
+                            .child(
+                                Textarea::new(&self.settings_search_input)
+                                    .aria_label(self.tr("settings.search.placeholder"))
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h(px(30.)),
+                            ),
+                    )
+                    .child(
+                        Button::new("settings-open-storage")
+                            .secondary()
+                            .compact()
+                            .label(self.tr("settings.storage_cleanup"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_storage_panel_from_settings(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("settings-close")
+                            .ghost()
+                            .compact()
+                            .label(self.tr("common.close"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings_menu_open = false;
+                                cx.notify();
+                            })),
+                    ),
+            );
+
+        if searching {
+            let results =
+                settings_nav::search_settings(&query, locale, SettingsPlatform::current());
+            panel = panel.child(self.render_settings_search_results(palette, results, cx));
+        } else {
+            panel = panel.child(
+                h_flex()
+                    .items_start()
+                    .gap_3()
+                    .child(self.render_settings_nav(palette, cx))
+                    .child(
+                        v_flex()
+                            .id("settings-section-scroll")
+                            .flex_1()
+                            .min_w_0()
+                            .max_h(px(540.))
+                            .overflow_y_scroll()
+                            .gap_2()
+                            .child(self.render_settings_section(palette, window, cx)),
+                    ),
+            );
+        }
+        panel
+            .child(
+                div()
+                    .text_size(ui_px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(self.tr("settings.saved_hint")),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_nav(&self, palette: theme::Palette, cx: &mut Context<Self>) -> AnyElement {
+        let locale = self.locale;
+        let mut nav = v_flex()
+            .id("settings-nav")
+            .w(px(178.))
+            .flex_shrink_0()
+            .max_h(px(540.))
+            .overflow_y_scroll()
+            .gap_2();
+        for group in SettingsSectionGroup::ALL {
+            let mut group_box = v_flex().gap_1().child(
+                div()
+                    .px_1()
+                    .text_size(ui_px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(group.title(locale)),
+            );
+            for section in SettingsSection::sections_in_group(group) {
+                let active = self.settings_section == section;
+                let button_id = format!("settings-nav-{}", section.id());
+                let label = section.title(locale);
+                let button = if active {
+                    Button::new(button_id)
+                        .primary()
+                        .compact()
+                        .w_full()
+                        .justify_start()
+                        .bg(rgb(palette.primary))
+                        .text_color(rgb(palette.primary_foreground))
+                        .label(label)
+                } else {
+                    Button::new(button_id)
+                        .ghost()
+                        .compact()
+                        .w_full()
+                        .justify_start()
+                        .label(label)
+                };
+                group_box = group_box.child(button.on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_settings_section(section, cx);
+                })));
+            }
+            nav = nav.child(group_box);
+        }
+        nav.into_any_element()
+    }
+
+    fn render_settings_search_results(
+        &self,
+        palette: theme::Palette,
+        results: Vec<SettingsSearchEntry>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let mut list = v_flex()
+            .id("settings-search-results")
+            .gap_1()
+            .max_h(px(520.))
+            .overflow_y_scroll()
+            .child(div().font_bold().text_size(ui_px(12.)).child(i18n_format(
+                locale,
+                "settings.search.results_title",
+                &[("count", &results.len().to_string())],
+            )));
+        if results.is_empty() {
+            list = list.child(
+                div()
+                    .text_size(ui_px(11.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(self.tr("settings.search.no_results")),
+            );
+            return list.into_any_element();
+        }
+        for (index, entry) in results.into_iter().enumerate() {
+            let badge = t(
+                locale,
+                if entry.is_section {
+                    "settings.search.section_badge"
+                } else {
+                    "settings.search.item_badge"
+                },
+            );
+            let label = if entry.is_section {
+                format!("{badge} · {}", entry.title)
+            } else {
+                format!("{badge} · {} — {}", entry.title, entry.section_title)
+            };
+            let entry_for_click = entry.clone();
+            list = list.child(
+                Button::new(format!("settings-search-result-{index}"))
+                    .secondary()
+                    .compact()
+                    .w_full()
+                    .justify_start()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.activate_settings_search_result(entry_for_click.clone(), window, cx);
+                    })),
+            );
+        }
+        list.into_any_element()
+    }
+
+    fn render_settings_section(
+        &self,
+        palette: theme::Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.settings_section {
+            SettingsSection::General => self.render_settings_general(palette, cx),
+            SettingsSection::Appearance => self.render_settings_appearance(palette, window, cx),
+            SettingsSection::Shortcuts => self
+                .render_shortcuts_settings(palette, cx)
+                .into_any_element(),
+            SettingsSection::AgentBehavior => self.render_settings_agent_behavior(palette, cx),
+            SettingsSection::Memory => self.render_settings_memory(palette, cx),
+            SettingsSection::Archives => self.render_settings_archives(palette, cx),
+            SettingsSection::ModelProvider => self.render_settings_placeholder(
+                palette,
+                "settings.placeholder.modelProvider",
+                Some(
+                    Button::new("settings-open-provider")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.placeholder.open_provider"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_provider_panel_from_settings(window, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            ),
+            SettingsSection::Plugin
+            | SettingsSection::Mcp
+            | SettingsSection::Skill
+            | SettingsSection::Commands
+            | SettingsSection::Hooks => self.render_settings_placeholder(
+                palette,
+                "settings.placeholder.extensions",
+                Some(
+                    Button::new("settings-open-resources")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.placeholder.open_resources"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_resource_panel_from_settings(cx);
+                        }))
+                        .into_any_element(),
+                ),
+            ),
+            SettingsSection::Personalization => self.render_settings_placeholder(
+                palette,
+                "settings.placeholder.personalization",
+                None,
+            ),
+            SettingsSection::Subagents => self.render_settings_placeholder(
+                palette,
+                "settings.placeholder.subagents",
+                Some(
+                    Button::new("settings-open-subagents")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.placeholder.open_subagents"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_subagent_panel_from_settings(cx);
+                        }))
+                        .into_any_element(),
+                ),
+            ),
+            SettingsSection::Browser => {
+                self.render_settings_placeholder(palette, "settings.placeholder.browser", None)
+            }
+            SettingsSection::ComputerUse => {
+                self.render_settings_placeholder(palette, "settings.placeholder.computerUse", None)
+            }
+            SettingsSection::RemoteDevices => self.render_settings_placeholder(
+                palette,
+                "settings.placeholder.remoteDevices",
+                None,
+            ),
+            SettingsSection::Usage => self.render_settings_placeholder(
+                palette,
+                "settings.placeholder.usage",
+                Some(
+                    Button::new("settings-open-usage")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.placeholder.open_usage"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_usage_panel_from_settings(cx);
+                        }))
+                        .into_any_element(),
+                ),
+            ),
+            SettingsSection::Projects => {
+                self.render_settings_placeholder(palette, "settings.placeholder.projects", None)
+            }
+            SettingsSection::DataSync => {
+                self.render_settings_placeholder(palette, "settings.placeholder.dataSync", None)
+            }
+        }
+    }
+
+    fn render_settings_placeholder(
+        &self,
+        palette: theme::Palette,
+        message_key: &'static str,
+        action: Option<AnyElement>,
+    ) -> AnyElement {
+        let mut card = v_flex()
+            .id("settings-placeholder")
+            .gap_2()
+            .p_4()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.paper))
+            .child(
+                div()
+                    .font_bold()
+                    .text_size(ui_px(14.))
+                    .child(self.settings_section.title(self.locale)),
+            )
+            .child(
+                div()
+                    .text_size(ui_px(12.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(self.tr(message_key)),
+            );
+        if let Some(action) = action {
+            card = card.child(action);
+        }
+        card.into_any_element()
+    }
+
+    fn settings_row(
+        &self,
+        palette: &theme::Palette,
+        target: &'static str,
+        title: String,
+        description: Option<String>,
+        control: AnyElement,
+    ) -> AnyElement {
+        let highlighted = self.settings_highlight.as_deref() == Some(target);
+        let mut left = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(div().text_size(ui_px(12.)).child(title));
+        if let Some(description) = description {
+            left = left.child(
+                div()
+                    .text_size(ui_px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(description),
+            );
+        }
+        h_flex()
+            .id(format!("settings-row-{target}"))
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_2()
+            .py_2()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(if highlighted {
+                palette.brand
+            } else {
+                palette.border
+            }))
+            .bg(rgb(if highlighted {
+                palette.accent
+            } else {
+                palette.paper
+            }))
+            .child(left)
+            .child(div().flex_none().child(control))
+            .into_any_element()
+    }
+
+    fn settings_group(
+        &self,
+        palette: &theme::Palette,
+        title: &'static str,
+        description: Option<&'static str>,
+        children: Vec<AnyElement>,
+    ) -> AnyElement {
+        let mut group = v_flex()
+            .id(format!("settings-group-{title}"))
+            .gap_1()
+            .child(
+                div()
+                    .font_bold()
+                    .text_size(ui_px(12.))
+                    .child(self.tr(title)),
+            );
+        if let Some(description) = description {
+            group = group.child(
+                div()
+                    .text_size(ui_px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(self.tr(description)),
+            );
+        }
+        group.children(children).into_any_element()
+    }
+
+    fn toggle_button(
+        &self,
+        id: String,
+        label: String,
+        disabled: bool,
+        cx: &mut Context<Self>,
+        handler: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        Button::new(id)
+            .secondary()
+            .compact()
+            .label(label)
+            .disabled(disabled)
+            .on_click(cx.listener(move |this, _, _, cx| handler(this, cx)))
+            .into_any_element()
+    }
+
+    fn on_off(&self, enabled: bool) -> &'static str {
+        self.tr(if enabled {
+            "settings.on"
+        } else {
+            "settings.off"
+        })
+    }
+
+    fn render_settings_general(
+        &self,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let on_off = |enabled: bool| self.on_off(enabled);
+        let locale_pref_key = match self.settings.locale_preference {
+            crate::i18n::LocalePreference::System => "settings.locale.system",
+            crate::i18n::LocalePreference::ZhCn => "settings.locale.zh-CN",
+            crate::i18n::LocalePreference::EnUs => "settings.locale.en-US",
+        };
+        let locale_label = i18n_format(
+            locale,
+            "settings.locale_label",
+            &[("value", t(locale, locale_pref_key))],
+        );
+        let workspace_rows = vec![
+            self.settings_row(
+                &palette,
+                "general.locale",
+                self.tr("settings.locale").to_owned(),
+                Some(self.tr("settings.localeDescription").to_owned()),
+                Button::new("setting-locale-preference")
+                    .secondary()
+                    .compact()
+                    .label(locale_label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_locale_preference(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ];
+
+        let mut runtime_rows = vec![
+            self.settings_row(
+                &palette,
+                "general.notification",
+                self.tr("settings.notification").to_owned(),
+                Some(self.tr("settings.notificationDescription").to_owned()),
+                self.toggle_button(
+                    "setting-task-notifications".to_owned(),
+                    i18n_format(
+                        locale,
+                        "settings.notifications",
+                        &[("state", on_off(self.settings.task_notification_enabled))],
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_task_notifications(cx),
+                ),
+            ),
+            self.settings_row(
+                &palette,
+                "general.notificationSound",
+                self.tr("settings.notificationSound").to_owned(),
+                Some(self.tr("settings.notificationSoundDescription").to_owned()),
+                self.toggle_button(
+                    "setting-notification-sound".to_owned(),
+                    i18n_format(
+                        locale,
+                        "settings.notification_sound",
+                        &[(
+                            "state",
+                            on_off(self.settings.task_notification_sound_enabled),
+                        )],
+                    ),
+                    !self.settings.task_notification_enabled,
+                    cx,
+                    |this, cx| this.toggle_notification_sound(cx),
+                ),
+            ),
+        ];
+        if cfg!(any(target_os = "windows", target_os = "linux")) {
+            runtime_rows.push(
+                self.settings_row(
+                    &palette,
+                    "general.closeToTray",
+                    self.tr("settings.closeToTrayOnWindows").to_owned(),
+                    Some(
+                        self.tr("settings.closeToTrayOnWindowsDescription")
+                            .to_owned(),
+                    ),
+                    self.toggle_button(
+                        "setting-close-to-tray".to_owned(),
+                        i18n_format(
+                            locale,
+                            "settings.close_to_tray",
+                            &[("state", on_off(self.settings.close_to_tray_on_windows))],
+                        ),
+                        false,
+                        cx,
+                        |this, cx| this.toggle_close_to_tray(cx),
+                    ),
+                ),
+            );
+        }
+        runtime_rows.push(
+            self.settings_row(
+                &palette,
+                "general.keepAwake",
+                self.tr("settings.keepAwakeWhileRunning").to_owned(),
+                Some(
+                    self.tr("settings.keepAwakeWhileRunningDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-keep-awake".to_owned(),
+                    i18n_format(
+                        locale,
+                        "settings.keep_awake",
+                        &[("state", on_off(self.settings.keep_awake_while_running))],
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_keep_awake(cx),
+                ),
+            ),
+        );
+
+        let terminal_font_control = h_flex()
+            .gap_2()
+            .items_center()
+            .w(px(320.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .px_2()
+                    .py_1()
+                    .child(
+                        Textarea::new(&self.terminal_font_input)
+                            .aria_label(self.tr("settings.terminal_font"))
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(30.)),
+                    ),
+            )
+            .child(
+                Button::new("setting-save-terminal-font")
+                    .primary()
+                    .compact()
+                    .bg(rgb(palette.primary))
+                    .text_color(rgb(palette.primary_foreground))
+                    .label(self.tr("settings.terminal_font_save"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_terminal_font(cx);
+                    })),
+            )
+            .into_any_element();
+        let mut terminal_rows = vec![self.settings_row(
+            &palette,
+            "general.terminalFontFamily",
+            self.tr("settings.terminal_font").to_owned(),
+            Some(self.tr("settings.terminalFontFamilyDescription").to_owned()),
+            terminal_font_control,
+        )];
+        if cfg!(target_os = "windows") {
+            let shell_label = match &self.settings.integrated_terminal_shell {
+                Some(selection) => format!("{} · {}", selection.label, selection.path),
+                None => self.tr("settings.integratedTerminalShell.auto").to_owned(),
+            };
+            terminal_rows.push(
+                self.settings_row(
+                    &palette,
+                    "general.integratedTerminalShell",
+                    self.tr("settings.integratedTerminalShell").to_owned(),
+                    Some(
+                        self.tr("settings.integratedTerminalShellDescription")
+                            .to_owned(),
+                    ),
+                    Button::new("setting-integrated-terminal-shell")
+                        .secondary()
+                        .compact()
+                        .label(shell_label)
+                        .disabled(self.terminal_shell_options.is_empty())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.cycle_integrated_terminal_shell(cx);
+                        }))
+                        .into_any_element(),
+                ),
+            );
+        }
+
+        let follow_system = self.settings.resolved_http_proxy_mode() == "system";
+        let mut network_rows = vec![
+            self.settings_row(
+                &palette,
+                "general.httpProxyFollowSystem",
+                self.tr("settings.httpProxyFollowSystem").to_owned(),
+                Some(
+                    self.tr("settings.httpProxyFollowSystemDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-http-proxy-mode".to_owned(),
+                    format!(
+                        "{}: {}",
+                        self.tr("settings.httpProxyFollowSystem"),
+                        on_off(follow_system)
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.cycle_http_proxy_mode(cx),
+                ),
+            ),
+        ];
+        if !follow_system {
+            network_rows.push(self.settings_row(
+                &palette,
+                "general.httpProxy",
+                self.tr("settings.httpProxy").to_owned(),
+                Some(self.tr("settings.httpProxyDescription").to_owned()),
+                self.settings_text_field(
+                    "setting-http-proxy-input",
+                    &self.http_proxy_input,
+                    "setting-save-http-proxy",
+                    |this, cx| this.save_http_proxy(cx),
+                    palette,
+                    cx,
+                ),
+            ));
+        }
+        network_rows.push(self.settings_row(
+            &palette,
+            "general.httpProxyNoProxy",
+            self.tr("settings.httpProxyNoProxy").to_owned(),
+            Some(self.tr("settings.httpProxyNoProxyDescription").to_owned()),
+            self.settings_text_field(
+                "setting-http-proxy-no-proxy-input",
+                &self.http_proxy_no_proxy_input,
+                "setting-save-http-proxy-no-proxy",
+                |this, cx| this.save_http_proxy_no_proxy(cx),
+                palette,
+                cx,
+            ),
+        ));
+        let ca_control = h_flex()
+            .gap_2()
+            .items_center()
+            .w(px(360.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .px_2()
+                    .py_1()
+                    .child(
+                        Textarea::new(&self.http_proxy_ca_cert_path_input)
+                            .aria_label(self.tr("settings.httpProxyCaCertPath"))
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(30.)),
+                    ),
+            )
+            .child(
+                Button::new("setting-pick-ca-cert")
+                    .secondary()
+                    .compact()
+                    .label(self.tr("settings.httpProxyCaCertChoose"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.pick_http_proxy_ca_cert(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("setting-save-ca-cert")
+                    .primary()
+                    .compact()
+                    .bg(rgb(palette.primary))
+                    .text_color(rgb(palette.primary_foreground))
+                    .label(self.tr("settings.proxy_save"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_http_proxy_ca_cert_path(cx);
+                    })),
+            )
+            .into_any_element();
+        network_rows.push(
+            self.settings_row(
+                &palette,
+                "general.httpProxyCaCertPath",
+                self.tr("settings.httpProxyCaCertPath").to_owned(),
+                Some(
+                    self.tr("settings.httpProxyCaCertPathDescription")
+                        .to_owned(),
+                ),
+                ca_control,
+            ),
+        );
+        network_rows.push(
+            div()
+                .px_1()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(self.tr("settings.proxy_saved_hint"))
+                .into_any_element(),
+        );
+
+        let current_data_base = crate::paths::ShellPaths::resolve()
+            .map(|paths| paths.data_base().to_string_lossy().into_owned())
+            .or_else(|| self.settings.data_base_dir.clone())
+            .unwrap_or_else(|| "—".to_owned());
+        let current_data_base_label = i18n_format(
+            locale,
+            "settings.data_base_dir.current",
+            &[("path", current_data_base.as_str())],
+        );
+        let data_dir_busy = self.data_base_dir_busy;
+        let mut data_dir_control = v_flex().gap_2().w(px(460.)).child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(current_data_base_label),
+                )
+                .child(
+                    Button::new("setting-data-base-dir-choose")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.data_base_dir.choose"))
+                        .disabled(data_dir_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pick_data_base_dir(cx);
+                        })),
+                ),
+        );
+        if let Some(pending) = self.data_base_dir_pending.clone() {
+            data_dir_control = data_dir_control.child(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .child(
+                        div()
+                            .font_bold()
+                            .text_size(ui_px(12.))
+                            .child(self.tr("settings.data_base_dir.confirm_title")),
+                    )
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .child(pending.to_string_lossy().into_owned()),
+                    )
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(self.tr("settings.data_base_dir.confirm_description")),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("setting-data-base-dir-confirm")
+                                    .primary()
+                                    .compact()
+                                    .bg(rgb(palette.primary))
+                                    .text_color(rgb(palette.primary_foreground))
+                                    .label(self.tr("settings.data_base_dir.confirm_action"))
+                                    .disabled(data_dir_busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_data_base_dir_migration(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-data-base-dir-cancel")
+                                    .secondary()
+                                    .compact()
+                                    .label(self.tr("settings.data_base_dir.confirm_cancel"))
+                                    .disabled(data_dir_busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cancel_data_base_dir_migration(cx);
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        if let Some(status) = self.data_base_dir_status.clone() {
+            let color = if data_dir_busy {
+                palette.brand
+            } else {
+                palette.ink_subtle
+            };
+            data_dir_control = data_dir_control.child(
+                div()
+                    .text_size(ui_px(11.))
+                    .text_color(rgb(color))
+                    .child(status),
+            );
+        }
+
+        let storage_rows = vec![
+            self.settings_row(
+                &palette,
+                "general.dataBaseDir",
+                self.tr("settings.dataBaseDir").to_owned(),
+                Some(self.tr("settings.data_base_dir.description").to_owned()),
+                data_dir_control.into_any_element(),
+            ),
+            self.settings_row(
+                &palette,
+                "general.desktopChromiumHardwareAcceleration",
+                self.tr("settings.desktopChromiumHardwareAcceleration")
+                    .to_owned(),
+                Some(
+                    self.tr("settings.desktopChromiumHardwareAccelerationDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-hardware-acceleration".to_owned(),
+                    format!(
+                        "{}: {}",
+                        self.tr("settings.desktopChromiumHardwareAcceleration"),
+                        on_off(self.settings.desktop_chromium_hardware_acceleration_enabled)
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_hardware_acceleration(cx),
+                ),
+            ),
+            self.settings_row(
+                &palette,
+                "general.updates",
+                self.tr("settings.receivePreviewUpdates").to_owned(),
+                Some(
+                    self.tr("settings.receivePreviewUpdatesDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-receive-preview-updates".to_owned(),
+                    format!(
+                        "{}: {}",
+                        self.tr("settings.receivePreviewUpdates"),
+                        on_off(self.settings.receive_preview_updates)
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_receive_preview_updates(cx),
+                ),
+            ),
+            self.settings_row(
+                &palette,
+                "general.autoDownloadUpdates",
+                self.tr("settings.autoDownloadAndInstallUpdates").to_owned(),
+                Some(
+                    self.tr("settings.autoDownloadAndInstallUpdatesDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-auto-download-updates".to_owned(),
+                    format!(
+                        "{}: {}",
+                        self.tr("settings.autoDownloadAndInstallUpdates"),
+                        on_off(self.settings.auto_download_and_install_updates)
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_auto_download_updates(cx),
+                ),
+            ),
+            div()
+                .px_1()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(self.tr("settings.placeholder.pending_updater"))
+                .into_any_element(),
+            self.settings_row(
+                &palette,
+                "general.onboarding",
+                self.tr("settings.onboarding").to_owned(),
+                Some(self.tr("settings.onboardingDescription").to_owned()),
+                Button::new("setting-open-onboarding")
+                    .secondary()
+                    .compact()
+                    .label(self.tr("settings.onboardingOpen"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_onboarding_from_settings(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ];
+
+        v_flex()
+            .gap_3()
+            .child(self.settings_group(
+                &palette,
+                "settings.general.group.workspace",
+                Some("settings.general.group.workspaceDesc"),
+                workspace_rows,
+            ))
+            .child(self.settings_group(
+                &palette,
+                "settings.general.group.notificationsAndRuntime",
+                Some("settings.general.group.notificationsAndRuntimeDesc"),
+                runtime_rows,
+            ))
+            .child(self.settings_group(
+                &palette,
+                "settings.general.group.terminal",
+                Some("settings.general.group.terminalDesc"),
+                terminal_rows,
+            ))
+            .child(self.settings_group(
+                &palette,
+                "settings.general.group.network",
+                Some("settings.general.group.networkDesc"),
+                network_rows,
+            ))
+            .child(self.settings_group(
+                &palette,
+                "settings.general.group.systemAndStorage",
+                Some("settings.general.group.systemAndStorageDesc"),
+                storage_rows,
+            ))
+            .into_any_element()
+    }
+
+    fn settings_text_field(
+        &self,
+        input_id: &'static str,
+        input: &Entity<TextareaState>,
+        save_id: &'static str,
+        save: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .w(px(320.))
+            .child(
+                div()
+                    .id(input_id)
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .px_2()
+                    .py_1()
+                    .child(
+                        Textarea::new(input)
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(30.)),
+                    ),
+            )
+            .child(
+                Button::new(save_id)
+                    .primary()
+                    .compact()
+                    .bg(rgb(palette.primary))
+                    .text_color(rgb(palette.primary_foreground))
+                    .label(self.tr("settings.proxy_save"))
+                    .on_click(cx.listener(move |this, _, _, cx| save(this, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_appearance(
+        &self,
+        palette: theme::Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let theme_label = i18n_format(
+            locale,
+            "settings.theme.label",
+            &[("value", t(locale, self.appearance.theme.i18n_key()))],
+        );
+        let ui_font_label = i18n_format(
+            locale,
+            "settings.ui_font_size",
+            &[("size", &self.appearance.ui_font_size_px.to_string())],
+        );
+        let code_font_label = i18n_format(
+            locale,
+            "settings.code_font_size",
+            &[("size", &self.appearance.code_font_size_px.to_string())],
+        );
+        let zoom_label = crate::window_state::zoom_percent_label(self.zoom_level);
+        let saved_size = crate::window_state::persistable_window_size(window.window_bounds());
+        let size_label = format!("{} × {}", saved_size.width, saved_size.height);
+
+        let appearance_rows = vec![
+            self.settings_row(
+                &palette,
+                "appearance.theme",
+                self.tr("settings.themeMode").to_owned(),
+                Some(self.tr("settings.themeModeDescription").to_owned()),
+                Button::new("setting-theme-preference")
+                    .secondary()
+                    .compact()
+                    .label(theme_label)
+                    .accessibility_label(self.tr("a11y.theme_toggle"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_theme_preference(cx);
+                    }))
+                    .into_any_element(),
+            ),
+            self.settings_row(
+                &palette,
+                "appearance.uiFontSize",
+                self.tr("settings.uiFontSize").to_owned(),
+                Some(self.tr("settings.uiFontSizeDescription").to_owned()),
+                Button::new("setting-ui-font-size")
+                    .secondary()
+                    .compact()
+                    .label(ui_font_label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_ui_font_size(cx);
+                    }))
+                    .into_any_element(),
+            ),
+            self.settings_row(
+                &palette,
+                "appearance.codeFontSize",
+                self.tr("settings.fontSize").to_owned(),
+                Some(self.tr("settings.fontSizeDescription").to_owned()),
+                Button::new("setting-code-font-size")
+                    .secondary()
+                    .compact()
+                    .label(code_font_label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_code_font_size(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ];
+
+        let zoom_control = h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .text_size(ui_px(11.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(i18n_format(
+                        locale,
+                        "settings.zoom",
+                        &[("zoom", zoom_label.as_str())],
+                    )),
+            )
+            .child(
+                Button::new("setting-zoom-out")
+                    .secondary()
+                    .compact()
+                    .label(self.tr("settings.zoom_out"))
+                    .disabled(self.zoom_level <= crate::window_state::ZOOM_MIN_LEVEL)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom_out(cx);
+                    })),
+            )
+            .child(
+                Button::new("setting-zoom-in")
+                    .secondary()
+                    .compact()
+                    .label(self.tr("settings.zoom_in"))
+                    .disabled(self.zoom_level >= crate::window_state::ZOOM_MAX_LEVEL)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom_in(cx);
+                    })),
+            )
+            .child(
+                Button::new("setting-zoom-reset")
+                    .secondary()
+                    .compact()
+                    .label(self.tr("settings.zoom_reset"))
+                    .disabled(self.zoom_level == 0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.reset_zoom(cx);
+                    })),
+            )
+            .into_any_element();
+        let window_control = h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .text_size(ui_px(11.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(i18n_format(
+                        locale,
+                        "settings.window_size",
+                        &[("size", size_label.as_str())],
+                    )),
+            )
+            .child(
+                Button::new("setting-window-reset")
+                    .secondary()
+                    .compact()
+                    .label(self.tr("settings.window_size_reset"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.reset_window_size(window, cx);
+                    }))
+                    .into_any_element(),
+            )
+            .into_any_element();
+        let zoom_rows = vec![
+            self.settings_row(
+                &palette,
+                "appearance.zoom",
+                self.tr("settings.zoom_section").to_owned(),
+                Some(self.tr("settings.zoom_section_description").to_owned()),
+                zoom_control,
+            ),
+            self.settings_row(
+                &palette,
+                "appearance.windowSize",
+                self.tr("settings.window_size_reset").to_owned(),
+                None,
+                window_control,
+            ),
+        ];
+
+        v_flex()
+            .gap_3()
+            .child(self.settings_group(&palette, "settings.appearanceTitle", None, appearance_rows))
+            .child(self.settings_group(&palette, "settings.zoom_section", None, zoom_rows))
+            .into_any_element()
+    }
+
+    fn render_settings_agent_behavior(
+        &self,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let on_off = |enabled: bool| self.on_off(enabled);
+        let tool_search_key = match self.settings.tool_search_mode.as_str() {
+            "auto" => "settings.tool_search.auto",
+            "local" => "settings.tool_search.local",
+            _ => "settings.tool_search.off",
+        };
+        let dynamic_workflow_key = match self.settings.dynamic_workflow_mode.as_str() {
+            "alwaysOn" => "settings.dynamic_workflow.alwaysOn",
+            "onDemand" => "settings.dynamic_workflow.onDemand",
+            _ => "settings.dynamic_workflow.disabled",
+        };
+
+        let tools_rows = vec![
+            self.settings_row(
+                &palette,
+                "agentBehavior.toolSearch",
+                self.tr("settings.toolSearch").to_owned(),
+                Some(self.tr("settings.toolSearchDescription").to_owned()),
+                Button::new("setting-tool-search")
+                    .secondary()
+                    .compact()
+                    .label(i18n_format(
+                        locale,
+                        "settings.tool_search",
+                        &[("value", t(locale, tool_search_key))],
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_tool_search_mode(cx);
+                    }))
+                    .into_any_element(),
+            ),
+            self.settings_row(
+                &palette,
+                "agentBehavior.nativeSearchEnhancements",
+                self.tr("settings.nativeSearchEnhancements").to_owned(),
+                Some(
+                    self.tr("settings.nativeSearchEnhancementsDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-native-search".to_owned(),
+                    i18n_format(
+                        locale,
+                        "settings.native_search",
+                        &[("state", on_off(self.settings.native_search))],
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_native_search(cx),
+                ),
+            ),
+        ];
+
+        let reply_control = h_flex()
+            .gap_2()
+            .items_center()
+            .w(px(320.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .px_2()
+                    .py_1()
+                    .child(
+                        Textarea::new(&self.reply_language_input)
+                            .aria_label(self.tr("settings.replyLanguage"))
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(30.)),
+                    ),
+            )
+            .child(
+                Button::new("setting-save-language")
+                    .primary()
+                    .compact()
+                    .bg(rgb(palette.primary))
+                    .text_color(rgb(palette.primary_foreground))
+                    .label(self.tr("common.save"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_reply_language(cx);
+                    })),
+            )
+            .into_any_element();
+        let interaction_rows = vec![
+            self.settings_row(
+                &palette,
+                "agentBehavior.replyLanguage",
+                self.tr("settings.replyLanguage").to_owned(),
+                Some(self.tr("settings.replyLanguageDescription").to_owned()),
+                reply_control,
+            ),
+            self.settings_row(
+                &palette,
+                "agentBehavior.askUserQuestionAutoResolution",
+                self.tr("settings.askUserQuestionAutoResolution").to_owned(),
+                Some(
+                    self.tr("settings.askUserQuestionAutoResolutionDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-auto-resolution".to_owned(),
+                    i18n_format(
+                        locale,
+                        "settings.auto_resolution",
+                        &[("state", on_off(self.settings.ask_auto_resolution))],
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_auto_resolution(cx),
+                ),
+            ),
+            self.settings_row(
+                &palette,
+                "agentBehavior.dynamicWorkflows",
+                self.tr("settings.dynamicWorkflow").to_owned(),
+                Some(self.tr("settings.dynamicWorkflowDescription").to_owned()),
+                Button::new("setting-dynamic-workflow")
+                    .secondary()
+                    .compact()
+                    .label(i18n_format(
+                        locale,
+                        "settings.dynamic_workflow",
+                        &[("value", t(locale, dynamic_workflow_key))],
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_dynamic_workflow_mode(cx);
+                    }))
+                    .into_any_element(),
+            ),
+            self.settings_row(
+                &palette,
+                "agentBehavior.modelIoFullRetention",
+                self.tr("settings.modelIoFullRetention").to_owned(),
+                Some(
+                    self.tr("settings.modelIoFullRetentionDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-full-retention".to_owned(),
+                    i18n_format(
+                        locale,
+                        "settings.full_retention",
+                        &[("state", on_off(self.settings.full_retention_enabled))],
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_full_retention(cx),
+                ),
+            ),
+        ];
+
+        v_flex()
+            .gap_3()
+            .child(
+                self.settings_group(&palette, "settings.agentBehavior.group.tools", None, {
+                    let mut rows = tools_rows;
+                    rows.push(
+                        div()
+                            .px_1()
+                            .text_size(ui_px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(self.tr("settings.tool_search_hint"))
+                            .into_any_element(),
+                    );
+                    rows
+                }),
+            )
+            .child(self.settings_group(
+                &palette,
+                "settings.agentBehavior.title",
+                None,
+                interaction_rows,
+            ))
+            .into_any_element()
+    }
+
+    fn render_settings_memory(
+        &self,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let on_off = |enabled: bool| self.on_off(enabled);
+        let row = self.settings_row(
+            &palette,
+            "memory.workspaceMemory",
+            self.tr("settings.memory.workspaceMemory").to_owned(),
+            Some(self.tr("settings.memoryDescription").to_owned()),
+            self.toggle_button(
+                "setting-memory".to_owned(),
+                i18n_format(
+                    locale,
+                    "settings.memory",
+                    &[("state", on_off(self.settings.memory_enabled))],
+                ),
+                false,
+                cx,
+                |this, cx| this.toggle_memory_enabled(cx),
+            ),
+        );
+        v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .font_bold()
+                    .text_size(ui_px(12.))
+                    .child(self.tr("settings.memoryTitle")),
+            )
+            .child(row)
+            .into_any_element()
+    }
+
+    fn render_settings_archives(
+        &self,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let on_off = |enabled: bool| self.on_off(enabled);
+        let rows = vec![
+            self.settings_row(
+                &palette,
+                "archives.taskAutoArchive",
+                self.tr("settings.taskAutoArchive").to_owned(),
+                Some(self.tr("settings.taskAutoArchiveDescription").to_owned()),
+                self.toggle_button(
+                    "setting-task-auto-archive".to_owned(),
+                    i18n_format(
+                        locale,
+                        "settings.task_auto_archive",
+                        &[("state", on_off(self.settings.task_auto_archive_enabled))],
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_task_auto_archive(cx),
+                ),
+            ),
+            self.settings_row(
+                &palette,
+                "archives.taskAutoArchiveDays",
+                self.tr("settings.taskAutoArchiveDays").to_owned(),
+                Some(i18n_format(
+                    locale,
+                    "settings.taskAutoArchiveDaysDescription",
+                    &[(
+                        "days",
+                        &self.settings.task_auto_archive_older_than_days.to_string(),
+                    )],
+                )),
+                Button::new("setting-task-auto-archive-days")
+                    .secondary()
+                    .compact()
+                    .label(i18n_format(
+                        locale,
+                        "settings.task_auto_archive_days",
+                        &[(
+                            "days",
+                            &self.settings.task_auto_archive_older_than_days.to_string(),
+                        )],
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_task_auto_archive_days(cx);
+                    }))
+                    .into_any_element(),
+            ),
+            h_flex()
+                .justify_end()
+                .child(
+                    Button::new("setting-open-storage-cleanup")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.archives.open_storage"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_storage_panel_from_settings(cx);
+                        })),
+                )
+                .into_any_element(),
+        ];
+        v_flex()
+            .gap_2()
+            .child(self.settings_group(&palette, "archives.nav", None, rows))
+            .into_any_element()
+    }
+}

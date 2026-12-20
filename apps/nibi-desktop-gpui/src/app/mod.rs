@@ -3,6 +3,7 @@
 mod actions;
 mod menus;
 mod render;
+mod settings_view;
 mod state;
 
 pub use state::NibiDesktopApp;

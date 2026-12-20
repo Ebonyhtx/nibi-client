@@ -1452,474 +1452,7 @@ impl Render for NibiDesktopApp {
             );
         }
         let settings_panel: Option<AnyElement> = if self.settings_menu_open {
-            let locale = self.locale;
-            let ask_auto = self.settings.ask_auto_resolution;
-            let full_retention = self.settings.full_retention_enabled;
-            let memory = self.settings.memory_enabled;
-            let native_search = self.settings.native_search;
-            let on = self.tr("settings.on");
-            let off = self.tr("settings.off");
-            let on_off = |enabled: bool| if enabled { on } else { off };
-            let tool_search_key = match self.settings.tool_search_mode.as_str() {
-                "auto" => "settings.tool_search.auto",
-                "local" => "settings.tool_search.local",
-                _ => "settings.tool_search.off",
-            };
-            let dynamic_workflow_key = match self.settings.dynamic_workflow_mode.as_str() {
-                "alwaysOn" => "settings.dynamic_workflow.alwaysOn",
-                "onDemand" => "settings.dynamic_workflow.onDemand",
-                _ => "settings.dynamic_workflow.disabled",
-            };
-            let auto_archive_enabled = self.settings.task_auto_archive_enabled;
-            let auto_archive_days = self.settings.task_auto_archive_older_than_days;
-            let theme_label = crate::i18n::format(
-                locale,
-                "settings.theme.label",
-                &[(
-                    "value",
-                    crate::i18n::t(locale, self.appearance.theme.i18n_key()),
-                )],
-            );
-            let locale_pref_key = match self.settings.locale_preference {
-                crate::i18n::LocalePreference::System => "settings.locale.system",
-                crate::i18n::LocalePreference::ZhCn => "settings.locale.zh-CN",
-                crate::i18n::LocalePreference::EnUs => "settings.locale.en-US",
-            };
-            let locale_label = crate::i18n::format(
-                locale,
-                "settings.locale_label",
-                &[("value", crate::i18n::t(locale, locale_pref_key))],
-            );
-            let ui_font_size = self.appearance.ui_font_size_px.to_string();
-            let ui_font_label = crate::i18n::format(
-                locale,
-                "settings.ui_font_size",
-                &[("size", ui_font_size.as_str())],
-            );
-            let code_font_size = self.appearance.code_font_size_px.to_string();
-            let code_font_label = crate::i18n::format(
-                locale,
-                "settings.code_font_size",
-                &[("size", code_font_size.as_str())],
-            );
-            let current_data_base = crate::paths::ShellPaths::resolve()
-                .map(|paths| paths.data_base().to_string_lossy().into_owned())
-                .or_else(|| self.settings.data_base_dir.clone())
-                .unwrap_or_else(|| "—".to_owned());
-            let current_data_base_label = crate::i18n::format(
-                locale,
-                "settings.data_base_dir.current",
-                &[("path", current_data_base.as_str())],
-            );
-            let data_dir_pending = self.data_base_dir_pending.clone();
-            let data_dir_busy = self.data_base_dir_busy;
-            let data_dir_status = self.data_base_dir_status.clone();
-            let mut data_dir_section = v_flex()
-                .gap_1()
-                .p_2()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.paper))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .font_bold()
-                                .text_size(ui_px(12.))
-                                .child(self.tr("settings.data_base_dir")),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .text_size(ui_px(11.))
-                                .text_color(rgb(palette.ink_subtle))
-                                .child(current_data_base_label),
-                        )
-                        .child(
-                            Button::new("setting-data-base-dir-choose")
-                                .secondary()
-                                .compact()
-                                .label(self.tr("settings.data_base_dir.choose"))
-                                .disabled(data_dir_busy)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.pick_data_base_dir(cx);
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(ui_px(11.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .child(self.tr("settings.data_base_dir.description")),
-                );
-            if let Some(pending) = data_dir_pending {
-                data_dir_section = data_dir_section.child(
-                    v_flex()
-                        .gap_2()
-                        .p_3()
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(rgb(palette.border))
-                        .bg(rgb(palette.card))
-                        .child(
-                            div()
-                                .font_bold()
-                                .text_size(ui_px(12.))
-                                .child(self.tr("settings.data_base_dir.confirm_title")),
-                        )
-                        .child(
-                            div()
-                                .text_size(ui_px(11.))
-                                .text_color(rgb(palette.ink))
-                                .child(pending.to_string_lossy().into_owned()),
-                        )
-                        .child(
-                            div()
-                                .text_size(ui_px(11.))
-                                .text_color(rgb(palette.ink_subtle))
-                                .child(self.tr("settings.data_base_dir.confirm_description")),
-                        )
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    Button::new("setting-data-base-dir-confirm")
-                                        .primary()
-                                        .compact()
-                                        .bg(rgb(palette.primary))
-                                        .text_color(rgb(palette.primary_foreground))
-                                        .label(self.tr("settings.data_base_dir.confirm_action"))
-                                        .disabled(data_dir_busy)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.confirm_data_base_dir_migration(cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("setting-data-base-dir-cancel")
-                                        .secondary()
-                                        .compact()
-                                        .label(self.tr("settings.data_base_dir.confirm_cancel"))
-                                        .disabled(data_dir_busy)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.cancel_data_base_dir_migration(cx);
-                                        })),
-                                ),
-                        ),
-                );
-            }
-            if let Some(status) = data_dir_status {
-                let color = if data_dir_busy {
-                    palette.brand
-                } else {
-                    palette.ink_subtle
-                };
-                data_dir_section = data_dir_section.child(
-                    div()
-                        .text_size(ui_px(11.))
-                        .text_color(rgb(color))
-                        .child(status),
-                );
-            }
-            let native_shell_section = self.render_native_shell_settings(palette, cx);
-            Some(
-                v_flex()
-                    .id("settings-panel")
-                    .role(Role::Region)
-                    .aria_label(self.tr("a11y.settings"))
-                    .gap_2()
-                    .p_3()
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(rgb(palette.border))
-                    .bg(rgb(palette.card))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().font_bold().child(self.tr("settings.title")))
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        Button::new("settings-open-storage")
-                                            .secondary()
-                                            .compact()
-                                            .label(self.tr("settings.storage_cleanup"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.settings_menu_open = false;
-                                                if !this.storage_panel_open {
-                                                    this.toggle_storage_panel(cx);
-                                                } else {
-                                                    cx.notify();
-                                                }
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("settings-close")
-                                            .ghost()
-                                            .compact()
-                                            .label(self.tr("common.close"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.settings_menu_open = false;
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                Button::new("setting-theme-preference")
-                                    .secondary()
-                                    .compact()
-                                    .label(theme_label)
-                                    .accessibility_label(self.tr("a11y.theme_toggle"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_theme_preference(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-locale-preference")
-                                    .secondary()
-                                    .compact()
-                                    .label(locale_label)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_locale_preference(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-ui-font-size")
-                                    .secondary()
-                                    .compact()
-                                    .label(ui_font_label)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_ui_font_size(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-code-font-size")
-                                    .secondary()
-                                    .compact()
-                                    .label(code_font_label)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_code_font_size(cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                Button::new("setting-auto-resolution")
-                                    .secondary()
-                                    .compact()
-                                    .label(crate::i18n::format(
-                                        locale,
-                                        "settings.auto_resolution",
-                                        &[("state", on_off(ask_auto))],
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_auto_resolution(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-full-retention")
-                                    .secondary()
-                                    .compact()
-                                    .label(crate::i18n::format(
-                                        locale,
-                                        "settings.full_retention",
-                                        &[("state", on_off(full_retention))],
-                                    ))
-                                    .tooltip(self.tr("settings.full_retention_tooltip"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_full_retention(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-memory")
-                                    .secondary()
-                                    .compact()
-                                    .label(crate::i18n::format(
-                                        locale,
-                                        "settings.memory",
-                                        &[("state", on_off(memory))],
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_memory_enabled(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-native-search")
-                                    .secondary()
-                                    .compact()
-                                    .label(crate::i18n::format(
-                                        locale,
-                                        "settings.native_search",
-                                        &[("state", on_off(native_search))],
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_native_search(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-tool-search")
-                                    .secondary()
-                                    .compact()
-                                    .label(crate::i18n::format(
-                                        locale,
-                                        "settings.tool_search",
-                                        &[("value", crate::i18n::t(locale, tool_search_key))],
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_tool_search_mode(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-dynamic-workflow")
-                                    .secondary()
-                                    .compact()
-                                    .label(crate::i18n::format(
-                                        locale,
-                                        "settings.dynamic_workflow",
-                                        &[("value", crate::i18n::t(locale, dynamic_workflow_key))],
-                                    ))
-                                    .tooltip(self.tr("settings.dynamic_workflow_tooltip"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_dynamic_workflow_mode(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-task-auto-archive")
-                                    .secondary()
-                                    .compact()
-                                    .label(crate::i18n::format(
-                                        locale,
-                                        "settings.task_auto_archive",
-                                        &[("state", on_off(auto_archive_enabled))],
-                                    ))
-                                    .tooltip(self.tr("settings.task_auto_archive_tooltip"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_task_auto_archive(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("setting-task-auto-archive-days")
-                                    .secondary()
-                                    .compact()
-                                    .label(crate::i18n::format(
-                                        locale,
-                                        "settings.task_auto_archive_days",
-                                        &[("days", &auto_archive_days.to_string())],
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_task_auto_archive_days(cx);
-                                    })),
-                            ),
-                    )
-                    .child(data_dir_section)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_size(ui_px(11.))
-                                    .text_color(rgb(palette.ink_subtle))
-                                    .child(self.tr("settings.terminal_font")),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .rounded(px(8.))
-                                    .border_1()
-                                    .border_color(rgb(palette.border))
-                                    .bg(rgb(palette.paper))
-                                    .px_2()
-                                    .py_1()
-                                    .child(
-                                        Textarea::new(&self.terminal_font_input)
-                                            .aria_label(self.tr("settings.terminal_font"))
-                                            .appearance(false)
-                                            .bordered(false)
-                                            .h(px(34.)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("setting-save-terminal-font")
-                                    .primary()
-                                    .compact()
-                                    .bg(rgb(palette.primary))
-                                    .text_color(rgb(palette.primary_foreground))
-                                    .label(self.tr("settings.terminal_font_save"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.save_terminal_font(cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_size(ui_px(11.))
-                                    .text_color(rgb(palette.ink_subtle))
-                                    .child(self.tr("settings.reply_language")),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .rounded(px(8.))
-                                    .border_1()
-                                    .border_color(rgb(palette.border))
-                                    .bg(rgb(palette.paper))
-                                    .px_2()
-                                    .py_1()
-                                    .child(
-                                        Textarea::new(&self.reply_language_input)
-                                            .aria_label(self.tr("settings.reply_language"))
-                                            .appearance(false)
-                                            .bordered(false)
-                                            .h(px(34.)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("setting-save-language")
-                                    .primary()
-                                    .compact()
-                                    .bg(rgb(palette.primary))
-                                    .text_color(rgb(palette.primary_foreground))
-                                    .label(self.tr("common.save"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.save_reply_language(cx);
-                                    })),
-                            ),
-                    )
-                    .child(native_shell_section)
-                    .child(
-                        div()
-                            .text_size(ui_px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child(self.tr("settings.saved_hint")),
-                    )
-                    .into_any_element(),
-            )
+            Some(self.render_settings_panel(palette, window, cx))
         } else {
             None
         };
@@ -10156,7 +9689,187 @@ impl Render for NibiDesktopApp {
         );
 
         let onboarding_overlay: Option<AnyElement> = self.workspace_onboarding.then(|| {
+            let locale = self.locale;
             let fallback_name = workspace_display_name(&self.workspace);
+            let default_path = self.workspace.to_string_lossy().into_owned();
+            let selected_path = self
+                .onboarding_pending_workspace
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_else(|| default_path.clone());
+            let step = self.onboarding_step;
+            let on = self.tr("settings.on");
+            let off = self.tr("settings.off");
+            let on_off = |enabled: bool| if enabled { on } else { off };
+            let step_label = crate::i18n::format(
+                locale,
+                "onboarding.step_indicator",
+                &[("step", &(step.min(1) + 1).to_string()), ("total", "2")],
+            );
+            let mut body = v_flex()
+                .w(px(560.))
+                .gap_3()
+                .p_8()
+                .rounded(px(16.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.card))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().text_size(ui_px(22.)).font_bold().child(self.tr(
+                            if step == 0 {
+                                "onboarding.title"
+                            } else {
+                                "onboarding.preferences_title"
+                            },
+                        )))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(ui_px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(step_label),
+                                )
+                                .child(
+                                    Button::new("onboarding-close")
+                                        .ghost()
+                                        .compact()
+                                        .label(self.tr("onboarding.close"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.close_onboarding(cx);
+                                        })),
+                                ),
+                        ),
+                );
+            if step == 0 {
+                body = body
+                    .child(
+                        div()
+                            .text_size(ui_px(13.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(self.tr("onboarding.description")),
+                    )
+                    .child(
+                        Button::new("onboarding-pick-folder")
+                            .primary()
+                            .bg(rgb(palette.primary))
+                            .text_color(rgb(palette.primary_foreground))
+                            .label(self.tr("onboarding.pick_folder"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.onboarding_pick_workspace(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("onboarding-use-default")
+                            .ghost()
+                            .compact()
+                            .label(self.tr("onboarding.skip"))
+                            .tooltip(crate::i18n::format(
+                                locale,
+                                "onboarding.skip_tooltip",
+                                &[("workspace", fallback_name.as_str())],
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.onboarding_use_default(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(self.tr("onboarding.hint")),
+                    );
+            } else {
+                body = body
+                    .child(
+                        div()
+                            .text_size(ui_px(13.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(self.tr("onboarding.preferences_description")),
+                    )
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(crate::i18n::format(
+                                locale,
+                                "onboarding.workspace_ready",
+                                &[("workspace", selected_path.as_str())],
+                            )),
+                    )
+                    .child(
+                        Button::new("onboarding-toggle-notifications")
+                            .secondary()
+                            .compact()
+                            .label(crate::i18n::format(
+                                locale,
+                                "onboarding.summary_notifications",
+                                &[("state", on_off(self.settings.task_notification_enabled))],
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_task_notifications(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("onboarding-toggle-keep-awake")
+                            .secondary()
+                            .compact()
+                            .label(crate::i18n::format(
+                                locale,
+                                "onboarding.summary_keep_awake",
+                                &[("state", on_off(self.settings.keep_awake_while_running))],
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_keep_awake(cx);
+                            })),
+                    );
+                if cfg!(any(target_os = "windows", target_os = "linux")) {
+                    body = body.child(
+                        Button::new("onboarding-toggle-close-to-tray")
+                            .secondary()
+                            .compact()
+                            .label(crate::i18n::format(
+                                locale,
+                                "onboarding.summary_close_to_tray",
+                                &[("state", on_off(self.settings.close_to_tray_on_windows))],
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_close_to_tray(cx);
+                            })),
+                    );
+                }
+                body = body.child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("onboarding-back")
+                                .ghost()
+                                .compact()
+                                .label(self.tr("onboarding.back"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.onboarding_back(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("onboarding-finish")
+                                .primary()
+                                .compact()
+                                .bg(rgb(palette.primary))
+                                .text_color(rgb(palette.primary_foreground))
+                                .label(self.tr("onboarding.finish"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.onboarding_finish(cx);
+                                })),
+                        ),
+                );
+            }
             h_flex()
                 .id("workspace-onboarding")
                 .role(Role::Dialog)
@@ -10166,58 +9879,7 @@ impl Render for NibiDesktopApp {
                 .items_center()
                 .justify_center()
                 .bg(rgb(palette.paper))
-                .child(
-                    v_flex()
-                        .w(px(520.))
-                        .gap_3()
-                        .p_8()
-                        .rounded(px(16.))
-                        .border_1()
-                        .border_color(rgb(palette.border))
-                        .bg(rgb(palette.card))
-                        .child(
-                            div()
-                                .text_size(ui_px(22.))
-                                .font_bold()
-                                .child(self.tr("onboarding.title")),
-                        )
-                        .child(
-                            div()
-                                .text_size(ui_px(13.))
-                                .text_color(rgb(palette.ink_subtle))
-                                .child(self.tr("onboarding.description")),
-                        )
-                        .child(
-                            Button::new("onboarding-pick-folder")
-                                .primary()
-                                .bg(rgb(palette.primary))
-                                .text_color(rgb(palette.primary_foreground))
-                                .label(self.tr("onboarding.pick_folder"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.pick_workspace_directory(cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("onboarding-use-default")
-                                .ghost()
-                                .compact()
-                                .label(self.tr("onboarding.skip"))
-                                .tooltip(crate::i18n::format(
-                                    self.locale,
-                                    "onboarding.skip_tooltip",
-                                    &[("workspace", fallback_name.as_str())],
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.dismiss_workspace_onboarding(cx);
-                                })),
-                        )
-                        .child(
-                            div()
-                                .text_size(ui_px(11.))
-                                .text_color(rgb(palette.ink_subtle))
-                                .child(self.tr("onboarding.hint")),
-                        ),
-                )
+                .child(body)
                 .into_any_element()
         });
 

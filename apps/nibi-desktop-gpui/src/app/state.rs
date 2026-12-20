@@ -18,6 +18,15 @@ pub struct NibiDesktopApp {
     pub(super) locale: crate::i18n::Locale,
     pub(super) system_dark: bool,
     pub(super) settings_menu_open: bool,
+    pub(super) settings_section: crate::settings_nav::SettingsSection,
+    pub(super) settings_highlight: Option<String>,
+    pub(super) settings_search_input: Entity<TextareaState>,
+    pub(super) http_proxy_input: Entity<TextareaState>,
+    pub(super) http_proxy_no_proxy_input: Entity<TextareaState>,
+    pub(super) http_proxy_ca_cert_path_input: Entity<TextareaState>,
+    pub(super) terminal_shell_options: Vec<settings::IntegratedTerminalShellOption>,
+    pub(super) onboarding_step: u8,
+    pub(super) onboarding_pending_workspace: Option<PathBuf>,
     pub(super) data_base_dir_pending: Option<PathBuf>,
     pub(super) data_base_dir_busy: bool,
     pub(super) data_base_dir_status: Option<String>,
@@ -432,6 +441,26 @@ impl NibiDesktopApp {
                 .placeholder("MesloLGS NF, monospace")
                 .auto_grow(1, 2)
         });
+        let settings_search_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("搜索设置项…")
+                .auto_grow(1, 1)
+        });
+        let http_proxy_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("http://127.0.0.1:7890")
+                .auto_grow(1, 1)
+        });
+        let http_proxy_no_proxy_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("localhost, .example.com")
+                .auto_grow(1, 1)
+        });
+        let http_proxy_ca_cert_path_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("/path/to/root-ca.pem")
+                .auto_grow(1, 1)
+        });
         let session_search = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("搜索会话…")
@@ -585,6 +614,17 @@ impl NibiDesktopApp {
                     this.submit_rename_file(window, cx);
                 }
             });
+        let settings_search_subscription = cx.subscribe_in(
+            &settings_search_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { shift: false, .. } => {
+                    this.submit_settings_search(window, cx);
+                }
+                _ => {}
+            },
+        );
 
         let quit_subscription = cx.on_app_quit(|this, _cx| {
             this.shutdown_for_quit();
@@ -705,6 +745,12 @@ impl NibiDesktopApp {
             settings_snapshot.close_to_tray_linux_migration_initialized = true;
         }
         let locale = settings_snapshot.resolved_locale();
+        let settings_section = settings_snapshot
+            .last_settings_section
+            .as_deref()
+            .and_then(crate::settings_nav::SettingsSection::from_id)
+            .unwrap_or(crate::settings_nav::SettingsSection::General);
+        let terminal_shell_options = settings::list_integrated_terminal_shell_options();
         let zoom_level =
             crate::window_state::normalized_zoom_level(settings_snapshot.desktop_zoom_level);
         let last_window_maximized = settings_snapshot
@@ -733,6 +779,15 @@ impl NibiDesktopApp {
             locale,
             system_dark,
             settings_menu_open: false,
+            settings_section,
+            settings_highlight: None,
+            settings_search_input,
+            http_proxy_input,
+            http_proxy_no_proxy_input,
+            http_proxy_ca_cert_path_input,
+            terminal_shell_options,
+            onboarding_step: 0,
+            onboarding_pending_workspace: None,
             data_base_dir_pending: None,
             data_base_dir_busy: false,
             data_base_dir_status: None,
@@ -1111,6 +1166,7 @@ impl NibiDesktopApp {
                 model_search_subscription,
                 file_search_subscription,
                 file_rename_subscription,
+                settings_search_subscription,
                 quit_subscription,
                 activation_subscription,
                 visibility_subscription,
