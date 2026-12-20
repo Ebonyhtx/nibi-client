@@ -1258,10 +1258,7 @@ pub fn probe_storage_volume(path: &Path) -> Option<StorageVolume> {
         let metadata = fs::metadata(path).ok()?;
         let device_id = metadata.dev();
         let mut mount_point = path.to_path_buf();
-        loop {
-            let Some(parent) = mount_point.parent() else {
-                break;
-            };
+        while let Some(parent) = mount_point.parent() {
             if parent == mount_point {
                 break;
             }

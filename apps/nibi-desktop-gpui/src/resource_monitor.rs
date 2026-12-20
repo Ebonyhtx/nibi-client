@@ -487,7 +487,7 @@ fn read_process_table() -> Vec<RawProcess> {
     let text = String::from_utf8_lossy(&output.stdout);
     let mut rows = Vec::new();
     for line in text.lines() {
-        let mut parts = line.trim().split_whitespace();
+        let mut parts = line.split_whitespace();
         let Some(pid) = parts.next().and_then(|value| value.parse::<u32>().ok()) else {
             continue;
         };
