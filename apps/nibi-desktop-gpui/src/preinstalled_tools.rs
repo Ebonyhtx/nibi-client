@@ -3619,15 +3619,27 @@ mod tests {
 
     #[test]
     fn placeholder_expansion_and_url_encoding() {
-        let dir = Path::new("C:\\Users\\测试 用户\\.nibi\\tools\\python r1");
+        let (dir, prefix_fragment, url_fragment) = if cfg!(windows) {
+            (
+                Path::new("C:\\Users\\测试 用户\\.nibi\\tools\\python r1"),
+                "--prefix=C:\\Users\\测试 用户\\.nibi\\tools\\python r1",
+                "--url=file:///C:/Users/",
+            )
+        } else {
+            (
+                Path::new("/Users/测试 用户/.nibi/tools/python r1"),
+                "--prefix=/Users/测试 用户/.nibi/tools/python r1",
+                "--url=file:///Users/",
+            )
+        };
         let expanded = expand_install_placeholders(
             "--prefix=${INSTALL_DIR} --url=${INSTALL_DIR_URL} --tmp=${CHECK_TEMP_URL}",
             dir,
-            Some("file:///C:/tmp/check"),
+            Some("file:///tmp/check"),
         );
-        assert!(expanded.contains("--prefix=C:\\Users\\测试 用户\\.nibi\\tools\\python r1"));
-        assert!(expanded.contains("--url=file:///C:/Users/"));
-        assert!(expanded.contains("--tmp=file:///C:/tmp/check"));
+        assert!(expanded.contains(prefix_fragment), "{expanded}");
+        assert!(expanded.contains(url_fragment), "{expanded}");
+        assert!(expanded.contains("--tmp=file:///tmp/check"), "{expanded}");
         assert!(expanded.contains("%E6%B5%8B%E8%AF%95") || expanded.contains("%e6%b5%8b%e8%af%95"));
         let spaced = std::env::temp_dir().join("nibi a b.txt");
         let url = file_url(&spaced);

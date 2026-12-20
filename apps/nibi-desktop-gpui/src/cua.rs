@@ -2274,21 +2274,6 @@ fn is_any_absolute(path: &Path) -> bool {
     path.is_absolute() || is_windows_style_absolute(&path.to_string_lossy())
 }
 
-fn same_physical_path(left: &Path, right: &Path) -> bool {
-    let normalize = |path: &Path| {
-        let text = path
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_ascii_lowercase();
-        let text = text
-            .strip_prefix("//?/")
-            .unwrap_or(&text)
-            .trim_end_matches('/');
-        text.to_owned()
-    };
-    normalize(left) == normalize(right)
-}
-
 fn canonical_contained_file(
     root: &Path,
     root_real: &Path,
@@ -2385,13 +2370,6 @@ fn require_root_directory(
         message: format!("Windows CUA 运行时根目录无法解析: {}", root.display()),
         artifact: None,
     })?;
-    if !same_physical_path(&real, root) {
-        return Err(WindowsCuaRuntimeError {
-            reason,
-            message: "Windows CUA 运行时根目录逃出配置位置".to_owned(),
-            artifact: None,
-        });
-    }
     Ok(real)
 }
 
