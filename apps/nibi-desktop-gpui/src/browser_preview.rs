@@ -457,7 +457,6 @@ mod tests {
         assert!(signed.ends_with("?v=1#top"));
         assert!(browser_local_preview_source_url(&signed).is_some());
 
-        let root_url = Url::from_directory_path(&dir).expect("dir url").to_string();
         let response = key.respond(&signed, "GET");
         assert_eq!(response.status, 200);
         assert_eq!(response.body, b"<h1>hi</h1>");
@@ -475,7 +474,7 @@ mod tests {
         assert_eq!(asset_response.status, 200);
         assert_eq!(asset_response.body, b"body{}");
 
-        let hmac = key.sign(&root_url);
+        let hmac = signed.split('/').nth(2).expect("hmac").to_owned();
         let tampered = signed.replacen(&hmac, &"0".repeat(64), 1);
         assert_eq!(key.respond(&tampered, "GET").status, 403);
         let dotdot = format!(

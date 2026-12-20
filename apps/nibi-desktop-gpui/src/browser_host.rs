@@ -8,20 +8,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
 use crate::browser::{
-    BROWSER_ELEMENT_CAPTURE_MAX_BYTES, BROWSER_PAGE_EXPORT_MAX_BYTES, SitePermissionStore,
-    canonical_browser_location, decode_cdp_base64_payload, is_silent_allow_permission,
-    normalize_browser_url, normalize_element_capture_clip, origin_from_url,
+    BROWSER_ELEMENT_CAPTURE_MAX_BYTES, BROWSER_PAGE_EXPORT_MAX_BYTES, canonical_browser_location,
+    decode_cdp_base64_payload, normalize_element_capture_clip, origin_from_url,
 };
+use crate::browser::{SitePermissionStore, is_silent_allow_permission, normalize_browser_url};
 use crate::browser_data::BrowserDataClearMode;
+#[cfg(windows)]
 use crate::browser_data::{
-    ChromeCookieDetails, ChromeCookieImportOutcome, ChromeCookieTarget, ChromeLocalStorageStats,
-    ChromePlatform, discover_chrome_local_storage_origins, finish_chrome_import,
+    ChromeCookieDetails, ChromeCookieTarget, discover_chrome_local_storage_origins,
     import_chrome_cookies, resolve_cookie_database_path,
 };
+use crate::browser_data::{
+    ChromeCookieImportOutcome, ChromeLocalStorageStats, ChromePlatform, finish_chrome_import,
+};
+use crate::browser_design::DesignRuntimeEvent;
+#[cfg(windows)]
 use crate::browser_design::{
-    BROWSER_LOCAL_PREVIEW_SCHEME, BrowserBridgeMessage, DesignRuntimeEvent,
-    design_runtime_init_script, parse_browser_bridge_message,
+    BROWSER_LOCAL_PREVIEW_SCHEME, BrowserBridgeMessage, design_runtime_init_script,
+    parse_browser_bridge_message,
 };
 use crate::browser_preview::LocalPreviewKey;
 #[cfg(windows)]
@@ -195,6 +201,7 @@ impl BrowserHostShared {
         std::mem::take(&mut control.events)
     }
 
+    #[cfg(windows)]
     fn set_current_url(&self, tab_id: &str, url: String) {
         let mut control = self
             .inner
@@ -299,6 +306,7 @@ fn permission_kind_key(kind: wry::PermissionKind) -> Option<(&'static str, Vec<S
 /// wry 在 Windows 上把自定义协议映射为 `http://nibi-html.<host>/...` 拦截；build 时的初始 URL
 /// 由 wry 自动转换，后续导航必须由宿主转换（NavigationStarted/Completed 再经
 /// `canonical_browser_location` 还原）。
+#[cfg(windows)]
 fn host_navigation_target(url: &str) -> String {
     let Ok(parsed) = url::Url::parse(url) else {
         return url.to_owned();
@@ -326,6 +334,7 @@ fn host_navigation_target(url: &str) -> String {
 }
 
 /// 宿主允许的页面导航：http/https、about:blank，以及签名本地预览（含 wry 映射形态）。
+#[cfg(any(windows, test))]
 fn is_host_navigable_url(raw_url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(raw_url) else {
         return false;
@@ -379,6 +388,7 @@ pub fn resolve_browser_navigation_url(
     }
 }
 
+#[cfg(windows)]
 fn write_export_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| format!("创建导出目录失败：{error}"))?;
@@ -394,6 +404,7 @@ pub struct BrowserTabNavigation {
 }
 
 pub struct BrowserHost {
+    #[cfg_attr(not(windows), allow(dead_code))]
     profile_dir: PathBuf,
     preview_key: LocalPreviewKey,
     shared: BrowserHostShared,

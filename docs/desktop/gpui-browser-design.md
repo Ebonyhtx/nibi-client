@@ -61,7 +61,7 @@ W2-08 新增模块单测覆盖：
 - `browser_design_source.rs`：HTML 字节偏移解析（隐式 html/head/body、raw text、属性范围）、元素/CSS 变量定位改写、样式合并、陈旧内容/stale/越界拒绝、撤销重做栈、原子写。
 - `browser_data.rs`：Chrome 安装/profile 发现与选择（含歧义与锁定错误）、Cookie 行映射、v10 CBC 与 v11 GCM 加解密往返、SQLite 快照读取、v20 原子跳过、LocalStorage origin 发现与完成结果合并、清理模式与权限过滤。
 
-2026-12-21 本地结果：`cargo test --locked` → 406 passed / 0 failed / 3 ignored；fake-kernel 契约 7 passed；`cargo clippy --locked --all-targets -- -D warnings` 通过；`cargo fmt` 已执行；`node scripts/check-public-repo.mjs` 通过（17836 文件）。
+2026-12-21 本地结果：`cargo test --locked` → 406 passed / 0 failed / 3 ignored；fake-kernel 契约 7 passed；`cargo clippy --locked --all-targets -- -D warnings` 通过；`cargo fmt` 已执行；`node scripts/check-public-repo.mjs` 通过（17847 文件）。
 
 ### 4.2 Windows WebView2 运行时探针（临时隐藏窗口，不进仓）
 
