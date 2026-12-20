@@ -253,9 +253,7 @@ impl NibiDesktopApp {
             | SettingsSection::Personalization
             | SettingsSection::Subagents => self.render_extension_manager(palette, cx),
             SettingsSection::Browser => self.render_settings_browser(palette, cx),
-            SettingsSection::ComputerUse => {
-                self.render_settings_placeholder(palette, "settings.placeholder.computerUse", None)
-            }
+            SettingsSection::ComputerUse => self.render_settings_computer_use(palette, cx),
             SettingsSection::RemoteDevices => self.render_settings_placeholder(
                 palette,
                 "settings.placeholder.remoteDevices",
@@ -312,7 +310,7 @@ impl NibiDesktopApp {
         card.into_any_element()
     }
 
-    fn settings_row(
+    pub(in crate::app) fn settings_row(
         &self,
         palette: &theme::Palette,
         target: &'static str,
@@ -358,7 +356,7 @@ impl NibiDesktopApp {
             .into_any_element()
     }
 
-    fn settings_group(
+    pub(in crate::app) fn settings_group(
         &self,
         palette: &theme::Palette,
         title: &'static str,
@@ -385,7 +383,7 @@ impl NibiDesktopApp {
         group.children(children).into_any_element()
     }
 
-    fn toggle_button(
+    pub(in crate::app) fn toggle_button(
         &self,
         id: String,
         label: String,
@@ -402,7 +400,7 @@ impl NibiDesktopApp {
             .into_any_element()
     }
 
-    fn on_off(&self, enabled: bool) -> &'static str {
+    pub(in crate::app) fn on_off(&self, enabled: bool) -> &'static str {
         self.tr(if enabled {
             "settings.on"
         } else {

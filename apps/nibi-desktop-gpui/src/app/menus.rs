@@ -3,7 +3,8 @@
 use crate::i18n::{Locale, t};
 use crate::platform::APP_NAME;
 use crate::shortcuts::shell_actions::{
-    CheckForUpdates, ExportLogs, MinimizeWindow, QuitNibi, ShowAbout, ToggleFullScreen,
+    CheckForUpdates, ExportLogs, MinimizeWindow, QuitNibi, ShowAbout, ShowPreinstalledTools,
+    ToggleFullScreen,
 };
 use crate::shortcuts::shortcut_actions::{
     CloseActiveContext, NewTask, OpenWorkspace, ResetZoom, ZoomIn, ZoomOut,
@@ -80,6 +81,10 @@ pub(in crate::app) fn build_application_menus(
         }
         help_items.push(MenuItem::separator());
     }
+    help_items.push(MenuItem::action(
+        t(locale, "menu.preinstalled_tools"),
+        ShowPreinstalledTools,
+    ));
     help_items.push(MenuItem::action(t(locale, "menu.export_logs"), ExportLogs));
     menus.push(Menu::new(t(locale, "menu.help")).items(help_items));
     menus
@@ -125,11 +130,16 @@ mod tests {
             })
             .collect();
         if cfg!(target_os = "macos") {
-            assert_eq!(help_labels, vec!["Export logs"]);
+            assert_eq!(help_labels, vec!["Preinstalled tools", "Export logs"]);
         } else {
             assert_eq!(
                 help_labels,
-                vec!["About NIBI", "Check for updates", "Export logs"]
+                vec![
+                    "About NIBI",
+                    "Check for updates",
+                    "Preinstalled tools",
+                    "Export logs"
+                ]
             );
         }
     }

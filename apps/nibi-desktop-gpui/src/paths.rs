@@ -141,6 +141,14 @@ impl ShellPaths {
         &self.config_dir
     }
 
+    /// 本机桌面数据根 `<dataBaseDir>/.nibi`（`v2` 的父目录；预装工具与内核环境共用）。
+    pub fn nibi_data_root(&self) -> PathBuf {
+        self.config_dir
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.data_base.join(DOT_DIR))
+    }
+
     pub fn settings_file(&self) -> PathBuf {
         self.settings_dir.join(SETTINGS_FILE)
     }

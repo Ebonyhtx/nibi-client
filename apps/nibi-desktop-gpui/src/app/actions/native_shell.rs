@@ -493,6 +493,7 @@ impl NibiDesktopApp {
         reg_shortcut!(sa::OpenOnboarding, ShortcutCommand::OpenOnboarding);
         reg_shell!(shell::ShowAbout, open_about);
         reg_shell!(shell::CheckForUpdates, check_for_updates);
+        reg_shell!(shell::ShowPreinstalledTools, open_preinstalled_tools);
         reg_shell!(shell::ExportLogs, export_logs);
         reg_shell!(shell::ToggleFullScreen, toggle_fullscreen_action);
         reg_shell!(shell::MinimizeWindow, minimize_window_action);

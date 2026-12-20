@@ -52,6 +52,7 @@ pub mod shell_actions {
         [
             ShowAbout,
             CheckForUpdates,
+            ShowPreinstalledTools,
             ExportLogs,
             ToggleFullScreen,
             MinimizeWindow,

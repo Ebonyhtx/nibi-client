@@ -10,6 +10,7 @@ publish = false
 aes = "0.8.4"
 base64 = "0.22"
 cbc = "0.1.2"
+flate2 = "1"
 gpui-kit = "1.0.0"
 ignore = "0.4"
 pdf-extract = "0.12.1"
@@ -46,6 +47,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

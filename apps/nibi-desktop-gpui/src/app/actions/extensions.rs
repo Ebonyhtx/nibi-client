@@ -35,6 +35,7 @@ impl NibiDesktopApp {
         }
         let workspace = self.workspace.clone();
         let catalog = self.resources.plugins.clone();
+        let kernel = self.kernel.clone();
         let generation = self.kernel_generation;
         self.extension_loading = true;
         self.extension_error = None;
@@ -44,6 +45,16 @@ impl NibiDesktopApp {
                 .spawn(async move {
                     let paths = ExtensionPaths::resolve(&workspace)
                         .ok_or_else(|| "无法解析用户目录（HOME/USERPROFILE 未设置）".to_owned())?;
+                    let catalog = if catalog.is_empty() {
+                        kernel
+                            .and_then(|client| {
+                                client.plugin_reference_catalog(&workspace, None).ok()
+                            })
+                            .map(|value| crate::resources::parse_plugins(&value))
+                            .unwrap_or_default()
+                    } else {
+                        catalog
+                    };
                     extensions::load_snapshot(&paths, &catalog)
                 })
                 .await;

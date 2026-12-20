@@ -1,0 +1,935 @@
+[
+  {
+    "toolId": "qpdf",
+    "displayName": "qpdf",
+    "resources": [
+      {
+        "toolId": "qpdf",
+        "displayName": "qpdf",
+        "resourceId": "qpdf-12.4.2-win32-x64-r1",
+        "version": "12.4.2",
+        "platforms": [
+          {
+            "platform": "win32",
+            "arch": "x64"
+          }
+        ],
+        "binaryArch": "x64",
+        "installedSizeBytes": 9270487,
+        "requiredFiles": [
+          "bin/concrt140.dll",
+          "bin/fix-qdf.exe",
+          "bin/msvcp140.dll",
+          "bin/msvcp140_1.dll",
+          "bin/msvcp140_2.dll",
+          "bin/msvcp140_atomic_wait.dll",
+          "bin/msvcp140_codecvt_ids.dll",
+          "bin/qpdf.exe",
+          "bin/qpdf30.dll",
+          "bin/vcruntime140.dll",
+          "bin/vcruntime140_1.dll",
+          "bin/zlib-flate.exe",
+          "LICENSES/qpdf/LICENSE.txt",
+          "LICENSES/qpdf/NOTICE.md",
+          "nibi-tool-resource.json",
+          "SOURCES.json"
+        ],
+        "rewrite": [],
+        "entries": [
+          {
+            "name": "qpdf",
+            "target": "bin/qpdf.exe",
+            "args": [],
+            "env": []
+          }
+        ],
+        "runtimeChecks": [
+          {
+            "entry": "qpdf",
+            "args": [
+              "--version"
+            ],
+            "expectedOutput": "qpdf version 12.4.2",
+            "timeoutMs": 10000
+          }
+        ],
+        "download": {
+          "format": "tar.gz",
+          "sizeBytes": 3504653,
+          "sha256": "c0d390f4cce9490d060c816163ce9f50d782b1ad5e2d76423dc49548b149db1f",
+          "path": "preinstalled-tools/qpdf/qpdf-12.4.2-win32-x64-r1.tar.gz"
+        }
+      }
+    ]
+  },
+  {
+    "toolId": "pandoc",
+    "displayName": "Pandoc",
+    "resources": [
+      {
+        "toolId": "pandoc",
+        "displayName": "Pandoc",
+        "resourceId": "pandoc-3.13-win32-x64-r1",
+        "version": "3.13",
+        "platforms": [
+          {
+            "platform": "win32",
+            "arch": "x64"
+          }
+        ],
+        "binaryArch": "x64",
+        "installedSizeBytes": 239178087,
+        "requiredFiles": [
+          "pandoc.exe",
+          "LICENSES/pandoc/COPYRIGHT.txt",
+          "nibi-tool-resource.json",
+          "SOURCES.json"
+        ],
+        "rewrite": [],
+        "entries": [
+          {
+            "name": "pandoc",
+            "target": "pandoc.exe",
+            "args": [],
+            "env": []
+          }
+        ],
+        "runtimeChecks": [
+          {
+            "entry": "pandoc",
+            "args": [
+              "--version"
+            ],
+            "expectedOutput": "pandoc 3.13",
+            "timeoutMs": 60000
+          }
+        ],
+        "download": {
+          "format": "tar.gz",
+          "sizeBytes": 42392320,
+          "sha256": "eedbc9e06c2e558a10f2602e4e9d72e232ca265bf010afcb378fc6453c981a9a",
+          "path": "preinstalled-tools/pandoc/pandoc-3.13-win32-x64-r1.tar.gz"
+        }
+      }
+    ]
+  },
+  {
+    "toolId": "poppler",
+    "displayName": "Poppler",
+    "resources": [
+      {
+        "toolId": "poppler",
+        "displayName": "Poppler",
+        "resourceId": "poppler-26.09.0-win32-x64-r1",
+        "version": "26.09.0",
+        "platforms": [
+          {
+            "platform": "win32",
+            "arch": "x64"
+          }
+        ],
+        "binaryArch": "x64",
+        "installedSizeBytes": 107066946,
+        "requiredFiles": [
+          "Library/bin/pdfinfo.exe",
+          "Library/bin/pdftotext.exe",
+          "Library/bin/pdftoppm.exe",
+          "Library/bin/pdfimages.exe",
+          "share/poppler/cMap/Adobe-GB1/UniGB-UCS2-H",
+          "share/poppler/cidToUnicode/Adobe-GB1",
+          "share/poppler/nameToUnicode/Greek",
+          "share/poppler/unicodeMap/GBK",
+          "nibi-tool-resource.json",
+          "SOURCES.json"
+        ],
+        "rewrite": [],
+        "entries": [
+          {
+            "name": "pdftoppm",
+            "target": "Library/bin/pdftoppm.exe",
+            "args": [],
+            "env": [
+              {
+                "name": "POPPLER_DATADIR",
+                "action": "set",
+                "value": "${INSTALL_DIR}/share/poppler"
+              }
+            ]
+          },
+          {
+            "name": "pdftotext",
+            "target": "Library/bin/pdftotext.exe",
+            "args": [],
+            "env": [
+              {
+                "name": "POPPLER_DATADIR",
+                "action": "set",
+                "value": "${INSTALL_DIR}/share/poppler"
+              }
+            ]
+          },
+          {
+            "name": "pdfimages",
+            "target": "Library/bin/pdfimages.exe",
+            "args": [],
+            "env": [
+              {
+                "name": "POPPLER_DATADIR",
+                "action": "set",
+                "value": "${INSTALL_DIR}/share/poppler"
+              }
+            ]
+          },
+          {
+            "name": "pdfinfo",
+            "target": "Library/bin/pdfinfo.exe",
+            "args": [],
+            "env": [
+              {
+                "name": "POPPLER_DATADIR",
+                "action": "set",
+                "value": "${INSTALL_DIR}/share/poppler"
+              }
+            ]
+          }
+        ],
+        "runtimeChecks": [
+          {
+            "entry": "pdftoppm",
+            "args": [
+              "-v"
+            ],
+            "expectedOutput": "pdftoppm version 26.09.0",
+            "timeoutMs": 60000
+          },
+          {
+            "entry": "pdftotext",
+            "args": [
+              "-v"
+            ],
+            "expectedOutput": "pdftotext version 26.09.0",
+            "timeoutMs": 60000
+          },
+          {
+            "entry": "pdfinfo",
+            "args": [
+              "-v"
+            ],
+            "expectedOutput": "pdfinfo version 26.09.0",
+            "timeoutMs": 60000
+          },
+          {
+            "entry": "pdfimages",
+            "args": [
+              "-v"
+            ],
+            "expectedOutput": "pdfimages version 26.09.0",
+            "timeoutMs": 60000
+          }
+        ],
+        "download": {
+          "format": "tar.gz",
+          "sizeBytes": 40801361,
+          "sha256": "520a9603a3a8f74723d99a4e896407f829b9780423114a6e1d9016285f8ed1f2",
+          "path": "preinstalled-tools/poppler/poppler-26.09.0-win32-x64-r1.tar.gz"
+        }
+      }
+    ]
+  },
+  {
+    "toolId": "libreoffice",
+    "displayName": "LibreOffice",
+    "resources": [
+      {
+        "toolId": "libreoffice",
+        "displayName": "LibreOffice",
+        "resourceId": "libreoffice-26.8.3-win32-x64-r1",
+        "version": "26.8.3",
+        "platforms": [
+          {
+            "platform": "win32",
+            "arch": "x64"
+          }
+        ],
+        "binaryArch": "x64",
+        "installedSizeBytes": 1623583649,
+        "requiredFiles": [
+          "LibreOffice/program/soffice.com",
+          "LibreOffice/program/soffice.bin",
+          "LibreOffice/program/fundamental.ini",
+          "LibreOffice/program/version.ini",
+          "LibreOffice/share/fonts/truetype/NotoSansCJKsc-Regular.otf",
+          "LibreOffice/share/fonts/truetype/NotoSerifCJKsc-Regular.otf",
+          "LibreOffice/program/msvcp140.dll",
+          "LibreOffice/program/vcruntime140.dll",
+          "LibreOffice/program/vcruntime140_1.dll",
+          "nibi-tool-resource.json",
+          "SOURCES.json"
+        ],
+        "rewrite": [],
+        "entries": [
+          {
+            "name": "nibi-soffice",
+            "target": "LibreOffice/program/soffice.com",
+            "args": [],
+            "env": []
+          }
+        ],
+        "runtimeChecks": [
+          {
+            "entry": "nibi-soffice",
+            "args": [
+              "-env:UserInstallation=${CHECK_TEMP_URL}/profile",
+              "--headless",
+              "--norestore",
+              "--version"
+            ],
+            "expectedOutput": "LibreOffice 26.8.3",
+            "timeoutMs": 60000
+          }
+        ],
+        "download": {
+          "format": "tar.gz",
+          "sizeBytes": 545242406,
+          "sha256": "a9458ae9f7680d5e3705cfcb911df27582a70bcb4d341fbc55aaaf1fcd74da74",
+          "path": "preinstalled-tools/libreoffice/libreoffice-26.8.3-win32-x64-r1.tar.gz"
+        }
+      }
+    ]
+  },
+  {
+    "toolId": "python",
+    "displayName": "Python",
+    "resources": [
+      {
+        "toolId": "python",
+        "displayName": "Python",
+        "resourceId": "python-3.12.16-20261026-win32-x64-r1",
+        "version": "3.12.16",
+        "platforms": [
+          {
+            "platform": "win32",
+            "arch": "x64"
+          }
+        ],
+        "binaryArch": "x64",
+        "installedSizeBytes": 289772838,
+        "requiredFiles": [
+          "python/python.exe",
+          "python/Lib/EXTERNALLY-MANAGED",
+          "overlay/Scripts/python.exe",
+          "overlay/pyvenv.cfg",
+          "nibi/constraints.txt",
+          "nibi-tool-resource.json",
+          "SOURCES.json",
+          "LICENSES/python/LICENSE.bdb.txt",
+          "LICENSES/python/LICENSE.bzip2.txt",
+          "LICENSES/python/LICENSE.cpython.txt",
+          "LICENSES/python/LICENSE.expat.txt",
+          "LICENSES/python/LICENSE.libX11.txt",
+          "LICENSES/python/LICENSE.libXau.txt",
+          "LICENSES/python/LICENSE.libedit.txt",
+          "LICENSES/python/LICENSE.libffi.txt",
+          "LICENSES/python/LICENSE.liblzma.txt",
+          "LICENSES/python/LICENSE.libuuid.txt",
+          "LICENSES/python/LICENSE.libxcb.txt",
+          "LICENSES/python/LICENSE.mpdecimal.txt",
+          "LICENSES/python/LICENSE.ncurses.txt",
+          "LICENSES/python/LICENSE.openssl-3.txt",
+          "LICENSES/python/LICENSE.sqlite.txt",
+          "LICENSES/python/LICENSE.tcl.txt",
+          "LICENSES/python/LICENSE.tix.txt",
+          "LICENSES/python/LICENSE.zlib-ng.txt",
+          "LICENSES/python/LICENSE.zlib.txt",
+          "LICENSES/python/LICENSE.zstd.txt"
+        ],
+        "rewrite": [
+          {
+            "path": "overlay/pyvenv.cfg",
+            "placeholder": "/__nibi_python_install__",
+            "mode": "text"
+          }
+        ],
+        "entries": [
+          {
+            "name": "nibi-python",
+            "target": "overlay/Scripts/python.exe",
+            "args": [],
+            "env": [
+              {
+                "name": "PYTHONNOUSERSITE",
+                "action": "set",
+                "value": "1"
+              },
+              {
+                "name": "PIP_CONSTRAINT",
+                "action": "set",
+                "value": "${INSTALL_DIR_URL}/nibi/constraints.txt"
+              },
+              {
+                "name": "PYTHONHOME",
+                "action": "unset"
+              }
+            ]
+          }
+        ],
+        "runtimeChecks": [
+          {
+            "entry": "nibi-python",
+            "args": [
+              "-c",
+              "import openpyxl, xlsxwriter, defusedxml, docx, lxml, reportlab, pypdf, pikepdf, pdfplumber, pypdfium2, pdf2image, PIL, pptx, matplotlib, pandas, numpy; print('nibi-python-ok')"
+            ],
+            "expectedOutput": "nibi-python-ok",
+            "timeoutMs": 180000
+          },
+          {
+            "entry": "nibi-python",
+            "args": [
+              "-m",
+              "pip",
+              "--version"
+            ],
+            "expectedOutput": "pip",
+            "timeoutMs": 30000
+          }
+        ],
+        "download": {
+          "format": "tar.gz",
+          "sizeBytes": 105978369,
+          "sha256": "3dec77d36b794a2716bba2a1b4876484156b2810603fc91d85a3754a2a8db60b",
+          "path": "preinstalled-tools/python/python-3.12.16-20261026-win32-x64-r1.tar.gz"
+        }
+      }
+    ]
+  },
+  {
+    "toolId": "nibi-math-venv",
+    "displayName": "数学建模 Python 环境",
+    "resources": [
+      {
+        "toolId": "nibi-math-venv",
+        "displayName": "数学建模 Python 环境",
+        "resourceId": "nibi-math-venv-3.12.10-win32-x64-r1",
+        "version": "3.12.10",
+        "platforms": [
+          {
+            "platform": "win32",
+            "arch": "x64"
+          }
+        ],
+        "binaryArch": "x64",
+        "installedSizeBytes": 828776490,
+        "requiredFiles": [
+          "python/python.exe",
+          "python/Lib/EXTERNALLY-MANAGED",
+          "venv/Scripts/python.exe",
+          "venv/pyvenv.cfg",
+          "nibi/constraints.txt",
+          "nibi-tool-resource.json",
+          "SOURCES.json",
+          "LICENSES/python/LICENSE.cpython.txt",
+          "LICENSES/about_time-4.2.1.dist-info/LICENSE",
+          "LICENSES/adjusttext-1.4.0.dist-info/licenses/LICENSE",
+          "LICENSES/alive_progress-3.3.0.dist-info/LICENSE",
+          "LICENSES/autograd-1.9.1.dist-info/licenses/license.txt",
+          "LICENSES/cffi-2.1.1.dist-info/licenses/LICENSE",
+          "LICENSES/cloudpickle-3.1.2.dist-info/licenses/LICENSE",
+          "LICENSES/cma-4.5.0.dist-info/licenses/LICENSE",
+          "LICENSES/contourpy-1.4.0.dist-info/licenses/LICENSE",
+          "LICENSES/cycler-0.12.1.dist-info/LICENSE",
+          "LICENSES/deprecated-3.0.0.dist-info/licenses/LICENSE.md",
+          "LICENSES/et_xmlfile-2.0.0.dist-info/AUTHORS.txt",
+          "LICENSES/et_xmlfile-2.0.0.dist-info/LICENCE.python",
+          "LICENSES/et_xmlfile-2.0.0.dist-info/LICENCE.rst",
+          "LICENSES/fonttools-4.67.0.dist-info/licenses/LICENSE",
+          "LICENSES/fonttools-4.67.0.dist-info/licenses/LICENSE.external",
+          "LICENSES/formulaic-1.2.2.dist-info/licenses/LICENSE",
+          "LICENSES/graphemeu-0.7.2.dist-info/licenses/LICENSE",
+          "LICENSES/interface_meta-2.0.1.dist-info/licenses/LICENSE",
+          "LICENSES/joblib-1.6.0.dist-info/licenses/LICENSE.txt",
+          "LICENSES/kiwisolver-1.5.1.dist-info/licenses/LICENSE",
+          "LICENSES/lxml-6.1.3.dist-info/licenses/LICENSE.txt",
+          "LICENSES/lxml-6.1.3.dist-info/licenses/LICENSES.txt",
+          "LICENSES/matplotlib-3.11.2.dist-info/LICENSE",
+          "LICENSES/moocore-0.3.2.dist-info/licenses/COPYRIGHTS",
+          "LICENSES/mpmath-1.3.0.dist-info/LICENSE",
+          "LICENSES/narwhals-2.27.1.dist-info/licenses/LICENSE.md",
+          "LICENSES/networkx-3.7.dist-info/licenses/LICENSE.txt",
+          "LICENSES/numpy-2.5.4.dist-info/licenses/LICENSE.txt",
+          "LICENSES/openpyxl-3.1.5.dist-info/LICENCE.rst",
+          "LICENSES/packaging-26.3.dist-info/licenses/LICENSE",
+          "LICENSES/packaging-26.3.dist-info/licenses/LICENSE.APACHE",
+          "LICENSES/packaging-26.3.dist-info/licenses/LICENSE.BSD",
+          "LICENSES/pandas-3.1.0.dist-info/licenses/LICENSE",
+          "LICENSES/patsy-1.0.3.dist-info/licenses/LICENSE.txt",
+          "LICENSES/pillow-13.0.0.dist-info/licenses/LICENSE",
+          "LICENSES/platformdirs-4.13.5.dist-info/licenses/LICENSE",
+          "LICENSES/protobuf-7.36.2.dist-info/LICENSE",
+          "LICENSES/psutil-7.2.2.dist-info/LICENSE",
+          "LICENSES/pycparser-3.12.dist-info/licenses/LICENSE",
+          "LICENSES/pymoo-0.6.2.dist-info/licenses/LICENSE",
+          "LICENSES/pymupdf-2.0.dist-info/COPYING",
+          "LICENSES/pyparsing-3.3.3.dist-info/licenses/LICENSE",
+          "LICENSES/pypdf-6.21.2.dist-info/licenses/LICENSE",
+          "LICENSES/python_dateutil-3.0.0.dist-info/licenses/LICENSE",
+          "LICENSES/python_docx-1.2.0.dist-info/licenses/LICENSE",
+          "LICENSES/pyyaml-6.0.3.dist-info/licenses/LICENSE",
+          "LICENSES/scienceplots-2.2.2.dist-info/licenses/LICENSE",
+          "LICENSES/scikit_learn-1.9.1.dist-info/licenses/COPYING",
+          "LICENSES/scipy-1.18.1.dist-info/LICENSE.txt",
+          "LICENSES/seaborn-0.13.2.dist-info/LICENSE.md",
+          "LICENSES/six-1.17.0.dist-info/LICENSE",
+          "LICENSES/statsmodels-0.15.0.dist-info/licenses/LICENSE.txt",
+          "LICENSES/sympy-1.14.0.dist-info/licenses/AUTHORS",
+          "LICENSES/sympy-1.14.0.dist-info/licenses/LICENSE",
+          "LICENSES/tabulate-0.10.0.dist-info/licenses/LICENSE",
+          "LICENSES/threadpoolctl-3.7.0.dist-info/licenses/LICENSE",
+          "LICENSES/typing_extensions-4.16.0.dist-info/licenses/LICENSE",
+          "LICENSES/tzdata-2026.5.dist-info/licenses/LICENSE",
+          "LICENSES/wrapt-2.5.1.dist-info/licenses/LICENSE",
+          "LICENSES/xlrd-2.0.2.dist-info/LICENSE"
+        ],
+        "rewrite": [
+          {
+            "path": "venv/pyvenv.cfg",
+            "placeholder": "/__nibi_math_venv_install__",
+            "mode": "text"
+          }
+        ],
+        "entries": [
+          {
+            "name": "nibi-math-python",
+            "target": "venv/Scripts/python.exe",
+            "args": [],
+            "env": [
+              {
+                "name": "PYTHONNOUSERSITE",
+                "action": "set",
+                "value": "1"
+              },
+              {
+                "name": "PIP_CONSTRAINT",
+                "action": "set",
+                "value": "${INSTALL_DIR_URL}/nibi/constraints.txt"
+              },
+              {
+                "name": "PYTHONHOME",
+                "action": "unset"
+              }
+            ]
+          }
+        ],
+        "runtimeChecks": [
+          {
+            "entry": "nibi-math-python",
+            "args": [
+              "-c",
+              "import numpy, pandas, scipy, sklearn, statsmodels, networkx, matplotlib, seaborn, scienceplots, adjustText, openpyxl, xlrd, docx, PIL, pypdf, sympy, pymoo; print('nibi-math-venv-ok')"
+            ],
+            "expectedOutput": "nibi-math-venv-ok",
+            "timeoutMs": 180000
+          },
+          {
+            "entry": "nibi-math-python",
+            "args": [
+              "-m",
+              "pip",
+              "--version"
+            ],
+            "expectedOutput": "pip",
+            "timeoutMs": 30000
+          }
+        ],
+        "download": {
+          "format": "tar.gz",
+          "sizeBytes": 298349851,
+          "sha256": "15e13e3ec2021659a7b606d6eaf12440c70a2eca22b79165ef16f09bc846b210",
+          "path": "preinstalled-tools/nibi-math-venv/nibi-math-venv-3.12.10-win32-x64-r1.tar.gz"
+        }
+      }
+    ]
+  },
+  {
+    "toolId": "nibi-math-tex",
+    "displayName": "数学建模 TeX Live",
+    "resources": [
+      {
+        "toolId": "nibi-math-tex",
+        "displayName": "数学建模 TeX Live",
+        "resourceId": "nibi-math-tex-2026-win32-x64-r1",
+        "version": "2026",
+        "platforms": [
+          {
+            "platform": "win32",
+            "arch": "x64"
+          }
+        ],
+        "binaryArch": "x64",
+        "installedSizeBytes": 537974301,
+        "requiredFiles": [
+          "texlive/bin/windows/xelatex.exe",
+          "texlive/bin/windows/kpsewhich.exe",
+          "texlive/install-tl",
+          "nibi-tool-resource.json",
+          "SOURCES.json",
+          "texlive/texmf-dist/tex/latex/ctex/ctex.sty",
+          "texlive/texmf-dist/tex/latex/geometry/geometry.sty",
+          "texlive/texmf-dist/tex/latex/tools/longtable.sty",
+          "texlive/texmf-dist/tex/latex/tools/array.sty",
+          "texlive/texmf-dist/tex/latex/ragged2e/ragged2e.sty",
+          "texlive/texmf-dist/tex/latex/booktabs/booktabs.sty",
+          "texlive/texmf-dist/tex/latex/tools/tabularx.sty",
+          "texlive/texmf-dist/tex/latex/zhnumber/zhnumber.sty",
+          "texlive/texmf-dist/tex/latex/cprotect/cprotect.sty",
+          "texlive/texmf-dist/tex/latex/tocloft/tocloft.sty",
+          "texlive/texmf-dist/tex/xelatex/xecjk/xeCJK.sty",
+          "texlive/texmf-dist/tex/latex/fontspec/fontspec.sty",
+          "texlive/texmf-dist/tex/latex/pgf/frontendlayer/tikz.sty",
+          "texlive/texmf-dist/tex/latex/cleveref/cleveref.sty",
+          "texlive/texmf-dist/tex/latex/amsmath/amsmath.sty",
+          "texlive/texmf-dist/tex/latex/amsfonts/amssymb.sty",
+          "texlive/texmf-dist/tex/latex/mathtools/mathtools.sty",
+          "texlive/texmf-dist/tex/latex/tools/bm.sty",
+          "texlive/texmf-dist/tex/latex/algorithm2e/algorithm2e.sty",
+          "texlive/texmf-dist/tex/latex/ifoddpage/ifoddpage.sty",
+          "texlive/texmf-dist/tex/latex/relsize/relsize.sty",
+          "texlive/texmf-dist/tex/latex/lastpage/lastpage.sty",
+          "texlive/texmf-dist/tex/latex/gbt7714/gbt7714.sty",
+          "texlive/texmf-dist/fonts/opentype/public/fandol/FandolKai-Regular.otf",
+          "texlive/texmf-dist/tex/latex/placeins/placeins.sty",
+          "texlive/texmf-dist/tex/latex/caption/caption.sty",
+          "texlive/texmf-dist/tex/latex/enumitem/enumitem.sty",
+          "texlive/texmf-dist/tex/latex/fancyhdr/fancyhdr.sty",
+          "texlive/texmf-dist/tex/latex/listings/listings.sty",
+          "texlive/texmf-dist/tex/latex/multirow/multirow.sty",
+          "texlive/texmf-dist/tex/latex/bigfoot/suffix.sty",
+          "texlive/texmf-dist/tex/latex/appendix/appendix.sty",
+          "texlive/texmf-dist/tex/latex/mdframed/mdframed.sty",
+          "texlive/texmf-dist/tex/latex/needspace/needspace.sty",
+          "texlive/texmf-dist/tex/generic/ulem/ulem.sty",
+          "texlive/texmf-dist/tex/latex/zref/zref-abspage.sty"
+        ],
+        "rewrite": [],
+        "entries": [
+          {
+            "name": "xelatex",
+            "target": "texlive/bin/windows/xelatex.exe",
+            "args": [],
+            "env": []
+          },
+          {
+            "name": "kpsewhich",
+            "target": "texlive/bin/windows/kpsewhich.exe",
+            "args": [],
+            "env": []
+          }
+        ],
+        "runtimeChecks": [
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "ctex.sty"
+            ],
+            "expectedOutput": "ctex.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "geometry.sty"
+            ],
+            "expectedOutput": "geometry.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "longtable.sty"
+            ],
+            "expectedOutput": "longtable.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "array.sty"
+            ],
+            "expectedOutput": "array.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "ragged2e.sty"
+            ],
+            "expectedOutput": "ragged2e.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "booktabs.sty"
+            ],
+            "expectedOutput": "booktabs.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "tabularx.sty"
+            ],
+            "expectedOutput": "tabularx.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "zhnumber.sty"
+            ],
+            "expectedOutput": "zhnumber.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "cprotect.sty"
+            ],
+            "expectedOutput": "cprotect.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "tocloft.sty"
+            ],
+            "expectedOutput": "tocloft.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "xeCJK.sty"
+            ],
+            "expectedOutput": "xeCJK.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "fontspec.sty"
+            ],
+            "expectedOutput": "fontspec.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "tikz.sty"
+            ],
+            "expectedOutput": "tikz.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "cleveref.sty"
+            ],
+            "expectedOutput": "cleveref.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "amsmath.sty"
+            ],
+            "expectedOutput": "amsmath.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "amssymb.sty"
+            ],
+            "expectedOutput": "amssymb.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "mathtools.sty"
+            ],
+            "expectedOutput": "mathtools.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "bm.sty"
+            ],
+            "expectedOutput": "bm.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "algorithm2e.sty"
+            ],
+            "expectedOutput": "algorithm2e.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "ifoddpage.sty"
+            ],
+            "expectedOutput": "ifoddpage.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "relsize.sty"
+            ],
+            "expectedOutput": "relsize.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "lastpage.sty"
+            ],
+            "expectedOutput": "lastpage.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "gbt7714.sty"
+            ],
+            "expectedOutput": "gbt7714.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "FandolKai-Regular.otf"
+            ],
+            "expectedOutput": "FandolKai-Regular.otf",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "placeins.sty"
+            ],
+            "expectedOutput": "placeins.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "caption.sty"
+            ],
+            "expectedOutput": "caption.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "enumitem.sty"
+            ],
+            "expectedOutput": "enumitem.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "fancyhdr.sty"
+            ],
+            "expectedOutput": "fancyhdr.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "listings.sty"
+            ],
+            "expectedOutput": "listings.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "multirow.sty"
+            ],
+            "expectedOutput": "multirow.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "suffix.sty"
+            ],
+            "expectedOutput": "suffix.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "appendix.sty"
+            ],
+            "expectedOutput": "appendix.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "mdframed.sty"
+            ],
+            "expectedOutput": "mdframed.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "needspace.sty"
+            ],
+            "expectedOutput": "needspace.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "ulem.sty"
+            ],
+            "expectedOutput": "ulem.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "kpsewhich",
+            "args": [
+              "zref-abspage.sty"
+            ],
+            "expectedOutput": "zref-abspage.sty",
+            "timeoutMs": 30000
+          },
+          {
+            "entry": "xelatex",
+            "args": [
+              "--version"
+            ],
+            "expectedOutput": "XeTeX",
+            "timeoutMs": 60000
+          }
+        ],
+        "download": {
+          "format": "tar.gz",
+          "sizeBytes": 243919732,
+          "sha256": "4bec737ed15bad7621144ef8b1b63686e9ba2e9a347de97a5118962b576f3812",
+          "path": "preinstalled-tools/nibi-math-tex/nibi-math-tex-2026-win32-x64-r1.tar.gz"
+        }
+      }
+    ]
+  }
+]

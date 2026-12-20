@@ -93,6 +93,12 @@ impl Render for NibiDesktopApp {
         let editing_composer_active = editing_query_active || editing_queue_active;
         let rename_mode = self.rename_mode;
         let delete_confirm = self.delete_confirm;
+        let cua_composer_visible = self.cua_composer_entry_visible();
+        let cua_composer_label = if self.locale == crate::i18n::Locale::ZhCn {
+            "电脑操控"
+        } else {
+            "Computer use"
+        };
         let show_session_actions = self.selected_session.is_some() && !draft_mode;
         let can_edit_session = show_session_actions && !deleting && !self.config_busy;
         let can_delete_session = can_edit_session && !sending && !stopping;
@@ -10136,6 +10142,10 @@ impl Render for NibiDesktopApp {
         let external_import_overlay: Option<AnyElement> = self
             .external_import_open
             .then(|| self.render_external_import_overlay(palette, cx));
+        let preinstalled_tools_overlay: Option<AnyElement> = self
+            .preinstalled_tools_open
+            .then(|| self.render_preinstalled_tools_overlay(palette, cx));
+        let cua_indicator_overlay = self.render_cua_indicator_overlay(palette, window, cx);
 
         h_flex()
             .id("app-root")
@@ -11517,6 +11527,26 @@ impl Render for NibiDesktopApp {
                                                                     )),
                                                             )
                                                         })
+                                                        .when(cua_composer_visible, |this| {
+                                                            this.child(
+                                                                Button::new("cua-composer-entry")
+                                                                    .ghost()
+                                                                    .compact()
+                                                                    .label(cua_composer_label)
+                                                                    .tooltip(if cua_composer_label == "电脑操控" {
+                                                                        "打开 设置 → 电脑操控"
+                                                                    } else {
+                                                                        "Open Settings → Computer use"
+                                                                    })
+                                                                    .on_click(cx.listener(
+                                                                        |this, _, window, cx| {
+                                                                            this.open_computer_use_settings(
+                                                                                window, cx,
+                                                                            );
+                                                                        },
+                                                                    )),
+                                                            )
+                                                        })
                                                         .child(
                                                             Button::new("send")
                                                                 .primary()
@@ -11561,8 +11591,10 @@ impl Render for NibiDesktopApp {
             .when_some(worktree_panel_overlay, |this, panel| this.child(panel))
             .when_some(worktree_quit_overlay, |this, overlay| this.child(overlay))
             .when_some(about_overlay, |this, overlay| this.child(overlay))
+            .when_some(cua_indicator_overlay, |this, overlay| this.child(overlay))
             .when_some(share_overlay, |this, overlay| this.child(overlay))
             .when_some(external_import_overlay, |this, overlay| this.child(overlay))
+            .when_some(preinstalled_tools_overlay, |this, overlay| this.child(overlay))
     }
 }
 

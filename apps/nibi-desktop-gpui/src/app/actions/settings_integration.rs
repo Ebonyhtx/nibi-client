@@ -29,6 +29,10 @@ impl NibiDesktopApp {
         if section == SettingsSection::Projects {
             self.refresh_project_sync(cx);
         }
+        if section == SettingsSection::ComputerUse {
+            self.refresh_extensions(window, cx);
+            self.refresh_cua_permission_status(cx);
+        }
         cx.notify();
     }
 
@@ -194,7 +198,7 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
-    fn toggle_bool_setting(
+    pub(in crate::app) fn toggle_bool_setting(
         &mut self,
         key: &str,
         current: bool,

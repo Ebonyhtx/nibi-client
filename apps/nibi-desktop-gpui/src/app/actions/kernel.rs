@@ -220,6 +220,7 @@ impl NibiDesktopApp {
         if !effects.is_empty() {
             self.apply_unread_effects(effects, cx);
         }
+        self.handle_cua_window_focus(active);
     }
 
     fn apply_unread_effects(
@@ -619,6 +620,7 @@ impl NibiDesktopApp {
         self.slash_commands.clear();
         self.kernel_generation = self.kernel_generation.wrapping_add(1);
         let generation = self.kernel_generation;
+        self.clear_cua_runtime_state();
         let workspace = self.workspace.clone();
         let dynamic_workflow_mode = self.settings.dynamic_workflow_mode.clone();
         let events = self.host.subscribe_events();
@@ -767,6 +769,7 @@ impl NibiDesktopApp {
             return;
         };
         self.workspace = workspace;
+        self.clear_cua_runtime_state();
         self.reload_prompt_history();
         self.workspace_onboarding = false;
         self.task_index = crate::task_index::load_task_index(&self.workspace);
@@ -1115,6 +1118,12 @@ impl NibiDesktopApp {
                     self.status_notice = Some(format!("内核存储启动失败：{detail}"));
                     cx.notify();
                 }
+            }
+            KernelEvent::CuaOperation { payload } => {
+                self.handle_cua_operation_event(&payload, cx);
+            }
+            KernelEvent::CuaPermissionObservation { payload } => {
+                self.handle_cua_permission_observation(&payload, cx);
             }
             KernelEvent::Frame {
                 topic,

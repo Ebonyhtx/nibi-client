@@ -73,6 +73,14 @@ pub enum KernelEvent {
         method: String,
         payload: Value,
     },
+    /// `computer-use/operation-event`：CUA 操作回合前向通知（无反向 RPC）。
+    CuaOperation {
+        payload: Value,
+    },
+    /// `v4/cua/permission-observation`：macOS 权限缺失观测。
+    CuaPermissionObservation {
+        payload: Value,
+    },
     Exited(String),
 }
 
@@ -195,6 +203,7 @@ impl KernelClient {
         crate::paths::apply_child_env(&mut command);
         crate::dwf_sidecar::apply_child_env(&mut command);
         crate::network::apply_child_network_env(&mut command);
+        apply_desktop_kernel_env(&mut command, binary);
         crate::platform::hide_console(&mut command);
         let mut child = command
             .args(["app-server", "--stdio", "--surface", "desktop"])
@@ -2675,6 +2684,16 @@ fn handle_notification(
                 });
             }
         }
+        "computer-use/operation-event" => {
+            let _ = event_tx.try_send(KernelEvent::CuaOperation {
+                payload: params.clone(),
+            });
+        }
+        "v4/cua/permission-observation" => {
+            let _ = event_tx.try_send(KernelEvent::CuaPermissionObservation {
+                payload: params.clone(),
+            });
+        }
         "v4/telemetry/event"
         | "v4/telemetry/local-ttft"
         | "process/resourceSample"
@@ -2787,6 +2806,49 @@ fn crc32(bytes: &[u8]) -> String {
         }
     }
     format!("{:08x}", crc ^ 0xffff_ffff)
+}
+
+/// 本机桌面内核的子进程环境：预装工具 PATH 哨兵与 CUA / node_repl 权威变量。
+///
+/// 只作用于本机桌面内核；远端 Source Server / 独立 CLI 不经过这里。凭据只在子进程
+/// env 中短暂存在，不写日志、不落盘。
+fn apply_desktop_kernel_env(command: &mut Command, kernel_binary: &Path) {
+    let Some(paths) = crate::paths::ShellPaths::resolve() else {
+        return;
+    };
+    let env_pairs = crate::preinstalled_tools::current_env_pairs();
+    let release = crate::preinstalled_tools::resolve_release_from_env(&env_pairs);
+    let data_root = paths.nibi_data_root();
+    crate::preinstalled_tools::apply_kernel_env(command, &data_root, release);
+
+    let app_exe = std::env::current_exe().unwrap_or_else(|_| kernel_binary.to_path_buf());
+    let resources_path = app_exe
+        .parent()
+        .map(|dir| dir.join("resources"))
+        .filter(|dir| dir.is_dir());
+    let electron_version = env_pairs
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("NIBI_CUA_HELPER_ELECTRON_VERSION"))
+        .map(|(_, value)| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let cua_enabled = crate::cua::is_cua_enabled_for_workspace(&env_pairs, false);
+    let cua_env = crate::cua::compute_cua_kernel_env(&crate::cua::CuaKernelEnvInput {
+        env: &env_pairs,
+        platform: crate::preinstalled_tools::host_platform(),
+        arch: crate::preinstalled_tools::host_arch(),
+        storage_root: &data_root,
+        current_exe: &app_exe,
+        resources_path: resources_path.as_deref(),
+        electron_version: electron_version.as_deref(),
+        cua_enabled,
+        browser_broker: false,
+        host_pid: std::process::id(),
+    });
+    for warning in &cua_env.warnings {
+        crate::logging::warn("cua", warning);
+    }
+    crate::cua::apply_kernel_env(command, &cua_env);
 }
 
 #[cfg(test)]
@@ -3206,6 +3268,30 @@ mod tests {
             KernelEvent::Telemetry { method, payload } => {
                 assert_eq!(method, "v4/telemetry/event");
                 assert_eq!(payload["kind"], "turn.started");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        handle_notification(
+            &event_tx,
+            &mut fragments,
+            "computer-use/operation-event",
+            &json!({"eventId": "e1", "sequenceNumber": 1, "sessionId": "sess_1", "kind": "turn-started"}),
+        );
+        handle_notification(
+            &event_tx,
+            &mut fragments,
+            "v4/cua/permission-observation",
+            &json!({"schemaVersion": 1}),
+        );
+        match event_rx.try_recv().expect("cua operation") {
+            KernelEvent::CuaOperation { payload } => {
+                assert_eq!(payload["kind"], "turn-started");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        match event_rx.try_recv().expect("cua observation") {
+            KernelEvent::CuaPermissionObservation { payload } => {
+                assert_eq!(payload["schemaVersion"], 1);
             }
             other => panic!("unexpected event: {other:?}"),
         }

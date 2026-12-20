@@ -98,6 +98,8 @@ pub struct NativeSettings {
     pub last_settings_section: Option<String>,
     pub onboarding_occupation: Option<String>,
     pub proactive_suggestions_enabled: bool,
+    pub computer_use_composer_entry_hidden: bool,
+    pub computer_use_full_access_hint_dismissed: bool,
 }
 
 impl Default for NativeSettings {
@@ -146,6 +148,8 @@ impl Default for NativeSettings {
             last_settings_section: None,
             onboarding_occupation: None,
             proactive_suggestions_enabled: false,
+            computer_use_composer_entry_hidden: true,
+            computer_use_full_access_hint_dismissed: false,
         }
     }
 }
@@ -253,6 +257,16 @@ impl NativeSettings {
             last_settings_section: optional_trimmed(value, "lastSettingsSection"),
             onboarding_occupation: optional_trimmed(value, "onboardingOccupation"),
             proactive_suggestions_enabled: bool_field(value, "proactiveSuggestionsEnabled", false),
+            computer_use_composer_entry_hidden: bool_field(
+                value,
+                "computerUseComposerEntryHidden",
+                true,
+            ),
+            computer_use_full_access_hint_dismissed: bool_field(
+                value,
+                "computerUseFullAccessHintDismissed",
+                false,
+            ),
         }
     }
 
@@ -1096,6 +1110,22 @@ mod tests {
             discover_integrated_terminal_shell_options(false, &env, &|_| true).is_empty(),
             "non-Windows returns no integrated shell options"
         );
+    }
+
+    #[test]
+    fn computer_use_fields_default_and_parse() {
+        let defaults = NativeSettings::default();
+        assert!(defaults.computer_use_composer_entry_hidden);
+        assert!(!defaults.computer_use_full_access_hint_dismissed);
+        let parsed = NativeSettings::from_value(&json!({
+            "computerUseComposerEntryHidden": false,
+            "computerUseFullAccessHintDismissed": true
+        }));
+        assert!(!parsed.computer_use_composer_entry_hidden);
+        assert!(parsed.computer_use_full_access_hint_dismissed);
+        let missing = NativeSettings::from_value(&json!({}));
+        assert!(missing.computer_use_composer_entry_hidden);
+        assert!(!missing.computer_use_full_access_hint_dismissed);
     }
 
     #[test]
