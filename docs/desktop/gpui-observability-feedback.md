@@ -37,8 +37,8 @@ W2-10 把旧 Electron 桌面 4.3.0 的观测与支持能力移植到 GPUI 原生
 
 - `ResourceSampler::sample(kernel_pid, child_processes)` 每秒采样：Windows 用 ToolHelp 进程快照 + 进程内存/CPU 计数；Linux 读 `/proc/<pid>/stat`；macOS/BSD 用隐藏窗口的 `ps -axo pid=,ppid=,%cpu=,rss=,comm=`；其他 Unix 返回空表并降级显示。
 - CPU 以整机百分比（100 = 全部逻辑核）归一；进程按 `base`/`task`/`builtin-plugin`/`community-plugin` 分组；进程表只保留本应用、内核、内核子进程（MCP/插件/任务）子树。
-- 网络捕获：`start_network_capture`/`stop_network_capture`/`clear_network_capture`/`network_capture_snapshot`（1000 条有界队列）；Host 自己的 HTTP 请求经 `http.rs` 的 `record_http_request` 喂入；内核经 `process/networkCapture`（`{captureId}` / `{captureId: null}`）开关，`process/networkRequests` 批次由 `ingest_kernel_network_batch` 消费，通知了 `dropped` 计数。
-- 终止：`validate_terminate_target` + `terminate_process`（Windows `TerminateProcess`，Unix SIGTERM/SIGKILL 路径），UI 二次确认，错误在内联展示。
+- 网络捕获：`start_network_capture`/`stop_network_capture`/`clear_network_capture`/`network_capture_snapshot`（1000 条有界队列）；Host 自己的 HTTP 请求经 `http.rs` 的 `record_http_request` 喂入；内核经 `process/networkCapture`（`{captureId}` / `{captureId: null}`）开关，`process/networkRequests` 批次由 `ingest_kernel_network_batch` 消费，并记录 `dropped` 计数。
+- 终止：`validate_terminate_target` + `terminate_process`（Windows `TerminateProcess`，Unix `SIGTERM`），UI 二次确认，错误在内联展示。
 - 单测覆盖采样/分组/百分比归一、网络 URL 脱敏与缓冲上限、终止校验。
 
 ### 日志、脱敏、归档与崩溃（`src/logging.rs`、`src/feedback_archive.rs`）
@@ -58,11 +58,11 @@ W2-10 把旧 Electron 桌面 4.3.0 的观测与支持能力移植到 GPUI 原生
 - 认证：只使用 NIBI 登录态（`oauth:nibi:access_token`），未登录提示「请先登录 NIBI 账号后再提交或查看反馈」；请求头 `Authorization: Bearer`、`X-Device-Mid`（`ensure_device_mid`）、`X-Nibi-Client-Version`、`x-request-id`；创建加 `Accept-Language` 与 `Idempotency-Key`。
 - 接口：`POST /feedback/ticket`（标题/描述先脱敏，contact 原样）、`GET /feedback/ticket`（仅 limit/offset 入参，和旧客户端一致）、`GET /feedback/ticket/{id}`、`POST /feedback/ticket/{id}/message`（正文脱敏）、`POST /feedback/attachment/upload-credential`、OSS multipart 表单直传（不带 Authorization）、`POST /feedback/attachment/{id}/complete`。
 - 限制：图片 ≤5 MiB，日志/其他 ≤32 MiB；描述 ≤4000 字，联系方式 ≤200，标题取首行 ≤80 字；表单截图最多 5 张、补充附件最多 6 个。
-- 草稿：`<config_dir>/feedback/draft/draft.json` + `screenshots/`（manifest 与 `<index>.bin`）+ `contact.txt` 联系方式偏好；输入 400ms 防抖只写文本，截图/开关变化写全量；截图总大小 >20 MiB 时跳过截图持久化（文本仍保存）；成功提交后清草稿但保留联系方式偏好。
+- 草稿：`<data_root>/feedback/draft/draft.json` + `screenshots/`（manifest 与 `<index>.bin`）+ `contact.txt` 联系方式偏好（`data_root` 为 `config_dir.parent()`，默认 `<dataBase>/.nibi`）；输入 400ms 防抖只写文本，截图/开关变化写全量；截图总大小 >20 MiB 时跳过截图持久化（文本仍保存）；成功提交后清草稿但保留联系方式偏好。
 - 截图压缩：源文件 ≤20 MiB，最长边缩到 2048，JPEG 质量 90→50 逐轮尝试、每次缩小 20%，最多 5 轮，输出 ≤5 MiB。
 - 提交状态机 `run_feedback_submission`：连接 → 创建工单（进度事件 `TicketCreated`）→ 逐张上传截图（单张失败汇总写入系统评论，最终 Partial）→ 可选完整日志归档（失败写系统评论且不降级为成功，最终 Failed 并保留 `ticket_id`）→ Success；取消标志在任何阶段检查，已创建工单时可从详情/进度卡重试日志上传；`submit_supplement` 先评论取 `message_id` 再上传补充附件，缺失 `message_id` 拒绝。
 - 设备快照：`current_device_snapshot()` 采集应用版本/commit/构建时间与 OS 类型/平台/架构/版本；Windows 用 `RtlGetVersion`，Unix 用 `uname`，不采集 electron_version/node_version；当前模型/可选模型摘要由 `build_model_context` 单独注入。
-- 本地工单缓存 `FeedbackTicketStore`：`<feedback_root>/tickets.json`，最多 200 条，旧状态迁移为「已提交」；列表/详情/补充成功后回写。
+- 本地工单缓存 `FeedbackTicketStore`：`<data_root>/feedback/tickets.json`，最多 200 条，旧状态迁移为「已提交」；列表/详情/补充成功后回写。
 
 ## UI 与菜单接线
 

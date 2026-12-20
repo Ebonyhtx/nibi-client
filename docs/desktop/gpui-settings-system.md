@@ -8,7 +8,7 @@
 W2-02 在 `apps/nibi-desktop-gpui` 落地：
 
 - **设置导航与搜索**：旧桌面 20 个可见分区按 5 组呈现；分区记忆（`setting.json.lastSettingsSection`）；本地化搜索索引（分区入口 + 已迁入设置行）、多词 AND 匹配、旧搜索打分与平台可见性规则、20 条上限、回车选首项与点击结果跳到分区并高亮目标行。
-- **常规/外观/行为与工具/记忆/归档设置**：纳入统一分区布局并可读写回 `setting.json`；i18n 扩至 zh-CN / en-US 各 341 键。
+- **常规/外观/行为与工具/记忆/归档设置**：纳入统一分区布局并可读写回 `setting.json`；i18n 扩至 zh-CN / en-US 各 341 键（W2-08～W2-10 后现行各 486 键）。
 - **网络与代理/CA**：跟随系统/手动代理、HTTP 代理、No Proxy、自定义根证书（PEM）编辑；新增 `network.rs` 把设置翻译为内核/登录/CLI 子进程环境变量并清除继承的代理/证书变量。
 - **集成终端 Shell（Windows）**：探测 CMD 与 Git Bash（系统路径 + PATH 反推），循环选择写入 `integratedTerminalShell`，由 `reverse.rs` 的 `session/requestRuntimePreferences` 继续下发给 Rust 内核。
 - **更新偏好与硬件加速**：`receivePreviewUpdates`、`autoDownloadAndInstallUpdates`、`desktopChromiumHardwareAccelerationEnabled` 控件；硬件加速明确标注仅旧 Electron 桌面使用，GPUI 壳只保存兼容值；自动更新器/安装器归 W2-11，界面有提示。

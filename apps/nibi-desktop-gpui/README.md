@@ -1,6 +1,6 @@
 # NIBI Desktop (GPUI)
 
-NIBI 桌面端的 GPUI + gpui-kit 原生壳，直接通过 stdio 连接 `nibi-rs app-server --stdio --surface desktop`（V4 NDJSON 协议）。当前处于迁移中，完整功能域、协议覆盖缺口与分阶段实施计划见 [`docs/desktop/gpui-desktop-migration-plan.md`](../../docs/desktop/gpui-desktop-migration-plan.md)。
+NIBI 桌面端的 GPUI + gpui-kit 原生壳，直接通过 stdio 连接 `nibi-rs app-server --stdio --surface desktop`（V4 NDJSON 协议）。当前处于迁移中，完整功能域、协议覆盖缺口与分阶段实施计划见 [`docs/desktop/gpui-desktop-migration-plan.md`](../../docs/desktop/gpui-desktop-migration-plan.md)。当前状态（2026-12-21）：W2-10 已完成，开发暂停，恢复时下一项 W2-11（自动更新与打包流程）。
 
 ## 运行
 

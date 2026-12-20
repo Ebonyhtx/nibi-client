@@ -1,10 +1,10 @@
 # NIBI 桌面端 GPUI 完整移植实施计划
 
-> 状态：执行中（跟踪文档）  
+> 状态：暂停开发（跟踪文档）
 > 分支：`feat/gpui-desktop`  
 > 首轮审计基线提交：`fc06f8a6`（2026-12-20，CI 通过）
 > 旧桌面功能基线：NIBI 4.3.0
-> 当前进度：W0 全部、W1-01～W1-12、W2-01～W2-10 完成；下一项 W2-11（自动更新与打包流程）
+> 当前进度：W0 全部、W1-01～W1-12、W2-01～W2-10 完成；开发暂停（2026-12-21 按运营者要求），恢复时下一项 W2-11（自动更新与打包流程）
 > 最后更新：2026-12-21
 
 ## 0. 跟踪约定
@@ -68,7 +68,7 @@
 
 | 维度 | 现状 | 证据/说明 |
 |---|---|---|
-| GPUI 规模 | 约 160,671 行 Rust / 141 个源文件（含测试）；`app/render.rs` 13,321 行 | `apps/nibi-desktop-gpui/src`（2026-12-21 W2-10 完成时统计，含 W2-10 观测/反馈/存储/资源引擎、动作与视图） |
+| GPUI 规模 | 约 160,668 行 Rust / 141 个源文件（含测试）；`app/render.rs` 13,321 行 | `apps/nibi-desktop-gpui/src`（2026-12-21 W2-10 完成时统计，含 W2-10 观测/反馈/存储/资源引擎、动作与视图） |
 | 前向协议 | 95 个 dispatch endpoint 中调用 42 个（44%） | `kernel/crates/protocol-nibi/src/server.rs:725-1127` |
 | V4 命令 | 36 个全部有包装；W1-07 已补齐发送/编辑/目标/停止/队列的交付、模型、模式、引用与执行 ID 字段；W1-08 已补齐 `createSession.cwd/worktreeCreation` 与 `forkAssistant.targetCwd`（含 `baseRevision`/`baseLogEpoch`/`sessionId` 信封） | `schema/nibi-commands.json`、`kernel.rs` |
 | 反向请求 | 基线 19 个中只应答 2 个；W1-01/W1-02 已由路由器统一应答或显式拒绝（pending/超时/取消） | `src/reverse.rs`、`src/credentials.rs` |
@@ -469,3 +469,4 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 
 | 2026-12-21 | W2-09 CUA 与预装工具完成 | 新增 `preinstalled_tools.rs`（release/路径、内置目录与许可完整性、本地清单 checksum/fail-safe、7 工具状态/版本、多候选 curl 下载与 sha256/磁盘空间/原子发布、安全 tar.gz 解包、安装事务含运行检查失败回滚、入口脚本/Windows shim/env、移除入口、内核 PATH 哨兵与数学工具分组，14 单测）、`cua.rs`（operation-event 追踪器、指示器与几何、broker 协议/稳定端点、macOS 权限状态/观测/onboarding 状态机、PiP 焦点路由、后台输入/子代理边界、Windows runtime manifest/Helper 配方握手、CUA 内核 env 合成与 Composer 入口门，11 单测）、`assets/preinstalled_tools_{catalog,licenses}.json`、`app/{preinstalled_tools_view,cua_view}.rs`、`app/actions/{preinstalled_tools,cua}.rs`；接线 `settings.rs`（`computerUseComposerEntryHidden` 默认隐藏/`computerUseFullAccessHintDismissed`）、`paths.rs`（`nibi_data_root`）、`kernel.rs`（CUA 通知、子进程预装工具+CUA env）、`app/actions/kernel.rs`（事件消费、启动/切换清理、焦点联动）、`app/state.rs`/`render.rs`/`mod.rs`/`actions/mod.rs`/`settings_view.rs`/`actions/settings*.rs`/`actions/extensions.rs`/`shortcuts.rs`/`menus.rs`/`actions/native_shell.rs`/`i18n.rs`（Help 菜单入口、设置电脑操控分区、预装工具浮层、Composer 入口、主窗口横幅/光标提示）；AC-P1-15/16 落地（边界：真实 Helper/CUA 操作、macOS Helper 打包、真实 CDN 下载与完整主窗口人工点验未做；GPUI 无 Electron 的 Windows 打包 runtime fail-closed；PiP 单窗口无消费者；Full-access 提示条 UI 未渲染）；见 `docs/desktop/gpui-cua-preinstalled-tools.md`；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked` 通过（432 passed / 3 ignored；fake-kernel 7 passed）；新增直接依赖 `flate2 = "1"` 与 `windows-sys` `Win32_Storage_FileSystem`（Cargo.lock 更新） |
 | 2026-12-21 | W2-10 观测/反馈/存储/资源完成 | 新增 `trajectory.rs`（3 单测）、`storage_catalog.rs`（6 单测）、`resource_monitor.rs`（5 单测）、`feedback.rs`（8 单测）、`feedback_archive.rs`（5 单测）、`feedback_submit.rs`（5 单测），扩展 `logging.rs`（+3 单测至 8：脱敏/zip/崩溃归档/UTF-16/计数键白名单），`http.rs` 网络捕获喂入、`kernel.rs` `notify`/`child_pid`、`app/actions/kernel.rs` `process/networkRequests` 消费；新增 `app/{resource_manager_view,trajectory_view,feedback_view}.rs`、`app/actions/{resource_manager,trajectory,feedback}.rs`，Help 菜单/诊断面板入口与主窗口浮层、崩溃留档列表、菜单 i18n；AC-P1-11/AC-P0-14/AC-P0-15、H22 落地（边界：真实窗口点验、真实后端/OSS 上传、Windows dump 真实触发未做；截图无剪贴板/缩略图；取消不中断在途 curl；macOS 采样口径与网络捕获范围见 `docs/desktop/gpui-observability-feedback.md`）；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked` 通过（467 passed / 3 ignored；fake-kernel 7 passed）；新增直接依赖 `serde = "1"`（derive）与 `image = "0.25.10"`（无默认特性，bmp/gif/jpeg/png/webp）并更新 Cargo.lock |
+| 2026-12-21 | 暂停开发并整理工作区 / 审计文档与记忆漂移 | 按运营者要求暂停开发（已完成至 W2-10，恢复时从 W2-11 开始）；整理工作区（git 工作区干净、清理临时日志）；审计并修正文档漂移：`gpui-shell-runtime.md` fake-kernel 7 passed、`gpui-desktop-migration-plan.md` 统计 160,668 行与暂停状态、`gpui-settings-system.md` 现行 i18n 486 键、`gpui-observability-feedback.md` 反馈草稿/工单路径改为 `<data_root>/feedback/...`、网络 `dropped` 措辞与 Unix 仅 SIGTERM；记忆 `gpui-native-desktop-shell.md` 更新为暂停状态并归档旧规则；W2-10 提交 `f713a30e` + Unix clippy 修复 `af4db339`（run 50695964110 四 job 全绿）；`node scripts/check-public-repo.mjs` 通过；无代码/依赖变更 |
