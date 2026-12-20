@@ -116,7 +116,7 @@ W2-02 在 `apps/nibi-desktop-gpui` 落地：
 
 ## 8. 边界（未在本轮完成）
 
-- 扩展本地 CRUD/市场已随 W2-03 落地；网络市场源/签名撤销/付费门禁、插件执行宿主/UI bridge、MCP OAuth 运行时/trust/共享开关、Hook 工作区信任评审与扩展文案 i18n 仍归 W2-04/W2-07/W2-11/W2-12（详见 `docs/desktop/gpui-extension-management.md`）。
+- 扩展本地 CRUD/市场已随 W2-03 落地；签名撤销/包 hash 同意绑定/付费 License `plugins` 门禁、插件执行宿主/UI bridge 与工作区 MCP trust 已随 W2-04 落地（Host/协议面，WebView 页面渲染归 W2-08）；网络市场源抓取/联网撤销刷新、MCP OAuth 运行时/共享开关、Hook 工作区信任评审与扩展文案 i18n 仍归后续（W2-07/W2-11/W2-12；详见 `docs/desktop/plugin-security-and-runtime.md` §7 与 `docs/desktop/gpui-extension-management.md`）。
 - 浏览器（W2-08）、电脑操控/预装工具（W2-09）、远程工作区（W3-01）对应字段（`embeddedBrowserAllowInsecureCertificates`、`fileTreeHtmlClickOpensBrowser`、`computerUse*` 等）仍只在 `setting.json` 原样保留，不暴露无效控件。
 - 自动更新器/安装器：W2-11；两个更新偏好先保存，`check_for_updates` 仍是本地提示。
 - 设置同步（外部 Agent 导入向导、六类数据同步）与 Onboarding Record：W2-07。
