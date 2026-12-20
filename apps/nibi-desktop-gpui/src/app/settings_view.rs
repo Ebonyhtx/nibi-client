@@ -150,9 +150,10 @@ impl NibiDesktopApp {
                         .justify_start()
                         .label(label)
                 };
-                group_box = group_box.child(button.on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_settings_section(section, cx);
-                })));
+                group_box =
+                    group_box.child(button.on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_settings_section(section, window, cx);
+                    })));
             }
             nav = nav.child(group_box);
         }
@@ -228,7 +229,7 @@ impl NibiDesktopApp {
                 .render_shortcuts_settings(palette, cx)
                 .into_any_element(),
             SettingsSection::AgentBehavior => self.render_settings_agent_behavior(palette, cx),
-            SettingsSection::Memory => self.render_settings_memory(palette, cx),
+            SettingsSection::Memory => self.render_extension_manager(palette, cx),
             SettingsSection::Archives => self.render_settings_archives(palette, cx),
             SettingsSection::ModelProvider => self.render_settings_placeholder(
                 palette,
@@ -248,39 +249,9 @@ impl NibiDesktopApp {
             | SettingsSection::Mcp
             | SettingsSection::Skill
             | SettingsSection::Commands
-            | SettingsSection::Hooks => self.render_settings_placeholder(
-                palette,
-                "settings.placeholder.extensions",
-                Some(
-                    Button::new("settings-open-resources")
-                        .secondary()
-                        .compact()
-                        .label(self.tr("settings.placeholder.open_resources"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_resource_panel_from_settings(cx);
-                        }))
-                        .into_any_element(),
-                ),
-            ),
-            SettingsSection::Personalization => self.render_settings_placeholder(
-                palette,
-                "settings.placeholder.personalization",
-                None,
-            ),
-            SettingsSection::Subagents => self.render_settings_placeholder(
-                palette,
-                "settings.placeholder.subagents",
-                Some(
-                    Button::new("settings-open-subagents")
-                        .secondary()
-                        .compact()
-                        .label(self.tr("settings.placeholder.open_subagents"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_subagent_panel_from_settings(cx);
-                        }))
-                        .into_any_element(),
-                ),
-            ),
+            | SettingsSection::Hooks
+            | SettingsSection::Personalization
+            | SettingsSection::Subagents => self.render_extension_manager(palette, cx),
             SettingsSection::Browser => {
                 self.render_settings_placeholder(palette, "settings.placeholder.browser", None)
             }
@@ -1370,42 +1341,6 @@ impl NibiDesktopApp {
                 None,
                 interaction_rows,
             ))
-            .into_any_element()
-    }
-
-    fn render_settings_memory(
-        &self,
-        palette: theme::Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let locale = self.locale;
-        let on_off = |enabled: bool| self.on_off(enabled);
-        let row = self.settings_row(
-            &palette,
-            "memory.workspaceMemory",
-            self.tr("settings.memory.workspaceMemory").to_owned(),
-            Some(self.tr("settings.memoryDescription").to_owned()),
-            self.toggle_button(
-                "setting-memory".to_owned(),
-                i18n_format(
-                    locale,
-                    "settings.memory",
-                    &[("state", on_off(self.settings.memory_enabled))],
-                ),
-                false,
-                cx,
-                |this, cx| this.toggle_memory_enabled(cx),
-            ),
-        );
-        v_flex()
-            .gap_2()
-            .child(
-                div()
-                    .font_bold()
-                    .text_size(ui_px(12.))
-                    .child(self.tr("settings.memoryTitle")),
-            )
-            .child(row)
             .into_any_element()
     }
 

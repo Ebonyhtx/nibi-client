@@ -557,6 +557,10 @@ impl NibiDesktopApp {
                 tray.set_locale(self.locale);
             }
             self.refresh_application_menus(cx);
+            if self.extension_kind_for_section().is_some() {
+                self.reset_extension_editor(window, cx);
+                self.refresh_extensions(window, cx);
+            }
         }
         cx.notify();
     }

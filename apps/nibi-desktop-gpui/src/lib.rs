@@ -17,6 +17,7 @@ mod data_root;
 mod debug;
 mod deletion;
 mod documents;
+pub mod extensions;
 mod files;
 mod git;
 mod git_checkpoint;

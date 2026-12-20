@@ -34,6 +34,21 @@ pub struct NibiDesktopApp {
     pub(super) resource_loading: bool,
     pub(super) resource_error: Option<String>,
     pub(super) resources: ResourceSnapshot,
+    pub(super) extension_snapshot: crate::extensions::ExtensionSnapshot,
+    pub(super) extension_loading: bool,
+    pub(super) extension_error: Option<String>,
+    pub(super) extension_notice: Option<String>,
+    pub(super) extension_scope: crate::extensions::ExtensionScope,
+    pub(super) extension_editing_id: Option<String>,
+    pub(super) extension_editor_key: Option<String>,
+    pub(super) extension_event: String,
+    pub(super) extension_confirm: Option<String>,
+    pub(super) extension_name_input: Entity<TextareaState>,
+    pub(super) extension_description_input: Entity<TextareaState>,
+    pub(super) extension_content_input: Entity<TextareaState>,
+    pub(super) extension_config_input: Entity<TextareaState>,
+    pub(super) extension_marketplace_id_input: Entity<TextareaState>,
+    pub(super) extension_marketplace_source_input: Entity<TextareaState>,
     pub(super) usage_panel_open: bool,
     pub(super) usage_loading: bool,
     pub(super) usage_error: Option<String>,
@@ -502,6 +517,36 @@ impl NibiDesktopApp {
                 .placeholder("粘贴 API Key（仅通过 stdin 传给 provider CLI）…")
                 .masked(true)
         });
+        let extension_name_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("名称 / matcher / 文件名…")
+                .auto_grow(1, 1)
+        });
+        let extension_description_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("描述…")
+                .auto_grow(1, 2)
+        });
+        let extension_content_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("正文 / 提示词 / 记忆内容…")
+                .auto_grow(2, 8)
+        });
+        let extension_config_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("JSON 配置 / 参数提示 / 命令…")
+                .auto_grow(2, 6)
+        });
+        let extension_marketplace_id_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("市场 id（小写字母/数字/._-）…")
+                .auto_grow(1, 1)
+        });
+        let extension_marketplace_source_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("本地市场目录或 marketplace.json 路径…")
+                .auto_grow(1, 2)
+        });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
         let plan_detail = cx.new(|cx| TextViewState::markdown("", cx));
         let file_editor = cx.new(|cx| {
@@ -795,6 +840,21 @@ impl NibiDesktopApp {
             resource_loading: false,
             resource_error: None,
             resources: ResourceSnapshot::default(),
+            extension_snapshot: crate::extensions::ExtensionSnapshot::default(),
+            extension_loading: false,
+            extension_error: None,
+            extension_notice: None,
+            extension_scope: crate::extensions::ExtensionScope::User,
+            extension_editing_id: None,
+            extension_editor_key: None,
+            extension_event: "PreToolUse".to_owned(),
+            extension_confirm: None,
+            extension_name_input,
+            extension_description_input,
+            extension_content_input,
+            extension_config_input,
+            extension_marketplace_id_input,
+            extension_marketplace_source_input,
             usage_panel_open: false,
             usage_loading: false,
             usage_error: None,

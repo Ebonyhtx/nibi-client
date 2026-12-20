@@ -4,6 +4,7 @@ mod account;
 mod app_control;
 mod changes;
 mod composer;
+pub(in crate::app) mod extensions;
 mod files;
 mod git;
 mod kernel;

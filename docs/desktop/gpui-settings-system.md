@@ -72,8 +72,9 @@ W2-02 在 `apps/nibi-desktop-gpui` 落地：
 
 ### 3.6 其余分区
 
-- 已落地独立面板：模型与供应商（打开 Provider 面板）、插件/MCP/技能/命令/钩子（打开资源面板）、子代理（打开子代理面板）、使用统计（打开用量面板）。
-- 未迁移占位：个性化（W2-03）、浏览器（W2-08）、电脑操控（W2-09）、远程设备（W3-01）、数据同步（W2-07 + 共享 `setting.json` 说明）、项目管理（侧栏项目管理维护）。
+- 模型与供应商（打开 Provider 面板）、使用统计（打开用量面板）仍跳转独立面板。
+- 插件/MCP/技能/命令/钩子/子代理/个性化/记忆 8 个分区已在 W2-03 改为原生扩展管理器（见 `docs/desktop/gpui-extension-management.md`），资源面板与子代理面板入口保留在管理器标题栏/头部。
+- 未迁移占位：浏览器（W2-08）、电脑操控（W2-09）、远程设备（W3-01）、数据同步（W2-07 + 共享 `setting.json` 说明）、项目管理（侧栏项目管理维护）。
 
 ## 4. 代理 / CA 子进程环境（`src/network.rs`、`src/kernel.rs`）
 
@@ -115,7 +116,7 @@ W2-02 在 `apps/nibi-desktop-gpui` 落地：
 
 ## 8. 边界（未在本轮完成）
 
-- 插件/MCP/Skills/Commands/Subagents/Hooks/Memory/Personalization 的完整 CRUD 与市场：W2-03（当前占位/跳转已有独立面板）。
+- 扩展本地 CRUD/市场已随 W2-03 落地；网络市场源/签名撤销/付费门禁、插件执行宿主/UI bridge、MCP OAuth 运行时/trust/共享开关、Hook 工作区信任评审与扩展文案 i18n 仍归 W2-04/W2-07/W2-11/W2-12（详见 `docs/desktop/gpui-extension-management.md`）。
 - 浏览器（W2-08）、电脑操控/预装工具（W2-09）、远程工作区（W3-01）对应字段（`embeddedBrowserAllowInsecureCertificates`、`fileTreeHtmlClickOpensBrowser`、`computerUse*` 等）仍只在 `setting.json` 原样保留，不暴露无效控件。
 - 自动更新器/安装器：W2-11；两个更新偏好先保存，`check_for_updates` 仍是本地提示。
 - 设置同步（外部 Agent 导入向导、六类数据同步）与 Onboarding Record：W2-07。

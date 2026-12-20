@@ -1,6 +1,7 @@
 //! NibiDesktopApp 组合根（W0-01）：状态/动作/渲染已拆分到 `app/{state,actions/*,render}`。
 
 mod actions;
+mod extensions_view;
 mod menus;
 mod render;
 mod settings_view;
@@ -111,6 +112,14 @@ enum KernelStatus {
     Starting,
     Ready,
     Error(String),
+}
+
+/// 扩展管理删除动作的二次确认键（视图与动作共用同一字符串）。
+pub(in crate::app) fn extension_delete_key(
+    kind: crate::extensions::ExtensionKind,
+    id: &str,
+) -> String {
+    format!("delete:{kind:?}:{id}")
 }
 
 /// 传给窗口层的启动上下文：冷启动参数、主实例 IPC 接收端与单实例锁守卫。

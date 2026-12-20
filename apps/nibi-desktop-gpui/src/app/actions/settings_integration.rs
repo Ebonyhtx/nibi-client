@@ -6,7 +6,13 @@ use crate::settings::{self, IntegratedTerminalShellSelection, WindowSizeSettings
 use crate::settings_nav::{self, SettingsPlatform, SettingsSection};
 
 impl NibiDesktopApp {
-    fn remember_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+    fn remember_settings_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.settings_section != section;
         self.settings_section = section;
         self.settings_highlight = None;
         self.settings.last_settings_section = Some(section.id().to_owned());
@@ -14,15 +20,22 @@ impl NibiDesktopApp {
         {
             crate::logging::warn("settings", &format!("保存设置分区失败：{error}"));
         }
+        if changed {
+            self.reset_extension_editor(window, cx);
+        }
+        if self.extension_kind_for_section().is_some() {
+            self.refresh_extensions(window, cx);
+        }
         cx.notify();
     }
 
     pub(in crate::app) fn set_settings_section(
         &mut self,
         section: SettingsSection,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.remember_settings_section(section, cx);
+        self.remember_settings_section(section, window, cx);
     }
 
     pub(in crate::app) fn activate_settings_search_result(
@@ -31,7 +44,7 @@ impl NibiDesktopApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.remember_settings_section(entry.section, cx);
+        self.remember_settings_section(entry.section, window, cx);
         self.settings_highlight = Some(entry.target_id);
         self.settings_search_input
             .update(cx, |state, cx| state.set_value("", window, cx));
