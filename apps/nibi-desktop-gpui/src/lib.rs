@@ -11,6 +11,8 @@ mod artifact_data;
 mod artifact_preview;
 mod attachment_upload;
 mod attachments;
+pub mod automation;
+pub mod automation_scheduler;
 mod commands;
 mod credentials;
 mod data_root;

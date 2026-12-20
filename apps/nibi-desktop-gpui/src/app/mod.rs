@@ -1,6 +1,7 @@
 //! NibiDesktopApp 组合根（W0-01）：状态/动作/渲染已拆分到 `app/{state,actions/*,render}`。
 
 mod actions;
+mod automations_view;
 mod extensions_view;
 mod menus;
 mod render;

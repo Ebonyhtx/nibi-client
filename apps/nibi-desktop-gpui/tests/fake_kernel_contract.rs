@@ -254,6 +254,7 @@ fn protocol_round_trip_frames_fragments_deltas_reverse_requests_and_cas() {
                 mode: Some("build"),
                 plan_enabled: Some(true),
                 model_selection: Some(("provider-a", "model-b", "high")),
+                ..SendTextExtras::default()
             },
         )
         .expect("send text");
@@ -279,6 +280,44 @@ fn protocol_round_trip_frames_fragments_deltas_reverse_requests_and_cas() {
     assert_eq!(payload["context_refs"][0]["context_id"], json!("ctx-1"));
     assert_eq!(payload["heldQueueDisposition"], json!("keepQueueAndSend"));
     assert_eq!(payload["expectedHeldQueueItemIds"][0], json!("q1"));
+
+    // W2-06：自动化派发透传 automationId / botDeliveryTarget / toolDisallowlist。
+    let tools = vec![
+        "CronCreate".to_owned(),
+        "CronUpdate".to_owned(),
+        "CronDelete".to_owned(),
+    ];
+    let bot_target = json!({"kind": "bot", "platform": "qq", "conversationId": "c1"});
+    client
+        .send_text(
+            "s1",
+            "scheduled prompt",
+            &[],
+            SendTextExtras {
+                automation_id: Some("automation-1"),
+                bot_delivery_target: Some(&bot_target),
+                tool_disallowlist: Some(&tools),
+                mode: Some("plan"),
+                plan_enabled: Some(true),
+                model_selection: Some(("provider-a", "model-b", "high")),
+                ..SendTextExtras::default()
+            },
+        )
+        .expect("send automation text");
+    let last = client
+        .request("test/lastCommand", json!({}))
+        .expect("last automation command");
+    assert_eq!(last["type"], json!("sendText"));
+    let payload = &last["payload"];
+    assert_eq!(payload["automationId"], json!("automation-1"));
+    assert_eq!(payload["botDeliveryTarget"], bot_target);
+    assert_eq!(
+        payload["toolDisallowlist"],
+        json!(["CronCreate", "CronUpdate", "CronDelete"])
+    );
+    assert_eq!(payload["mode"], json!("plan"));
+    assert_eq!(payload["planEnabled"], json!(true));
+    assert_eq!(payload["modelSelection"]["providerId"], json!("provider-a"));
 
     let created = client
         .create_session(

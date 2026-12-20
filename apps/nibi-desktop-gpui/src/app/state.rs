@@ -268,6 +268,45 @@ pub struct NibiDesktopApp {
     pub(super) sessions: Vec<SessionSummary>,
     pub(super) session_filter: SessionFilter,
     pub(super) task_index: TaskIndex,
+    pub(super) automation_service: Option<Arc<crate::automation::AutomationService>>,
+    pub(super) automation_scheduler: Option<Arc<crate::automation_scheduler::AutomationScheduler>>,
+    pub(super) automations_view_open: bool,
+    pub(super) automations_error: Option<String>,
+    pub(super) automations_notice: Option<String>,
+    pub(super) automations: Vec<crate::automation::AutomationRecord>,
+    pub(super) automation_filter: String,
+    pub(super) automation_editor_open: bool,
+    pub(super) automation_editing_id: Option<String>,
+    pub(super) automation_editor_history_tab: bool,
+    pub(super) automation_editor_runs: Vec<crate::automation::AutomationRun>,
+    pub(super) automation_runs_error: Option<String>,
+    pub(super) automation_delete_confirm: Option<String>,
+    pub(super) automation_action_busy: bool,
+    pub(super) automation_form_error: Option<String>,
+    pub(super) automation_form_use_rule: bool,
+    pub(super) automation_form_unit: crate::automation::ScheduleUnit,
+    pub(super) automation_form_monthly_weekday: bool,
+    pub(super) automation_form_recurring: bool,
+    pub(super) automation_form_mode: Option<String>,
+    pub(super) automation_form_anchor_at: Option<i64>,
+    pub(super) automation_form_initial_cron: String,
+    pub(super) automation_form_initial_rule: Option<crate::automation::ScheduleRule>,
+    pub(super) automation_form_target_task_id: Option<String>,
+    pub(super) automation_form_has_bot_target: bool,
+    pub(super) automations_last_run_session: Option<String>,
+    pub(super) automations_last_refresh_bucket: i64,
+    pub(super) automation_title_input: Entity<TextareaState>,
+    pub(super) automation_prompt_input: Entity<TextareaState>,
+    pub(super) automation_cron_input: Entity<TextareaState>,
+    pub(super) automation_interval_input: Entity<TextareaState>,
+    pub(super) automation_hour_input: Entity<TextareaState>,
+    pub(super) automation_minute_input: Entity<TextareaState>,
+    pub(super) automation_weekdays_input: Entity<TextareaState>,
+    pub(super) automation_monthdays_input: Entity<TextareaState>,
+    pub(super) automation_months_input: Entity<TextareaState>,
+    pub(super) automation_model_input: Entity<TextareaState>,
+    pub(super) automation_end_at_input: Entity<TextareaState>,
+    pub(super) automation_max_runs_input: Entity<TextareaState>,
     pub(super) auto_archive_scheduler_started: bool,
     pub(super) projects_panel_open: bool,
     pub(super) projects: Vec<crate::project_storage::VirtualProject>,
@@ -522,6 +561,66 @@ impl NibiDesktopApp {
                 .placeholder("粘贴 API Key（仅通过 stdin 传给 provider CLI）…")
                 .masked(true)
         });
+        let automation_title_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("定时任务标题…")
+                .auto_grow(1, 1)
+        });
+        let automation_prompt_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("每次运行时发送给 Agent 的指令…")
+                .auto_grow(2, 8)
+        });
+        let automation_cron_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("5 段 cron（本地时区），例如 0 9 * * *…")
+                .auto_grow(1, 1)
+        });
+        let automation_interval_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("重复间隔（1-200，月度最多 1200）…")
+                .auto_grow(1, 1)
+        });
+        let automation_hour_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("小时 0-23…")
+                .auto_grow(1, 1)
+        });
+        let automation_minute_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("分钟 0-59…")
+                .auto_grow(1, 1)
+        });
+        let automation_weekdays_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("星期（0-6，逗号分隔，0=周日）…")
+                .auto_grow(1, 1)
+        });
+        let automation_monthdays_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("日期（1-31，逗号分隔）…")
+                .auto_grow(1, 1)
+        });
+        let automation_months_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("月份（1-12，逗号分隔）…")
+                .auto_grow(1, 1)
+        });
+        let automation_model_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("provider/model$thought（留空跟随工作区默认）…")
+                .auto_grow(1, 1)
+        });
+        let automation_end_at_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("截止日期 YYYY-MM-DD（留空=永不结束）…")
+                .auto_grow(1, 1)
+        });
+        let automation_max_runs_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("最大运行次数（有限任务）…")
+                .auto_grow(1, 1)
+        });
         let extension_name_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("名称 / matcher / 文件名…")
@@ -741,6 +840,22 @@ impl NibiDesktopApp {
             .as_ref()
             .map(|paths| paths.tasks_index_sqlite())
             .unwrap_or_else(|| workspace.join("tasks-index.sqlite"));
+        let automation_service = match crate::automation::AutomationService::open(&worktree_db_path)
+        {
+            Ok(service) => {
+                service.set_active_workspace(workspace.to_string_lossy().into_owned(), None);
+                let service = Arc::new(service);
+                host.set_automation_service(service.clone());
+                Some(service)
+            }
+            Err(error) => {
+                crate::logging::warn("automation", &format!("初始化自动化服务失败：{error}"));
+                None
+            }
+        };
+        let automation_scheduler = automation_service.as_ref().map(|service| {
+            crate::automation_scheduler::AutomationScheduler::start(service.clone())
+        });
         let worktree_kernel_slot = crate::worktree_service::KernelSlot::new();
         let (worktree_event_tx, worktree_event_rx) = smol::channel::unbounded();
         let worktree_service = WorktreeService::new(
@@ -1077,6 +1192,45 @@ impl NibiDesktopApp {
             sessions: Vec::new(),
             session_filter: SessionFilter::All,
             task_index,
+            automation_service,
+            automation_scheduler,
+            automations_view_open: false,
+            automations_error: None,
+            automations_notice: None,
+            automations: Vec::new(),
+            automation_filter: "all".to_owned(),
+            automation_editor_open: false,
+            automation_editing_id: None,
+            automation_editor_history_tab: false,
+            automation_editor_runs: Vec::new(),
+            automation_runs_error: None,
+            automation_delete_confirm: None,
+            automation_action_busy: false,
+            automation_form_error: None,
+            automation_form_use_rule: false,
+            automation_form_unit: crate::automation::ScheduleUnit::Daily,
+            automation_form_monthly_weekday: false,
+            automation_form_recurring: true,
+            automation_form_mode: None,
+            automation_form_anchor_at: None,
+            automation_form_initial_cron: String::new(),
+            automation_form_initial_rule: None,
+            automation_form_target_task_id: None,
+            automation_form_has_bot_target: false,
+            automations_last_run_session: None,
+            automations_last_refresh_bucket: 0,
+            automation_title_input,
+            automation_prompt_input,
+            automation_cron_input,
+            automation_interval_input,
+            automation_hour_input,
+            automation_minute_input,
+            automation_weekdays_input,
+            automation_monthdays_input,
+            automation_months_input,
+            automation_model_input,
+            automation_end_at_input,
+            automation_max_runs_input,
             auto_archive_scheduler_started: false,
             projects_panel_open: false,
             projects: Vec::new(),

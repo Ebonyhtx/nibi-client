@@ -1532,6 +1532,7 @@ impl NibiDesktopApp {
                                             mode: Some(mode_for_call.as_str()),
                                             plan_enabled: Some(plan_for_call),
                                             model_selection: selection,
+                                            ..SendTextExtras::default()
                                         },
                                     )
                                     .map(|_| None)

@@ -37,6 +37,7 @@
 - [GPUI 原生壳扩展管理 CRUD / 市场](desktop/gpui-extension-management.md)：插件清单/权限同意/启停/卸载/恢复内置/审计、本地市场源与安装升级、MCP CRUD、Skills/Commands/Subagents/Hooks/Memory/Output Styles/AGENTS.md、磁盘契约与未覆盖边界
 - [GPUI 原生壳插件安全、扩展宿主与 UI bridge](desktop/plugin-security-and-runtime.md)：内容签名与签名撤销快照、包 hash 同意绑定、付费 License `plugins` 门禁、工作区 MCP trust、T1/T2/T3 Node 扩展宿主与敏感能力授权/审计、`mcp/ui*` 桥接与 `ui.surfaces[]` 投影、UI 接线与 W2-08/网络边界
 - [GPUI 原生壳动态工作流（W2-05）](desktop/gpui-dynamic-workflow.md)：`NIBI_DWF_ENGINE_CMD`/内置技能目录注入与内核 sidecar 监督边界、会话内通知/启动卡/作者工具卡/权限说明、`workflowRun.*` 增量归约、实时调试器、`/workflow` 透传与内核/打包边界
+- [GPUI 原生壳自动化 / Cron（W2-06）](desktop/gpui-automations.md)：本地时区/cron/scheduleRule/锚点与一次性/相对延迟规则、SQLite 服务与 20 上限错误码、Run Now 单飞与心跳、调度器 20 秒轮询与崩溃恢复、派发透传（automationId/工具禁写/Bot 目标/模型冻结/模式）、目标会话与任务绑定、主视图/编辑/历史/结算与边界
 - [GPUI 原生壳完整设置与系统集成](desktop/gpui-settings-system.md)：20 分区导航与分组、搜索/跳转、代理/No Proxy/CA 子进程注入、Windows 集成终端 Shell、更新/硬件加速兼容控件、窗口复位、两步首次引导、设置分组与后续任务边界
 - [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
 - [开发运行（Electron）](desktop/dev-runtime.md)

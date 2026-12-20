@@ -2,6 +2,7 @@
 
 mod account;
 mod app_control;
+pub(in crate::app) mod automations;
 mod changes;
 mod composer;
 pub(in crate::app) mod extensions;

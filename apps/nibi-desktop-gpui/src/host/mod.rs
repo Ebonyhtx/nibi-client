@@ -35,6 +35,7 @@ pub struct Host {
     kernel: Option<Arc<KernelClient>>,
     events: EventBus<HostEvent>,
     app_control: Option<Arc<dyn AppControlDispatcher>>,
+    automation: Option<Arc<crate::automation::AutomationService>>,
 }
 
 impl Host {
@@ -49,12 +50,22 @@ impl Host {
             kernel: None,
             events: EventBus::new(),
             app_control: None,
+            automation: None,
         }
     }
 
     /// 装配 AppControl 反向请求桥（窗口层创建后、启动内核前调用）。
     pub fn set_app_control_dispatcher(&mut self, dispatcher: Arc<dyn AppControlDispatcher>) {
         self.app_control = Some(dispatcher);
+    }
+
+    /// 装配自动化服务：`automation/*` 反向请求与调度器共用同一 SQLite 连接。
+    pub fn set_automation_service(&mut self, service: Arc<crate::automation::AutomationService>) {
+        self.automation = Some(service);
+    }
+
+    pub fn automation_service(&self) -> Option<&Arc<crate::automation::AutomationService>> {
+        self.automation.as_ref()
     }
 
     #[allow(dead_code, reason = "Host 门面访问器：供后续 Host 模块与测试使用")]
@@ -85,8 +96,13 @@ impl Host {
     /// 替换当前内核进程并把它的出站事件转发到事件总线。
     pub fn spawn_kernel(&mut self, generation: u64) -> Result<Arc<KernelClient>, String> {
         self.shutdown_kernel();
-        let client =
-            KernelClient::spawn_with_dispatcher(&self.workspace, self.app_control.clone())?;
+        let router = std::sync::Arc::new(
+            crate::reverse::ReverseRouter::with_app_control_and_automation(
+                self.app_control.clone(),
+                self.automation.clone(),
+            ),
+        );
+        let client = KernelClient::spawn_with_dispatcher_and_router(&self.workspace, router)?;
         let kernel_events = client.events();
         let bus = self.events.clone();
         let forwarder = thread::Builder::new()

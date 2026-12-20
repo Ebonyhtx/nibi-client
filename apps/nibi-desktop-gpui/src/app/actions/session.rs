@@ -28,12 +28,21 @@ impl NibiDesktopApp {
                 };
                 entity.update(cx, |app, cx| {
                     let now = now_millis();
-                    if app
+                    let mut changed = app
                         .conversation_state
                         .pending_interactions
                         .iter()
-                        .any(|interaction| auto_resolution_countdown(interaction, now).is_some())
-                    {
+                        .any(|interaction| auto_resolution_countdown(interaction, now).is_some());
+                    if app.automations_view_open {
+                        let bucket = (now / 5_000) as i64;
+                        if bucket != app.automations_last_refresh_bucket {
+                            app.automations_last_refresh_bucket = bucket;
+                            app.settle_automation_outcomes_from_sessions();
+                            app.refresh_automations_silent();
+                            changed = true;
+                        }
+                    }
+                    if changed {
                         cx.notify();
                     }
                 });

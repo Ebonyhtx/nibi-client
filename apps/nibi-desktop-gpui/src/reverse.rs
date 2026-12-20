@@ -149,6 +149,7 @@ struct RouterInner {
     settings_loader: SettingsLoader,
     provider_headers: ProviderHeadersState,
     app_control: Option<Arc<dyn AppControlDispatcher>>,
+    automation: Option<Arc<crate::automation::AutomationService>>,
 }
 
 #[derive(Clone)]
@@ -180,17 +181,32 @@ fn default_router_parts() -> (SettingsLoader, ProviderResolver) {
 impl ReverseRouter {
     pub fn new() -> Self {
         let (settings_loader, resolver) = default_router_parts();
-        Self::with_parts_inner(settings_loader, resolver, PROVIDER_HEADERS_TIMEOUT, None)
+        Self::with_parts_inner(
+            settings_loader,
+            resolver,
+            PROVIDER_HEADERS_TIMEOUT,
+            None,
+            None,
+        )
     }
 
     /// 带 AppControl dispatcher 的路由器（GPUI Host 使用 `AppControlBridge`）。
     pub fn with_app_control(app_control: Option<Arc<dyn AppControlDispatcher>>) -> Self {
+        Self::with_app_control_and_automation(app_control, None)
+    }
+
+    /// 完整 Host 服务：AppControl dispatcher + 自动化服务（`automation/*` 真实读写）。
+    pub fn with_app_control_and_automation(
+        app_control: Option<Arc<dyn AppControlDispatcher>>,
+        automation: Option<Arc<crate::automation::AutomationService>>,
+    ) -> Self {
         let (settings_loader, resolver) = default_router_parts();
         Self::with_parts_inner(
             settings_loader,
             resolver,
             PROVIDER_HEADERS_TIMEOUT,
             app_control,
+            automation,
         )
     }
 
@@ -200,7 +216,7 @@ impl ReverseRouter {
         resolver: ProviderResolver,
         timeout: Duration,
     ) -> Self {
-        Self::with_parts_inner(settings_loader, resolver, timeout, None)
+        Self::with_parts_inner(settings_loader, resolver, timeout, None, None)
     }
 
     fn with_parts_inner(
@@ -208,6 +224,7 @@ impl ReverseRouter {
         resolver: ProviderResolver,
         timeout: Duration,
         app_control: Option<Arc<dyn AppControlDispatcher>>,
+        automation: Option<Arc<crate::automation::AutomationService>>,
     ) -> Self {
         Self {
             inner: Arc::new(RouterInner {
@@ -218,6 +235,7 @@ impl ReverseRouter {
                     pending: Mutex::new(HashMap::new()),
                 },
                 app_control,
+                automation,
             }),
         }
     }
@@ -411,19 +429,163 @@ impl ReverseRouter {
                     "elapsedMs": 0
                 }))
             }
-            METHOD_AUTOMATION_LIST => result(json!({"automations": []})),
-            METHOD_AUTOMATION_CHECK_TASK_BINDING => {
-                if let Err(message) = require_non_empty_string(params, "targetTaskId") {
-                    return invalid(message);
+            METHOD_AUTOMATION_LIST => {
+                if let Some(service) = self.inner.automation.as_ref() {
+                    if let Err(message) =
+                        validate_empty_automation_params(params, "automation list")
+                    {
+                        return invalid(message);
+                    }
+                    let scope = service.active_scope();
+                    let scope = (!scope.is_empty()).then_some(&scope);
+                    match service.list(scope) {
+                        Ok(records) => result(json!({
+                            "automations": records
+                                .iter()
+                                .map(|record| record.to_protocol_json())
+                                .collect::<Vec<_>>()
+                        })),
+                        Err(message) => {
+                            ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, message)
+                        }
+                    }
+                } else {
+                    result(json!({"automations": []}))
                 }
-                result(json!({"bound": false}))
             }
-            METHOD_AUTOMATION_CREATE | METHOD_AUTOMATION_UPDATE | METHOD_AUTOMATION_DELETE => {
-                ReverseResponse::error(
-                    id.clone(),
-                    INTERNAL_ERROR_CODE,
-                    "Scheduled tasks are not available in this host",
-                )
+            METHOD_AUTOMATION_CHECK_TASK_BINDING => {
+                let target_task_id = if self.inner.automation.is_some() {
+                    match crate::automation::parse_automation_id(
+                        params,
+                        "targetTaskId",
+                        "Automation task binding params",
+                    ) {
+                        Ok(value) => value,
+                        Err(message) => return invalid(message),
+                    }
+                } else {
+                    if let Err(message) = require_non_empty_string(params, "targetTaskId") {
+                        return invalid(message);
+                    }
+                    params["targetTaskId"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                if let Some(service) = self.inner.automation.as_ref() {
+                    let scope = service.active_scope();
+                    let scope = (!scope.is_empty()).then_some(&scope);
+                    match service.has_task_binding(&target_task_id, scope) {
+                        Ok(bound) => result(json!({"bound": bound})),
+                        Err(message) => {
+                            ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, message)
+                        }
+                    }
+                } else {
+                    result(json!({"bound": false}))
+                }
+            }
+            METHOD_AUTOMATION_CREATE => {
+                let Some(service) = self.inner.automation.as_ref() else {
+                    return ReverseResponse::error(
+                        id.clone(),
+                        INTERNAL_ERROR_CODE,
+                        "Scheduled tasks are not available in this host",
+                    );
+                };
+                let mut create = match crate::automation::parse_create_protocol_params(params) {
+                    Ok(params) => params,
+                    Err(message) => {
+                        return ReverseResponse::error(
+                            id.clone(),
+                            INVALID_PARAMS_CODE,
+                            format!("Invalid automation create params: {message}"),
+                        );
+                    }
+                };
+                let scope = service.active_scope();
+                create.workspace_path = scope.workspace_path;
+                create.workspace_identity = scope.workspace_identity;
+                match service.create(create) {
+                    Ok(record) => result(json!({"automation": record.to_protocol_json()})),
+                    Err(message) => {
+                        ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, message)
+                    }
+                }
+            }
+            METHOD_AUTOMATION_UPDATE => {
+                let Some(service) = self.inner.automation.as_ref() else {
+                    return ReverseResponse::error(
+                        id.clone(),
+                        INTERNAL_ERROR_CODE,
+                        "Scheduled tasks are not available in this host",
+                    );
+                };
+                let update = match crate::automation::parse_update_protocol_params(params) {
+                    Ok(params) => params,
+                    Err(message) => {
+                        return ReverseResponse::error(
+                            id.clone(),
+                            INVALID_PARAMS_CODE,
+                            format!("Invalid automation update params: {message}"),
+                        );
+                    }
+                };
+                let automation_id =
+                    match crate::automation::extract_automation_id(params, "automationId") {
+                        Ok(value) => value,
+                        Err(message) => {
+                            return ReverseResponse::error(
+                                id.clone(),
+                                INVALID_PARAMS_CODE,
+                                format!("Invalid automation update params: {message}"),
+                            );
+                        }
+                    };
+                let scope = service.active_scope();
+                let scope = (!scope.is_empty()).then_some(&scope);
+                match service.update(&automation_id, &update, scope) {
+                    Ok(Some(record)) => result(json!({"automation": record.to_protocol_json()})),
+                    Ok(None) => ReverseResponse::error(
+                        id.clone(),
+                        INTERNAL_ERROR_CODE,
+                        "Scheduled task not found in the current workspace.",
+                    ),
+                    Err(message) => {
+                        ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, message)
+                    }
+                }
+            }
+            METHOD_AUTOMATION_DELETE => {
+                let Some(service) = self.inner.automation.as_ref() else {
+                    return ReverseResponse::error(
+                        id.clone(),
+                        INTERNAL_ERROR_CODE,
+                        "Scheduled tasks are not available in this host",
+                    );
+                };
+                let automation_id = match crate::automation::parse_automation_id(
+                    params,
+                    "automationId",
+                    "Automation delete params",
+                ) {
+                    Ok(value) => value,
+                    Err(message) => {
+                        return ReverseResponse::error(
+                            id.clone(),
+                            INVALID_PARAMS_CODE,
+                            format!("Invalid automation delete params: {message}"),
+                        );
+                    }
+                };
+                let scope = service.active_scope();
+                let scope = (!scope.is_empty()).then_some(&scope);
+                match service.delete(&automation_id, scope) {
+                    Ok(deleted) => result(json!({"deleted": deleted})),
+                    Err(message) => {
+                        ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, message)
+                    }
+                }
             }
             METHOD_TOPIC_READ => ReverseResponse::error(
                 id.clone(),
@@ -675,6 +837,16 @@ fn validate_browser_execute_params(params: &Value) -> Result<(), String> {
     require_non_empty_string(params, "sessionId")?;
     if !params.get("command").is_some_and(Value::is_object) {
         return Err("command must be an object".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_empty_automation_params(params: &Value, label: &str) -> Result<(), String> {
+    let object = params
+        .as_object()
+        .ok_or_else(|| format!("{label} params must be an object"))?;
+    if let Some(key) = object.keys().next() {
+        return Err(format!("{label} params has unknown field {key}"));
     }
     Ok(())
 }
@@ -1279,5 +1451,111 @@ mod tests {
             json!({"language": null})
         );
         assert_eq!(reply_language_result(None), json!({"language": null}));
+    }
+    #[test]
+    fn automation_reverse_requests_use_real_service() {
+        let suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "nibi-gpui-reverse-automation-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let service = Arc::new(
+            crate::automation::AutomationService::open(&dir.join("tasks-index.sqlite"))
+                .expect("service"),
+        );
+        service.set_active_workspace("/workspace/reverse", None);
+        let router = ReverseRouter::with_app_control_and_automation(None, Some(service));
+        let (respond, receiver) = test_responder();
+
+        router.dispatch(
+            json!(1),
+            METHOD_AUTOMATION_CREATE,
+            &json!({
+                "title": "reverse",
+                "cronExpr": "0 9 * * *",
+                "prompt": "生成日报",
+                "recurring": true
+            }),
+            respond.clone(),
+        );
+        let created = receiver.try_recv().expect("create").result.expect("ok");
+        let automation = &created["automation"];
+        assert_eq!(automation["title"], "reverse");
+        assert!(automation.get("workspacePath").is_none());
+        let id = automation["automationId"].as_str().unwrap().to_owned();
+
+        router.dispatch(
+            json!(2),
+            METHOD_AUTOMATION_LIST,
+            &json!({}),
+            respond.clone(),
+        );
+        let listed = receiver.try_recv().expect("list").result.expect("ok");
+        assert_eq!(listed["automations"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["automations"][0]["automationId"], id);
+
+        router.dispatch(
+            json!(3),
+            METHOD_AUTOMATION_UPDATE,
+            &json!({"automationId": id, "title": "改名"}),
+            respond.clone(),
+        );
+        let updated = receiver.try_recv().expect("update").result.expect("ok");
+        assert_eq!(updated["automation"]["title"], "改名");
+
+        router.dispatch(
+            json!(4),
+            METHOD_AUTOMATION_CHECK_TASK_BINDING,
+            &json!({"targetTaskId": "task-1"}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().expect("binding").result.unwrap(),
+            json!({"bound": false})
+        );
+
+        router.dispatch(
+            json!(5),
+            METHOD_AUTOMATION_CREATE,
+            &json!({"cronExpr": "* * * * *"}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver
+                .try_recv()
+                .expect("invalid")
+                .result
+                .unwrap_err()
+                .code,
+            INVALID_PARAMS_CODE
+        );
+
+        router.dispatch(
+            json!(6),
+            METHOD_AUTOMATION_DELETE,
+            &json!({"automationId": id}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().expect("delete").result.unwrap(),
+            json!({"deleted": true})
+        );
+
+        router.dispatch(
+            json!(7),
+            METHOD_AUTOMATION_UPDATE,
+            &json!({"automationId": id, "title": "已删除"}),
+            respond.clone(),
+        );
+        let missing = receiver.try_recv().expect("missing").result.unwrap_err();
+        assert_eq!(missing.code, INTERNAL_ERROR_CODE);
+        assert_eq!(
+            missing.message,
+            "Scheduled task not found in the current workspace."
+        );
     }
 }

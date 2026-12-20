@@ -35,6 +35,7 @@ const CLIENT_ID: &str = "nibi-desktop-gpui";
 pub(crate) const CONNECTION_ID: &str = "gpui-desktop";
 const MAX_PENDING_FRAGMENTS: usize = 64;
 
+#[derive(Default)]
 pub struct SendTextExtras<'a> {
     pub shared_context_id: Option<&'a str>,
     pub held_queue_disposition: Option<&'a str>,
@@ -44,6 +45,9 @@ pub struct SendTextExtras<'a> {
     pub mode: Option<&'a str>,
     pub plan_enabled: Option<bool>,
     pub model_selection: Option<(&'a str, &'a str, &'a str)>,
+    pub automation_id: Option<&'a str>,
+    pub bot_delivery_target: Option<&'a Value>,
+    pub tool_disallowlist: Option<&'a [String]>,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +168,15 @@ impl KernelClient {
     ) -> Result<Arc<Self>, String> {
         let binary = find_kernel_binary();
         let router = Arc::new(ReverseRouter::with_app_control(app_control));
+        Self::spawn_with_binary_and_router(&binary, workspace, router)
+    }
+
+    /// Host 入口：指定反向路由器（含 AppControl 与 Automation 服务）。
+    pub fn spawn_with_dispatcher_and_router(
+        workspace: &Path,
+        router: Arc<ReverseRouter>,
+    ) -> Result<Arc<Self>, String> {
+        let binary = find_kernel_binary();
         Self::spawn_with_binary_and_router(&binary, workspace, router)
     }
 
@@ -560,6 +573,17 @@ impl KernelClient {
                 "modelId": model,
                 "options": {"reasoningLevel": thought},
             });
+        }
+        if let Some(automation_id) = extras.automation_id {
+            payload["automationId"] = json!(automation_id);
+        }
+        if let Some(target) = extras.bot_delivery_target {
+            payload["botDeliveryTarget"] = target.clone();
+        }
+        if let Some(tools) = extras.tool_disallowlist
+            && !tools.is_empty()
+        {
+            payload["toolDisallowlist"] = json!(tools);
         }
         let command = json!({
             "commandId": fresh_command_id(),

@@ -607,6 +607,12 @@ impl NibiDesktopApp {
         self.session_lifecycle_loading = false;
         self.telemetry_notices.clear();
         self.host.set_workspace(self.workspace.clone());
+        if let Some(scheduler) = &self.automation_scheduler {
+            scheduler.set_kernel(None);
+        }
+        if let Some(service) = &self.automation_service {
+            service.set_active_workspace(self.workspace.to_string_lossy().into_owned(), None);
+        }
         self.host.shutdown_kernel();
         self.kernel = None;
         self.worktree_service.kernel_slot().set(None);
@@ -620,6 +626,9 @@ impl NibiDesktopApp {
             Ok(client) => {
                 client.set_dynamic_workflow_mode(&dynamic_workflow_mode);
                 self.kernel = Some(client.clone());
+                if let Some(scheduler) = &self.automation_scheduler {
+                    scheduler.set_kernel(Some(client.clone()));
+                }
                 self.worktree_service.kernel_slot().set(Some(
                     client.clone() as Arc<dyn crate::worktree_service::WorktreeKernel>
                 ));
@@ -910,6 +919,15 @@ impl NibiDesktopApp {
         if let Err(error) = self.task_index.sync_sessions(&self.sessions) {
             crate::logging::warn("task-index", &format!("同步任务索引失败：{error}"));
         }
+        if let Some(service) = &self.automation_service {
+            let scope = crate::automation::service::WorkspaceScope::new(
+                self.workspace.to_string_lossy().into_owned(),
+                None,
+            );
+            if let Err(error) = service.sync_task_bindings(Some(&scope)) {
+                crate::logging::warn("automation", &format!("同步任务 cron 绑定失败：{error}"));
+            }
+        }
         self.refresh_task_views();
     }
 
@@ -1178,6 +1196,9 @@ impl NibiDesktopApp {
                 }
             }
             KernelEvent::Exited(reason) => {
+                if let Some(scheduler) = &self.automation_scheduler {
+                    scheduler.set_kernel(None);
+                }
                 self.kernel_status = KernelStatus::Error(reason.clone());
                 self.status_notice = Some(reason);
                 cx.notify();
@@ -1360,6 +1381,7 @@ impl NibiDesktopApp {
             }
             _ => {}
         }
+        self.settle_automation_outcomes_from_sessions();
     }
 
     pub(in crate::app) fn reconcile_selected_session_after_removal(
@@ -1566,6 +1588,10 @@ impl NibiDesktopApp {
         self.git_generate_operation_id = None;
         self.git_generating_message = false;
         self.conversation_subscription = None;
+        if let Some(scheduler) = &self.automation_scheduler {
+            scheduler.dispose();
+            scheduler.set_kernel(None);
+        }
         self.kernel = None;
         self.worktree_service.kernel_slot().set(None);
         self.kernel_status = KernelStatus::Starting;

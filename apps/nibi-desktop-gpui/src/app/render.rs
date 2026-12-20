@@ -66,7 +66,9 @@ impl Render for NibiDesktopApp {
             let focused = self.terminal_side_focus.is_focused(window);
             self.render_side_terminal(focused, cx)
         });
-        let selected_title = if draft_mode {
+        let selected_title = if self.automations_view_open {
+            "自动化".to_owned()
+        } else if draft_mode {
             "新任务".to_owned()
         } else {
             self.selected_session
@@ -9583,6 +9585,15 @@ impl Render for NibiDesktopApp {
                                                 this.toggle_workflow_panel(cx);
                                             })),
                                     )
+                                    .child(
+                                        Button::new("automations-view-sidebar-toggle")
+                                            .ghost()
+                                            .icon(IconName::Inbox)
+                                            .tooltip(self.tr("sidebar.automations"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_automations_view(cx);
+                                            })),
+                                    )
                                 }),
                         )
                         .when(!sidebar_collapsed, |this| {
@@ -10126,6 +10137,19 @@ impl Render for NibiDesktopApp {
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(selected_title),
                                     ),
+                            )
+                            .child(
+                                Button::new("automations-view-topbar-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label(if self.automations_view_open {
+                                        "返回会话"
+                                    } else {
+                                        "自动化"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_automations_view(cx);
+                                    })),
                             )
                             .child(div().flex_1())
                             .when(show_session_actions, |this| {
@@ -10861,7 +10885,11 @@ impl Render for NibiDesktopApp {
                             ),
                         )
                     })
-                    .child(
+                    .when(self.automations_view_open, |this| {
+                        this.child(self.render_automations_view(palette, window, cx))
+                    })
+                    .when(!self.automations_view_open, |this| {
+                        this.child(
                         div()
                             .id("conversation-scroll")
                             .role(Role::Document)
@@ -10916,6 +10944,7 @@ impl Render for NibiDesktopApp {
                                     }),
                             ),
                     )
+                    })
                     .when(!interaction_panels.is_empty(), |this| {
                         this.child(
                             div().flex_shrink_0().px_6().pt_3().child(
@@ -10984,7 +11013,8 @@ impl Render for NibiDesktopApp {
                             ),
                         )
                     })
-                    .child(
+                    .when(!self.automations_view_open, |this| {
+                        this.child(
                         div().flex_shrink_0().px_6().pb_5().pt_3().child(
                             div()
                                 .w_full()
@@ -11399,6 +11429,7 @@ impl Render for NibiDesktopApp {
                                 ),
                         ),
                     )
+                    })
                     .when_some(terminal_panel, |this, panel| this.child(panel)),
             )
             .when_some(side_terminal_overlay, |this, panel| {

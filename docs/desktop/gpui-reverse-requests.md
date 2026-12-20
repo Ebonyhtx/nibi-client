@@ -16,9 +16,9 @@
 | `subagents/readRuntimeConfig` | 校验 `sessionId`，返回 `{kind:"built-in-fallback"}` |
 | `interaction/browserList` | 校验关键字段，返回 `{browsers:[]}`（无浏览器执行器时的协议空列表） |
 | `interaction/browserExecute` | 校验 `requestId`/`sessionId`/`command`，返回 `{ok:false,error:{code:"backend_unavailable"...},elapsedMs:0}` |
-| `automation/list` | 返回 `{automations:[]}` |
-| `automation/checkTaskBinding` | 校验 `targetTaskId`，返回 `{bound:false}` |
-| `automation/create` / `update` / `delete` | `-32603 Scheduled tasks are not available in this host`（完整服务随 W2-06） |
+| `automation/list` | W2-06 起严格空对象 params，由 `AutomationService` 返回当前工作区 `{automations:[...]}`（协议子集投影）；无 service 时保留 `{automations:[]}` 兜底 |
+| `automation/checkTaskBinding` | 校验 `targetTaskId`，真实查询 `tasks.cron_automation_id` 返回 `{bound}`（无 service 时 `{bound:false}`） |
+| `automation/create` / `update` / `delete` | W2-06 起走 `AutomationService` 真实落库（20 上限错误码、scheduleRule/carrier/相对延迟/锚点、update 任务缺失 `-32602`；无 service 时保留 `-32603 Scheduled tasks are not available in this host`） |
 | `topic/resource/read` | `-32603` 不可用说明（完整群话题随 Bot/远程阶段） |
 | `topic/resource/cancel` | 通知消费；若带 `id` 返回 `{cancelled:false}` |
 | `bot/channel/reply` | 校验 `taskId`/`inputId`/`toolCallId`/`parts`，`-32603 Channel reply unavailable` |
