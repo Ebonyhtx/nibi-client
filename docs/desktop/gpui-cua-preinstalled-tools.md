@@ -89,7 +89,7 @@
 
 - `cargo fmt`
 - `cargo clippy --locked --all-targets -- -D warnings`：通过（Windows）
-- `cargo test --locked`：**432 passed / 0 failed / 3 ignored**；fake-kernel 契约 7 passed。W2-09 新增 `preinstalled_tools` 14 项、`cua` 11 项、`app/actions/cua` 1 项、`settings` 1 项、`menus` 更新与 `kernel` 通知路由断言。
+- `cargo test --locked`：**432 passed / 0 failed / 3 ignored**；fake-kernel 契约 7 passed。W2-09 新增 `preinstalled_tools` 14 项、`cua` 11 项（含 Composer 入口四层门）、`settings` 1 项，并扩 `menus` 与 `kernel` 通知路由断言。
 - 预装工具单测覆盖：release/路径、内置 catalog 与许可完整性、清单 checksum/fail-safe、状态与入口同步、移除 fail-safe、CDN 解析与编码、下载多候选/校验/磁盘空间、tar 路径逃逸与链接拒绝、入口脚本/shim/env 动作、占位符与 file URL、安装事务端到端与运行检查失败回滚、数学插件识别与分组、shim 路径解析与内核 PATH 前置。
 - CUA 单测覆盖：OS 支持与 feature 开关、稳定端点指纹、operation tracker 全部激活/去重/换代/迟到规则、指示器自动隐藏与几何、权限状态/观测解析/onboarding 状态机（重复操作、双 participant、两阶段、取消清理）、PiP 焦点路由、broker 协议与缺端点、后台输入/子代理政策、Windows manifest 校验/篡改检测/dev root、握手校验与 kernel env 合并/recipe 失败 fail-closed、Composer 入口四层门。
 - `node scripts/check-public-repo.mjs`：见提交记录/CI。
