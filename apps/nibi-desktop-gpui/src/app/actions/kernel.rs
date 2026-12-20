@@ -486,6 +486,13 @@ impl NibiDesktopApp {
         self.delete_archived_confirm = false;
         self.delete_archived_busy = false;
         self.file_current_dir = self.workspace.clone();
+        self.file_selected = None;
+        self.file_line_focus = None;
+        self.file_search_results = None;
+        self.file_search_loading = false;
+        self.file_search_request = self.file_search_request.wrapping_add(1);
+        self.file_rename_path = None;
+        self.file_delete_confirm_path = None;
         let persistence_error = match crate::workspace::record_workspace_opened(&self.workspace) {
             Ok(_) => None,
             Err(error) => {

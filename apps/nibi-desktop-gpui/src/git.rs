@@ -1,7 +1,7 @@
 //! 工作区 Git 面板后端：直接调用本机 `git` CLI（不经过内核协议）。
 
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 const MAX_DIFF_BYTES: usize = 256 * 1024;
 const MAX_DIFF_CHARS: usize = 64 * 1024;
@@ -378,7 +378,26 @@ fn truncate_diff(diff: String) -> String {
     truncated
 }
 
-fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
+const GIT_LOCAL_ENV_VARS: &[&str] = &[
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_INTERNAL_SUPER_PREFIX",
+    "GIT_NAMESPACE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+];
+
+fn git_command(workspace: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Command {
     let mut command = Command::new("git");
     command
         .arg("--no-pager")
@@ -388,11 +407,34 @@ fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
         .arg("core.quotepath=false")
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_PAGER", "cat");
+        .env("GIT_PAGER", "cat")
+        .env("PAGER", "cat")
+        .env("TERM", "dumb")
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    for variable in GIT_LOCAL_ENV_VARS {
+        command.env_remove(variable);
+    }
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
     crate::platform::hide_console(&mut command);
-    let output = command
+    command
+}
+
+pub(crate) fn git_output_with_env(
+    workspace: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Result<Output, String> {
+    git_command(workspace, args, extra_env)
         .output()
-        .map_err(|error| format!("无法运行 git：{error}"))?;
+        .map_err(|error| format!("无法运行 git：{error}"))
+}
+
+pub(crate) fn ensure_git_success(args: &[&str], output: &Output) -> Result<String, String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let message = stderr.trim();
@@ -405,11 +447,532 @@ fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+pub(crate) fn run_git_with_env(
+    workspace: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Result<String, String> {
+    let output = git_output_with_env(workspace, args, extra_env)?;
+    ensure_git_success(args, &output)
+}
+
+fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
+    let output = git_output_with_env(workspace, args, &[])?;
+    ensure_git_success(args, &output)
+}
+
+/// 解析 `git diff --name-status -z --find-renames` 输出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitNameStatus {
+    pub kind: char,
+    pub path: String,
+    pub original_path: Option<String>,
+}
+
+pub(crate) fn parse_name_status_records(output: &str) -> Vec<GitNameStatus> {
+    let records: Vec<&str> = output
+        .split('\0')
+        .filter(|record| !record.is_empty())
+        .collect();
+    let mut entries = Vec::new();
+    let mut index = 0;
+    while index < records.len() {
+        let status = records[index].chars().next().unwrap_or('M');
+        if matches!(status, 'R' | 'C') {
+            let original = records.get(index + 1).copied();
+            let path = records.get(index + 2).copied();
+            index += 3;
+            if let (Some(original), Some(path)) = (original, path) {
+                entries.push(GitNameStatus {
+                    kind: status,
+                    path: normalize_git_relative_path(path),
+                    original_path: Some(normalize_git_relative_path(original)),
+                });
+            }
+            continue;
+        }
+        let path = records.get(index + 1).copied();
+        index += 2;
+        if let Some(path) = path {
+            entries.push(GitNameStatus {
+                kind: status,
+                path: normalize_git_relative_path(path),
+                original_path: None,
+            });
+        }
+    }
+    entries
+}
+
+/// 解析 `git diff --numstat -z --find-renames` 输出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitNumstat {
+    pub path: String,
+    pub original_path: Option<String>,
+    pub added: u64,
+    pub removed: u64,
+    pub kind: Option<char>,
+}
+
+pub(crate) fn parse_numstat_records(output: &str) -> Vec<GitNumstat> {
+    let records: Vec<&str> = output
+        .split('\0')
+        .filter(|record| !record.is_empty())
+        .collect();
+    let mut stats = Vec::new();
+    let mut index = 0;
+    while index < records.len() {
+        let record = records[index];
+        let fields: Vec<&str> = record.split('\t').collect();
+        index += 1;
+        if fields.len() < 3 {
+            continue;
+        }
+        let added = fields[0].parse::<u64>().unwrap_or(0);
+        let removed = fields[1].parse::<u64>().unwrap_or(0);
+        let path_field = fields[2..].join("\t");
+        if !path_field.is_empty() {
+            stats.push(GitNumstat {
+                path: normalize_git_relative_path(&path_field),
+                original_path: None,
+                added,
+                removed,
+                kind: None,
+            });
+            continue;
+        }
+        let original = records.get(index).copied().unwrap_or("");
+        let path = records.get(index + 1).copied().unwrap_or("");
+        index += 2;
+        if path.is_empty() {
+            continue;
+        }
+        stats.push(GitNumstat {
+            path: normalize_git_relative_path(path),
+            original_path: (!original.is_empty()).then(|| normalize_git_relative_path(original)),
+            added,
+            removed,
+            kind: Some('R'),
+        });
+    }
+    stats
+}
+
+fn normalize_git_relative_path(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches("./").to_owned()
+}
+
+pub fn discard(workspace: &Path, change: &GitChange, staged: bool) -> Result<(), String> {
+    let mut paths: Vec<&str> = vec![change.path.as_str()];
+    if let Some(original) = change.orig_path.as_deref()
+        && original != change.path
+    {
+        paths.push(original);
+    }
+    if change.untracked && !staged {
+        for path in paths {
+            let target = workspace.join(path);
+            if std::fs::symlink_metadata(&target).is_ok() {
+                crate::files::delete_path(&target, workspace)?;
+            }
+        }
+        return Ok(());
+    }
+    let mut args = if staged {
+        vec!["restore", "--source=HEAD", "--staged", "--worktree", "--"]
+    } else {
+        vec!["restore", "--worktree", "--"]
+    };
+    args.extend(paths.iter().copied());
+    run_git(workspace, &args).map(|_| ())
+}
+
+pub fn push(workspace: &Path) -> Result<String, String> {
+    let status = load_status(workspace)?;
+    let branch = status.branch.clone().unwrap_or_default();
+    if status.detached || branch.trim().is_empty() {
+        return Err("分离 HEAD 状态下不能推送。".to_owned());
+    }
+    if let Some(upstream) = status.upstream.clone().filter(|name| !name.is_empty()) {
+        run_git(workspace, &["push"])?;
+        return Ok(format!("已推送到 {upstream}"));
+    }
+    let remotes_output = run_git(workspace, &["remote"])?;
+    let remotes: Vec<&str> = remotes_output
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let remote = remotes
+        .iter()
+        .find(|name| **name == "origin")
+        .copied()
+        .or_else(|| remotes.first().copied())
+        .ok_or_else(|| "没有可推送的远程仓库。".to_owned())?;
+    run_git(workspace, &["push", "--set-upstream", remote, &branch])?;
+    Ok(format!("已推送到 {remote}/{branch}"))
+}
+
+pub fn pull(workspace: &Path) -> Result<String, String> {
+    let status = load_status(workspace)?;
+    if status.detached {
+        return Err("分离 HEAD 状态下不能拉取。".to_owned());
+    }
+    if status.upstream.is_none() {
+        return Err("当前分支没有上游分支，无法拉取。".to_owned());
+    }
+    match run_git(workspace, &["pull", "--ff-only", "--no-edit"]) {
+        Ok(output) => Ok(summarize_output(&output, "已拉取")),
+        Err(error) => {
+            let lower = error.to_lowercase();
+            if lower.contains("fast-forward")
+                || lower.contains("not possible to fast-forward")
+                || lower.contains("diverging")
+            {
+                Err(format!(
+                    "拉取失败：当前分支无法快进，请先手动合并或变基。{error}"
+                ))
+            } else {
+                Err(format!("拉取失败：{error}"))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitRefKind {
+    Branch,
+    Remote,
+    Tag,
+    Head,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCommitRef {
+    pub name: String,
+    pub kind: GitRefKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCommit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub refs: Vec<GitCommitRef>,
+    pub subject: String,
+    pub author_name: Option<String>,
+    pub authored_at_ms: Option<u64>,
+}
+
+fn parse_decoration_ref(raw: &str) -> Option<GitCommitRef> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value == "HEAD" {
+        return Some(GitCommitRef {
+            name: "HEAD".to_owned(),
+            kind: GitRefKind::Head,
+        });
+    }
+    if let Some(tag) = value.strip_prefix("tag: ") {
+        let tag = tag.trim().trim_start_matches("refs/tags/");
+        return (!tag.is_empty()).then(|| GitCommitRef {
+            name: tag.to_owned(),
+            kind: GitRefKind::Tag,
+        });
+    }
+    if let Some(name) = value.strip_prefix("refs/heads/") {
+        return (!name.is_empty()).then(|| GitCommitRef {
+            name: name.to_owned(),
+            kind: GitRefKind::Branch,
+        });
+    }
+    if let Some(name) = value.strip_prefix("refs/remotes/") {
+        return (!name.is_empty()).then(|| GitCommitRef {
+            name: name.to_owned(),
+            kind: GitRefKind::Remote,
+        });
+    }
+    if let Some(name) = value.strip_prefix("refs/tags/") {
+        return (!name.is_empty()).then(|| GitCommitRef {
+            name: name.to_owned(),
+            kind: GitRefKind::Tag,
+        });
+    }
+    Some(GitCommitRef {
+        name: value.to_owned(),
+        kind: if value.contains('/') {
+            GitRefKind::Remote
+        } else {
+            GitRefKind::Branch
+        },
+    })
+}
+
+pub fn parse_commit_graph_records(output: &str) -> Vec<GitCommit> {
+    let mut commits = Vec::new();
+    for raw_record in output.split('\x1e') {
+        let record = raw_record.trim();
+        if record.is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> = record.split('\0').collect();
+        let Some(hash) = fields.first().copied().filter(|hash| !hash.is_empty()) else {
+            continue;
+        };
+        let parents = fields
+            .get(1)
+            .copied()
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        let author_name = fields
+            .get(2)
+            .copied()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        let authored_at_ms = fields
+            .get(3)
+            .and_then(|seconds| seconds.trim().parse::<u64>().ok())
+            .map(|seconds| seconds.saturating_mul(1000));
+        let subject = fields.get(4).copied().unwrap_or_default().to_owned();
+        let mut refs = Vec::new();
+        for decoration in fields.get(5).copied().unwrap_or_default().split(',') {
+            let decoration = decoration.trim();
+            if let Some(target) = decoration.strip_prefix("HEAD -> ") {
+                refs.push(GitCommitRef {
+                    name: "HEAD".to_owned(),
+                    kind: GitRefKind::Head,
+                });
+                if let Some(parsed) = parse_decoration_ref(target) {
+                    refs.push(parsed);
+                }
+            } else if let Some(parsed) = parse_decoration_ref(decoration) {
+                refs.push(parsed);
+            }
+        }
+        commits.push(GitCommit {
+            hash: hash.to_owned(),
+            parents,
+            refs,
+            subject,
+            author_name,
+            authored_at_ms,
+        });
+    }
+    commits
+}
+
+pub fn load_commit_graph(
+    workspace: &Path,
+    max_count: usize,
+    skip: usize,
+) -> Result<(Vec<GitCommit>, bool), String> {
+    let max_count = max_count.clamp(1, 200);
+    let skip_arg = format!("--skip={skip}");
+    let max_arg = format!("--max-count={}", max_count + 1);
+    let args = [
+        "log",
+        "HEAD",
+        "--branches",
+        "--tags",
+        "--remotes",
+        "--date-order",
+        "--topo-order",
+        skip_arg.as_str(),
+        max_arg.as_str(),
+        "--format=%H%x00%P%x00%an%x00%at%x00%s%x00%D%x1e",
+    ];
+    let output = match run_git(workspace, &args) {
+        Ok(output) => output,
+        Err(error) => {
+            let lower = error.to_lowercase();
+            if lower.contains("does not have any commits yet")
+                || lower.contains("your current branch")
+                || lower.contains("bad default revision")
+                || lower.contains("ambiguous argument 'head'")
+            {
+                return Ok((Vec::new(), false));
+            }
+            return Err(error);
+        }
+    };
+    let mut commits = parse_commit_graph_records(&output);
+    let has_more = commits.len() > max_count;
+    commits.truncate(max_count);
+    Ok((commits, has_more))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GitComparison {
+    pub base_ref: String,
+    pub head_ref: String,
+    pub label: String,
+    pub files: Vec<GitComparisonFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitComparisonFile {
+    pub path: String,
+    pub original_path: Option<String>,
+    pub kind: String,
+    pub added: u64,
+    pub removed: u64,
+}
+
+impl GitComparisonFile {
+    pub fn kind_label(&self) -> &str {
+        match self.kind.as_str() {
+            "added" => "新增",
+            "deleted" => "删除",
+            "renamed" => "重命名",
+            _ => "修改",
+        }
+    }
+}
+
+pub fn load_comparison(workspace: &Path) -> Result<Option<GitComparison>, String> {
+    let status = load_status(workspace)?;
+    let Some(base_ref) = status.upstream.clone().filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    let head_ref = status
+        .branch
+        .clone()
+        .filter(|branch| !branch.is_empty())
+        .unwrap_or_else(|| "HEAD".to_owned());
+    let range = format!("{base_ref}...HEAD");
+    let output = run_git(
+        workspace,
+        &["diff", "--numstat", "-z", "--find-renames", &range, "--"],
+    )?;
+    let files = parse_numstat_records(&output)
+        .into_iter()
+        .map(|stat| {
+            let kind = match stat.kind {
+                Some('R') => "renamed",
+                _ if stat.original_path.is_some() => "renamed",
+                _ if stat.added > 0 && stat.removed == 0 => "added",
+                _ if stat.removed > 0 && stat.added == 0 => "deleted",
+                _ => "modified",
+            };
+            GitComparisonFile {
+                path: stat.path,
+                original_path: stat.original_path,
+                kind: kind.to_owned(),
+                added: stat.added,
+                removed: stat.removed,
+            }
+        })
+        .collect();
+    Ok(Some(GitComparison {
+        label: format!("{head_ref} → {base_ref}"),
+        base_ref,
+        head_ref,
+        files,
+    }))
+}
+
+pub fn load_branch_diff(workspace: &Path, base_ref: &str, path: &str) -> Result<String, String> {
+    let range = format!("{base_ref}...HEAD");
+    let output = run_git(
+        workspace,
+        &["diff", "--no-color", "--no-ext-diff", &range, "--", path],
+    )?;
+    if output.trim().is_empty() {
+        Ok("（没有可显示的文本差异）".to_owned())
+    } else {
+        Ok(truncate_diff(output))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitRepository {
+    pub repo_root: PathBuf,
+    pub workspace_in_repo_path: String,
+}
+
+pub fn resolve_repository(workspace: &Path) -> Result<GitRepository, String> {
+    let root = run_git(workspace, &["rev-parse", "--show-toplevel"])?;
+    let root = root.trim();
+    if root.is_empty() {
+        return Err("无法解析 Git 仓库根目录。".to_owned());
+    }
+    let repo_root = PathBuf::from(root);
+    let prefix = run_git(workspace, &["rev-parse", "--show-prefix"])?;
+    let prefix = normalize_git_relative_path(prefix.trim());
+    let workspace_in_repo_path = if prefix.is_empty() {
+        ".".to_owned()
+    } else {
+        prefix.trim_matches('/').to_owned()
+    };
+    Ok(GitRepository {
+        repo_root,
+        workspace_in_repo_path,
+    })
+}
+
+pub fn workspace_relative_path(repo_root: &Path, scope: &str, repo_relative: &str) -> String {
+    let repo_relative = normalize_git_relative_path(repo_relative);
+    if scope == "." || scope.is_empty() {
+        return repo_relative;
+    }
+    if repo_relative == scope {
+        return String::new();
+    }
+    repo_relative
+        .strip_prefix(&format!("{scope}/"))
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let absolute = repo_root.join(&repo_relative);
+            absolute.to_string_lossy().into_owned()
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        clean_generated_commit_message, parse_branches, parse_status, validate_branch_name,
+        clean_generated_commit_message, discard, load_branch_diff, load_commit_graph,
+        load_comparison, load_status, parse_branches, parse_commit_graph_records, parse_status,
+        pull, push, run_git, validate_branch_name,
     };
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn git_available() -> bool {
+        Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let suffix = TEST_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "nibi-gpui-git-{label}-{}-{stamp}-{suffix}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("mkdir");
+        dir
+    }
+
+    fn init_repo(repo: &std::path::Path) {
+        run_git(repo, &["init"]).expect("git init");
+        run_git(repo, &["config", "user.name", "Test"]).expect("config name");
+        run_git(repo, &["config", "user.email", "test@example.com"]).expect("config email");
+        run_git(repo, &["config", "commit.gpgsign", "false"]).expect("config gpgsign");
+        run_git(repo, &["config", "core.autocrlf", "false"]).expect("config autocrlf");
+    }
 
     #[test]
     fn validates_new_branch_names() {
@@ -498,5 +1061,166 @@ mod tests {
         assert_eq!(branches[0].name, "main");
         assert!(!branches[1].current);
         assert_eq!(branches[1].name, "feature/x");
+    }
+
+    #[test]
+    fn discards_unstaged_staged_and_untracked_changes_safely() {
+        if !git_available() {
+            return;
+        }
+        let root = temp_dir("discard");
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).expect("mkdir");
+        init_repo(&repo);
+        fs::write(repo.join("tracked.txt"), "base\n").expect("write");
+        run_git(&repo, &["add", "."]).expect("add");
+        run_git(&repo, &["commit", "-m", "init"]).expect("commit");
+
+        fs::write(repo.join("tracked.txt"), "unstaged\n").expect("write");
+        let status = load_status(&repo).expect("status");
+        let change = status
+            .changes
+            .iter()
+            .find(|change| change.path == "tracked.txt")
+            .expect("change");
+        discard(&repo, change, false).expect("discard unstaged");
+        assert_eq!(
+            fs::read_to_string(repo.join("tracked.txt")).expect("read"),
+            "base\n"
+        );
+
+        fs::write(repo.join("untracked.txt"), "temp\n").expect("write");
+        let status = load_status(&repo).expect("status");
+        let change = status
+            .changes
+            .iter()
+            .find(|change| change.path == "untracked.txt")
+            .expect("untracked");
+        discard(&repo, change, false).expect("discard untracked");
+        assert!(!repo.join("untracked.txt").exists());
+
+        fs::write(repo.join("new.txt"), "new\n").expect("write");
+        run_git(&repo, &["add", "new.txt"]).expect("stage");
+        let status = load_status(&repo).expect("status");
+        let change = status
+            .changes
+            .iter()
+            .find(|change| change.path == "new.txt")
+            .expect("new");
+        discard(&repo, change, true).expect("discard staged new");
+        assert!(!repo.join("new.txt").exists());
+        assert!(load_status(&repo).expect("status").changes.is_empty());
+
+        fs::write(repo.join("tracked.txt"), "staged\n").expect("write");
+        run_git(&repo, &["add", "tracked.txt"]).expect("stage");
+        fs::write(repo.join("tracked.txt"), "worktree\n").expect("write");
+        let status = load_status(&repo).expect("status");
+        let change = status
+            .changes
+            .iter()
+            .find(|change| change.path == "tracked.txt")
+            .expect("change");
+        discard(&repo, change, true).expect("discard staged");
+        assert_eq!(
+            fs::read_to_string(repo.join("tracked.txt")).expect("read"),
+            "base\n"
+        );
+        assert!(load_status(&repo).expect("status").changes.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pushes_pulls_and_reads_comparison_and_commit_graph() {
+        if !git_available() {
+            return;
+        }
+        let root = temp_dir("remote");
+        let remote = root.join("remote.git");
+        let repo = root.join("repo");
+        fs::create_dir_all(&remote).expect("mkdir remote");
+        fs::create_dir_all(&repo).expect("mkdir repo");
+        run_git(&remote, &["init", "--bare"]).expect("init bare");
+        run_git(&remote, &["symbolic-ref", "HEAD", "refs/heads/main"]).expect("bare head");
+        init_repo(&repo);
+        fs::write(repo.join("README.md"), "one\n").expect("write");
+        run_git(&repo, &["add", "."]).expect("add");
+        run_git(&repo, &["commit", "-m", "initial commit"]).expect("commit");
+        run_git(&repo, &["branch", "-M", "main"]).expect("main");
+        run_git(
+            &repo,
+            &["remote", "add", "origin", remote.to_string_lossy().as_ref()],
+        )
+        .expect("remote");
+        assert!(pull(&repo).is_err(), "pull without upstream must fail");
+        let pushed = push(&repo).expect("first push");
+        assert!(pushed.contains("origin/main"), "{pushed}");
+        let status = load_status(&repo).expect("status");
+        assert_eq!(status.upstream.as_deref(), Some("origin/main"));
+
+        let second = root.join("second");
+        run_git(
+            &root,
+            &[
+                "clone",
+                remote.to_string_lossy().as_ref(),
+                second.to_string_lossy().as_ref(),
+            ],
+        )
+        .expect("clone");
+        run_git(&second, &["config", "user.name", "Other"]).expect("config");
+        run_git(&second, &["config", "user.email", "other@example.com"]).expect("config");
+        fs::write(second.join("README.md"), "one\ntwo\n").expect("write");
+        run_git(&second, &["add", "."]).expect("add");
+        run_git(&second, &["commit", "-m", "second commit"]).expect("commit");
+        push(&second).expect("second push");
+
+        pull(&repo).expect("pull");
+        assert_eq!(
+            fs::read_to_string(repo.join("README.md")).expect("read"),
+            "one\ntwo\n"
+        );
+
+        fs::write(repo.join("README.md"), "one\ntwo\nthree\n").expect("write");
+        run_git(&repo, &["add", "."]).expect("add");
+        run_git(&repo, &["commit", "-m", "local ahead"]).expect("commit");
+        let comparison = load_comparison(&repo)
+            .expect("comparison")
+            .expect("upstream comparison");
+        assert_eq!(comparison.base_ref, "origin/main");
+        assert_eq!(comparison.head_ref, "main");
+        assert_eq!(comparison.files.len(), 1);
+        assert_eq!(comparison.files[0].path, "README.md");
+        assert!(comparison.files[0].added >= 1);
+        let diff = load_branch_diff(&repo, "origin/main", "README.md").expect("diff");
+        assert!(diff.contains("+three"), "{diff}");
+
+        let (commits, has_more) = load_commit_graph(&repo, 10, 0).expect("graph");
+        assert!(!has_more);
+        assert_eq!(commits.len(), 3);
+        assert_eq!(commits[0].subject, "local ahead");
+        assert!(commits[0].refs.iter().any(|r| r.name == "HEAD"));
+        let (page, has_more) = load_commit_graph(&repo, 1, 0).expect("graph page");
+        assert_eq!(page.len(), 1);
+        assert!(has_more);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_commit_graph_records_with_decorations() {
+        let record = concat!(
+            "abc123\x00parent1 parent2\x00Alice\x001700000000\x00subject\x00",
+            "HEAD -> main, tag: v1, origin/main\x1e"
+        );
+        let commits = parse_commit_graph_records(record);
+        assert_eq!(commits.len(), 1);
+        let commit = &commits[0];
+        assert_eq!(commit.hash, "abc123");
+        assert_eq!(commit.parents, vec!["parent1", "parent2"]);
+        assert_eq!(commit.author_name.as_deref(), Some("Alice"));
+        assert_eq!(commit.authored_at_ms, Some(1_700_000_000_000));
+        assert_eq!(commit.subject, "subject");
+        let names: Vec<&str> = commit.refs.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["HEAD", "main", "v1", "origin/main"]);
+        assert_eq!(parse_commit_graph_records("   ").len(), 0);
     }
 }

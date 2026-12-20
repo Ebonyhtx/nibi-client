@@ -563,6 +563,12 @@ impl NibiDesktopApp {
         self.file_entries.clear();
         self.file_error = None;
         self.file_selected = None;
+        self.file_line_focus = None;
+        self.file_search_results = None;
+        self.file_search_loading = false;
+        self.file_search_request = self.file_search_request.wrapping_add(1);
+        self.file_rename_path = None;
+        self.file_delete_confirm_path = None;
         self.file_editing = false;
         self.file_notice = None;
     }
@@ -576,6 +582,14 @@ impl NibiDesktopApp {
         self.git_status = None;
         self.git_branches.clear();
         self.git_branch_menu_open = false;
+        self.git_comparison = None;
+        self.git_log.clear();
+        self.git_checkpoints.clear();
+        self.git_checkpoint_busy = false;
+        self.git_checkpoint_restore_confirm = None;
+        self.git_checkpoint_force_target = None;
+        self.git_checkpoint_delete_confirm = None;
+        self.git_discard_confirm = None;
         self.git_selected = None;
         self.git_diff_loading = false;
         self.git_diff_error = None;

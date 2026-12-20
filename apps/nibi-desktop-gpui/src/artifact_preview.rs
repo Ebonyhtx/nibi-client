@@ -8,6 +8,10 @@ use gpui_kit::{Image, ImageFormat};
 use serde_json::Value;
 
 use crate::attachments::AttachmentPreview;
+use crate::documents::{
+    DocumentKind, MAX_DOCUMENT_PREVIEW_BYTES, MediaKind, media_preview_format,
+    preview_document_bytes,
+};
 use crate::kernel::KernelClient;
 use crate::model::format_attachment_bytes;
 use crate::workflows::WorkflowArtifact;
@@ -43,12 +47,15 @@ fn guess_mime_from_path(path: &str) -> Option<&'static str> {
         "md" | "markdown" => Some("text/markdown"),
         "txt" | "log" | "csv" | "tsv" | "json" | "yaml" | "yml" | "toml" | "xml" | "html"
         | "css" | "js" | "ts" | "py" | "rs" | "sh" => Some("text/plain"),
+        "pdf" => Some("application/pdf"),
+        "docx" => Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        "xlsx" => Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
         "webp" => Some("image/webp"),
         "gif" => Some("image/gif"),
         "svg" => Some("image/svg+xml"),
-        _ => None,
+        _ => media_preview_format(std::path::Path::new(path)).map(|(_, mime)| mime),
     }
 }
 
@@ -124,6 +131,36 @@ where
             image: Arc::new(Image::from_bytes(format, bytes)),
             mime: format.mime_type().to_owned(),
             total_bytes,
+        });
+    }
+    if let Some(document_kind) = DocumentKind::from_mime(&mime) {
+        let (bytes, total_bytes, truncated) =
+            collect_artifact_chunks(MAX_DOCUMENT_PREVIEW_BYTES, &mut fetch)?;
+        if truncated {
+            return Ok(AttachmentPreview::Unsupported {
+                message: format!(
+                    "文档过大（{}，上限 {}），未内嵌预览。",
+                    format_attachment_bytes(total_bytes),
+                    format_attachment_bytes(MAX_DOCUMENT_PREVIEW_BYTES)
+                ),
+            });
+        }
+        return match preview_document_bytes(document_kind, &bytes) {
+            Ok(document) => Ok(AttachmentPreview::Document {
+                kind: document_kind.label().to_owned(),
+                text: document.text,
+                page_count: document.page_count,
+                truncated: document.truncated,
+                total_bytes,
+            }),
+            Err(error) => Ok(AttachmentPreview::Unsupported { message: error }),
+        };
+    }
+    if let Some(media_kind) = MediaKind::from_mime(&mime) {
+        return Ok(AttachmentPreview::Media {
+            kind: media_kind.label().to_owned(),
+            mime,
+            total_bytes: artifact.latest_bytes().unwrap_or(0),
         });
     }
     if is_text_mime(&mime) {
@@ -204,6 +241,51 @@ mod tests {
     use base64::engine::general_purpose::STANDARD;
     use gpui_kit::ImageFormat;
     use serde_json::{Value, json};
+    use std::io::{Cursor, Write as _};
+
+    fn build_pdf() -> Vec<u8> {
+        let stream = "BT /F1 12 Tf 72 720 Td (Artifact PDF) Tj ET";
+        let objects = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_owned(),
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_owned(),
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n".to_owned(),
+            "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_owned(),
+            format!(
+                "5 0 obj\n<< /Length {} >>\nstream\n{}\nendstream\nendobj\n",
+                stream.len(),
+                stream
+            ),
+        ];
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for object in &objects {
+            offsets.push(pdf.len());
+            pdf.push_str(object);
+        }
+        let xref_offset = pdf.len();
+        pdf.push_str(&format!("xref\n0 {}\n", objects.len() + 1));
+        pdf.push_str("0000000000 65535 f \n");
+        for offset in offsets {
+            pdf.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        pdf.push_str(&format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            objects.len() + 1
+        ));
+        pdf.into_bytes()
+    }
+
+    fn build_docx() -> Vec<u8> {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>产物文档正文</w:t></w:r></w:p></w:body></w:document>"#;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer
+            .start_file("word/document.xml", options)
+            .expect("start file");
+        writer.write_all(xml.as_bytes()).expect("write file");
+        writer.finish().expect("finish zip").into_inner()
+    }
 
     fn artifact(
         kind: &str,
@@ -286,6 +368,58 @@ mod tests {
     }
 
     #[test]
+    fn previews_document_and_media_artifacts() {
+        let pdf = build_pdf();
+        let document =
+            load_preview_with(&artifact("file", Some("application/pdf"), None), |_, _| {
+                Ok(chunk_response(&pdf, pdf.len() as u64, None))
+            })
+            .expect("pdf artifact preview");
+        match document {
+            AttachmentPreview::Document {
+                kind,
+                text,
+                page_count,
+                truncated,
+                total_bytes,
+            } => {
+                assert_eq!(kind, "PDF");
+                assert!(text.contains("第 1 页"), "{text}");
+                assert!(text.contains("Artifact PDF"), "{text}");
+                assert_eq!(page_count, Some(1));
+                assert!(!truncated);
+                assert_eq!(total_bytes, pdf.len() as u64);
+            }
+            other => panic!("unexpected preview: {other:?}"),
+        }
+
+        let docx = build_docx();
+        let document = load_preview_with(&artifact("file", None, Some("report.docx")), |_, _| {
+            Ok(chunk_response(&docx, docx.len() as u64, None))
+        })
+        .expect("docx artifact preview");
+        match document {
+            AttachmentPreview::Document { kind, text, .. } => {
+                assert_eq!(kind, "DOCX");
+                assert!(text.contains("产物文档正文"), "{text}");
+            }
+            other => panic!("unexpected preview: {other:?}"),
+        }
+
+        let media = load_preview_with(&artifact("file", None, Some("clip.mp4")), |_, _| {
+            panic!("media artifact preview must not download bytes")
+        })
+        .expect("media artifact preview");
+        match media {
+            AttachmentPreview::Media { kind, mime, .. } => {
+                assert_eq!(kind, "视频");
+                assert_eq!(mime, "video/mp4");
+            }
+            other => panic!("unexpected preview: {other:?}"),
+        }
+    }
+
+    #[test]
     fn guesses_mime_from_path_and_reports_unsupported_types() {
         let preview = load_preview_with(&artifact("file", None, Some("report.md")), |_, _| {
             Ok(chunk_response(b"hello", 5, None))
@@ -294,13 +428,13 @@ mod tests {
         assert!(matches!(preview, AttachmentPreview::Text { .. }));
 
         let binary = load_preview_with(
-            &artifact("file", Some("application/pdf"), Some("report.pdf")),
+            &artifact("file", Some("application/zip"), Some("archive.zip")),
             |_, _| panic!("binary artifact should not be read"),
         )
         .expect("unsupported");
         match binary {
             AttachmentPreview::Unsupported { message } => {
-                assert!(message.contains("application/pdf"));
+                assert!(message.contains("application/zip"));
             }
             other => panic!("unexpected preview: {other:?}"),
         }

@@ -46,6 +46,7 @@ use crate::debug::{ChildProcessEntry, SessionDebug, parse_child_processes, parse
 use crate::deletion::{self, DeletionPreviewView};
 use crate::files::{self, FileEntry, FilePreview};
 use crate::git;
+use crate::git_checkpoint;
 use crate::hooks::{HookReviewRequest, parse_hook_review_request, parse_workspace_hook_admission};
 use crate::host::{Host, HostEvent};
 use crate::kernel::{
@@ -95,6 +96,13 @@ use crate::worktree_service::{
     ManagedWorktreeCreationSettlement, StartNewTaskRequest, WorktreeService, WorktreeServiceEvent,
 };
 use smol::channel::Receiver;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GitDiffMode {
+    Staged,
+    Unstaged,
+    Branch,
+}
 
 #[derive(Debug, Clone)]
 enum KernelStatus {

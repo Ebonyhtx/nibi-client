@@ -29,6 +29,42 @@ pub fn hide_console(command: &mut Command) {
 #[cfg(not(windows))]
 pub fn hide_console(_command: &mut Command) {}
 
+/// 在系统文件管理器中显示目标文件（Windows `explorer /select,`、macOS Finder 显示、
+/// Linux 打开所在目录）。
+pub fn reveal_in_file_manager(path: &std::path::Path) -> Result<(), String> {
+    let target = path
+        .canonicalize()
+        .map_err(|error| format!("定位文件失败：{error}"))?;
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        use std::os::windows::process::CommandExt as _;
+        let mut command = Command::new("explorer.exe");
+        command.raw_arg(format!("/select,\"{}\"", target.display()));
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg("-R").arg(&target);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(target.parent().unwrap_or(target.as_path()));
+        command
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    hide_console(&mut command);
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|error| format!("打开文件管理器失败：{error}"))
+}
+
 /// Windows Job Object：带 `KILL_ON_JOB_CLOSE`，把子进程绑定到当前壳进程的生命周期。
 ///
 /// 句柄在本结构 Drop 时关闭；壳进程正常退出、崩溃或被系统结束时，Job 关闭会连带终止

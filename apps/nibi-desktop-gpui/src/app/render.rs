@@ -3352,32 +3352,13 @@ impl Render for NibiDesktopApp {
                             .into_any_element(),
                     );
                 }
-                match preview {
-                    AttachmentPreview::Image { image, .. } => {
-                        preview_sections.push(
-                            img(image)
-                                .w_full()
-                                .max_h(px(320.))
-                                .rounded(px(8.))
-                                .into_any_element(),
-                        );
-                    }
-                    AttachmentPreview::Text { text, .. } => {
-                        preview_sections.push(
-                            div()
-                                .id("attachment-text-preview")
-                                .max_h(px(260.))
-                                .overflow_y_scroll()
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(rgb(palette.border))
-                                .bg(rgb(palette.paper))
-                                .p_2()
-                                .child(div().text_size(px(11.)).child(text))
-                                .into_any_element(),
-                        );
-                    }
-                    AttachmentPreview::Unsupported { .. } => {}
+                if let Some(body) = render_attachment_preview_body(
+                    &preview,
+                    "attachment-text-preview",
+                    260.,
+                    &palette,
+                ) {
+                    preview_sections.push(body);
                 }
             }
             Some(
@@ -4332,9 +4313,82 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             }
-            let file_query = self.file_search.read(cx).value().trim().to_lowercase();
+            let file_query = self.file_search.read(cx).value().trim().to_owned();
             let mut rows: Vec<AnyElement> = Vec::new();
-            if self.file_entries.is_empty() {
+            if !file_query.is_empty() {
+                if self.file_search_loading {
+                    rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("正在搜索工作区文件…")
+                            .into_any_element(),
+                    );
+                } else if let Some(results) = self.file_search_results.clone() {
+                    if results.is_empty() {
+                        rows.push(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("没有匹配的工作区文件。")
+                                .into_any_element(),
+                        );
+                    }
+                    for (index, entry) in results.iter().take(100).enumerate() {
+                        let entry_for_click = entry.clone();
+                        rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .child(
+                                    Icon::new(if entry.is_dir {
+                                        IconName::Folder
+                                    } else {
+                                        IconName::File
+                                    })
+                                    .size_4()
+                                    .text_color(rgb(palette.ink_subtle)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(12.))
+                                        .child(entry.relative.clone()),
+                                )
+                                .child(
+                                    Button::new(format!("file-search-result-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label(if entry.is_dir { "进入" } else { "打开" })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_workspace_search_entry(
+                                                entry_for_click.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    if results.len() > 100 {
+                        rows.push(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format!("… 仅显示前 100 条（共 {} 条）", results.len()))
+                                .into_any_element(),
+                        );
+                    }
+                }
+            } else if self.file_entries.is_empty() {
                 rows.push(
                     div()
                         .text_size(px(11.))
@@ -4343,31 +4397,104 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             } else {
-                let visible_entries: Vec<(usize, &FileEntry)> = self
-                    .file_entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, entry)| {
-                        file_query.is_empty()
-                            || entry.name.to_lowercase().contains(file_query.as_str())
-                    })
-                    .collect();
-                if visible_entries.is_empty() {
-                    rows.push(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child("没有匹配的文件或目录。")
-                            .into_any_element(),
-                    );
-                }
-                for (index, entry) in visible_entries {
+                for (index, entry) in self.file_entries.iter().enumerate() {
+                    let path = entry.path.clone();
                     let is_selected = self
                         .file_selected
                         .as_ref()
                         .is_some_and(|(selected, _)| selected == &entry.path);
-                    let path = entry.path.clone();
-                    let button_label = if entry.is_dir { "进入" } else { "预览" };
+                    let is_renaming = self
+                        .file_rename_path
+                        .as_ref()
+                        .is_some_and(|rename| rename == &entry.path);
+                    let is_delete_confirm = self
+                        .file_delete_confirm_path
+                        .as_ref()
+                        .is_some_and(|pending| pending == &entry.path);
+                    let mut action_buttons: Vec<AnyElement> = Vec::new();
+                    if is_renaming {
+                        action_buttons.push(
+                            Button::new(format!("file-rename-confirm-{index}"))
+                                .primary()
+                                .compact()
+                                .label("确定")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit_rename_file(window, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                        action_buttons.push(
+                            Button::new(format!("file-rename-cancel-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("取消")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_rename_file(cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    } else if is_delete_confirm {
+                        let path_for_delete = path.clone();
+                        action_buttons.push(
+                            Button::new(format!("file-delete-confirm-{index}"))
+                                .secondary()
+                                .compact()
+                                .label("确认删除")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.delete_file_entry(path_for_delete.clone(), window, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                        action_buttons.push(
+                            Button::new(format!("file-delete-cancel-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("取消")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.file_delete_confirm_path = None;
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    } else {
+                        let path_for_open = path.clone();
+                        let path_for_rename = path.clone();
+                        let path_for_delete = path.clone();
+                        action_buttons.push(
+                            Button::new(format!("file-entry-{index}"))
+                                .ghost()
+                                .compact()
+                                .label(if entry.is_dir { "进入" } else { "预览" })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if path_for_open.is_dir() {
+                                        this.enter_file_directory(path_for_open.clone(), cx);
+                                    } else {
+                                        this.select_file(path_for_open.clone(), window, cx);
+                                    }
+                                }))
+                                .into_any_element(),
+                        );
+                        action_buttons.push(
+                            Button::new(format!("file-entry-rename-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("改名")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.begin_rename_file(path_for_rename.clone(), window, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                        action_buttons.push(
+                            Button::new(format!("file-entry-delete-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("删除")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.delete_file_entry(path_for_delete.clone(), window, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    }
                     rows.push(
                         h_flex()
                             .gap_2()
@@ -4395,34 +4522,41 @@ impl Render for NibiDesktopApp {
                                     .flex_1()
                                     .min_w_0()
                                     .gap_1()
-                                    .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .text_size(px(12.))
-                                            .font_bold()
-                                            .child(entry.name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.))
-                                            .text_color(rgb(palette.ink_subtle))
-                                            .child(entry.size_label()),
-                                    ),
+                                    .when(is_renaming, |this| {
+                                        this.child(
+                                            div()
+                                                .rounded(px(8.))
+                                                .border_1()
+                                                .border_color(rgb(palette.border))
+                                                .bg(rgb(palette.paper))
+                                                .px_2()
+                                                .py_1()
+                                                .child(
+                                                    Textarea::new(&self.file_rename_input)
+                                                        .appearance(false)
+                                                        .bordered(false)
+                                                        .h(px(28.)),
+                                                ),
+                                        )
+                                    })
+                                    .when(!is_renaming, |this| {
+                                        this.child(
+                                            div()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(12.))
+                                                .font_bold()
+                                                .child(entry.name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(entry.size_label()),
+                                        )
+                                    }),
                             )
-                            .child(
-                                Button::new(format!("file-entry-{index}"))
-                                    .ghost()
-                                    .compact()
-                                    .label(button_label)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if path.is_dir() {
-                                            this.enter_file_directory(path.clone(), cx);
-                                        } else {
-                                            this.select_file(path.clone(), window, cx);
-                                        }
-                                    })),
-                            )
+                            .children(action_buttons)
                             .into_any_element(),
                     );
                 }
@@ -4430,7 +4564,7 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .id("file-entries-scroll")
-                    .max_h(px(180.))
+                    .max_h(px(200.))
                     .overflow_y_scroll()
                     .child(v_flex().gap_2().children(rows))
                     .into_any_element(),
@@ -4439,6 +4573,15 @@ impl Render for NibiDesktopApp {
                 let relative_path = files::relative_label(&path, &self.workspace);
                 let caption = preview.preview.caption();
                 let can_edit = preview.editable && !self.file_editing;
+                if let Some((start, end)) = self.file_line_focus {
+                    sections.push(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.brand))
+                            .child(format!("行定位：第 {start}–{end} 行"))
+                            .into_any_element(),
+                    );
+                }
                 let mut preview_sections: Vec<AnyElement> = Vec::new();
                 if let Some(caption) = caption {
                     preview_sections.push(
@@ -4500,22 +4643,89 @@ impl Render for NibiDesktopApp {
                                     .into_any_element(),
                             );
                         }
-                        AttachmentPreview::Text { text, .. } => {
+                        AttachmentPreview::Text { text, .. }
+                        | AttachmentPreview::Document { text, .. } => {
+                            let lines: Vec<String> = text
+                                .split('\n')
+                                .map(|line| line.trim_end_matches('\r').to_owned())
+                                .collect();
+                            let line_count = lines.len().max(1);
+                            let focus = self.file_line_focus;
+                            let row_text = rgb(palette.ink);
+                            let row_subtle = rgb(palette.ink_subtle);
+                            let row_highlight = rgb(palette.accent);
                             preview_sections.push(
                                 div()
-                                    .id("file-preview-text")
-                                    .max_h(px(220.))
-                                    .overflow_y_scroll()
                                     .rounded(px(8.))
                                     .border_1()
                                     .border_color(rgb(palette.border))
                                     .bg(rgb(palette.paper))
-                                    .p_2()
-                                    .child(div().text_size(px(11.)).child(text))
+                                    .child(
+                                        uniform_list(
+                                            "file-preview-lines",
+                                            line_count,
+                                            move |range, _, _| {
+                                                range
+                                                    .map(|index| {
+                                                        let line_number = index + 1;
+                                                        let highlighted =
+                                                            focus.is_some_and(|(start, end)| {
+                                                                line_number >= start
+                                                                    && line_number <= end
+                                                            });
+                                                        let line = lines
+                                                            .get(index)
+                                                            .cloned()
+                                                            .unwrap_or_default();
+                                                        h_flex()
+                                                            .h(px(16.))
+                                                            .flex_none()
+                                                            .w_full()
+                                                            .gap_2()
+                                                            .items_center()
+                                                            .px_2()
+                                                            .when(highlighted, |row| {
+                                                                row.bg(row_highlight)
+                                                            })
+                                                            .child(
+                                                                div()
+                                                                    .w(px(36.))
+                                                                    .flex_none()
+                                                                    .text_size(px(10.))
+                                                                    .text_color(row_subtle)
+                                                                    .child(line_number.to_string()),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .overflow_hidden()
+                                                                    .whitespace_nowrap()
+                                                                    .text_ellipsis()
+                                                                    .text_size(px(11.))
+                                                                    .text_color(row_text)
+                                                                    .child(line),
+                                                            )
+                                                    })
+                                                    .collect::<Vec<_>>()
+                                            },
+                                        )
+                                        .max_h(px(220.))
+                                        .track_scroll(&self.file_preview_scroll),
+                                    )
                                     .into_any_element(),
                             );
                         }
-                        AttachmentPreview::Unsupported { .. } => {}
+                        other => {
+                            if let Some(body) = render_attachment_preview_body(
+                                &other,
+                                "file-preview-body",
+                                240.,
+                                &palette,
+                            ) {
+                                preview_sections.push(body);
+                            }
+                        }
                     }
                 }
                 sections.push(
@@ -4559,10 +4769,20 @@ impl Render for NibiDesktopApp {
                                                 this.begin_edit_file(window, cx);
                                             })),
                                     )
+                                    .child(
+                                        Button::new("file-save-as")
+                                            .ghost()
+                                            .compact()
+                                            .label("另存为")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.save_file_as(window, cx);
+                                            })),
+                                    )
                                 })
                                 .when(!self.file_editing, |this| {
                                     let path_for_copy = path.clone();
                                     let path_for_open = path.clone();
+                                    let path_for_reveal = path.clone();
                                     this.child(
                                         Button::new("file-copy-path")
                                             .ghost()
@@ -4575,6 +4795,22 @@ impl Render for NibiDesktopApp {
                                                 this.file_notice =
                                                     Some("已复制文件路径。".to_owned());
                                                 cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("file-reveal-system")
+                                            .ghost()
+                                            .compact()
+                                            .label("在文件夹显示")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Err(error) =
+                                                    crate::platform::reveal_in_file_manager(
+                                                        &path_for_reveal,
+                                                    )
+                                                {
+                                                    this.file_error = Some(error);
+                                                    cx.notify();
+                                                }
                                             })),
                                     )
                                     .child(
@@ -4647,6 +4883,8 @@ impl Render for NibiDesktopApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.file_panel_open = false;
                                         this.file_editing = false;
+                                        this.file_rename_path = None;
+                                        this.file_delete_confirm_path = None;
                                         cx.notify();
                                     })),
                             ),
@@ -4669,7 +4907,7 @@ impl Render for NibiDesktopApp {
                     .child(
                         div()
                             .id("file-panel-scroll")
-                            .max_h(px(460.))
+                            .max_h(px(480.))
                             .overflow_y_scroll()
                             .child(v_flex().gap_2().children(sections)),
                     )
@@ -4699,6 +4937,12 @@ impl Render for NibiDesktopApp {
                 );
             }
             if let Some(status) = self.git_status.clone() {
+                let can_push = !status.detached
+                    && status
+                        .branch
+                        .as_deref()
+                        .is_some_and(|branch| !branch.trim().is_empty());
+                let can_pull = !status.detached && status.upstream.is_some();
                 let mut header_children: Vec<AnyElement> = vec![
                     div()
                         .font_bold()
@@ -4716,6 +4960,28 @@ impl Render for NibiDesktopApp {
                     );
                 }
                 header_children.push(div().flex_1().into_any_element());
+                header_children.push(
+                    Button::new("git-push")
+                        .ghost()
+                        .compact()
+                        .label("推送")
+                        .disabled(self.git_busy || !can_push)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.git_push(cx);
+                        }))
+                        .into_any_element(),
+                );
+                header_children.push(
+                    Button::new("git-pull")
+                        .ghost()
+                        .compact()
+                        .label("拉取")
+                        .disabled(self.git_busy || !can_pull)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.git_pull(cx);
+                        }))
+                        .into_any_element(),
+                );
                 header_children.push(
                     Button::new("git-branch-toggle")
                         .ghost()
@@ -4875,10 +5141,10 @@ impl Render for NibiDesktopApp {
                         let mut actions: Vec<AnyElement> = Vec::new();
                         if change.staged {
                             let change_for_click = change.clone();
-                            let selected_staged = self
-                                .git_selected
-                                .as_ref()
-                                .is_some_and(|(path, staged)| path == &change.path && *staged);
+                            let selected_staged =
+                                self.git_selected.as_ref().is_some_and(|(path, mode)| {
+                                    path == &change.path && *mode == GitDiffMode::Staged
+                                });
                             actions.push(
                                 Button::new(format!("git-diff-staged-{index}"))
                                     .ghost()
@@ -4896,10 +5162,10 @@ impl Render for NibiDesktopApp {
                         }
                         if change.unstaged || change.untracked {
                             let change_for_click = change.clone();
-                            let selected_unstaged = self
-                                .git_selected
-                                .as_ref()
-                                .is_some_and(|(path, staged)| path == &change.path && !*staged);
+                            let selected_unstaged =
+                                self.git_selected.as_ref().is_some_and(|(path, mode)| {
+                                    path == &change.path && *mode == GitDiffMode::Unstaged
+                                });
                             actions.push(
                                 Button::new(format!("git-diff-unstaged-{index}"))
                                     .ghost()
@@ -4943,6 +5209,98 @@ impl Render for NibiDesktopApp {
                                     .into_any_element(),
                             );
                         }
+                        let discard_staged_confirm = self
+                            .git_discard_confirm
+                            .as_ref()
+                            .is_some_and(|(path, staged)| path == &change.path && *staged);
+                        let discard_unstaged_confirm = self
+                            .git_discard_confirm
+                            .as_ref()
+                            .is_some_and(|(path, staged)| path == &change.path && !*staged);
+                        if change.staged {
+                            if discard_staged_confirm {
+                                let change_for_click = change.clone();
+                                actions.push(
+                                    Button::new(format!("git-discard-staged-confirm-{index}"))
+                                        .secondary()
+                                        .compact()
+                                        .label("确认丢弃")
+                                        .disabled(self.git_busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.git_discard(change_for_click.clone(), true, cx);
+                                        }))
+                                        .into_any_element(),
+                                );
+                                actions.push(
+                                    Button::new(format!("git-discard-staged-cancel-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("取消")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.git_discard_confirm = None;
+                                            cx.notify();
+                                        }))
+                                        .into_any_element(),
+                                );
+                            } else {
+                                let path_for_click = change.path.clone();
+                                actions.push(
+                                    Button::new(format!("git-discard-staged-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("丢弃暂存")
+                                        .disabled(self.git_busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.git_discard_confirm =
+                                                Some((path_for_click.clone(), true));
+                                            cx.notify();
+                                        }))
+                                        .into_any_element(),
+                                );
+                            }
+                        }
+                        if change.unstaged || change.untracked {
+                            if discard_unstaged_confirm {
+                                let change_for_click = change.clone();
+                                actions.push(
+                                    Button::new(format!("git-discard-unstaged-confirm-{index}"))
+                                        .secondary()
+                                        .compact()
+                                        .label("确认丢弃")
+                                        .disabled(self.git_busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.git_discard(change_for_click.clone(), false, cx);
+                                        }))
+                                        .into_any_element(),
+                                );
+                                actions.push(
+                                    Button::new(format!("git-discard-unstaged-cancel-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("取消")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.git_discard_confirm = None;
+                                            cx.notify();
+                                        }))
+                                        .into_any_element(),
+                                );
+                            } else {
+                                let path_for_click = change.path.clone();
+                                actions.push(
+                                    Button::new(format!("git-discard-unstaged-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label("丢弃改动")
+                                        .disabled(self.git_busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.git_discard_confirm =
+                                                Some((path_for_click.clone(), false));
+                                            cx.notify();
+                                        }))
+                                        .into_any_element(),
+                                );
+                            }
+                        }
                         sections.push(
                             h_flex()
                                 .gap_2()
@@ -4985,6 +5343,104 @@ impl Render for NibiDesktopApp {
                                 .into_any_element(),
                         );
                     }
+                }
+                if let Some(comparison) = self.git_comparison.clone() {
+                    let mut comparison_rows: Vec<AnyElement> = Vec::new();
+                    if comparison.files.is_empty() {
+                        comparison_rows.push(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child("当前分支与上游没有差异。")
+                                .into_any_element(),
+                        );
+                    }
+                    for (index, file) in comparison.files.iter().take(50).enumerate() {
+                        let selected = self.git_selected.as_ref().is_some_and(|(path, mode)| {
+                            path == &file.path && *mode == GitDiffMode::Branch
+                        });
+                        let path_for_click = file.path.clone();
+                        comparison_rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .p_2()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(if selected {
+                                    palette.primary
+                                } else {
+                                    palette.border
+                                }))
+                                .when(selected, |this| this.bg(rgb(palette.accent)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(11.))
+                                        .child(file.path.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format!(
+                                            "{} · +{} −{}",
+                                            file.kind_label(),
+                                            file.added,
+                                            file.removed
+                                        )),
+                                )
+                                .child(
+                                    Button::new(format!("git-compare-diff-{index}"))
+                                        .ghost()
+                                        .compact()
+                                        .label(if selected { "差异 ✓" } else { "差异" })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.git_select_compare_diff(
+                                                path_for_click.clone(),
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    if comparison.files.len() > 50 {
+                        comparison_rows.push(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(format!(
+                                    "… 仅显示前 50 个文件（共 {} 个）",
+                                    comparison.files.len()
+                                ))
+                                .into_any_element(),
+                        );
+                    }
+                    sections.push(
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!(
+                                        "分支比较 · {} · {} 个文件",
+                                        comparison.label,
+                                        comparison.files.len()
+                                    )),
+                            )
+                            .children(comparison_rows)
+                            .into_any_element(),
+                    );
                 }
                 sections.push(
                     v_flex()
@@ -5052,6 +5508,278 @@ impl Render for NibiDesktopApp {
                         )
                         .into_any_element(),
                 );
+                let mut checkpoint_rows: Vec<AnyElement> = Vec::new();
+                if self.git_checkpoints.is_empty() {
+                    checkpoint_rows.push(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child("还没有检查点。创建快照后可在需要时安全恢复。")
+                            .into_any_element(),
+                    );
+                }
+                for (index, checkpoint) in self.git_checkpoints.iter().enumerate() {
+                    let id = checkpoint.checkpoint_id.clone();
+                    let id_short: String = id.chars().take(18).collect();
+                    let age = format_relative_age(checkpoint.created_at, render_now);
+                    let restore_confirm =
+                        self.git_checkpoint_restore_confirm.as_deref() == Some(id.as_str());
+                    let force_target =
+                        self.git_checkpoint_force_target.as_deref() == Some(id.as_str());
+                    let delete_confirm =
+                        self.git_checkpoint_delete_confirm.as_deref() == Some(id.as_str());
+                    let mut checkpoint_actions: Vec<AnyElement> = Vec::new();
+                    if force_target {
+                        let id_for_click = id.clone();
+                        checkpoint_actions.push(
+                            Button::new(format!("git-checkpoint-force-{index}"))
+                                .secondary()
+                                .compact()
+                                .label("强制恢复")
+                                .disabled(self.git_checkpoint_busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.git_restore_checkpoint(id_for_click.clone(), true, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                        checkpoint_actions.push(
+                            Button::new(format!("git-checkpoint-force-cancel-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("取消")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.git_checkpoint_force_target = None;
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    } else if restore_confirm {
+                        let id_for_click = id.clone();
+                        checkpoint_actions.push(
+                            Button::new(format!("git-checkpoint-restore-confirm-{index}"))
+                                .secondary()
+                                .compact()
+                                .label("确认恢复")
+                                .disabled(self.git_checkpoint_busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.git_restore_checkpoint(id_for_click.clone(), false, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                        checkpoint_actions.push(
+                            Button::new(format!("git-checkpoint-restore-cancel-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("取消")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.git_checkpoint_restore_confirm = None;
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    } else if delete_confirm {
+                        let id_for_click = id.clone();
+                        checkpoint_actions.push(
+                            Button::new(format!("git-checkpoint-delete-confirm-{index}"))
+                                .secondary()
+                                .compact()
+                                .label("确认删除")
+                                .disabled(self.git_checkpoint_busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.git_delete_checkpoint(id_for_click.clone(), cx);
+                                }))
+                                .into_any_element(),
+                        );
+                        checkpoint_actions.push(
+                            Button::new(format!("git-checkpoint-delete-cancel-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("取消")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.git_checkpoint_delete_confirm = None;
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    } else {
+                        let id_for_restore = id.clone();
+                        let id_for_delete = id.clone();
+                        checkpoint_actions.push(
+                            Button::new(format!("git-checkpoint-restore-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("恢复到此")
+                                .disabled(self.git_checkpoint_busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.git_checkpoint_restore_confirm =
+                                        Some(id_for_restore.clone());
+                                    this.git_checkpoint_force_target = None;
+                                    this.git_checkpoint_delete_confirm = None;
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                        checkpoint_actions.push(
+                            Button::new(format!("git-checkpoint-delete-{index}"))
+                                .ghost()
+                                .compact()
+                                .label("删除")
+                                .disabled(self.git_checkpoint_busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.git_checkpoint_delete_confirm =
+                                        Some(id_for_delete.clone());
+                                    this.git_checkpoint_restore_confirm = None;
+                                    this.git_checkpoint_force_target = None;
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    checkpoint_rows.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(div().text_size(px(11.)).font_bold().child(id_short))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(age),
+                                    ),
+                            )
+                            .children(checkpoint_actions)
+                            .into_any_element(),
+                    );
+                }
+                sections.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.paper))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format!("检查点 · {}", self.git_checkpoints.len())),
+                                )
+                                .child(div().flex_1())
+                                .child(
+                                    Button::new("git-create-checkpoint")
+                                        .ghost()
+                                        .compact()
+                                        .label(if self.git_checkpoint_busy {
+                                            "处理中…"
+                                        } else {
+                                            "创建检查点"
+                                        })
+                                        .disabled(self.git_checkpoint_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.git_create_checkpoint(cx);
+                                        })),
+                                ),
+                        )
+                        .children(checkpoint_rows)
+                        .into_any_element(),
+                );
+                if !self.git_log.is_empty() {
+                    let mut log_rows: Vec<AnyElement> = Vec::new();
+                    for commit in self.git_log.iter().take(30) {
+                        let short_hash: String = commit.hash.chars().take(7).collect();
+                        let refs = commit
+                            .refs
+                            .iter()
+                            .map(|reference| match reference.kind {
+                                git::GitRefKind::Head => "HEAD".to_owned(),
+                                git::GitRefKind::Tag => format!("tag:{}", reference.name),
+                                _ => reference.name.clone(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let when = commit
+                            .authored_at_ms
+                            .map(|timestamp| format_relative_age(timestamp, render_now))
+                            .unwrap_or_default();
+                        let meta = match (commit.author_name.as_deref(), when.as_str()) {
+                            (Some(author), "") => author.to_owned(),
+                            (Some(author), when) => format!("{author} · {when}"),
+                            (None, "") => String::new(),
+                            (None, when) => when.to_owned(),
+                        };
+                        log_rows.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .p_2()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(short_hash),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(px(11.))
+                                                .child(commit.subject.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(palette.ink_subtle))
+                                                .child(if refs.is_empty() {
+                                                    meta
+                                                } else if meta.is_empty() {
+                                                    refs
+                                                } else {
+                                                    format!("{refs} · {meta}")
+                                                }),
+                                        ),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    sections.push(
+                        v_flex()
+                            .gap_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(format!("提交日志 · 最近 {} 条", self.git_log.len())),
+                            )
+                            .children(log_rows)
+                            .into_any_element(),
+                    );
+                }
             } else if self.git_loading {
                 sections.push(
                     div()
@@ -5069,7 +5797,7 @@ impl Render for NibiDesktopApp {
                         .into_any_element(),
                 );
             }
-            if let Some((path, staged)) = self.git_selected.clone() {
+            if let Some((path, mode)) = self.git_selected.clone() {
                 let mut diff_children: Vec<AnyElement> = vec![
                     h_flex()
                         .gap_2()
@@ -5088,10 +5816,10 @@ impl Render for NibiDesktopApp {
                             div()
                                 .text_size(px(10.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child(if staged {
-                                    "暂存差异"
-                                } else {
-                                    "工作区差异"
+                                .child(match mode {
+                                    GitDiffMode::Staged => "暂存差异",
+                                    GitDiffMode::Unstaged => "工作区差异",
+                                    GitDiffMode::Branch => "分支比较差异",
                                 }),
                         )
                         .into_any_element(),
@@ -5209,6 +5937,10 @@ impl Render for NibiDesktopApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.git_panel_open = false;
                                         this.git_branch_menu_open = false;
+                                        this.git_discard_confirm = None;
+                                        this.git_checkpoint_restore_confirm = None;
+                                        this.git_checkpoint_force_target = None;
+                                        this.git_checkpoint_delete_confirm = None;
                                         cx.notify();
                                     })),
                             ),
@@ -5216,7 +5948,7 @@ impl Render for NibiDesktopApp {
                     .child(
                         div()
                             .id("git-panel-scroll")
-                            .max_h(px(520.))
+                            .max_h(px(560.))
                             .overflow_y_scroll()
                             .child(v_flex().gap_2().children(sections)),
                     )
@@ -6821,35 +7553,13 @@ impl Render for NibiDesktopApp {
                                                     .into_any_element(),
                                             );
                                         }
-                                        match preview {
-                                            AttachmentPreview::Image { image, .. } => {
-                                                preview_children.push(
-                                                    img(image)
-                                                        .w_full()
-                                                        .max_h(px(260.))
-                                                        .rounded(px(8.))
-                                                        .into_any_element(),
-                                                );
-                                            }
-                                            AttachmentPreview::Text { text, .. } => {
-                                                preview_children.push(
-                                                    div()
-                                                        .id(format!(
-                                                            "workflow-artifact-text-{}",
-                                                            artifact.id
-                                                        ))
-                                                        .max_h(px(220.))
-                                                        .overflow_y_scroll()
-                                                        .rounded(px(8.))
-                                                        .border_1()
-                                                        .border_color(rgb(palette.border))
-                                                        .bg(rgb(palette.card))
-                                                        .p_2()
-                                                        .child(div().text_size(px(11.)).child(text))
-                                                        .into_any_element(),
-                                                );
-                                            }
-                                            AttachmentPreview::Unsupported { .. } => {}
+                                        if let Some(body) = render_attachment_preview_body(
+                                            &preview,
+                                            &format!("workflow-artifact-text-{}", artifact.id),
+                                            220.,
+                                            &palette,
+                                        ) {
+                                            preview_children.push(body);
                                         }
                                     }
                                     if !preview_children.is_empty() {
@@ -9996,11 +10706,20 @@ impl Render for NibiDesktopApp {
                                                 ),
                                         )
                                     })
-                                    .child(
+                                    .child({
+                                        let app_entity = cx.entity().downgrade();
                                         TextView::new(&self.conversation)
                                             .selectable(true)
-                                            .stream_fade(true),
-                                    ),
+                                            .stream_fade(true)
+                                            .on_link_click(move |url, _, window, cx| {
+                                                let url = url.to_string();
+                                                if let Some(entity) = app_entity.upgrade() {
+                                                    entity.update(cx, |app, cx| {
+                                                        app.open_message_link(&url, window, cx);
+                                                    });
+                                                }
+                                            })
+                                    }),
                             ),
                     )
                     .when(!interaction_panels.is_empty(), |this| {
@@ -11760,5 +12479,116 @@ fn render_artifact_preset_model(
                 .children(children)
                 .into_any_element()
         }
+    }
+}
+
+fn render_attachment_preview_body(
+    preview: &AttachmentPreview,
+    element_id: &str,
+    max_height: f32,
+    palette: &crate::theme::Palette,
+) -> Option<AnyElement> {
+    match preview {
+        AttachmentPreview::Image { image, .. } => Some(
+            img(image.clone())
+                .w_full()
+                .max_h(px(max_height))
+                .rounded(px(8.))
+                .into_any_element(),
+        ),
+        AttachmentPreview::Text { text, .. } => Some(
+            div()
+                .id(element_id.to_owned())
+                .max_h(px(max_height))
+                .overflow_y_scroll()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
+                .p_2()
+                .child(div().text_size(px(11.)).child(text.clone()))
+                .into_any_element(),
+        ),
+        AttachmentPreview::Document {
+            kind,
+            text,
+            page_count,
+            truncated,
+            total_bytes,
+        } => {
+            let mut caption = format!("{kind} 基础预览");
+            if let Some(pages) = page_count {
+                caption.push_str(&format!(" · {pages} 页"));
+            }
+            caption.push_str(&format!(
+                " · {} · 文本抽取（样式与图片未渲染）",
+                crate::model::format_attachment_bytes(*total_bytes)
+            ));
+            if *truncated {
+                caption.push_str(" · 已截断");
+            }
+            Some(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(caption),
+                    )
+                    .child(
+                        div()
+                            .id(element_id.to_owned())
+                            .max_h(px(max_height))
+                            .overflow_y_scroll()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
+                            .p_2()
+                            .child(div().text_size(px(11.)).child(text.clone()))
+                            .into_any_element(),
+                    )
+                    .into_any_element(),
+            )
+        }
+        AttachmentPreview::Media {
+            kind,
+            mime,
+            total_bytes,
+        } => Some(
+            v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
+                .child(div().text_size(px(12.)).font_bold().child(format!(
+                    "{kind}媒体 · {mime} · {}",
+                    crate::model::format_attachment_bytes(*total_bytes)
+                )))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("当前原生壳不内嵌播放音视频；可使用「系统打开」交给本地应用。"),
+                )
+                .into_any_element(),
+        ),
+        AttachmentPreview::Unsupported { .. } => None,
+    }
+}
+
+fn format_relative_age(timestamp_ms: u64, now_ms: u64) -> String {
+    let elapsed_seconds = now_ms.saturating_sub(timestamp_ms) / 1000;
+    if elapsed_seconds < 60 {
+        "刚刚".to_owned()
+    } else if elapsed_seconds < 3600 {
+        format!("{} 分钟前", elapsed_seconds / 60)
+    } else if elapsed_seconds < 86_400 {
+        format!("{} 小时前", elapsed_seconds / 3600)
+    } else {
+        format!("{} 天前", elapsed_seconds / 86_400)
     }
 }

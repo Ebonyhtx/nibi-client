@@ -96,13 +96,14 @@ impl NibiDesktopApp {
     }
 
     pub(in crate::app) fn set_markdown(&mut self, markdown: &str, cx: &mut Context<Self>) {
+        let markdown = files::linkify_file_references(markdown);
         self.conversation
-            .update(cx, |state, cx| state.set_text(markdown, cx));
+            .update(cx, |state, cx| state.set_text(&markdown, cx));
     }
 
     pub(in crate::app) fn refresh_markdown(&mut self, cx: &mut Context<Self>) {
         let conversation = self.conversation.clone();
-        let markdown = self.conversation_state.markdown_text();
+        let markdown = files::linkify_file_references(&self.conversation_state.markdown_text());
         conversation.update(cx, |state, cx| state.set_text(&markdown, cx));
     }
 

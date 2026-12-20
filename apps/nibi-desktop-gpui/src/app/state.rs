@@ -157,6 +157,14 @@ pub struct NibiDesktopApp {
     pub(super) file_entries: Vec<FileEntry>,
     pub(super) file_error: Option<String>,
     pub(super) file_selected: Option<(PathBuf, FilePreview)>,
+    pub(super) file_line_focus: Option<(usize, usize)>,
+    pub(super) file_preview_scroll: UniformListScrollHandle,
+    pub(super) file_search_results: Option<Vec<files::WorkspaceMentionFile>>,
+    pub(super) file_search_loading: bool,
+    pub(super) file_search_request: u64,
+    pub(super) file_rename_path: Option<PathBuf>,
+    pub(super) file_rename_input: Entity<TextareaState>,
+    pub(super) file_delete_confirm_path: Option<PathBuf>,
     pub(super) file_editing: bool,
     pub(super) file_notice: Option<String>,
     pub(super) file_editor: Entity<TextareaState>,
@@ -168,7 +176,15 @@ pub struct NibiDesktopApp {
     pub(super) git_status: Option<git::GitStatus>,
     pub(super) git_branches: Vec<git::GitBranch>,
     pub(super) git_branch_menu_open: bool,
-    pub(super) git_selected: Option<(String, bool)>,
+    pub(super) git_comparison: Option<git::GitComparison>,
+    pub(super) git_log: Vec<git::GitCommit>,
+    pub(super) git_checkpoints: Vec<git_checkpoint::GitCheckpointMeta>,
+    pub(super) git_checkpoint_busy: bool,
+    pub(super) git_checkpoint_restore_confirm: Option<String>,
+    pub(super) git_checkpoint_force_target: Option<String>,
+    pub(super) git_checkpoint_delete_confirm: Option<String>,
+    pub(super) git_discard_confirm: Option<(String, bool)>,
+    pub(super) git_selected: Option<(String, GitDiffMode)>,
     pub(super) git_diff_loading: bool,
     pub(super) git_diff_error: Option<String>,
     pub(super) git_diff: Option<String>,
@@ -389,8 +405,14 @@ impl NibiDesktopApp {
         });
         let file_search = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("过滤当前目录…")
+                .placeholder("搜索工作区文件（.nibiignore 生效）…")
                 .auto_grow(1, 1)
+        });
+        let file_rename_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("新名称…")
+                .auto_grow(1, 1)
+                .submit_on_enter(true)
         });
         let project_name_input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -513,9 +535,15 @@ impl NibiDesktopApp {
                 }
             });
         let file_search_subscription =
-            cx.subscribe_in(&file_search, window, |_, _, event, _, cx| {
+            cx.subscribe_in(&file_search, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    cx.notify();
+                    this.file_search_changed(window, cx);
+                }
+            });
+        let file_rename_subscription =
+            cx.subscribe_in(&file_rename_input, window, |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_rename_file(window, cx);
                 }
             });
 
@@ -753,6 +781,14 @@ impl NibiDesktopApp {
             file_entries: Vec::new(),
             file_error: None,
             file_selected: None,
+            file_line_focus: None,
+            file_preview_scroll: UniformListScrollHandle::new(),
+            file_search_results: None,
+            file_search_loading: false,
+            file_search_request: 0,
+            file_rename_path: None,
+            file_rename_input,
+            file_delete_confirm_path: None,
             file_editing: false,
             file_notice: None,
             file_editor,
@@ -764,6 +800,14 @@ impl NibiDesktopApp {
             git_status: None,
             git_branches: Vec::new(),
             git_branch_menu_open: false,
+            git_comparison: None,
+            git_log: Vec::new(),
+            git_checkpoints: Vec::new(),
+            git_checkpoint_busy: false,
+            git_checkpoint_restore_confirm: None,
+            git_checkpoint_force_target: None,
+            git_checkpoint_delete_confirm: None,
+            git_discard_confirm: None,
             git_selected: None,
             git_diff_loading: false,
             git_diff_error: None,
@@ -938,6 +982,7 @@ impl NibiDesktopApp {
                 search_subscription,
                 model_search_subscription,
                 file_search_subscription,
+                file_rename_subscription,
                 quit_subscription,
             ],
         };

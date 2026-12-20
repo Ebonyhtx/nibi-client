@@ -7,6 +7,10 @@ use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{Image, ImageFormat};
 use serde_json::Value;
 
+use crate::documents::{
+    DocumentKind, MAX_DOCUMENT_PREVIEW_BYTES, MediaKind, media_preview_format,
+    preview_document_bytes,
+};
 use crate::kernel::KernelClient;
 use crate::model::{AttachmentEntry, format_attachment_bytes};
 
@@ -29,6 +33,18 @@ pub enum AttachmentPreview {
         shown_bytes: u64,
         total_bytes: u64,
         truncated: bool,
+    },
+    Document {
+        kind: String,
+        text: String,
+        page_count: Option<usize>,
+        truncated: bool,
+        total_bytes: u64,
+    },
+    Media {
+        kind: String,
+        mime: String,
+        total_bytes: u64,
     },
     Unsupported {
         message: String,
@@ -63,6 +79,31 @@ impl AttachmentPreview {
                     ))
                 }
             }
+            Self::Document {
+                kind,
+                page_count,
+                truncated,
+                total_bytes,
+                ..
+            } => {
+                let mut label = format!("{kind} 预览");
+                if let Some(pages) = page_count {
+                    label.push_str(&format!(" · {pages} 页"));
+                }
+                label.push_str(&format!(" · {}", format_attachment_bytes(*total_bytes)));
+                if *truncated {
+                    label.push_str("（已截断）");
+                }
+                Some(label)
+            }
+            Self::Media {
+                kind,
+                mime,
+                total_bytes,
+            } => Some(format!(
+                "{kind} · {mime} · {}（基础预览，可用系统应用打开）",
+                format_attachment_bytes(*total_bytes)
+            )),
             Self::Unsupported { message } => Some(message.clone()),
         }
     }
@@ -114,6 +155,57 @@ where
             image: Arc::new(Image::from_bytes(format, bytes)),
             mime: format.mime_type().to_owned(),
             total_bytes,
+        });
+    }
+    if let Some(document_kind) = DocumentKind::from_mime(&mime) {
+        let (bytes, total_bytes, truncated) =
+            collect_chunks(MAX_DOCUMENT_PREVIEW_BYTES, &mut fetch)?;
+        if truncated {
+            return Ok(AttachmentPreview::Unsupported {
+                message: format!(
+                    "文档过大（{}，上限 {}），未内嵌预览。",
+                    format_attachment_bytes(total_bytes),
+                    format_attachment_bytes(MAX_DOCUMENT_PREVIEW_BYTES)
+                ),
+            });
+        }
+        return match preview_document_bytes(document_kind, &bytes) {
+            Ok(document) => Ok(AttachmentPreview::Document {
+                kind: document_kind.label().to_owned(),
+                text: document.text,
+                page_count: document.page_count,
+                truncated: document.truncated,
+                total_bytes,
+            }),
+            Err(error) => Ok(AttachmentPreview::Unsupported { message: error }),
+        };
+    }
+    if let Some((media_kind, media_type)) =
+        media_preview_format(std::path::Path::new(&entry.file_name)).or_else(|| {
+            MediaKind::from_mime(&mime).map(|kind| {
+                (
+                    kind,
+                    match (kind, mime.as_str()) {
+                        (MediaKind::Audio, _) => "audio/*",
+                        (MediaKind::Video, _) => "video/*",
+                    },
+                )
+            })
+        })
+    {
+        let mime = if media_type.contains('*') {
+            if mime.is_empty() {
+                media_type.to_owned()
+            } else {
+                mime.clone()
+            }
+        } else {
+            media_type.to_owned()
+        };
+        return Ok(AttachmentPreview::Media {
+            kind: media_kind.label().to_owned(),
+            mime,
+            total_bytes: entry.size_bytes,
         });
     }
     if entry.supports_text_preview() {
@@ -193,6 +285,19 @@ mod tests {
     use base64::engine::general_purpose::STANDARD;
     use gpui_kit::ImageFormat;
     use serde_json::{Value, json};
+    use std::io::{Cursor, Write as _};
+
+    fn build_docx() -> Vec<u8> {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>附件文档正文</w:t></w:r></w:p></w:body></w:document>"#;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer
+            .start_file("word/document.xml", options)
+            .expect("start file");
+        writer.write_all(xml.as_bytes()).expect("write file");
+        writer.finish().expect("finish zip").into_inner()
+    }
 
     fn entry(mime: &str, source_kind: Option<&str>) -> AttachmentEntry {
         AttachmentEntry {
@@ -290,6 +395,62 @@ mod tests {
                 assert_eq!(shown_bytes, 5);
                 assert_eq!(total_bytes, 5);
                 assert!(!truncated);
+            }
+            other => panic!("unexpected preview: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn builds_supported_document_and_media_previews() {
+        let bytes = build_docx();
+        let mut document_entry = entry(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            None,
+        );
+        document_entry.file_name = "report.docx".to_owned();
+        document_entry.size_bytes = bytes.len() as u64;
+        let mut calls = 0;
+        let preview = load_preview_with(&document_entry, |offset, limit| {
+            calls += 1;
+            assert_eq!(offset, 0);
+            assert!(limit >= bytes.len() as u64);
+            Ok(chunk_response(&bytes, bytes.len() as u64, None))
+        })
+        .expect("document preview");
+        assert_eq!(calls, 1);
+        match preview {
+            AttachmentPreview::Document {
+                kind,
+                text,
+                page_count,
+                truncated,
+                total_bytes,
+            } => {
+                assert_eq!(kind, "DOCX");
+                assert!(text.contains("附件文档正文"), "{text}");
+                assert_eq!(page_count, None);
+                assert!(!truncated);
+                assert_eq!(total_bytes, bytes.len() as u64);
+            }
+            other => panic!("unexpected preview: {other:?}"),
+        }
+
+        let mut media_entry = entry("video/mp4", None);
+        media_entry.file_name = "clip.mp4".to_owned();
+        media_entry.size_bytes = 2048;
+        let media = load_preview_with(&media_entry, |_, _| {
+            panic!("media preview must not download bytes");
+        })
+        .expect("media preview");
+        match media {
+            AttachmentPreview::Media {
+                kind,
+                mime,
+                total_bytes,
+            } => {
+                assert_eq!(kind, "视频");
+                assert_eq!(mime, "video/mp4");
+                assert_eq!(total_bytes, 2048);
             }
             other => panic!("unexpected preview: {other:?}"),
         }

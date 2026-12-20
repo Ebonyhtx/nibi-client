@@ -27,7 +27,13 @@ impl NibiDesktopApp {
                 .spawn(async move {
                     let status = git::load_status(&workspace)?;
                     let branches = git::load_branches(&workspace).unwrap_or_default();
-                    Ok::<_, String>((status, branches))
+                    let (log, _has_more) = git::load_commit_graph(&workspace, 30, 0)
+                        .unwrap_or_else(|_| (Vec::new(), false));
+                    let comparison = git::load_comparison(&workspace).ok().flatten();
+                    let checkpoints = git_checkpoint::GitCheckpointService::open_default()
+                        .and_then(|service| service.list_checkpoints(&workspace))
+                        .unwrap_or_default();
+                    Ok::<_, String>((status, branches, log, comparison, checkpoints))
                 })
                 .await;
             if let Some(entity) = this.upgrade() {
@@ -37,11 +43,23 @@ impl NibiDesktopApp {
                     }
                     app.git_loading = false;
                     match result {
-                        Ok((status, branches)) => {
+                        Ok((status, branches, log, comparison, checkpoints)) => {
                             let selected_still_exists =
-                                app.git_selected.as_ref().is_some_and(|(path, _)| {
-                                    status.changes.iter().any(|change| &change.path == path)
-                                });
+                                app.git_selected
+                                    .as_ref()
+                                    .is_some_and(|(path, mode)| match mode {
+                                        GitDiffMode::Branch => {
+                                            comparison.as_ref().is_some_and(|comparison| {
+                                                comparison
+                                                    .files
+                                                    .iter()
+                                                    .any(|file| &file.path == path)
+                                            })
+                                        }
+                                        _ => {
+                                            status.changes.iter().any(|change| &change.path == path)
+                                        }
+                                    });
                             if !selected_still_exists {
                                 app.git_selected = None;
                                 app.git_diff = None;
@@ -49,11 +67,17 @@ impl NibiDesktopApp {
                             }
                             app.git_status = Some(status);
                             app.git_branches = branches;
+                            app.git_log = log;
+                            app.git_comparison = comparison;
+                            app.git_checkpoints = checkpoints;
                             app.git_error = None;
                         }
                         Err(error) => {
                             app.git_status = None;
                             app.git_branches.clear();
+                            app.git_log.clear();
+                            app.git_comparison = None;
+                            app.git_checkpoints.clear();
                             app.git_error = Some(format!("读取 Git 状态失败：{error}"));
                         }
                     }
@@ -180,7 +204,12 @@ impl NibiDesktopApp {
     ) {
         let workspace = self.workspace.clone();
         let workspace_for_check = workspace.clone();
-        let selected = (change.path.clone(), staged);
+        let mode = if staged {
+            GitDiffMode::Staged
+        } else {
+            GitDiffMode::Unstaged
+        };
+        let selected = (change.path.clone(), mode);
         self.git_selected = Some(selected.clone());
         self.git_diff = None;
         self.git_diff_error = None;
@@ -333,6 +362,334 @@ impl NibiDesktopApp {
                     cx.notify();
                 })
                 .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn git_select_compare_diff(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(base_ref) = self
+            .git_comparison
+            .as_ref()
+            .map(|comparison| comparison.base_ref.clone())
+        else {
+            self.git_error = Some("尚未读取分支比较信息。".to_owned());
+            cx.notify();
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        let selected = (path.clone(), GitDiffMode::Branch);
+        self.git_selected = Some(selected.clone());
+        self.git_diff = None;
+        self.git_diff_error = None;
+        self.git_diff_loading = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::load_branch_diff(&workspace, &base_ref, &path) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check
+                        || app.git_selected.as_ref() != Some(&selected)
+                    {
+                        return;
+                    }
+                    app.git_diff_loading = false;
+                    match result {
+                        Ok(diff) => {
+                            app.git_diff = Some(diff);
+                            app.git_diff_error = None;
+                        }
+                        Err(error) => {
+                            app.git_diff = None;
+                            app.git_diff_error = Some(format!("读取分支比较差异失败：{error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn git_discard(
+        &mut self,
+        change: git::GitChange,
+        staged: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        let display_path = change.display_path();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::discard(&workspace, &change, staged) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(()) => {
+                            app.git_discard_confirm = None;
+                            app.git_notice = Some(format!("已丢弃更改：{display_path}"));
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("丢弃更改失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn git_push(&mut self, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::push(&workspace) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(summary) => {
+                            app.git_notice = Some(summary);
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("推送失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn git_pull(&mut self, cx: &mut Context<Self>) {
+        if self.git_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { git::pull(&workspace) })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_busy = false;
+                    match result {
+                        Ok(summary) => {
+                            app.git_notice = Some(summary);
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(error);
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn git_create_checkpoint(&mut self, cx: &mut Context<Self>) {
+        if self.git_checkpoint_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_checkpoint_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let service = git_checkpoint::GitCheckpointService::open_default()?;
+                    service.create_checkpoint(&workspace)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_checkpoint_busy = false;
+                    match result {
+                        Ok(_) => {
+                            app.git_notice = Some("已创建 Git 检查点。".to_owned());
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("创建检查点失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn git_restore_checkpoint(
+        &mut self,
+        checkpoint_id: String,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.git_checkpoint_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        let checkpoint_for_check = checkpoint_id.clone();
+        self.git_checkpoint_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let service = git_checkpoint::GitCheckpointService::open_default()?;
+                    service.restore_to_checkpoint(&workspace, &checkpoint_id, force)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_checkpoint_busy = false;
+                    match result {
+                        Ok(outcome) if outcome.success => {
+                            app.git_checkpoint_restore_confirm = None;
+                            app.git_checkpoint_force_target = None;
+                            app.git_checkpoint_delete_confirm = None;
+                            app.git_notice = Some(if outcome.restored_paths.is_empty() {
+                                "当前工作区已是该检查点状态。".to_owned()
+                            } else {
+                                format!("已恢复 {} 个文件到检查点。", outcome.restored_paths.len())
+                            });
+                            app.refresh_git(cx);
+                        }
+                        Ok(outcome) => {
+                            let summary = outcome
+                                .conflicts
+                                .iter()
+                                .map(|conflict| {
+                                    format!(
+                                        "{}（{}）",
+                                        conflict.workspace_relative_path,
+                                        conflict.reason.label()
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join("、");
+                            app.git_checkpoint_restore_confirm = None;
+                            app.git_checkpoint_force_target = if force {
+                                None
+                            } else {
+                                Some(checkpoint_for_check.clone())
+                            };
+                            app.git_error =
+                                Some(format!("恢复检查点存在冲突，未修改文件：{summary}"));
+                            cx.notify();
+                        }
+                        Err(error) => {
+                            app.git_checkpoint_force_target = None;
+                            app.git_error = Some(format!("恢复检查点失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn git_delete_checkpoint(
+        &mut self,
+        checkpoint_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.git_checkpoint_busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let workspace_for_check = workspace.clone();
+        self.git_checkpoint_busy = true;
+        self.git_notice = None;
+        self.git_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let service = git_checkpoint::GitCheckpointService::open_default()?;
+                    service.delete_checkpoint(&workspace, &checkpoint_id)
+                })
+                .await;
+            if let Some(entity) = this.upgrade() {
+                entity.update(cx, |app, cx| {
+                    if app.workspace != workspace_for_check {
+                        return;
+                    }
+                    app.git_checkpoint_busy = false;
+                    match result {
+                        Ok(()) => {
+                            app.git_checkpoint_delete_confirm = None;
+                            app.git_notice = Some("已删除检查点。".to_owned());
+                            app.refresh_git(cx);
+                        }
+                        Err(error) => {
+                            app.git_error = Some(format!("删除检查点失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
         })
         .detach();
         cx.notify();
