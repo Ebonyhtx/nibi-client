@@ -30,6 +30,7 @@ impl NibiDesktopApp {
         self.workflow_detail_busy = false;
         self.workflow_delete_confirm = false;
         self.workflow_meta_editing = false;
+        self.workflow_debug_run_id = None;
         self.workflow_run_busy = false;
         self.workflow_run_notice = None;
         self.reset_workflow_save();
@@ -1422,6 +1423,19 @@ impl NibiDesktopApp {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_workflow_debugger(
+        &mut self,
+        run_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workflow_debug_run_id.as_deref() == Some(run_id.as_str()) {
+            self.workflow_debug_run_id = None;
+        } else {
+            self.workflow_debug_run_id = Some(run_id);
+        }
         cx.notify();
     }
 

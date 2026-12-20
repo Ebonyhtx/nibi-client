@@ -576,6 +576,7 @@ impl NibiDesktopApp {
         self.workflow_scope = WorkflowScope::Project;
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
+        self.workflow_debug_run_id = None;
         self.reset_workflow_events();
         self.reset_workflow_detail();
         self.reset_storage_panel();
@@ -890,6 +891,7 @@ impl NibiDesktopApp {
         self.workflow_scope = WorkflowScope::Project;
         self.workflow_list = WorkflowList::default();
         self.workflow_runs = WorkflowRuns::default();
+        self.workflow_debug_run_id = None;
         self.reset_workflow_events();
         self.reset_workflow_detail();
         self.provider_loading = false;

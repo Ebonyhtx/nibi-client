@@ -6869,6 +6869,19 @@ impl Render for NibiDesktopApp {
                         .conversation_state
                         .workflow_run_live(&run.run_id)
                         .cloned();
+                    let live_debugger = live_run.as_ref().map(parse_live_workflow_debugger);
+                    let showing_debugger = self.workflow_debug_run_id.as_deref()
+                        == Some(run.run_id.as_str())
+                        && live_debugger.is_some();
+                    if let Some(debug) = &live_debugger {
+                        if debug.pending_question_count() > 0 {
+                            meta_parts
+                                .push(format!("{} 个待答问题", debug.pending_question_count()));
+                        }
+                        if debug.waiting_hole_count() > 0 {
+                            meta_parts.push(format!("{} 处留白待补全", debug.waiting_hole_count()));
+                        }
+                    }
                     let configurable = live_run.as_ref().is_some_and(|live| {
                         match live["status"].as_str().unwrap_or_default() {
                             "pending" | "running" | "errored" => true,
@@ -6932,6 +6945,23 @@ impl Render for NibiDesktopApp {
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_workflow_save(&save_run.clone(), window, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    if live_debugger.is_some() {
+                        let debug_id = run.run_id.clone();
+                        head.push(
+                            Button::new(format!("workflow-run-debug-{}", run.run_id))
+                                .ghost()
+                                .compact()
+                                .label(if showing_debugger {
+                                    "收起调试"
+                                } else {
+                                    "调试"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_workflow_debugger(debug_id.clone(), cx);
                                 }))
                                 .into_any_element(),
                         );
@@ -7046,6 +7076,9 @@ impl Render for NibiDesktopApp {
                             )
                             .into_any_element(),
                     );
+                    if showing_debugger && let Some(debug) = live_debugger.as_ref() {
+                        sections.push(render_workflow_debugger_panel(debug, palette));
+                    }
                     if showing_save {
                         let project_scope = self.workflow_save_scope == "project";
                         let mut save_form = v_flex()
@@ -8637,7 +8670,14 @@ impl Render for NibiDesktopApp {
                     {
                         panel = panel.child(div().text_size(ui_px(12.)).child(summary.to_owned()));
                     }
-                    if let Some(detail) = format_permission_detail(&payload["detail"]) {
+                    let workflow_detail =
+                        crate::workflow_transcript::format_workflow_permission_detail(
+                            tool,
+                            &payload["detail"],
+                        );
+                    if let Some(detail) =
+                        workflow_detail.or_else(|| format_permission_detail(&payload["detail"]))
+                    {
                         panel = panel.child(
                             div()
                                 .text_size(ui_px(11.))
@@ -12747,4 +12787,272 @@ fn format_relative_age(timestamp_ms: u64, now_ms: u64) -> String {
     } else {
         format!("{} 天前", elapsed_seconds / 86_400)
     }
+}
+
+fn render_workflow_debugger_panel(
+    debug: &crate::workflows::WorkflowLiveDebugger,
+    palette: theme::Palette,
+) -> AnyElement {
+    let mut lines: Vec<AnyElement> = Vec::new();
+    let mut summary = format!(
+        "状态：{}{} · 已用 {} tokens · {} 步",
+        debug.status_label(),
+        debug
+            .stop_reason
+            .as_deref()
+            .map(|reason| format!(
+                "（{}）",
+                crate::workflows::workflow_stop_reason_label(reason)
+            ))
+            .unwrap_or_default(),
+        debug.spent_tokens,
+        debug.nodes_used
+    );
+    if let Some(limit) = debug.concurrency_limit {
+        summary.push_str(&format!(" · 并发上限 {limit}"));
+    }
+    if let Some(ceiling) = debug.concurrency_ceiling {
+        summary.push_str(&format!(" · 默认并发 {ceiling}"));
+    }
+    if let Some(model) = &debug.subagent_model {
+        summary.push_str(&format!(" · 子代理模型 {model}"));
+    }
+    if debug.resumable {
+        summary.push_str(" · 可恢复");
+    }
+    lines.push(
+        div()
+            .text_size(ui_px(11.))
+            .font_bold()
+            .child("实时调试器")
+            .into_any_element(),
+    );
+    lines.push(
+        div()
+            .text_size(ui_px(11.))
+            .child(summary)
+            .into_any_element(),
+    );
+    if let Some(resumed_from) = &debug.resumed_from {
+        lines.push(
+            div()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(format!("修订自：{resumed_from}"))
+                .into_any_element(),
+        );
+    }
+    if let Some(superseded_by) = &debug.superseded_by {
+        lines.push(
+            div()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(format!("已被替代：{superseded_by}"))
+                .into_any_element(),
+        );
+    }
+    if let Some(error) = &debug.error {
+        lines.push(
+            div()
+                .text_size(ui_px(11.))
+                .text_color(rgb(palette.error))
+                .child(format!("错误：{error}"))
+                .into_any_element(),
+        );
+    }
+    if let Some(result) = &debug.result_preview {
+        lines.push(
+            div()
+                .text_size(ui_px(11.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(format!("结果预览：{}", truncate_chars(result, 300)))
+                .into_any_element(),
+        );
+    }
+    if !debug.declared_phases.is_empty() || !debug.phases.is_empty() {
+        let mut phase_lines: Vec<AnyElement> = Vec::new();
+        let mut emitted: Vec<String> = Vec::new();
+        for declared in &debug.declared_phases {
+            let rounds = debug
+                .phases
+                .iter()
+                .find(|phase| phase.name == *declared)
+                .map(|phase| phase.rounds);
+            let mut text = match rounds {
+                Some(rounds) => format!("- {declared} · {rounds} 轮"),
+                None => format!("- {declared} · 未进入"),
+            };
+            if debug.current_phase.as_deref() == Some(declared.as_str()) {
+                text.push_str(" · 当前");
+            }
+            emitted.push(declared.clone());
+            phase_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
+        }
+        for phase in &debug.phases {
+            if emitted.contains(&phase.name) {
+                continue;
+            }
+            let mut text = format!("- {} · {} 轮", phase.name, phase.rounds);
+            if debug.current_phase.as_deref() == Some(phase.name.as_str()) {
+                text.push_str(" · 当前");
+            }
+            phase_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
+        }
+        lines.push(
+            div()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child("阶段")
+                .into_any_element(),
+        );
+        lines.push(v_flex().gap_0p5().children(phase_lines).into_any_element());
+    }
+    if !debug.questions.is_empty() {
+        let mut question_lines: Vec<AnyElement> = Vec::new();
+        for question in &debug.questions {
+            let mut text = match &question.actor {
+                Some(actor) => format!("- {actor}: {}", truncate_chars(&question.question, 160)),
+                None => format!("- {}", truncate_chars(&question.question, 160)),
+            };
+            if let Some(context) = &question.context {
+                text.push_str(&format!("（{}）", truncate_chars(context, 120)));
+            }
+            text.push_str(&format!(" · {}", question.qid));
+            question_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
+        }
+        lines.push(
+            div()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(format!("待答问题（{}）", debug.questions.len()))
+                .into_any_element(),
+        );
+        lines.push(
+            v_flex()
+                .gap_0p5()
+                .children(question_lines)
+                .into_any_element(),
+        );
+    }
+    if !debug.holes.is_empty() {
+        let mut hole_lines: Vec<AnyElement> = Vec::new();
+        for hole in &debug.holes {
+            let mut text = format!(
+                "- {}（{}）· {} · {}@{}",
+                hole.name,
+                hole.kind.as_deref().unwrap_or("hole"),
+                hole.state_label(),
+                hole.site_id,
+                hole.ordinal
+            );
+            if let Some(prompt) = &hole.prompt {
+                text.push_str(&format!(" — {}", truncate_chars(prompt, 100)));
+            }
+            hole_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
+        }
+        lines.push(
+            div()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(format!("留白（{}）", debug.holes.len()))
+                .into_any_element(),
+        );
+        lines.push(v_flex().gap_0p5().children(hole_lines).into_any_element());
+    }
+    if !debug.actors.is_empty() {
+        let mut actor_lines: Vec<AnyElement> = Vec::new();
+        for actor in &debug.actors {
+            let mut text = format!(
+                "- {} · {}",
+                actor.label(),
+                if actor.status.is_empty() {
+                    "未知"
+                } else {
+                    actor.status.as_str()
+                }
+            );
+            if let Some(phase) = &actor.phase_name {
+                text.push_str(&format!(" · {phase}"));
+            }
+            if let Some(model) = &actor.model {
+                text.push_str(&format!(" · {model}"));
+            }
+            actor_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
+        }
+        lines.push(
+            div()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(format!("子代理（{}）", debug.actors.len()))
+                .into_any_element(),
+        );
+        lines.push(v_flex().gap_0p5().children(actor_lines).into_any_element());
+    }
+    if !debug.nodes.is_empty() {
+        let mut node_lines: Vec<AnyElement> = Vec::new();
+        for node in debug.nodes.iter().take(24) {
+            let mut text = format!("- {} · {}", node.label(), node.status_label());
+            if let Some(outcome) = node.outcome_label() {
+                text.push_str(&format!("（{outcome}）"));
+            }
+            if node.cached {
+                text.push_str(" · 缓存");
+            }
+            if let Some(phase) = &node.phase_name {
+                text.push_str(&format!(" · {phase}"));
+            }
+            if let Some(last_tool) = &node.last_tool {
+                text.push_str(&format!(" · {last_tool}"));
+            }
+            if let Some(head) = &node.instructions_head {
+                text.push_str(&format!(" · {}", truncate_chars(head, 80)));
+            }
+            node_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
+        }
+        if debug.nodes.len() > 24 {
+            node_lines.push(
+                div()
+                    .text_size(ui_px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(format!("…其余 {} 个步骤", debug.nodes.len() - 24))
+                    .into_any_element(),
+            );
+        }
+        lines.push(
+            div()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(format!("步骤（{}）", debug.nodes.len()))
+                .into_any_element(),
+        );
+        lines.push(v_flex().gap_0p5().children(node_lines).into_any_element());
+    }
+    if debug.reports_count > 0 || debug.artifacts_count > 0 || debug.truncated {
+        let mut footer = Vec::new();
+        if debug.reports_count > 0 {
+            footer.push(format!("报告 {} 条", debug.reports_count));
+        }
+        if debug.artifacts_count > 0 {
+            footer.push(format!("产物 {} 件", debug.artifacts_count));
+        }
+        if debug.truncated {
+            footer.push("状态已截断，完整事实见事件日志".to_owned());
+        }
+        lines.push(
+            div()
+                .text_size(ui_px(10.))
+                .text_color(rgb(palette.ink_subtle))
+                .child(footer.join(" · "))
+                .into_any_element(),
+        );
+    }
+    v_flex()
+        .gap_1()
+        .p_2()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.paper))
+        .children(lines)
+        .into_any_element()
 }

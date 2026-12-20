@@ -180,6 +180,7 @@ impl KernelClient {
     ) -> Result<Arc<Self>, String> {
         let mut command = Command::new(binary);
         crate::paths::apply_child_env(&mut command);
+        crate::dwf_sidecar::apply_child_env(&mut command);
         crate::network::apply_child_network_env(&mut command);
         crate::platform::hide_console(&mut command);
         let mut child = command

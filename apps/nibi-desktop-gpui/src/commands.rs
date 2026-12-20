@@ -272,4 +272,29 @@ mod tests {
         assert_eq!(parse_visible_slash_command("/custom arg", false), None);
         assert_eq!(parse_visible_slash_command("hello /goal x", false), None);
     }
+    #[test]
+    fn workflow_slash_command_is_presented_and_passed_through_to_kernel() {
+        let commands = parse_slash_commands(&json!({
+            "slashCommands": [{
+                "name": "workflow",
+                "description": "Design and launch a dynamic workflow for a task.",
+                "inputHint": "/workflow [what the workflow should accomplish]",
+                "source": "builtin"
+            }]
+        }));
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "workflow");
+        assert_eq!(
+            commands[0].input_hint.as_deref(),
+            Some("/workflow [what the workflow should accomplish]")
+        );
+        assert_eq!(filter_slash_commands(&commands, "wo").len(), 1);
+        // `/workflow` 的展开（dynamic-workflows skill 前言 + CreateWorkflow 提示）由内核
+        // session 斜杠管线负责；原生壳不能本地拦截或改写，否则等待确认/队列逻辑会绕过内核展开。
+        assert_eq!(
+            parse_visible_slash_command("/workflow ship it", false),
+            None
+        );
+        assert_eq!(parse_visible_slash_command("/workflow", false), None);
+    }
 }

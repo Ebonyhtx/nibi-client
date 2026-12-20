@@ -85,10 +85,10 @@ use crate::workflows::{
     SavedWorkflowArgField, SavedWorkflowArgType, SavedWorkflowDetail, WorkflowArtifact,
     WorkflowList, WorkflowNodeResult, WorkflowRunEntry, WorkflowRunEvents, WorkflowRunWorkspace,
     WorkflowRuns, WorkflowScope, build_saved_workflow_arg_fields, check_workflow_ok,
-    collect_saved_workflow_args, format_relative_time, parse_saved_workflow_args_json,
-    parse_saved_workflow_detail, parse_workflow_artifacts, parse_workflow_list,
-    parse_workflow_node_result, parse_workflow_run_events, parse_workflow_run_workspace,
-    parse_workflow_runs, saved_workflow_args_to_json,
+    collect_saved_workflow_args, format_relative_time, parse_live_workflow_debugger,
+    parse_saved_workflow_args_json, parse_saved_workflow_detail, parse_workflow_artifacts,
+    parse_workflow_list, parse_workflow_node_result, parse_workflow_run_events,
+    parse_workflow_run_workspace, parse_workflow_runs, saved_workflow_args_to_json,
 };
 use crate::workspace;
 use crate::worktree::{

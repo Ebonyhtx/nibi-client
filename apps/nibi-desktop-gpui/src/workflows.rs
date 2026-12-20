@@ -136,27 +136,12 @@ impl WorkflowRunEntry {
     }
 
     pub fn status_label(&self) -> &str {
-        match self.status.as_str() {
-            "pending" => "排队中",
-            "running" => "运行中",
-            "completed" => "已完成",
-            "errored" => "出错",
-            "stopped" => "已停止",
-            other if !other.is_empty() => other,
-            _ => "未知",
-        }
+        workflow_run_status_label(&self.status)
     }
 
     pub fn stop_label(&self) -> Option<&str> {
         let reason = self.stop_reason.as_deref()?;
-        Some(match reason {
-            "user" => "用户停止",
-            "model" => "模型停止",
-            "provider" => "接口错误",
-            "interrupted" => "被中断",
-            "superseded" => "被替代",
-            other => other,
-        })
+        Some(workflow_stop_reason_label(reason))
     }
 }
 
@@ -1096,6 +1081,323 @@ pub fn collect_saved_workflow_args(
     }
 }
 
+pub fn workflow_stop_reason_label(reason: &str) -> &str {
+    match reason {
+        "user" => "用户停止",
+        "model" => "模型停止",
+        "provider" => "接口错误",
+        "interrupted" => "被中断",
+        "superseded" => "被替代",
+        other => other,
+    }
+}
+
+pub fn workflow_run_status_label(status: &str) -> &str {
+    match status {
+        "pending" => "排队中",
+        "running" => "运行中",
+        "completed" => "已完成",
+        "errored" => "出错",
+        "stopped" => "已停止",
+        other if !other.is_empty() => other,
+        _ => "未知",
+    }
+}
+
+/// `workflowRuns` 实时投影里的调试视图（W2-05 debugger）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkflowLiveDebugger {
+    pub run_id: String,
+    pub status: String,
+    pub stop_reason: Option<String>,
+    pub resumable: bool,
+    pub error: Option<String>,
+    pub result_preview: Option<String>,
+    pub resumed_from: Option<String>,
+    pub superseded_by: Option<String>,
+    pub spent_tokens: u64,
+    pub nodes_used: u64,
+    pub concurrency_limit: Option<u64>,
+    pub concurrency_ceiling: Option<u64>,
+    pub subagent_model: Option<String>,
+    pub current_phase: Option<String>,
+    pub phases: Vec<WorkflowLivePhase>,
+    pub declared_phases: Vec<String>,
+    pub actors: Vec<WorkflowLiveActor>,
+    pub nodes: Vec<WorkflowLiveNode>,
+    pub questions: Vec<WorkflowLiveQuestion>,
+    pub holes: Vec<WorkflowLiveHole>,
+    pub reports_count: usize,
+    pub artifacts_count: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowLivePhase {
+    pub name: String,
+    pub rounds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowLiveActor {
+    pub site_id: String,
+    pub ordinal: u64,
+    pub name: Option<String>,
+    pub status: String,
+    pub phase_name: Option<String>,
+    pub model: Option<String>,
+    pub session_id: Option<String>,
+}
+
+impl WorkflowLiveActor {
+    pub fn label(&self) -> String {
+        self.name
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| format!("{}@{}", self.site_id, self.ordinal))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowLiveNode {
+    pub site_id: String,
+    pub ordinal: u64,
+    pub kind: Option<String>,
+    pub phase: String,
+    pub outcome: Option<String>,
+    pub cached: bool,
+    pub actor_site_id: Option<String>,
+    pub actor_ordinal: Option<u64>,
+    pub phase_name: Option<String>,
+    pub instructions_head: Option<String>,
+    pub turn: Option<u64>,
+    pub tool_calls: Option<u64>,
+    pub last_tool: Option<String>,
+}
+
+impl WorkflowLiveNode {
+    pub fn label(&self) -> String {
+        format!("{}@{}", self.site_id, self.ordinal)
+    }
+
+    pub fn status_label(&self) -> &str {
+        match self.phase.as_str() {
+            "queued" => "排队",
+            "dispatched" => "派发",
+            "executing" => "执行中",
+            "waiting" => "等待",
+            "repairing" => "修复中",
+            "nudged" => "已催促",
+            "settled" => "已结算",
+            other if !other.is_empty() => other,
+            _ => "未知",
+        }
+    }
+
+    pub fn outcome_label(&self) -> Option<&str> {
+        self.outcome.as_deref().map(|outcome| match outcome {
+            "ok" => "成功",
+            "failed" => "失败",
+            "cancelled" => "已取消",
+            other => other,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowLiveQuestion {
+    pub qid: String,
+    pub actor: Option<String>,
+    pub question: String,
+    pub context: Option<String>,
+    pub asked_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowLiveHole {
+    pub site_id: String,
+    pub ordinal: u64,
+    pub name: String,
+    pub kind: Option<String>,
+    pub prompt: Option<String>,
+    pub state: String,
+    pub since: Option<u64>,
+    pub filled_by: Option<String>,
+}
+
+impl WorkflowLiveHole {
+    pub fn state_label(&self) -> &str {
+        match self.state.as_str() {
+            "waiting" => "等待补全",
+            "filled" => "已补全",
+            other if !other.is_empty() => other,
+            _ => "未知",
+        }
+    }
+}
+
+pub fn parse_live_workflow_debugger(run: &Value) -> WorkflowLiveDebugger {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let concurrency = run.get("concurrency").filter(|value| value.is_object());
+    WorkflowLiveDebugger {
+        run_id: text(&run["runId"]).unwrap_or_default(),
+        status: text(&run["status"]).unwrap_or_default(),
+        stop_reason: text(&run["stopReason"]),
+        resumable: run["resumable"].as_bool() == Some(true),
+        error: text(&run["error"]),
+        result_preview: text(&run["resultPreview"]),
+        resumed_from: text(&run["resumedFrom"]),
+        superseded_by: text(&run["supersededBy"]),
+        spent_tokens: run["usage"]["spentTokens"].as_u64().unwrap_or(0),
+        nodes_used: run["usage"]["nodesUsed"].as_u64().unwrap_or(0),
+        concurrency_limit: concurrency.and_then(|value| value["limit"].as_u64()),
+        concurrency_ceiling: run["concurrencyCeiling"].as_u64(),
+        subagent_model: text(&run["subagentModel"]),
+        current_phase: text(&run["currentPhase"]),
+        phases: run["phases"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let name = text(&item["name"])?;
+                        Some(WorkflowLivePhase {
+                            name,
+                            rounds: item["rounds"].as_u64().unwrap_or(0),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        declared_phases: run["phaseNames"]
+            .as_array()
+            .map(|items| items.iter().filter_map(&text).collect())
+            .unwrap_or_default(),
+        actors: run["actors"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let site_id = text(&item["siteId"])?;
+                        let ordinal = item["ordinal"].as_u64().unwrap_or(0);
+                        Some(WorkflowLiveActor {
+                            site_id,
+                            ordinal,
+                            name: text(&item["name"]),
+                            status: text(&item["status"]).unwrap_or_default(),
+                            phase_name: text(&item["phaseName"]),
+                            model: text(&item["model"]),
+                            session_id: text(&item["sessionId"]),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        nodes: run["nodes"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let site_id = text(&item["siteId"])?;
+                        let ordinal = item["ordinal"].as_u64().unwrap_or(0);
+                        Some(WorkflowLiveNode {
+                            site_id,
+                            ordinal,
+                            kind: text(&item["kind"]),
+                            phase: text(&item["phase"]).unwrap_or_default(),
+                            outcome: text(&item["outcome"]),
+                            cached: item["cached"].as_bool() == Some(true),
+                            actor_site_id: text(&item["actorSiteId"]),
+                            actor_ordinal: item["actorOrdinal"].as_u64(),
+                            phase_name: text(&item["phaseName"]),
+                            instructions_head: text(&item["instructionsHead"]),
+                            turn: item["turn"].as_u64(),
+                            tool_calls: item["toolCalls"].as_u64(),
+                            last_tool: item["lastTool"]["name"].as_str().map(|name| {
+                                match item["lastTool"]["target"].as_str() {
+                                    Some(target) if !target.trim().is_empty() => {
+                                        format!("{name} {target}")
+                                    }
+                                    _ => name.to_owned(),
+                                }
+                            }),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        questions: run["pendingQuestions"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let qid = text(&item["qid"])?;
+                        let question = text(&item["question"])?;
+                        Some(WorkflowLiveQuestion {
+                            qid,
+                            actor: text(&item["actorName"]),
+                            question,
+                            context: text(&item["context"]),
+                            asked_at: item["askedAt"].as_u64(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        holes: run["holes"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let site_id = text(&item["siteId"])?;
+                        let name = text(&item["name"])?;
+                        Some(WorkflowLiveHole {
+                            site_id,
+                            ordinal: item["ordinal"].as_u64().unwrap_or(0),
+                            name,
+                            kind: text(&item["type"]),
+                            prompt: text(&item["prompt"]),
+                            state: text(&item["state"]).unwrap_or_default(),
+                            since: item["since"].as_u64(),
+                            filled_by: text(&item["filledBy"]),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        reports_count: run["reports"].as_array().map_or(0, Vec::len),
+        artifacts_count: run["artifacts"].as_array().map_or(0, Vec::len),
+        truncated: run["truncated"].as_bool() == Some(true),
+    }
+}
+
+impl WorkflowLiveDebugger {
+    pub fn pending_question_count(&self) -> usize {
+        self.questions.len()
+    }
+
+    pub fn waiting_hole_count(&self) -> usize {
+        self.holes
+            .iter()
+            .filter(|hole| hole.state == "waiting")
+            .count()
+    }
+
+    pub fn status_label(&self) -> &str {
+        workflow_run_status_label(&self.status)
+    }
+}
+
 pub fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
     if timestamp_ms == 0 {
         return "未知时间".to_owned();
@@ -1571,5 +1873,75 @@ mod tests {
         assert_eq!(args["flag"], json!(true));
         assert_eq!(args["payload"], json!({"a": 1}));
         assert!(args.get("omitted").is_none());
+    }
+    #[test]
+    fn parses_live_workflow_debugger_snapshot() {
+        let debug = super::parse_live_workflow_debugger(&json!({
+            "runId": "run_1",
+            "status": "running",
+            "usage": {"spentTokens": 1200, "nodesUsed": 4},
+            "resumable": true,
+            "concurrency": {"limit": 3},
+            "concurrencyCeiling": 8,
+            "subagentModel": "provider/model$high",
+            "currentPhase": "汇总",
+            "phaseNames": ["收集", "汇总"],
+            "phases": [{"name": "收集", "rounds": 2}, {"name": "汇总", "rounds": 1}],
+            "actors": [
+                {"siteId": "a", "ordinal": 0, "name": "研究员", "status": "running", "phaseName": "收集", "model": "provider/model"},
+                {"siteId": "a", "ordinal": 1, "status": "waiting"}
+            ],
+            "nodes": [
+                {
+                    "siteId": "n1", "ordinal": 0, "kind": "ask", "phase": "executing",
+                    "phaseName": "收集", "actorSiteId": "a", "actorOrdinal": 0,
+                    "turn": 2, "toolCalls": 5, "lastTool": {"name": "Read", "target": "a.ts"},
+                    "instructionsHead": "分析数据"
+                },
+                {
+                    "siteId": "n2", "ordinal": 1, "phase": "settled", "outcome": "ok",
+                    "cached": true, "phaseName": "收集"
+                }
+            ],
+            "pendingQuestions": [
+                {"qid": "q1", "actorName": "研究员", "question": "选哪个源？", "context": "两个候选", "askedAt": 10}
+            ],
+            "holes": [
+                {"siteId": "hole#1", "ordinal": 0, "name": "结论", "type": "string", "prompt": "写结论", "state": "waiting", "since": 20},
+                {"siteId": "hole#2", "ordinal": 0, "name": "摘要", "state": "filled", "filledBy": "main"}
+            ],
+            "reports": [{"siteId": "r", "ordinal": 0, "preview": "发现"}],
+            "artifacts": [{"id": "art1"}],
+            "truncated": true
+        }));
+        assert_eq!(debug.status_label(), "运行中");
+        assert_eq!(debug.spent_tokens, 1200);
+        assert_eq!(debug.nodes_used, 4);
+        assert_eq!(debug.concurrency_limit, Some(3));
+        assert_eq!(debug.concurrency_ceiling, Some(8));
+        assert_eq!(debug.subagent_model.as_deref(), Some("provider/model$high"));
+        assert_eq!(debug.current_phase.as_deref(), Some("汇总"));
+        assert_eq!(debug.phases.len(), 2);
+        assert_eq!(debug.actors[0].label(), "研究员");
+        assert_eq!(debug.actors[1].label(), "a@1");
+        assert_eq!(debug.nodes[0].status_label(), "执行中");
+        assert_eq!(debug.nodes[0].label(), "n1@0");
+        assert_eq!(debug.nodes[0].last_tool.as_deref(), Some("Read a.ts"));
+        assert_eq!(debug.nodes[1].outcome_label(), Some("成功"));
+        assert!(debug.nodes[1].cached);
+        assert_eq!(debug.pending_question_count(), 1);
+        assert_eq!(debug.questions[0].qid, "q1");
+        assert_eq!(debug.questions[0].actor.as_deref(), Some("研究员"));
+        assert_eq!(debug.waiting_hole_count(), 1);
+        assert_eq!(debug.holes[0].state_label(), "等待补全");
+        assert_eq!(debug.holes[1].state_label(), "已补全");
+        assert_eq!(debug.reports_count, 1);
+        assert_eq!(debug.artifacts_count, 1);
+        assert!(debug.truncated);
+        assert!(
+            super::parse_live_workflow_debugger(&json!({}))
+                .actors
+                .is_empty()
+        );
     }
 }

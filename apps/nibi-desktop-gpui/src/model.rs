@@ -986,6 +986,9 @@ impl ConversationState {
                         changed |= appended;
                     }
                 }
+                "workflowRun.updated" | "workflowRun.removed" => {
+                    changed |= self.apply_workflow_run_delta(delta);
+                }
                 "state.updated" => {
                     let patch = &delta["patch"];
                     if let Some(revision) = patch["revision"].as_u64() {
@@ -1057,6 +1060,108 @@ impl ConversationState {
                 }
                 _ => {}
             }
+        }
+        changed
+    }
+
+    /// 应用 `workflowRun.updated` / `workflowRun.removed` 增量（契约见
+    /// `packages/shared/src/nibi-protocol-v4/workflow-runs-delta.ts`）：
+    /// 容器 `revision` 取 max；未知 run 仅在 header 完整时出生；施加序 header → 删除 → upsert；
+    /// 客户端绝不自行施加上界。Rust 内核当前整键发 `state.updated`，这里为协议双端对齐与
+    /// 未来切增量保留同口径消费。
+    fn apply_workflow_run_delta(&mut self, delta: &Value) -> bool {
+        let Some(run_id) = delta["runId"].as_str().filter(|id| !id.is_empty()) else {
+            return false;
+        };
+        if !self.workflow_runs.is_object() {
+            self.workflow_runs = serde_json::json!({"revision": 0, "runs": []});
+        }
+        let previous_revision = self.workflow_runs["revision"].as_u64().unwrap_or(0);
+        let revision = delta["revision"].as_u64().unwrap_or(previous_revision);
+        let mut changed = revision != previous_revision;
+        if let Some(object) = self.workflow_runs.as_object_mut() {
+            object.insert(
+                "revision".into(),
+                serde_json::json!(revision.max(previous_revision)),
+            );
+            if !object.get("runs").is_some_and(Value::is_array) {
+                object.insert("runs".into(), serde_json::json!([]));
+            }
+        }
+        let runs = self.workflow_runs["runs"]
+            .as_array_mut()
+            .expect("runs array initialized above");
+        match delta["op"].as_str().unwrap_or_default() {
+            "workflowRun.removed" => {
+                let before = runs.len();
+                runs.retain(|run| run["runId"].as_str() != Some(run_id));
+                changed |= runs.len() != before;
+            }
+            "workflowRun.updated" => {
+                let patch = delta["run"].as_object();
+                let existing_index = runs
+                    .iter()
+                    .position(|run| run["runId"].as_str() == Some(run_id));
+                let Some(index) = existing_index else {
+                    let complete = patch.is_some_and(|patch| {
+                        ["runId", "status", "usage", "lastEventSequence"]
+                            .iter()
+                            .all(|key| patch.get(*key).is_some_and(|value| !value.is_null()))
+                    });
+                    if !complete {
+                        return changed;
+                    }
+                    let mut born = patch.cloned().unwrap_or_default();
+                    born.insert("runId".into(), serde_json::json!(run_id));
+                    let actors = delta["actors"].as_array().cloned().unwrap_or_default();
+                    let nodes = delta["nodes"].as_array().cloned().unwrap_or_default();
+                    born.insert("actors".into(), Value::Array(actors));
+                    born.insert("nodes".into(), Value::Array(nodes));
+                    runs.push(Value::Object(born));
+                    return true;
+                };
+                let Some(run) = runs.get_mut(index).and_then(Value::as_object_mut) else {
+                    return changed;
+                };
+                if let Some(patch) = patch {
+                    for (key, value) in patch {
+                        run.insert(key.clone(), value.clone());
+                    }
+                }
+                if let Some(cleared) = delta["cleared"].as_array() {
+                    for key in cleared.iter().filter_map(Value::as_str) {
+                        run.remove(key);
+                    }
+                }
+                let actors = run
+                    .get("actors")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let actors = remove_workflow_run_entries(actors, delta["removedActors"].as_array());
+                let actors = match delta["actors"].as_array() {
+                    Some(incoming) if !incoming.is_empty() => {
+                        upsert_workflow_run_entries(actors, incoming)
+                    }
+                    _ => actors,
+                };
+                let nodes = run
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let nodes = remove_workflow_run_entries(nodes, delta["removedNodes"].as_array());
+                let nodes = match delta["nodes"].as_array() {
+                    Some(incoming) if !incoming.is_empty() => {
+                        upsert_workflow_run_entries(nodes, incoming)
+                    }
+                    _ => nodes,
+                };
+                run.insert("actors".into(), Value::Array(actors));
+                run.insert("nodes".into(), Value::Array(nodes));
+                changed = true;
+            }
+            _ => {}
         }
         changed
     }
@@ -1701,7 +1806,52 @@ impl ConversationState {
     }
 }
 
+fn workflow_run_entry_id(value: &Value) -> Option<(String, u64)> {
+    let site_id = value["siteId"].as_str()?.to_owned();
+    let ordinal = value["ordinal"].as_u64()?;
+    Some((site_id, ordinal))
+}
+
+fn remove_workflow_run_entries(current: Vec<Value>, removed: Option<&Vec<Value>>) -> Vec<Value> {
+    let Some(removed) = removed.filter(|removed| !removed.is_empty()) else {
+        return current;
+    };
+    let dropped: std::collections::HashSet<(String, u64)> =
+        removed.iter().filter_map(workflow_run_entry_id).collect();
+    if dropped.is_empty() {
+        return current;
+    }
+    current
+        .into_iter()
+        .filter(|entry| workflow_run_entry_id(entry).is_none_or(|key| !dropped.contains(&key)))
+        .collect()
+}
+
+fn upsert_workflow_run_entries(current: Vec<Value>, incoming: &[Value]) -> Vec<Value> {
+    let mut next = current;
+    let mut index_by_key: std::collections::HashMap<(String, u64), usize> = next
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| workflow_run_entry_id(entry).map(|key| (key, index)))
+        .collect();
+    for entry in incoming {
+        let Some(key) = workflow_run_entry_id(entry) else {
+            continue;
+        };
+        if let Some(index) = index_by_key.get(&key).copied() {
+            next[index] = entry.clone();
+        } else {
+            index_by_key.insert(key, next.len());
+            next.push(entry.clone());
+        }
+    }
+    next
+}
+
 fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
+    if let Some(rendered) = crate::workflow_transcript::render_workflow_row(row) {
+        return rendered;
+    }
     let mut out = String::new();
     match row["kind"].as_str().unwrap_or_default() {
         "userInput" => {
@@ -2080,13 +2230,13 @@ fn append_to_field(container: &mut Value, field: &str, append: &str) -> bool {
     true
 }
 
-fn tool_output_text(row: &Value) -> Option<&str> {
+pub(crate) fn tool_output_text(row: &Value) -> Option<&str> {
     row["output"]["text"]
         .as_str()
         .or_else(|| row["outputPreview"]["text"].as_str())
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
+pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
     let mut chars = text.chars();
     let collected: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() {
@@ -3062,6 +3212,104 @@ mod tests {
         ]));
         assert!(!state.workflow_run_resumable("run_1"));
         assert!(state.workflow_run_live("run_2").is_none());
+    }
+
+    #[test]
+    fn applies_workflow_run_updated_and_removed_deltas() {
+        let mut state = ConversationState::default();
+        state.apply_snapshot(&json!({
+            "workflowRuns": {"revision": 1, "runs": [
+                {
+                    "runId": "run_1",
+                    "status": "running",
+                    "error": "old error",
+                    "usage": {"spentTokens": 10, "nodesUsed": 1},
+                    "actors": [
+                        {"siteId": "a", "ordinal": 0, "status": "running"},
+                        {"siteId": "b", "ordinal": 0, "status": "running"}
+                    ],
+                    "nodes": [
+                        {"siteId": "n1", "ordinal": 0, "status": "running"},
+                        {"siteId": "n2", "ordinal": 0, "status": "queued"}
+                    ],
+                    "lastEventSequence": 4
+                }
+            ]}
+        }));
+        // 未知 run + 残缺 header：不出生，但容器 revision 跟上。
+        assert!(state.apply_deltas(&json!([{
+            "op": "workflowRun.updated",
+            "runId": "run_2",
+            "revision": 2,
+            "run": {"runId": "run_2", "status": "running"}
+        }])));
+        assert!(state.workflow_run_live("run_2").is_none());
+        assert_eq!(state.workflow_runs["revision"], json!(2));
+
+        // 未知 run + 完整 header：出生时带 actors/nodes（缺省空表）。
+        assert!(state.apply_deltas(&json!([{
+            "op": "workflowRun.updated",
+            "runId": "run_2",
+            "revision": 3,
+            "run": {
+                "runId": "run_2",
+                "status": "pending",
+                "usage": {"spentTokens": 0, "nodesUsed": 0},
+                "lastEventSequence": 0
+            },
+            "actors": [{"siteId": "b", "ordinal": 0, "status": "pending"}]
+        }])));
+        let born = state.workflow_run_live("run_2").expect("born");
+        assert_eq!(born["nodes"], json!([]));
+        assert_eq!(born["actors"][0]["siteId"], json!("b"));
+
+        // 已有 run：header 按键替换 + cleared 删键 + 先删后 upsert（同键落在表尾）。
+        assert!(state.apply_deltas(&json!([{
+            "op": "workflowRun.updated",
+            "runId": "run_1",
+            "revision": 4,
+            "run": {"status": "completed", "usage": {"spentTokens": 55, "nodesUsed": 3}},
+            "cleared": ["error"],
+            "removedActors": [{"siteId": "a", "ordinal": 0}],
+            "removedNodes": [{"siteId": "n1", "ordinal": 0}],
+            "actors": [
+                {"siteId": "a", "ordinal": 0, "status": "settled"},
+                {"siteId": "c", "ordinal": 1, "status": "running"}
+            ],
+            "nodes": [
+                {"siteId": "n2", "ordinal": 0, "status": "settled"},
+                {"siteId": "n1", "ordinal": 0, "status": "settled"}
+            ]
+        }])));
+        let updated = state.workflow_run_live("run_1").expect("run_1");
+        assert_eq!(updated["status"], json!("completed"));
+        assert_eq!(updated["usage"]["spentTokens"], json!(55));
+        assert!(updated.get("error").is_none());
+        let actors = updated["actors"].as_array().expect("actors");
+        // 未被删除的 b 留在原位；被删后重建的 a 落在表尾，新来的 c 追加其后。
+        assert_eq!(actors.len(), 3);
+        assert_eq!(actors[0]["siteId"], json!("b"));
+        assert_eq!(actors[1]["siteId"], json!("a"));
+        assert_eq!(actors[2]["siteId"], json!("c"));
+        assert_eq!(actors[1]["status"], json!("settled"));
+        let nodes = updated["nodes"].as_array().expect("nodes");
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0]["siteId"], json!("n2"));
+        assert_eq!(nodes[1]["siteId"], json!("n1"));
+
+        // workflowRun.removed：摘掉 run，未知 runId 只抬 revision。
+        assert!(state.apply_deltas(&json!([{
+            "op": "workflowRun.removed",
+            "runId": "run_2",
+            "revision": 5
+        }])));
+        assert!(state.workflow_run_live("run_2").is_none());
+        assert_eq!(state.workflow_runs["revision"], json!(5));
+        assert!(!state.apply_deltas(&json!([{
+            "op": "workflowRun.removed",
+            "runId": "missing",
+            "revision": 5
+        }])));
     }
 
     #[test]
