@@ -1580,6 +1580,8 @@ mod tests {
         );
         assert!(is_executable_file_name(Path::new(if cfg!(windows) {
             "x.exe"
+        } else if cfg!(target_os = "macos") {
+            "x.command"
         } else {
             "x.sh"
         })));
