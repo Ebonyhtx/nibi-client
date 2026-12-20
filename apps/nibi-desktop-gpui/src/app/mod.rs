@@ -149,6 +149,28 @@ const RENDER_COALESCE_DELAY: Duration = Duration::from_millis(16);
 /// 会话区距底部不超过该像素数时视为“贴底”，自动滚动；用户上翻后保持当前位置。
 const SCROLL_BOTTOM_THRESHOLD_PX: f32 = 24.0;
 
+thread_local! {
+    /// 界面字号缩放（以 14px 为 1.0）；渲染前由 `NibiDesktopApp::render` 写入。
+    static UI_FONT_SCALE_BITS: Cell<u32> = const { Cell::new(1.0_f32.to_bits()) };
+    /// 代码字号缩放（以 12px 为 1.0），用于文件预览与 Git 差异等代码视图。
+    static CODE_FONT_SCALE_BITS: Cell<u32> = const { Cell::new(1.0_f32.to_bits()) };
+}
+
+pub(super) fn set_ui_and_code_font_scale(ui_scale: f32, code_scale: f32) {
+    UI_FONT_SCALE_BITS.with(|cell| cell.set(ui_scale.to_bits()));
+    CODE_FONT_SCALE_BITS.with(|cell| cell.set(code_scale.to_bits()));
+}
+
+pub(super) fn ui_px(base: f32) -> Pixels {
+    let scale = UI_FONT_SCALE_BITS.with(|cell| f32::from_bits(cell.get()));
+    px(base * scale)
+}
+
+pub(super) fn code_px(base: f32) -> Pixels {
+    let scale = CODE_FONT_SCALE_BITS.with(|cell| f32::from_bits(cell.get()));
+    px(base * scale)
+}
+
 pub(super) fn scroll_distance_from_bottom(offset_y: f32, max_offset_y: f32) -> f32 {
     (max_offset_y + offset_y).max(0.0)
 }

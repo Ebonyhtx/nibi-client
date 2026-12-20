@@ -273,6 +273,236 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    pub(in crate::app) fn tr(&self, key: &'static str) -> &'static str {
+        crate::i18n::t(self.locale, key)
+    }
+
+    pub(in crate::app) fn trf(&self, key: &'static str, args: &[(&str, &str)]) -> String {
+        crate::i18n::format(self.locale, key, args)
+    }
+
+    pub(in crate::app) fn handle_system_appearance_changed(
+        &mut self,
+        appearance: WindowAppearance,
+        cx: &mut Context<Self>,
+    ) {
+        let dark = matches!(
+            appearance,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        if self.system_dark == dark {
+            return;
+        }
+        self.system_dark = dark;
+        if self.appearance.theme.is_system() {
+            self.theme = self.appearance.theme.resolve(dark);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn cycle_theme_preference(&mut self, cx: &mut Context<Self>) {
+        let next = self.appearance.next_theme();
+        let mut updated = self.appearance.clone();
+        updated.theme = next;
+        match theme::save_appearance(&updated) {
+            Ok(()) => {
+                self.appearance = updated;
+                self.theme = self.appearance.theme.resolve(self.system_dark);
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice =
+                    Some(self.trf("settings.save_theme_failed", &[("error", &error)]));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn cycle_ui_font_size(&mut self, cx: &mut Context<Self>) {
+        let next = self.appearance.next_ui_font_size();
+        let mut updated = self.appearance.clone();
+        updated.ui_font_size_px = next;
+        match theme::save_appearance(&updated) {
+            Ok(()) => {
+                self.appearance = updated;
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice =
+                    Some(self.trf("settings.save_theme_failed", &[("error", &error)]));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn cycle_code_font_size(&mut self, cx: &mut Context<Self>) {
+        let next = self.appearance.next_code_font_size();
+        let mut updated = self.appearance.clone();
+        updated.code_font_size_px = next;
+        match theme::save_appearance(&updated) {
+            Ok(()) => {
+                self.appearance = updated;
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice =
+                    Some(self.trf("settings.save_theme_failed", &[("error", &error)]));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn cycle_locale_preference(&mut self, cx: &mut Context<Self>) {
+        let next = self.settings.locale_preference.next();
+        let resolved = next.resolve(crate::i18n::system_locale());
+        match settings::update_locale(next, resolved) {
+            Ok(_) => {
+                self.settings.locale_preference = next;
+                self.settings.locale = resolved;
+                self.locale = resolved;
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice =
+                    Some(self.trf("settings.save_locale_failed", &[("error", &error)]));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn save_terminal_font(&mut self, cx: &mut Context<Self>) {
+        let value = self.terminal_font_input.read(cx).value().trim().to_owned();
+        let stored = if value.is_empty() {
+            None
+        } else {
+            Some(value.chars().take(256).collect::<String>())
+        };
+        match settings::update_terminal_font_family(stored.as_deref()) {
+            Ok(_) => {
+                self.settings.terminal_font_family = stored;
+                self.status_notice = None;
+            }
+            Err(error) => {
+                self.status_notice =
+                    Some(self.trf("settings.save_terminal_font_failed", &[("error", &error)]));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn pick_data_base_dir(&mut self, cx: &mut Context<Self>) {
+        if self.data_base_dir_busy {
+            return;
+        }
+        let current = crate::paths::ShellPaths::resolve()
+            .map(|paths| paths.data_base().to_path_buf())
+            .unwrap_or_else(|| self.workspace.clone());
+        let mut dialog = rfd::FileDialog::new().set_title(self.tr("settings.data_base_dir"));
+        if current.is_dir() {
+            dialog = dialog.set_directory(&current);
+        }
+        if let Some(selected) = dialog.pick_folder() {
+            let selected = std::path::absolute(&selected).unwrap_or(selected);
+            if selected == current {
+                self.data_base_dir_status = Some(
+                    self.tr("settings.data_base_dir.restart_required")
+                        .to_owned(),
+                );
+                self.data_base_dir_pending = None;
+            } else {
+                self.data_base_dir_pending = Some(selected);
+                self.data_base_dir_status = None;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn cancel_data_base_dir_migration(&mut self, cx: &mut Context<Self>) {
+        if self.data_base_dir_busy {
+            return;
+        }
+        self.data_base_dir_pending = None;
+        cx.notify();
+    }
+
+    pub(in crate::app) fn confirm_data_base_dir_migration(&mut self, cx: &mut Context<Self>) {
+        if self.data_base_dir_busy {
+            return;
+        }
+        let Some(target) = self.data_base_dir_pending.clone() else {
+            return;
+        };
+        if self.sending || self.stopping {
+            self.data_base_dir_status =
+                Some(self.tr("settings.data_base_dir.stop_tasks").to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(paths) = crate::paths::ShellPaths::resolve() else {
+            self.data_base_dir_status =
+                Some(self.tr("settings.data_base_dir.home_missing").to_owned());
+            cx.notify();
+            return;
+        };
+        let from = paths.data_base().to_path_buf();
+        let settings_file = paths.settings_file();
+        let generation = self.kernel_generation;
+        self.data_base_dir_busy = true;
+        self.data_base_dir_status = Some(self.tr("settings.data_base_dir.copying").to_owned());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::data_root::migrate_data_base_dir(
+                        &settings_file,
+                        &from,
+                        &target,
+                        &crate::data_root::RelocateOptions::from_env(),
+                    )
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation {
+                    return;
+                }
+                app.data_base_dir_busy = false;
+                match result {
+                    Ok(outcome) => {
+                        crate::logging::info(
+                            "settings",
+                            &format!(
+                                "数据根已迁移到 {}（app={} workspace={} machine={}）",
+                                outcome.to_base_dir.display(),
+                                outcome.copied_data,
+                                outcome.copied_workspace,
+                                outcome.copied_machine
+                            ),
+                        );
+                        app.settings.data_base_dir =
+                            Some(outcome.to_base_dir.to_string_lossy().into_owned());
+                        app.data_base_dir_pending = None;
+                        app.data_base_dir_status =
+                            Some(app.tr("settings.data_base_dir.restart_required").to_owned());
+                    }
+                    Err(error) => {
+                        crate::logging::warn(
+                            "settings",
+                            &format!("数据根迁移失败（{}）：{}", error.code.code(), error.message),
+                        );
+                        let message = app.tr(error.code.message_key()).to_owned();
+                        app.data_base_dir_status = Some(message);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(in crate::app) fn toggle_settings_menu(
         &mut self,
         window: &mut Window,
@@ -281,9 +511,23 @@ impl NibiDesktopApp {
         self.settings_menu_open = !self.settings_menu_open;
         if self.settings_menu_open {
             self.settings = settings::load_settings();
+            self.appearance = theme::load_appearance();
+            self.theme = self.appearance.theme.resolve(self.system_dark);
+            self.locale = self
+                .settings
+                .locale_preference
+                .resolve(crate::i18n::system_locale());
             let language = self.settings.reply_language.clone();
             self.reply_language_input
                 .update(cx, |state, cx| state.set_value(language, window, cx));
+            let terminal_font = self
+                .settings
+                .terminal_font_family
+                .clone()
+                .unwrap_or_default();
+            self.terminal_font_input
+                .update(cx, |state, cx| state.set_value(terminal_font, window, cx));
+            self.data_base_dir_pending = None;
         }
         cx.notify();
     }

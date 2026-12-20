@@ -15,7 +15,16 @@ impl Render for NibiDesktopApp {
         let viewport_height = f32::from(viewport_size.height);
         self.sync_terminal_sizes(viewport_size);
         let palette = self.theme.palette();
-        let theme_tooltip = format!("切换主题：{}", self.theme.label());
+        let ui_scale = self.appearance.ui_scale();
+        let code_scale = f32::from(self.appearance.code_font_size_px) / 12.0;
+        set_ui_and_code_font_scale(ui_scale, code_scale);
+        window.set_rem_size(px(16.0 * ui_scale));
+        let theme_label_key = self.appearance.theme.i18n_key();
+        let theme_tooltip = crate::i18n::format(
+            self.locale,
+            "topbar.theme_tooltip",
+            &[("theme", crate::i18n::t(self.locale, theme_label_key))],
+        );
         let render_now = now_millis();
         let sidebar_collapsed = self.sidebar_collapsed;
         let draft_mode = self.draft_mode;
@@ -102,7 +111,7 @@ impl Render for NibiDesktopApp {
             if self.deletion_loading {
                 rows.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child("正在预检永久删除…")
                         .into_any_element(),
                 );
@@ -110,7 +119,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.deletion_error.clone() {
                 rows.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -125,14 +134,14 @@ impl Render for NibiDesktopApp {
                 rows.push(
                     div()
                         .font_bold()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(format!("永久删除预检 · {title}"))
                         .into_any_element(),
                 );
                 if let Some(label) = preview.blocked_label() {
                     rows.push(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .text_color(rgb(palette.error))
                             .child(format!("无法删除：{label}"))
                             .into_any_element(),
@@ -141,7 +150,7 @@ impl Render for NibiDesktopApp {
                 if preview.incomplete {
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("上次删除未完成，将继续完成删除。")
                             .into_any_element(),
@@ -150,7 +159,7 @@ impl Render for NibiDesktopApp {
                 if preview.completed {
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("删除已完成。")
                             .into_any_element(),
@@ -158,7 +167,7 @@ impl Render for NibiDesktopApp {
                 }
                 rows.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(format!(
                             "会话 {} 个（含分支 {} 个）· 删除文件 {} 个 · 保留附件引用 {} 个",
                             preview.session_ids.len(),
@@ -171,7 +180,7 @@ impl Render for NibiDesktopApp {
                 for fork in preview.forks.iter().take(5) {
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!("分支 · {} · {}", fork.title, fork.session_id))
                             .into_any_element(),
@@ -185,7 +194,7 @@ impl Render for NibiDesktopApp {
                         .collect();
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!(
                                 "保留附件 · {}（引用方 {}）",
@@ -436,7 +445,7 @@ impl Render for NibiDesktopApp {
                         div()
                             .px_1()
                             .pt_1()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(option.provider_name.clone())
                             .into_any_element(),
@@ -473,7 +482,7 @@ impl Render for NibiDesktopApp {
                 rows.push(
                     div()
                         .px_1()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(if self.models.is_empty() {
                             "未找到已配置的模型（provider_config.json）"
@@ -575,12 +584,12 @@ impl Render for NibiDesktopApp {
                                     .max_w(px(260.))
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .child(attachment.display_label()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(status_color))
                                     .child(status_label),
                             )
@@ -650,7 +659,7 @@ impl Render for NibiDesktopApp {
                             .max_w(px(260.))
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .child(format!("目录 · {label}")),
                     )
                     .child(
@@ -693,7 +702,7 @@ impl Render for NibiDesktopApp {
                             .max_w(px(360.))
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .child(format!("“{}”{comment}", quote.preview())),
                     )
                     .child(
@@ -723,7 +732,7 @@ impl Render for NibiDesktopApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("引用批注（可选）"),
                     )
@@ -774,11 +783,11 @@ impl Render for NibiDesktopApp {
                 .bg(rgb(palette.card))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(meta),
                 )
-                .child(div().text_size(px(12.)).child(goal.objective))
+                .child(div().text_size(ui_px(12.)).child(goal.objective))
                 .into_any_element()
         });
         let plan_items = self.conversation_state.plan_items();
@@ -804,7 +813,7 @@ impl Render for NibiDesktopApp {
                             div()
                                 .w(px(44.))
                                 .flex_shrink_0()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(color))
                                 .child(item.status_label().to_owned()),
                         )
@@ -812,7 +821,7 @@ impl Render for NibiDesktopApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .child(item.content.clone()),
                         )
                         .into_any_element()
@@ -828,7 +837,7 @@ impl Render for NibiDesktopApp {
                     .bg(rgb(palette.card))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!("计划 · {completed}/{}", plan_items.len())),
                     )
@@ -889,7 +898,7 @@ impl Render for NibiDesktopApp {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .text_ellipsis()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .child(format!("{}. {text}{lock_suffix}", index + 1)),
                         )
                         .child(
@@ -992,7 +1001,7 @@ impl Render for NibiDesktopApp {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(header),
                             )
@@ -1052,7 +1061,7 @@ impl Render for NibiDesktopApp {
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .child(format!("{}. {title}", index + 1)),
                     )
                     .child(
@@ -1061,7 +1070,7 @@ impl Render for NibiDesktopApp {
                             .items_center()
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(status_color))
                                     .child(status_text),
                             )
@@ -1101,7 +1110,7 @@ impl Render for NibiDesktopApp {
                 if self.background_output_loading {
                     output_rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("正在读取后台输出…")
                             .into_any_element(),
@@ -1110,7 +1119,7 @@ impl Render for NibiDesktopApp {
                 if let Some(error) = self.background_output_error.clone() {
                     output_rows.push(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .text_color(rgb(palette.error))
                             .child(error)
                             .into_any_element(),
@@ -1120,7 +1129,7 @@ impl Render for NibiDesktopApp {
                     if let Some(message) = view.message() {
                         output_rows.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(message)
                                 .into_any_element(),
@@ -1135,7 +1144,7 @@ impl Render for NibiDesktopApp {
                         }
                         output_rows.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(heading)
                                 .into_any_element(),
@@ -1153,13 +1162,13 @@ impl Render for NibiDesktopApp {
                                 .p_2()
                                 .rounded(px(6.))
                                 .bg(rgb(palette.sidebar))
-                                .child(div().text_size(px(11.)).child(output_text))
+                                .child(div().text_size(ui_px(11.)).child(output_text))
                                 .into_any_element(),
                         );
                         if let Some(path) = &view.output_path {
                             output_rows.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!("输出文件：{path}"))
                                     .into_any_element(),
@@ -1178,7 +1187,7 @@ impl Render for NibiDesktopApp {
                     .bg(rgb(palette.card))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!("后台任务 · {}", background_works.len())),
                     )
@@ -1198,7 +1207,7 @@ impl Render for NibiDesktopApp {
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.accent))
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .text_color(rgb(palette.ink))
                     .child("此任务所在的 worktree 已被删除，任务只读。")
                     .into_any_element(),
@@ -1217,7 +1226,7 @@ impl Render for NibiDesktopApp {
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.error_bg))
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .text_color(rgb(palette.error))
                     .child(text)
                     .into_any_element(),
@@ -1231,7 +1240,7 @@ impl Render for NibiDesktopApp {
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.accent))
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .text_color(rgb(palette.ink))
                     .child(label)
                     .into_any_element(),
@@ -1257,7 +1266,7 @@ impl Render for NibiDesktopApp {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .text_color(rgb(palette.ink))
                                 .child(format!(
                                     "当前工作区有 {pending_count} 个工作区 Hook 待审核；信任后才会执行。"
@@ -1306,7 +1315,7 @@ impl Render for NibiDesktopApp {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .text_color(rgb(palette.ink))
                             .child(format!(
                                 "当前队列有 {count} 条待发送消息；新消息要如何处理？"
@@ -1373,7 +1382,7 @@ impl Render for NibiDesktopApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .font_bold()
                             .overflow_hidden()
                             .text_ellipsis()
@@ -1381,7 +1390,7 @@ impl Render for NibiDesktopApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(if pending {
                                 format!(
@@ -1397,7 +1406,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.shared_context_error.clone() {
                 banner_children.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -1434,24 +1443,186 @@ impl Render for NibiDesktopApp {
             );
         }
         let settings_panel: Option<AnyElement> = if self.settings_menu_open {
+            let locale = self.locale;
             let ask_auto = self.settings.ask_auto_resolution;
             let full_retention = self.settings.full_retention_enabled;
             let memory = self.settings.memory_enabled;
             let native_search = self.settings.native_search;
-            let tool_search_label = match self.settings.tool_search_mode.as_str() {
-                "auto" => "自动",
-                "local" => "本地",
-                _ => "关闭",
+            let on = self.tr("settings.on");
+            let off = self.tr("settings.off");
+            let on_off = |enabled: bool| if enabled { on } else { off };
+            let tool_search_key = match self.settings.tool_search_mode.as_str() {
+                "auto" => "settings.tool_search.auto",
+                "local" => "settings.tool_search.local",
+                _ => "settings.tool_search.off",
             };
-            let dynamic_workflow_label = match self.settings.dynamic_workflow_mode.as_str() {
-                "alwaysOn" => "始终开启",
-                "onDemand" => "按需",
-                _ => "关闭",
+            let dynamic_workflow_key = match self.settings.dynamic_workflow_mode.as_str() {
+                "alwaysOn" => "settings.dynamic_workflow.alwaysOn",
+                "onDemand" => "settings.dynamic_workflow.onDemand",
+                _ => "settings.dynamic_workflow.disabled",
             };
             let auto_archive_enabled = self.settings.task_auto_archive_enabled;
             let auto_archive_days = self.settings.task_auto_archive_older_than_days;
+            let theme_label = crate::i18n::format(
+                locale,
+                "settings.theme.label",
+                &[(
+                    "value",
+                    crate::i18n::t(locale, self.appearance.theme.i18n_key()),
+                )],
+            );
+            let locale_pref_key = match self.settings.locale_preference {
+                crate::i18n::LocalePreference::System => "settings.locale.system",
+                crate::i18n::LocalePreference::ZhCn => "settings.locale.zh-CN",
+                crate::i18n::LocalePreference::EnUs => "settings.locale.en-US",
+            };
+            let locale_label = crate::i18n::format(
+                locale,
+                "settings.locale_label",
+                &[("value", crate::i18n::t(locale, locale_pref_key))],
+            );
+            let ui_font_size = self.appearance.ui_font_size_px.to_string();
+            let ui_font_label = crate::i18n::format(
+                locale,
+                "settings.ui_font_size",
+                &[("size", ui_font_size.as_str())],
+            );
+            let code_font_size = self.appearance.code_font_size_px.to_string();
+            let code_font_label = crate::i18n::format(
+                locale,
+                "settings.code_font_size",
+                &[("size", code_font_size.as_str())],
+            );
+            let current_data_base = crate::paths::ShellPaths::resolve()
+                .map(|paths| paths.data_base().to_string_lossy().into_owned())
+                .or_else(|| self.settings.data_base_dir.clone())
+                .unwrap_or_else(|| "—".to_owned());
+            let current_data_base_label = crate::i18n::format(
+                locale,
+                "settings.data_base_dir.current",
+                &[("path", current_data_base.as_str())],
+            );
+            let data_dir_pending = self.data_base_dir_pending.clone();
+            let data_dir_busy = self.data_base_dir_busy;
+            let data_dir_status = self.data_base_dir_status.clone();
+            let mut data_dir_section = v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .font_bold()
+                                .text_size(ui_px(12.))
+                                .child(self.tr("settings.data_base_dir")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .text_size(ui_px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(current_data_base_label),
+                        )
+                        .child(
+                            Button::new("setting-data-base-dir-choose")
+                                .secondary()
+                                .compact()
+                                .label(self.tr("settings.data_base_dir.choose"))
+                                .disabled(data_dir_busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.pick_data_base_dir(cx);
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(self.tr("settings.data_base_dir.description")),
+                );
+            if let Some(pending) = data_dir_pending {
+                data_dir_section = data_dir_section.child(
+                    v_flex()
+                        .gap_2()
+                        .p_3()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.card))
+                        .child(
+                            div()
+                                .font_bold()
+                                .text_size(ui_px(12.))
+                                .child(self.tr("settings.data_base_dir.confirm_title")),
+                        )
+                        .child(
+                            div()
+                                .text_size(ui_px(11.))
+                                .text_color(rgb(palette.ink))
+                                .child(pending.to_string_lossy().into_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(ui_px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(self.tr("settings.data_base_dir.confirm_description")),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new("setting-data-base-dir-confirm")
+                                        .primary()
+                                        .compact()
+                                        .bg(rgb(palette.primary))
+                                        .text_color(rgb(palette.primary_foreground))
+                                        .label(self.tr("settings.data_base_dir.confirm_action"))
+                                        .disabled(data_dir_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_data_base_dir_migration(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("setting-data-base-dir-cancel")
+                                        .secondary()
+                                        .compact()
+                                        .label(self.tr("settings.data_base_dir.confirm_cancel"))
+                                        .disabled(data_dir_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_data_base_dir_migration(cx);
+                                        })),
+                                ),
+                        ),
+                );
+            }
+            if let Some(status) = data_dir_status {
+                let color = if data_dir_busy {
+                    palette.brand
+                } else {
+                    palette.ink_subtle
+                };
+                data_dir_section = data_dir_section.child(
+                    div()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(color))
+                        .child(status),
+                );
+            }
             Some(
                 v_flex()
+                    .id("settings-panel")
+                    .role(Role::Region)
+                    .aria_label(self.tr("a11y.settings"))
                     .gap_2()
                     .p_3()
                     .rounded(px(12.))
@@ -1462,7 +1633,7 @@ impl Render for NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .justify_between()
-                            .child(div().font_bold().child("设置"))
+                            .child(div().font_bold().child(self.tr("settings.title")))
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -1471,7 +1642,7 @@ impl Render for NibiDesktopApp {
                                         Button::new("settings-open-storage")
                                             .secondary()
                                             .compact()
-                                            .label("存储清理…")
+                                            .label(self.tr("settings.storage_cleanup"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.settings_menu_open = false;
                                                 if !this.storage_panel_open {
@@ -1485,7 +1656,7 @@ impl Render for NibiDesktopApp {
                                         Button::new("settings-close")
                                             .ghost()
                                             .compact()
-                                            .label("收起")
+                                            .label(self.tr("common.close"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.settings_menu_open = false;
                                                 cx.notify();
@@ -1499,12 +1670,56 @@ impl Render for NibiDesktopApp {
                             .gap_2()
                             .items_center()
                             .child(
+                                Button::new("setting-theme-preference")
+                                    .secondary()
+                                    .compact()
+                                    .label(theme_label)
+                                    .accessibility_label(self.tr("a11y.theme_toggle"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_theme_preference(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-locale-preference")
+                                    .secondary()
+                                    .compact()
+                                    .label(locale_label)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_locale_preference(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-ui-font-size")
+                                    .secondary()
+                                    .compact()
+                                    .label(ui_font_label)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_ui_font_size(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("setting-code-font-size")
+                                    .secondary()
+                                    .compact()
+                                    .label(code_font_label)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_code_font_size(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .items_center()
+                            .child(
                                 Button::new("setting-auto-resolution")
                                     .secondary()
                                     .compact()
-                                    .label(format!(
-                                        "自动结束提问：{}",
-                                        if ask_auto { "开" } else { "关" }
+                                    .label(crate::i18n::format(
+                                        locale,
+                                        "settings.auto_resolution",
+                                        &[("state", on_off(ask_auto))],
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_auto_resolution(cx);
@@ -1514,11 +1729,12 @@ impl Render for NibiDesktopApp {
                                 Button::new("setting-full-retention")
                                     .secondary()
                                     .compact()
-                                    .label(format!(
-                                        "完整保留模型 I/O：{}",
-                                        if full_retention { "开" } else { "关" }
+                                    .label(crate::i18n::format(
+                                        locale,
+                                        "settings.full_retention",
+                                        &[("state", on_off(full_retention))],
                                     ))
-                                    .tooltip("完整保留模型输入输出日志，便于排查问题，占用更多磁盘")
+                                    .tooltip(self.tr("settings.full_retention_tooltip"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_full_retention(cx);
                                     })),
@@ -1527,9 +1743,10 @@ impl Render for NibiDesktopApp {
                                 Button::new("setting-memory")
                                     .secondary()
                                     .compact()
-                                    .label(format!(
-                                        "记忆开关：{}",
-                                        if memory { "开" } else { "关" }
+                                    .label(crate::i18n::format(
+                                        locale,
+                                        "settings.memory",
+                                        &[("state", on_off(memory))],
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_memory_enabled(cx);
@@ -1539,9 +1756,10 @@ impl Render for NibiDesktopApp {
                                 Button::new("setting-native-search")
                                     .secondary()
                                     .compact()
-                                    .label(format!(
-                                        "增强搜索：{}",
-                                        if native_search { "开" } else { "关" }
+                                    .label(crate::i18n::format(
+                                        locale,
+                                        "settings.native_search",
+                                        &[("state", on_off(native_search))],
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_native_search(cx);
@@ -1551,7 +1769,11 @@ impl Render for NibiDesktopApp {
                                 Button::new("setting-tool-search")
                                     .secondary()
                                     .compact()
-                                    .label(format!("工具搜索：{tool_search_label}"))
+                                    .label(crate::i18n::format(
+                                        locale,
+                                        "settings.tool_search",
+                                        &[("value", crate::i18n::t(locale, tool_search_key))],
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cycle_tool_search_mode(cx);
                                     })),
@@ -1560,8 +1782,12 @@ impl Render for NibiDesktopApp {
                                 Button::new("setting-dynamic-workflow")
                                     .secondary()
                                     .compact()
-                                    .label(format!("动态工作流：{dynamic_workflow_label}"))
-                                    .tooltip("控制 /workflow 与动态工作流工具；对新会话生效")
+                                    .label(crate::i18n::format(
+                                        locale,
+                                        "settings.dynamic_workflow",
+                                        &[("value", crate::i18n::t(locale, dynamic_workflow_key))],
+                                    ))
+                                    .tooltip(self.tr("settings.dynamic_workflow_tooltip"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cycle_dynamic_workflow_mode(cx);
                                     })),
@@ -1570,11 +1796,12 @@ impl Render for NibiDesktopApp {
                                 Button::new("setting-task-auto-archive")
                                     .secondary()
                                     .compact()
-                                    .label(format!(
-                                        "自动归档旧会话：{}",
-                                        if auto_archive_enabled { "开" } else { "关" }
+                                    .label(crate::i18n::format(
+                                        locale,
+                                        "settings.task_auto_archive",
+                                        &[("state", on_off(auto_archive_enabled))],
                                     ))
-                                    .tooltip("由定时扫描归档超过保留时长且未置顶/未运行的旧会话")
+                                    .tooltip(self.tr("settings.task_auto_archive_tooltip"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_task_auto_archive(cx);
                                     })),
@@ -1583,9 +1810,54 @@ impl Render for NibiDesktopApp {
                                 Button::new("setting-task-auto-archive-days")
                                     .secondary()
                                     .compact()
-                                    .label(format!("自动归档保留：{auto_archive_days} 天"))
+                                    .label(crate::i18n::format(
+                                        locale,
+                                        "settings.task_auto_archive_days",
+                                        &[("days", &auto_archive_days.to_string())],
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cycle_task_auto_archive_days(cx);
+                                    })),
+                            ),
+                    )
+                    .child(data_dir_section)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(ui_px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(self.tr("settings.terminal_font")),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .bg(rgb(palette.paper))
+                                    .px_2()
+                                    .py_1()
+                                    .child(
+                                        Textarea::new(&self.terminal_font_input)
+                                            .aria_label(self.tr("settings.terminal_font"))
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .h(px(34.)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("setting-save-terminal-font")
+                                    .primary()
+                                    .compact()
+                                    .bg(rgb(palette.primary))
+                                    .text_color(rgb(palette.primary_foreground))
+                                    .label(self.tr("settings.terminal_font_save"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_terminal_font(cx);
                                     })),
                             ),
                     )
@@ -1595,9 +1867,9 @@ impl Render for NibiDesktopApp {
                             .items_center()
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("回复语言"),
+                                    .child(self.tr("settings.reply_language")),
                             )
                             .child(
                                 div()
@@ -1611,6 +1883,7 @@ impl Render for NibiDesktopApp {
                                     .py_1()
                                     .child(
                                         Textarea::new(&self.reply_language_input)
+                                            .aria_label(self.tr("settings.reply_language"))
                                             .appearance(false)
                                             .bordered(false)
                                             .h(px(34.)),
@@ -1622,7 +1895,7 @@ impl Render for NibiDesktopApp {
                                     .compact()
                                     .bg(rgb(palette.primary))
                                     .text_color(rgb(palette.primary_foreground))
-                                    .label("保存")
+                                    .label(self.tr("common.save"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.save_reply_language(cx);
                                     })),
@@ -1630,9 +1903,9 @@ impl Render for NibiDesktopApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("写入 setting.json（统一数据目录）；自动结束与完整保留模型 I/O 同时通知 Rust 内核刷新偏好。"),
+                            .child(self.tr("settings.saved_hint")),
                     )
                     .into_any_element(),
             )
@@ -1645,7 +1918,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.resource_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -1654,14 +1927,14 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!("MCP 服务器 · {}", self.resources.mcp_servers.len()))
                     .into_any_element(),
             );
             if self.resources.mcp_servers.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前工作区尚未发现 MCP 服务器。")
                         .into_any_element(),
@@ -1692,21 +1965,21 @@ impl Render for NibiDesktopApp {
                             .child(div().font_bold().child(server.name.clone()))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(status_color))
                                     .child(server.status_label().to_owned()),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!("{transport} · {} 个工具", server.tool_count)),
                     );
                 if let Some(error) = &server.error {
                     row = row.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.error))
                             .child(error.clone()),
                     );
@@ -1714,7 +1987,7 @@ impl Render for NibiDesktopApp {
                 if let Some(kind) = &server.failure_kind {
                     row = row.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!("失败类型：{kind}")),
                     );
@@ -1725,7 +1998,7 @@ impl Render for NibiDesktopApp {
                 div()
                     .pt_1()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!(
                         "插件 · {} / {}",
                         self.resources.enabled_plugin_count(),
@@ -1736,7 +2009,7 @@ impl Render for NibiDesktopApp {
             if self.resources.plugins.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前工作区没有发现插件。")
                         .into_any_element(),
@@ -1764,7 +2037,7 @@ impl Render for NibiDesktopApp {
                             .child(div().font_bold().child(plugin.title().to_owned()))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(if plugin.enabled {
                                         palette.success
                                     } else {
@@ -1779,17 +2052,21 @@ impl Render for NibiDesktopApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(meta.join(" · ")),
                     );
                 if !plugin.description.is_empty() {
-                    row = row.child(div().text_size(px(12.)).child(plugin.description.clone()));
+                    row = row.child(
+                        div()
+                            .text_size(ui_px(12.))
+                            .child(plugin.description.clone()),
+                    );
                 }
                 if plugin.conflicting {
                     row = row.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.error))
                             .child("存在同名插件冲突"),
                     );
@@ -1800,7 +2077,7 @@ impl Render for NibiDesktopApp {
                 div()
                     .pt_1()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!(
                         "技能 · {} / {}",
                         self.resources.enabled_skill_count(),
@@ -1811,7 +2088,7 @@ impl Render for NibiDesktopApp {
             if self.resources.skills.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前工作区没有发现技能。")
                         .into_any_element(),
@@ -1836,7 +2113,7 @@ impl Render for NibiDesktopApp {
                             .child(div().font_bold().child(skill.name.clone()))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(if skill.enabled {
                                         palette.success
                                     } else {
@@ -1851,12 +2128,12 @@ impl Render for NibiDesktopApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(meta.join(" · ")),
                     );
                 if !skill.description.is_empty() {
-                    row = row.child(div().text_size(px(12.)).child(skill.description.clone()));
+                    row = row.child(div().text_size(ui_px(12.)).child(skill.description.clone()));
                 }
                 sections.push(row.into_any_element());
             }
@@ -1927,7 +2204,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.usage_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -1936,7 +2213,7 @@ impl Render for NibiDesktopApp {
             if loading {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在读取用量…")
                         .into_any_element(),
@@ -1945,7 +2222,7 @@ impl Render for NibiDesktopApp {
             if let Some(view) = &self.usage_view {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(view.heading.clone())
                         .into_any_element(),
@@ -1961,11 +2238,11 @@ impl Render for NibiDesktopApp {
                                 div()
                                     .w(px(150.))
                                     .flex_shrink_0()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(label.clone()),
                             )
-                            .child(div().text_size(px(12.)).child(value.clone()))
+                            .child(div().text_size(ui_px(12.)).child(value.clone()))
                             .into_any_element()
                     })
                     .collect();
@@ -1985,7 +2262,7 @@ impl Render for NibiDesktopApp {
                         div()
                             .pt_1()
                             .font_bold()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .child("模型")
                             .into_any_element(),
                     );
@@ -2002,12 +2279,12 @@ impl Render for NibiDesktopApp {
                                         .min_w_0()
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .child(name.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(detail.clone()),
                                 )
@@ -2021,7 +2298,7 @@ impl Render for NibiDesktopApp {
                         div()
                             .pt_1()
                             .font_bold()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .child("工具")
                             .into_any_element(),
                     );
@@ -2038,12 +2315,12 @@ impl Render for NibiDesktopApp {
                                         .min_w_0()
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .child(name.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(detail.clone()),
                                 )
@@ -2117,7 +2394,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.provider_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -2126,7 +2403,7 @@ impl Render for NibiDesktopApp {
             if let Some(notice) = self.provider_notice.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.success))
                         .child(notice)
                         .into_any_element(),
@@ -2135,14 +2412,14 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!("已配置 Provider · {}", self.providers.len()))
                     .into_any_element(),
             );
             if loading {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在读取 Provider 列表…")
                         .into_any_element(),
@@ -2151,7 +2428,7 @@ impl Render for NibiDesktopApp {
             if self.providers.is_empty() && !loading {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("尚未配置 Provider，可从下方内置模板添加。")
                         .into_any_element(),
@@ -2217,7 +2494,7 @@ impl Render for NibiDesktopApp {
                                     .child(div().font_bold().child(title))
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(format!(
                                                 "{} · {}",
@@ -2231,7 +2508,7 @@ impl Render for NibiDesktopApp {
                                     .items_center()
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(meta),
                                     )
@@ -2301,14 +2578,14 @@ impl Render for NibiDesktopApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(models_preview),
                     );
                 if let Some(template) = &provider.template {
                     row = row.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!("模板：{template}")),
                     );
@@ -2318,7 +2595,7 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .pt_1()
-                    .text_size(px(11.))
+                    .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
                     .child("API Key（仅经 stdin 传给 provider CLI，不进入命令行参数）")
                     .into_any_element(),
@@ -2391,13 +2668,13 @@ impl Render for NibiDesktopApp {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink))
                                 .child(info),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink))
                                 .child(format!("默认地址：{}", template.base_url)),
                         )
@@ -2408,7 +2685,7 @@ impl Render for NibiDesktopApp {
                 div()
                     .pt_1()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!("内置模板 · {}", self.provider_templates.len()))
                     .into_any_element(),
             );
@@ -2427,12 +2704,12 @@ impl Render for NibiDesktopApp {
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .child(format!("{} · {}", template.name, template.id)),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(format!(
                                             "{} · {} 个模型",
@@ -2511,7 +2788,7 @@ impl Render for NibiDesktopApp {
             if let Some(label) = &usage_label {
                 rows.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(label.clone())
                         .into_any_element(),
@@ -2519,7 +2796,7 @@ impl Render for NibiDesktopApp {
             } else {
                 rows.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前会话暂无上下文占用数据。")
                         .into_any_element(),
@@ -2533,12 +2810,12 @@ impl Render for NibiDesktopApp {
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .child(item.source_label().to_owned()),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format_rate(item.percent)),
                         )
@@ -2551,10 +2828,10 @@ impl Render for NibiDesktopApp {
                         .gap_2()
                         .items_center()
                         .justify_between()
-                        .child(div().text_size(px(12.)).child("缓存命中率"))
+                        .child(div().text_size(ui_px(12.)).child("缓存命中率"))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format_rate(rate)),
                         )
@@ -2597,7 +2874,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.login_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -2606,7 +2883,7 @@ impl Render for NibiDesktopApp {
             if let Some(notice) = self.login_notice.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.success))
                         .child(notice)
                         .into_any_element(),
@@ -2621,13 +2898,13 @@ impl Render for NibiDesktopApp {
                         .child(
                             div()
                                 .font_bold()
-                                .text_size(px(13.))
+                                .text_size(ui_px(13.))
                                 .child(outcome.user_label.clone()),
                         )
                         .when_some(outcome.email.clone(), |this, email| {
                             this.child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(email),
                             )
@@ -2636,14 +2913,14 @@ impl Render for NibiDesktopApp {
                 );
                 rows.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(outcome.membership_label())
                         .into_any_element(),
                 );
                 if let Some(expiry) = outcome.expiry_label() {
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(expiry)
                             .into_any_element(),
@@ -2652,7 +2929,7 @@ impl Render for NibiDesktopApp {
                 for warning in &outcome.warnings {
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.error))
                             .child(format!("提示：{warning}"))
                             .into_any_element(),
@@ -2671,7 +2948,7 @@ impl Render for NibiDesktopApp {
             } else if self.account_credentials_present {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(
                             "本机检测到已保存的 NIBI 账号凭据（加密）。点击「登录 NIBI 账号」可刷新账号资料与会员状态。",
@@ -2681,7 +2958,7 @@ impl Render for NibiDesktopApp {
             } else {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("尚未登录 NIBI 账号。")
                         .into_any_element(),
@@ -2696,13 +2973,13 @@ impl Render for NibiDesktopApp {
                     rows.push(
                         div()
                             .font_bold()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .child("设备码登录")
                             .into_any_element(),
                     );
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("在浏览器中打开以下链接，并输入设备码：")
                             .into_any_element(),
@@ -2737,7 +3014,7 @@ impl Render for NibiDesktopApp {
                     );
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(url.clone())
                             .into_any_element(),
@@ -2799,7 +3076,7 @@ impl Render for NibiDesktopApp {
                             .items_center()
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("正在请求设备码…"),
                             )
@@ -2908,7 +3185,7 @@ impl Render for NibiDesktopApp {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child("当前查看的是子代理会话"),
                         )
@@ -2918,7 +3195,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.subagent_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -2927,7 +3204,7 @@ impl Render for NibiDesktopApp {
             if self.draft_mode || self.selected_session.is_none() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("请先打开一个会话查看子代理。")
                         .into_any_element(),
@@ -2939,7 +3216,7 @@ impl Render for NibiDesktopApp {
             {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在读取子代理…")
                         .into_any_element(),
@@ -2950,7 +3227,7 @@ impl Render for NibiDesktopApp {
             {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前会话还没有子代理。")
                         .into_any_element(),
@@ -2959,14 +3236,14 @@ impl Render for NibiDesktopApp {
                 sections.push(
                     div()
                         .font_bold()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(format!("运行中 · {}", directory.running.len()))
                         .into_any_element(),
                 );
                 if directory.running.is_empty() {
                     sections.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("没有运行中的子代理。")
                             .into_any_element(),
@@ -3002,13 +3279,13 @@ impl Render for NibiDesktopApp {
                                         .min_w_0()
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .font_bold()
                                         .child(title),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(rgb(status_color))
                                         .child(entry.status_label().to_owned()),
                                 )
@@ -3041,7 +3318,7 @@ impl Render for NibiDesktopApp {
                         if !meta.is_empty() {
                             rows.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(meta.join(" · "))
                                     .into_any_element(),
@@ -3050,7 +3327,7 @@ impl Render for NibiDesktopApp {
                         if let Some(summary) = &entry.summary {
                             rows.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(summary.clone())
                                     .into_any_element(),
@@ -3071,7 +3348,7 @@ impl Render for NibiDesktopApp {
                 sections.push(
                     div()
                         .font_bold()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(format!(
                             "已结束 · {}/{}",
                             directory.ended.len(),
@@ -3082,7 +3359,7 @@ impl Render for NibiDesktopApp {
                 if directory.ended.is_empty() {
                     sections.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("没有已结束的子代理。")
                             .into_any_element(),
@@ -3118,13 +3395,13 @@ impl Render for NibiDesktopApp {
                                         .min_w_0()
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .font_bold()
                                         .child(title),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(rgb(status_color))
                                         .child(entry.status_label().to_owned()),
                                 )
@@ -3154,7 +3431,7 @@ impl Render for NibiDesktopApp {
                         if !meta.is_empty() {
                             rows.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(meta.join(" · "))
                                     .into_any_element(),
@@ -3163,7 +3440,7 @@ impl Render for NibiDesktopApp {
                         if let Some(summary) = &entry.summary {
                             rows.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(summary.clone())
                                     .into_any_element(),
@@ -3258,7 +3535,7 @@ impl Render for NibiDesktopApp {
             if attachments.is_empty() {
                 rows.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前会话还没有用户附件。")
                         .into_any_element(),
@@ -3294,13 +3571,13 @@ impl Render for NibiDesktopApp {
                                         div()
                                             .overflow_hidden()
                                             .text_ellipsis()
-                                            .text_size(px(12.))
+                                            .text_size(ui_px(12.))
                                             .font_bold()
                                             .child(attachment.file_name.clone()),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(attachment.meta_label()),
                                     ),
@@ -3327,7 +3604,7 @@ impl Render for NibiDesktopApp {
             if self.attachment_loading {
                 preview_sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在读取附件…")
                         .into_any_element(),
@@ -3336,7 +3613,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.attachment_error.clone() {
                 preview_sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -3346,7 +3623,7 @@ impl Render for NibiDesktopApp {
                 if let Some(caption) = preview.caption() {
                     preview_sections.push(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(caption)
                             .into_any_element(),
@@ -3419,7 +3696,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.debug_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -3432,7 +3709,7 @@ impl Render for NibiDesktopApp {
             {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在读取会话诊断…")
                         .into_any_element(),
@@ -3474,11 +3751,11 @@ impl Render for NibiDesktopApp {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(label),
                             )
-                            .child(div().text_size(px(12.)).font_bold().child(value))
+                            .child(div().text_size(ui_px(12.)).font_bold().child(value))
                             .into_any_element()
                     }))
                     .into_any_element(),
@@ -3491,7 +3768,12 @@ impl Render for NibiDesktopApp {
             sections.push(
                 v_flex()
                     .gap_1()
-                    .child(div().font_bold().text_size(px(12.)).child("会话生命周期"))
+                    .child(
+                        div()
+                            .font_bold()
+                            .text_size(ui_px(12.))
+                            .child("会话生命周期"),
+                    )
                     .child(
                         h_flex()
                             .items_center()
@@ -3499,7 +3781,7 @@ impl Render for NibiDesktopApp {
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(lifecycle_label),
                             )
@@ -3523,14 +3805,14 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!("遥测通知 · {}", self.telemetry_notices.len()))
                     .into_any_element(),
             );
             if self.telemetry_notices.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("暂无遥测通知。")
                         .into_any_element(),
@@ -3543,7 +3825,7 @@ impl Render for NibiDesktopApp {
                     .take(8)
                     .map(|notice| {
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!(
                                 "{} · {} · {}",
@@ -3568,14 +3850,14 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!("轮次 · {}", snapshot.rounds.len()))
                     .into_any_element(),
             );
             if snapshot.rounds.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("暂无轮次记录。")
                         .into_any_element(),
@@ -3626,7 +3908,7 @@ impl Render for NibiDesktopApp {
                             parts.push(format!("{tps:.1} t/s"));
                         }
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!("#{}  {}", round.request_index, parts.join(" · ")))
                             .into_any_element()
@@ -3646,14 +3928,14 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!("网络事件 · {}", snapshot.network_entries.len()))
                     .into_any_element(),
             );
             if snapshot.network_entries.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("暂无模型请求事件。")
                         .into_any_element(),
@@ -3701,7 +3983,7 @@ impl Render for NibiDesktopApp {
                                 .items_center()
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .font_bold()
                                         .child(entry.status_label().to_owned()),
                                 )
@@ -3711,13 +3993,13 @@ impl Render for NibiDesktopApp {
                                         .min_w_0()
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(entry.identity().to_owned()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(format_relative_time(entry.recorded_at, now)),
                                 )
@@ -3726,7 +4008,7 @@ impl Render for NibiDesktopApp {
                         if !detail.is_empty() {
                             lines.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(detail.join(" · "))
                                     .into_any_element(),
@@ -3735,7 +4017,7 @@ impl Render for NibiDesktopApp {
                         if let Some(reason) = &entry.reason {
                             lines.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!("原因：{reason}"))
                                     .into_any_element(),
@@ -3744,7 +4026,7 @@ impl Render for NibiDesktopApp {
                         if let Some(message) = &entry.message {
                             lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .child(message.clone())
                                     .into_any_element(),
                             );
@@ -3759,7 +4041,7 @@ impl Render for NibiDesktopApp {
                         if header_lines.is_empty() {
                             lines.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!(
                                         "请求头 {} · 响应头 {}",
@@ -3771,7 +4053,7 @@ impl Render for NibiDesktopApp {
                             for line in header_lines {
                                 lines.push(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(line)
                                         .into_any_element(),
@@ -3793,14 +4075,14 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!("MCP 子进程 · {}", self.debug_processes.len()))
                     .into_any_element(),
             );
             if self.debug_processes.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("暂无运行中的 MCP 子进程。")
                         .into_any_element(),
@@ -3818,13 +4100,13 @@ impl Render for NibiDesktopApp {
                             .border_color(rgb(palette.border))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .font_bold()
                                     .child(process.server_name.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(process.label()),
                             )
@@ -3899,7 +4181,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.storage_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -3908,7 +4190,7 @@ impl Render for NibiDesktopApp {
             if self.storage_loading && self.storage_measure.is_none() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在测量存储占用…")
                         .into_any_element(),
@@ -3957,7 +4239,7 @@ impl Render for NibiDesktopApp {
                         .bg(rgb(palette.accent))
                         .children(
                             detail_lines.into_iter().map(|line| {
-                                div().text_size(px(11.)).child(line).into_any_element()
+                                div().text_size(ui_px(11.)).child(line).into_any_element()
                             }),
                         )
                         .into_any_element(),
@@ -3967,14 +4249,14 @@ impl Render for NibiDesktopApp {
                 sections.push(
                     div()
                         .font_bold()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(format!("会话存储 · {}", measure.sessions.len()))
                         .into_any_element(),
                 );
                 if measure.sessions.is_empty() {
                     sections.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("未发现可清理的会话存储。")
                             .into_any_element(),
@@ -4034,13 +4316,13 @@ impl Render for NibiDesktopApp {
                                             div()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(12.))
+                                                .text_size(ui_px(12.))
                                                 .font_bold()
                                                 .child(title),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(format!(
                                                     "{} · {}",
@@ -4052,7 +4334,7 @@ impl Render for NibiDesktopApp {
                                 .when(running, |this| {
                                     this.child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child("运行中，不可清理"),
                                     )
@@ -4072,14 +4354,14 @@ impl Render for NibiDesktopApp {
                 sections.push(
                     div()
                         .font_bold()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(format!("工作区记忆 · {}", measure.memory.len()))
                         .into_any_element(),
                 );
                 if measure.memory.is_empty() {
                     sections.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("未发现可清理的工作区记忆文件。")
                             .into_any_element(),
@@ -4135,12 +4417,12 @@ impl Render for NibiDesktopApp {
                                             div()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(12.))
+                                                .text_size(ui_px(12.))
                                                 .child(path),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(entry.size_label()),
                                         ),
@@ -4164,7 +4446,7 @@ impl Render for NibiDesktopApp {
                 if self.storage_purging {
                     sections.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("正在清理所选数据…")
                             .into_any_element(),
@@ -4180,7 +4462,7 @@ impl Render for NibiDesktopApp {
                             .bg(rgb(palette.error_bg))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(ui_px(12.))
                                     .text_color(rgb(palette.error))
                                     .child(format!(
                                         "确认永久删除所选数据？共 {selected_count} 项、{}；此操作不可恢复。",
@@ -4239,7 +4521,7 @@ impl Render for NibiDesktopApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("运行中或被引用的会话由内核保留；清理不可恢复。"),
                             )
@@ -4318,7 +4600,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.file_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -4327,7 +4609,7 @@ impl Render for NibiDesktopApp {
             if let Some(notice) = self.file_notice.clone() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.success))
                         .child(notice)
                         .into_any_element(),
@@ -4339,7 +4621,7 @@ impl Render for NibiDesktopApp {
                 if self.file_search_loading {
                     rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("正在搜索工作区文件…")
                             .into_any_element(),
@@ -4348,7 +4630,7 @@ impl Render for NibiDesktopApp {
                     if results.is_empty() {
                         rows.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child("没有匹配的工作区文件。")
                                 .into_any_element(),
@@ -4379,7 +4661,7 @@ impl Render for NibiDesktopApp {
                                         .min_w_0()
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .child(entry.relative.clone()),
                                 )
                                 .child(
@@ -4401,7 +4683,7 @@ impl Render for NibiDesktopApp {
                     if results.len() > 100 {
                         rows.push(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format!("… 仅显示前 100 条（共 {} 条）", results.len()))
                                 .into_any_element(),
@@ -4411,7 +4693,7 @@ impl Render for NibiDesktopApp {
             } else if self.file_entries.is_empty() {
                 rows.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前目录为空。")
                         .into_any_element(),
@@ -4564,13 +4846,13 @@ impl Render for NibiDesktopApp {
                                             div()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(12.))
+                                                .text_size(ui_px(12.))
                                                 .font_bold()
                                                 .child(entry.name.clone()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(entry.size_label()),
                                         )
@@ -4596,7 +4878,7 @@ impl Render for NibiDesktopApp {
                 if let Some((start, end)) = self.file_line_focus {
                     sections.push(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.brand))
                             .child(format!("行定位：第 {start}–{end} 行"))
                             .into_any_element(),
@@ -4606,7 +4888,7 @@ impl Render for NibiDesktopApp {
                 if let Some(caption) = caption {
                     preview_sections.push(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(caption)
                             .into_any_element(),
@@ -4674,6 +4956,9 @@ impl Render for NibiDesktopApp {
                             let row_text = rgb(palette.ink);
                             let row_subtle = rgb(palette.ink_subtle);
                             let row_highlight = rgb(palette.accent);
+                            let code_line_height = code_px(16.);
+                            let code_line_number_size = code_px(10.);
+                            let code_text_size = code_px(11.);
                             preview_sections.push(
                                 div()
                                     .rounded(px(8.))
@@ -4698,7 +4983,7 @@ impl Render for NibiDesktopApp {
                                                             .cloned()
                                                             .unwrap_or_default();
                                                         h_flex()
-                                                            .h(px(16.))
+                                                            .h(code_line_height)
                                                             .flex_none()
                                                             .w_full()
                                                             .gap_2()
@@ -4711,7 +4996,9 @@ impl Render for NibiDesktopApp {
                                                                 div()
                                                                     .w(px(36.))
                                                                     .flex_none()
-                                                                    .text_size(px(10.))
+                                                                    .text_size(
+                                                                        code_line_number_size,
+                                                                    )
                                                                     .text_color(row_subtle)
                                                                     .child(line_number.to_string()),
                                                             )
@@ -4722,7 +5009,7 @@ impl Render for NibiDesktopApp {
                                                                     .overflow_hidden()
                                                                     .whitespace_nowrap()
                                                                     .text_ellipsis()
-                                                                    .text_size(px(11.))
+                                                                    .text_size(code_text_size)
                                                                     .text_color(row_text)
                                                                     .child(line),
                                                             )
@@ -4766,12 +5053,12 @@ impl Render for NibiDesktopApp {
                                         .overflow_hidden()
                                         .text_ellipsis()
                                         .font_bold()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .child(relative_path),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(format!(
                                             "{} · {}",
@@ -4941,7 +5228,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.git_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -4950,7 +5237,7 @@ impl Render for NibiDesktopApp {
             if let Some(notice) = self.git_notice.clone() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.success))
                         .child(notice)
                         .into_any_element(),
@@ -4966,14 +5253,14 @@ impl Render for NibiDesktopApp {
                 let mut header_children: Vec<AnyElement> = vec![
                     div()
                         .font_bold()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(format!("Git · {}", status.branch_label()))
                         .into_any_element(),
                 ];
                 if let Some(sync) = status.sync_label() {
                     header_children.push(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(sync)
                             .into_any_element(),
@@ -5030,7 +5317,7 @@ impl Render for NibiDesktopApp {
                     if self.git_branches.is_empty() {
                         branch_rows.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child("没有可切换的分支。")
                                 .into_any_element(),
@@ -5065,7 +5352,7 @@ impl Render for NibiDesktopApp {
                             .bg(rgb(palette.paper))
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("切换分支"),
                             )
@@ -5111,7 +5398,7 @@ impl Render for NibiDesktopApp {
                 if status.changes.is_empty() {
                     sections.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("工作区干净，没有待处理的更改。")
                             .into_any_element(),
@@ -5123,7 +5410,7 @@ impl Render for NibiDesktopApp {
                             .items_center()
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!(
                                         "更改 · {} · 已暂存 {staged_count}",
@@ -5343,13 +5630,13 @@ impl Render for NibiDesktopApp {
                                             div()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(12.))
+                                                .text_size(ui_px(12.))
                                                 .font_bold()
                                                 .child(change.display_path()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(format!(
                                                     "{} · {}{}",
@@ -5369,7 +5656,7 @@ impl Render for NibiDesktopApp {
                     if comparison.files.is_empty() {
                         comparison_rows.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child("当前分支与上游没有差异。")
                                 .into_any_element(),
@@ -5399,12 +5686,12 @@ impl Render for NibiDesktopApp {
                                         .min_w_0()
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .child(file.path.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(format!(
                                             "{} · +{} −{}",
@@ -5431,7 +5718,7 @@ impl Render for NibiDesktopApp {
                     if comparison.files.len() > 50 {
                         comparison_rows.push(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format!(
                                     "… 仅显示前 50 个文件（共 {} 个）",
@@ -5450,7 +5737,7 @@ impl Render for NibiDesktopApp {
                             .bg(rgb(palette.paper))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!(
                                         "分支比较 · {} · {} 个文件",
@@ -5467,7 +5754,7 @@ impl Render for NibiDesktopApp {
                         .gap_1()
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child("提交信息"),
                         )
@@ -5532,7 +5819,7 @@ impl Render for NibiDesktopApp {
                 if self.git_checkpoints.is_empty() {
                     checkpoint_rows.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("还没有检查点。创建快照后可在需要时安全恢复。")
                             .into_any_element(),
@@ -5668,10 +5955,10 @@ impl Render for NibiDesktopApp {
                                     .flex_1()
                                     .min_w_0()
                                     .gap_1()
-                                    .child(div().text_size(px(11.)).font_bold().child(id_short))
+                                    .child(div().text_size(ui_px(11.)).font_bold().child(id_short))
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(age),
                                     ),
@@ -5694,7 +5981,7 @@ impl Render for NibiDesktopApp {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(format!("检查点 · {}", self.git_checkpoints.len())),
                                 )
@@ -5751,7 +6038,7 @@ impl Render for NibiDesktopApp {
                                 .border_color(rgb(palette.border))
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(short_hash),
                                 )
@@ -5764,12 +6051,12 @@ impl Render for NibiDesktopApp {
                                             div()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .child(commit.subject.clone()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(if refs.is_empty() {
                                                     meta
@@ -5792,7 +6079,7 @@ impl Render for NibiDesktopApp {
                             .border_color(rgb(palette.border))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!("提交日志 · 最近 {} 条", self.git_log.len())),
                             )
@@ -5803,7 +6090,7 @@ impl Render for NibiDesktopApp {
             } else if self.git_loading {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在读取 Git 状态…")
                         .into_any_element(),
@@ -5811,7 +6098,7 @@ impl Render for NibiDesktopApp {
             } else if self.git_error.is_none() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("尚未读取 Git 状态，点击刷新重试。")
                         .into_any_element(),
@@ -5829,12 +6116,12 @@ impl Render for NibiDesktopApp {
                                 .overflow_hidden()
                                 .text_ellipsis()
                                 .font_bold()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .child(path.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(match mode {
                                     GitDiffMode::Staged => "暂存差异",
@@ -5847,7 +6134,7 @@ impl Render for NibiDesktopApp {
                 if self.git_diff_loading {
                     diff_children.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("正在读取差异…")
                             .into_any_element(),
@@ -5855,7 +6142,7 @@ impl Render for NibiDesktopApp {
                 } else if let Some(error) = self.git_diff_error.clone() {
                     diff_children.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.error))
                             .child(error)
                             .into_any_element(),
@@ -5881,7 +6168,7 @@ impl Render for NibiDesktopApp {
                         };
                         rows.push(
                             div()
-                                .text_size(px(10.))
+                                .text_size(code_px(10.))
                                 .text_color(rgb(color))
                                 .child(line.to_owned())
                                 .into_any_element(),
@@ -5890,7 +6177,7 @@ impl Render for NibiDesktopApp {
                     if truncated {
                         rows.push(
                             div()
-                                .text_size(px(10.))
+                                .text_size(code_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child("… 其余差异未显示")
                                 .into_any_element(),
@@ -5986,7 +6273,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.plans_error.clone() {
                 rows.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -5995,7 +6282,7 @@ impl Render for NibiDesktopApp {
             if plans.plans.is_empty() && self.plans_loading {
                 rows.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在读取历史计划…")
                         .into_any_element(),
@@ -6003,7 +6290,7 @@ impl Render for NibiDesktopApp {
             } else if plans.plans.is_empty() && self.plans_error.is_none() {
                 rows.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前会话还没有终态的计划。")
                         .into_any_element(),
@@ -6034,13 +6321,13 @@ impl Render for NibiDesktopApp {
                                     div()
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .font_bold()
                                         .child(entry.title()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(format!(
                                             "计划 {} · {} · {} 行",
@@ -6121,7 +6408,7 @@ impl Render for NibiDesktopApp {
                                 .border_color(rgb(palette.border))
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child("计划正文"),
                                 )
@@ -6150,7 +6437,7 @@ impl Render for NibiDesktopApp {
             if artifacts.is_empty() {
                 rows.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前会话还没有产物。")
                         .into_any_element(),
@@ -6167,13 +6454,13 @@ impl Render for NibiDesktopApp {
                                     .min_w_0()
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .text_size(px(12.))
+                                    .text_size(ui_px(12.))
                                     .font_bold()
                                     .child(artifact.name.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(artifact.meta_label()),
                             )
@@ -6182,7 +6469,7 @@ impl Render for NibiDesktopApp {
                     if !artifact.reference.is_empty() {
                         detail.push(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .overflow_hidden()
                                 .text_ellipsis()
@@ -6250,7 +6537,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.workflow_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -6259,7 +6546,7 @@ impl Render for NibiDesktopApp {
             if !self.workflow_list.dir.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(10.))
+                        .text_size(ui_px(10.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(format!("目录：{}", self.workflow_list.dir))
                         .into_any_element(),
@@ -6268,7 +6555,7 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(format!(
                         "已保存工作流 · {}",
                         self.workflow_list.workflows.len()
@@ -6278,7 +6565,7 @@ impl Render for NibiDesktopApp {
             if self.workflow_list.workflows.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(if loading {
                             "正在读取…"
@@ -6301,12 +6588,12 @@ impl Render for NibiDesktopApp {
                             .child(
                                 div()
                                     .font_bold()
-                                    .text_size(px(12.))
+                                    .text_size(ui_px(12.))
                                     .child(item.name.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(item.scope.clone()),
                             )
@@ -6322,7 +6609,7 @@ impl Render for NibiDesktopApp {
                             )
                             .into_any_element(),
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(if item.description.is_empty() {
                                 "（无描述）".to_owned()
@@ -6334,7 +6621,7 @@ impl Render for NibiDesktopApp {
                     if let Some(when) = &item.when_to_use {
                         rows.push(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format!("适用：{when}"))
                                 .into_any_element(),
@@ -6366,12 +6653,12 @@ impl Render for NibiDesktopApp {
                         .child(
                             div()
                                 .font_bold()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .child(detail_name.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(detail_scope.clone()),
                         )
@@ -6422,7 +6709,7 @@ impl Render for NibiDesktopApp {
                 if let Some(error) = self.workflow_detail_error.clone() {
                     detail_children.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.error))
                             .child(error)
                             .into_any_element(),
@@ -6431,7 +6718,7 @@ impl Render for NibiDesktopApp {
                 if let Some(notice) = self.workflow_detail_notice.clone() {
                     detail_children.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.success))
                             .child(notice)
                             .into_any_element(),
@@ -6440,7 +6727,7 @@ impl Render for NibiDesktopApp {
                 if self.workflow_detail_loading {
                     detail_children.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("正在读取工作流详情…")
                             .into_any_element(),
@@ -6450,7 +6737,7 @@ impl Render for NibiDesktopApp {
                     if !detail.path.is_empty() {
                         detail_children.push(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(detail.path.clone())
                                 .into_any_element(),
@@ -6468,7 +6755,7 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_1()
-                                        .child(div().text_size(px(10.)).child("说明"))
+                                        .child(div().text_size(ui_px(10.)).child("说明"))
                                         .child(
                                             div()
                                                 .rounded(px(6.))
@@ -6486,7 +6773,7 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_1()
-                                        .child(div().text_size(px(10.)).child("何时使用"))
+                                        .child(div().text_size(ui_px(10.)).child("何时使用"))
                                         .child(
                                             div()
                                                 .rounded(px(6.))
@@ -6504,7 +6791,9 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_1()
-                                        .child(div().text_size(px(10.)).child("实参声明（JSON）"))
+                                        .child(
+                                            div().text_size(ui_px(10.)).child("实参声明（JSON）"),
+                                        )
                                         .child(
                                             div()
                                                 .rounded(px(6.))
@@ -6555,7 +6844,7 @@ impl Render for NibiDesktopApp {
                         if !detail.meta.description.trim().is_empty() {
                             detail_children.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .child(detail.meta.description.clone())
                                     .into_any_element(),
                             );
@@ -6563,7 +6852,7 @@ impl Render for NibiDesktopApp {
                         if let Some(when) = detail.meta.when_to_use.clone() {
                             detail_children.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!("适用：{when}"))
                                     .into_any_element(),
@@ -6588,7 +6877,7 @@ impl Render for NibiDesktopApp {
                             }
                             arg_lines.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(line)
                                     .into_any_element(),
@@ -6600,7 +6889,7 @@ impl Render for NibiDesktopApp {
                     if !detail.script.is_empty() {
                         detail_children.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .font_bold()
                                 .child("脚本")
                                 .into_any_element(),
@@ -6615,7 +6904,7 @@ impl Render for NibiDesktopApp {
                                 .border_color(rgb(palette.border))
                                 .bg(rgb(palette.card))
                                 .p_2()
-                                .child(div().text_size(px(10.)).child(detail.script.clone()))
+                                .child(div().text_size(ui_px(10.)).child(detail.script.clone()))
                                 .into_any_element(),
                         );
                     }
@@ -6623,7 +6912,7 @@ impl Render for NibiDesktopApp {
                     if detail_busy {
                         actions.push(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child("正在处理…")
                                 .into_any_element(),
@@ -6631,7 +6920,7 @@ impl Render for NibiDesktopApp {
                     } else if self.workflow_delete_confirm {
                         actions.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.error))
                                 .child("确认删除这个工作流？此操作不可恢复。")
                                 .into_any_element(),
@@ -6703,7 +6992,7 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     div()
                                         .font_bold()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .child(format!("运行 · {}", detail.name)),
                                 )
                                 .child(div().flex_1())
@@ -6755,7 +7044,7 @@ impl Render for NibiDesktopApp {
                                     .gap_1()
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child("运行于"),
                                     )
@@ -6765,7 +7054,7 @@ impl Render for NibiDesktopApp {
                         } else {
                             launch_children.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("将在当前工作区的新会话中运行。")
                                     .into_any_element(),
@@ -6774,7 +7063,7 @@ impl Render for NibiDesktopApp {
                         if self.workflow_launch_fields.is_empty() {
                             launch_children.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("该工作流没有声明实参。")
                                     .into_any_element(),
@@ -6792,7 +7081,7 @@ impl Render for NibiDesktopApp {
                             }
                             let mut field_children: Vec<AnyElement> = vec![
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .font_bold()
                                     .child(parts.join(" · "))
                                     .into_any_element(),
@@ -6802,7 +7091,7 @@ impl Render for NibiDesktopApp {
                             {
                                 field_children.push(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(description.clone())
                                         .into_any_element(),
@@ -6843,7 +7132,7 @@ impl Render for NibiDesktopApp {
                             if let Some(error) = error {
                                 field_children.push(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.error))
                                         .child(error)
                                         .into_any_element(),
@@ -6863,7 +7152,7 @@ impl Render for NibiDesktopApp {
                         if let Some(error) = self.workflow_launch_error.clone() {
                             launch_children.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.error))
                                     .child(error)
                                     .into_any_element(),
@@ -6930,7 +7219,7 @@ impl Render for NibiDesktopApp {
             if !self.workflow_list.invalid.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.error))
                         .child(format!("无法解析 · {}", self.workflow_list.invalid.len()))
                         .into_any_element(),
@@ -6938,7 +7227,7 @@ impl Render for NibiDesktopApp {
                 for item in &self.workflow_list.invalid {
                     sections.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.error))
                             .child(format!("{} · {}", item.path, item.reason))
                             .into_any_element(),
@@ -6957,7 +7246,7 @@ impl Render for NibiDesktopApp {
             sections.push(
                 div()
                     .font_bold()
-                    .text_size(px(12.))
+                    .text_size(ui_px(12.))
                     .child(run_heading)
                     .into_any_element(),
             );
@@ -6965,7 +7254,7 @@ impl Render for NibiDesktopApp {
                 let error = notice.starts_with("恢复工作流运行失败");
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(if error {
                             palette.error
                         } else {
@@ -6978,7 +7267,7 @@ impl Render for NibiDesktopApp {
             if self.workflow_runs.runs.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(if loading {
                             "正在读取…"
@@ -7056,12 +7345,12 @@ impl Render for NibiDesktopApp {
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_size(px(12.))
+                            .text_size(ui_px(12.))
                             .font_bold()
                             .child(run.title().to_owned())
                             .into_any_element(),
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(status_color))
                             .child(run.status_label().to_owned())
                             .into_any_element(),
@@ -7201,13 +7490,13 @@ impl Render for NibiDesktopApp {
                             .child(h_flex().gap_2().items_center().children(head))
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(meta_parts.join(" · ")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!("runId: {}", run.run_id)),
                             )
@@ -7225,12 +7514,12 @@ impl Render for NibiDesktopApp {
                             .child(
                                 div()
                                     .font_bold()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .child("保存为已保存工作流"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("名称"),
                             )
@@ -7251,7 +7540,7 @@ impl Render for NibiDesktopApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("说明"),
                             )
@@ -7304,7 +7593,7 @@ impl Render for NibiDesktopApp {
                         if let Some(error) = self.workflow_save_error.clone() {
                             save_form = save_form.child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.error))
                                     .child(error),
                             );
@@ -7351,10 +7640,15 @@ impl Render for NibiDesktopApp {
                             .border_1()
                             .border_color(rgb(palette.border))
                             .bg(rgb(palette.paper))
-                            .child(div().font_bold().text_size(px(11.)).child("配置工作流运行"))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .font_bold()
+                                    .text_size(ui_px(11.))
+                                    .child("配置工作流运行"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(
                                         "子代理模型（provider/model[$level]，留空回到会话模型）",
@@ -7377,7 +7671,7 @@ impl Render for NibiDesktopApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("并发上限（留空回到默认）"),
                             )
@@ -7399,7 +7693,7 @@ impl Render for NibiDesktopApp {
                         if let Some(error) = self.workflow_amend_error.clone() {
                             amend_form = amend_form.child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.error))
                                     .child(error),
                             );
@@ -7441,7 +7735,7 @@ impl Render for NibiDesktopApp {
                         if let Some(error) = self.workflow_artifacts_error.clone() {
                             artifact_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.error))
                                     .child(error)
                                     .into_any_element(),
@@ -7450,7 +7744,7 @@ impl Render for NibiDesktopApp {
                         if self.workflow_artifacts_loading {
                             artifact_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("正在读取运行产物…")
                                     .into_any_element(),
@@ -7460,7 +7754,7 @@ impl Render for NibiDesktopApp {
                         {
                             artifact_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("这个运行还没有用户面产物。")
                                     .into_any_element(),
@@ -7491,13 +7785,13 @@ impl Render for NibiDesktopApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .font_bold()
                                                 .child(artifact.display_title().to_owned()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(artifact.meta_label()),
                                         ),
@@ -7505,7 +7799,7 @@ impl Render for NibiDesktopApp {
                             if let Some(description) = &artifact.description {
                                 card = card.child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(description.clone()),
                                 );
@@ -7513,7 +7807,7 @@ impl Render for NibiDesktopApp {
                             if !detail.is_empty() {
                                 card = card.child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(detail.join(" · ")),
                                 );
@@ -7548,7 +7842,7 @@ impl Render for NibiDesktopApp {
                                     if let Some(error) = self.artifact_preview_error.clone() {
                                         preview_children.push(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.error))
                                                 .child(error)
                                                 .into_any_element(),
@@ -7557,7 +7851,7 @@ impl Render for NibiDesktopApp {
                                     if self.artifact_preview_loading {
                                         preview_children.push(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child("正在读取产物内容…")
                                                 .into_any_element(),
@@ -7567,7 +7861,7 @@ impl Render for NibiDesktopApp {
                                         if let Some(caption) = preview.caption() {
                                             preview_children.push(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(ui_px(10.))
                                                     .text_color(rgb(palette.ink_subtle))
                                                     .child(caption)
                                                     .into_any_element(),
@@ -7617,7 +7911,7 @@ impl Render for NibiDesktopApp {
                                     if let Some(error) = self.artifact_preset_error.clone() {
                                         preset_children.push(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.error))
                                                 .child(error)
                                                 .into_any_element(),
@@ -7626,7 +7920,7 @@ impl Render for NibiDesktopApp {
                                     if self.artifact_preset_loading {
                                         preset_children.push(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child("正在读取看板数据…")
                                                 .into_any_element(),
@@ -7656,7 +7950,7 @@ impl Render for NibiDesktopApp {
                                 .border_color(rgb(palette.border))
                                 .bg(rgb(palette.card))
                                 .child(
-                                    div().text_size(px(11.)).font_bold().child(format!(
+                                    div().text_size(ui_px(11.)).font_bold().child(format!(
                                         "运行产物 · {}",
                                         self.workflow_artifacts.len()
                                     )),
@@ -7670,7 +7964,7 @@ impl Render for NibiDesktopApp {
                         if let Some(error) = self.workflow_events_error.clone() {
                             event_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.error))
                                     .child(error)
                                     .into_any_element(),
@@ -7679,7 +7973,7 @@ impl Render for NibiDesktopApp {
                         if self.workflow_events_loading {
                             event_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("正在读取运行事件…")
                                     .into_any_element(),
@@ -7689,7 +7983,7 @@ impl Render for NibiDesktopApp {
                         {
                             event_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("这个运行还没有事件日志。")
                                     .into_any_element(),
@@ -7705,11 +7999,14 @@ impl Render for NibiDesktopApp {
                                     .border_color(rgb(palette.border))
                                     .bg(rgb(palette.paper))
                                     .child(
-                                        div().text_size(px(10.)).font_bold().child(event.label()),
+                                        div()
+                                            .text_size(ui_px(10.))
+                                            .font_bold()
+                                            .child(event.label()),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(event.payload_label()),
                                     )
@@ -7762,7 +8059,7 @@ impl Render for NibiDesktopApp {
                                 .border_1()
                                 .border_color(rgb(palette.border))
                                 .bg(rgb(palette.card))
-                                .child(div().text_size(px(11.)).font_bold().child(format!(
+                                .child(div().text_size(ui_px(11.)).font_bold().child(format!(
                                     "运行事件 · {}",
                                     self.workflow_events.events.len()
                                 )))
@@ -7775,7 +8072,7 @@ impl Render for NibiDesktopApp {
                         if let Some(error) = self.workflow_workspace_error.clone() {
                             workspace_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.error))
                                     .child(error)
                                     .into_any_element(),
@@ -7784,7 +8081,7 @@ impl Render for NibiDesktopApp {
                         if self.workflow_workspace_loading {
                             workspace_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("正在读取脚本步骤…")
                                     .into_any_element(),
@@ -7794,7 +8091,7 @@ impl Render for NibiDesktopApp {
                         {
                             workspace_lines.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("这个运行还没有脚本步骤记录（或当前内核不支持读取）。")
                                     .into_any_element(),
@@ -7803,7 +8100,7 @@ impl Render for NibiDesktopApp {
                         if self.workflow_workspace.truncated {
                             workspace_lines.push(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("步骤列表过长，仅显示前 2000 条。")
                                     .into_any_element(),
@@ -7838,20 +8135,20 @@ impl Render for NibiDesktopApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .font_bold()
                                                 .child(node.display_title()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(status_color))
                                                 .child(node.status_label().to_owned()),
                                         ),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(meta_parts.join(" · ")),
                                 );
@@ -7859,7 +8156,7 @@ impl Render for NibiDesktopApp {
                             if !args.is_empty() {
                                 card = card.child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(format!("参数：{args}")),
                                 );
@@ -7867,7 +8164,7 @@ impl Render for NibiDesktopApp {
                             if let Some(summary) = &node.summary {
                                 card = card.child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(format!("摘要：{}", summary.label())),
                                 );
@@ -7875,7 +8172,7 @@ impl Render for NibiDesktopApp {
                             if let Some(error) = &node.error {
                                 card = card.child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.error))
                                         .child(error.label()),
                                 );
@@ -7910,7 +8207,7 @@ impl Render for NibiDesktopApp {
                                     if let Some(error) = self.workflow_node_error.clone() {
                                         result_lines.push(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.error))
                                                 .child(error)
                                                 .into_any_element(),
@@ -7919,7 +8216,7 @@ impl Render for NibiDesktopApp {
                                     if self.workflow_node_loading {
                                         result_lines.push(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child("正在读取节点正文…")
                                                 .into_any_element(),
@@ -7928,7 +8225,7 @@ impl Render for NibiDesktopApp {
                                     if let Some(node_result) = self.workflow_node_result.clone() {
                                         result_lines.push(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(format!(
                                                     "{} · {}",
@@ -7950,7 +8247,7 @@ impl Render for NibiDesktopApp {
                                                     .border_color(rgb(palette.border))
                                                     .bg(rgb(palette.card))
                                                     .p_2()
-                                                    .child(div().text_size(px(11.)).child(body))
+                                                    .child(div().text_size(ui_px(11.)).child(body))
                                                     .into_any_element(),
                                             );
                                         }
@@ -7970,7 +8267,7 @@ impl Render for NibiDesktopApp {
                                 .border_1()
                                 .border_color(rgb(palette.border))
                                 .bg(rgb(palette.card))
-                                .child(div().text_size(px(11.)).font_bold().child(format!(
+                                .child(div().text_size(ui_px(11.)).font_bold().child(format!(
                                     "脚本步骤 · {}",
                                     self.workflow_workspace.nodes.len()
                                 )))
@@ -8046,7 +8343,7 @@ impl Render for NibiDesktopApp {
             if let Some(error) = self.changes_error.clone() {
                 sections.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.error))
                         .child(error)
                         .into_any_element(),
@@ -8055,7 +8352,7 @@ impl Render for NibiDesktopApp {
             if self.draft_mode || turn_changes.is_empty() {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前会话还没有可展示的文件改动。")
                         .into_any_element(),
@@ -8096,7 +8393,7 @@ impl Render for NibiDesktopApp {
             if loading {
                 sections.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("正在读取改动明细…")
                         .into_any_element(),
@@ -8114,19 +8411,19 @@ impl Render for NibiDesktopApp {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .text_ellipsis()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .font_bold()
                                 .child(file.path.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.success))
                                 .child(format!("+{}", file.additions)),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.error))
                                 .child(format!("−{}", file.deletions)),
                         )
@@ -8134,7 +8431,7 @@ impl Render for NibiDesktopApp {
                 );
                 lines.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(file.tools_label())
                         .into_any_element(),
@@ -8151,7 +8448,7 @@ impl Render for NibiDesktopApp {
                         };
                         diff_rows.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(color))
                                 .child(line.clone())
                                 .into_any_element(),
@@ -8160,7 +8457,7 @@ impl Render for NibiDesktopApp {
                     if file.patch_lines.len() > 80 {
                         diff_rows.push(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format!("… 其余 {} 行未显示", file.patch_lines.len() - 80))
                                 .into_any_element(),
@@ -8191,7 +8488,7 @@ impl Render for NibiDesktopApp {
                 if !entry.can_rewind {
                     sections.push(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("此轮改动当前不可回退（运行中或已回退）。")
                             .into_any_element(),
@@ -8200,7 +8497,7 @@ impl Render for NibiDesktopApp {
                     if let Some(error) = self.rewind_error.clone() {
                         sections.push(
                             div()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .text_color(rgb(palette.error))
                                 .child(error)
                                 .into_any_element(),
@@ -8209,7 +8506,7 @@ impl Render for NibiDesktopApp {
                     if let Some(notice) = self.rewind_notice.clone() {
                         sections.push(
                             div()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .text_color(rgb(palette.success))
                                 .child(notice)
                                 .into_any_element(),
@@ -8227,14 +8524,14 @@ impl Render for NibiDesktopApp {
                         rewind_rows.push(
                             div()
                                 .font_bold()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .child(format!("文件回退 · {status}"))
                                 .into_any_element(),
                         );
                         if !preview.safe_files.is_empty() {
                             rewind_rows.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!("可安全回退 · {}", preview.safe_files.len()))
                                     .into_any_element(),
@@ -8250,12 +8547,12 @@ impl Render for NibiDesktopApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(12.))
+                                                .text_size(ui_px(12.))
                                                 .child(item.path.clone()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.success))
                                                 .child(item.action_label().to_owned()),
                                         )
@@ -8266,7 +8563,7 @@ impl Render for NibiDesktopApp {
                         if !preview.unsafe_files.is_empty() {
                             rewind_rows.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!("无法安全回退 · {}", preview.unsafe_files.len()))
                                     .into_any_element(),
@@ -8289,12 +8586,12 @@ impl Render for NibiDesktopApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(12.))
+                                                .text_size(ui_px(12.))
                                                 .child(item.path.clone()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.error))
                                                 .child(detail),
                                         )
@@ -8305,7 +8602,7 @@ impl Render for NibiDesktopApp {
                         if !preview.ignored_files.is_empty() {
                             rewind_rows.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!("将忽略 · {}", preview.ignored_files.len()))
                                     .into_any_element(),
@@ -8322,12 +8619,12 @@ impl Render for NibiDesktopApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(12.))
+                                                .text_size(ui_px(12.))
                                                 .child(item.path.clone()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(reason),
                                         )
@@ -8338,7 +8635,7 @@ impl Render for NibiDesktopApp {
                         if !preview.can_apply {
                             rewind_rows.push(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("存在不安全或冲突项，无法直接应用回退。")
                                     .into_any_element(),
@@ -8492,7 +8789,7 @@ impl Render for NibiDesktopApp {
                     if !command.description.is_empty() {
                         row = row.child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(command.description.clone()),
                         );
@@ -8573,7 +8870,7 @@ impl Render for NibiDesktopApp {
                             .child(button)
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(detail),
                             )
@@ -8606,7 +8903,7 @@ impl Render for NibiDesktopApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(if file.is_dir { "目录" } else { "文件" }),
                             )
@@ -8643,7 +8940,7 @@ impl Render for NibiDesktopApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child("对话"),
                             )
@@ -8661,7 +8958,7 @@ impl Render for NibiDesktopApp {
                 };
                 rows.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(hint)
                         .into_any_element(),
@@ -8677,7 +8974,7 @@ impl Render for NibiDesktopApp {
                     .bg(rgb(palette.paper))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child("引用 Plugin、文件或对话（@）"),
                     )
@@ -8794,12 +9091,12 @@ impl Render for NibiDesktopApp {
                     if let Some(summary) = payload["summary"].as_str().map(str::trim)
                         && !summary.is_empty()
                     {
-                        panel = panel.child(div().text_size(px(12.)).child(summary.to_owned()));
+                        panel = panel.child(div().text_size(ui_px(12.)).child(summary.to_owned()));
                     }
                     if let Some(detail) = format_permission_detail(&payload["detail"]) {
                         panel = panel.child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(detail),
                         );
@@ -8889,7 +9186,7 @@ impl Render for NibiDesktopApp {
                     if let Some(seconds) = auto_resolution_countdown(interaction, render_now) {
                         panel = panel.child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format!(
                                     "将在 {seconds} 秒后自动继续 · 点击选项或提交即暂停"
@@ -8898,14 +9195,14 @@ impl Render for NibiDesktopApp {
                     }
                     let questions = payload["questions"].as_array().cloned().unwrap_or_default();
                     if questions.is_empty() {
-                        panel = panel.child(div().text_size(px(12.)).child(prompt.to_owned()));
+                        panel = panel.child(div().text_size(ui_px(12.)).child(prompt.to_owned()));
                     } else if tool.eq_ignore_ascii_case("exitplanmode")
                         && let Some(plan) = payload["input"]["plan"].as_str()
                     {
                         let preview: String = plan.chars().take(600).collect();
                         panel = panel.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(ui_px(12.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(preview),
                         );
@@ -8920,11 +9217,11 @@ impl Render for NibiDesktopApp {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(ui_px(11.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(header.to_owned()),
                                 )
-                                .child(div().text_size(px(13.)).child(question_text.to_owned())),
+                                .child(div().text_size(ui_px(13.)).child(question_text.to_owned())),
                         );
                         let multi_select = question["multiSelect"].as_bool() == Some(true);
                         let selected_values = interaction_answers
@@ -9077,7 +9374,7 @@ impl Render for NibiDesktopApp {
                         );
                         panel = panel.child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.error))
                                 .child(
                                     "工作区 Hook 会在本机会话中执行命令；请核对来源、触发事件与完整命令后再信任。",
@@ -9085,7 +9382,7 @@ impl Render for NibiDesktopApp {
                         );
                         panel = panel.child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format!(
                                     "事件 {} · Hook {} · 待审 {} · 第 {} 代",
@@ -9098,7 +9395,7 @@ impl Render for NibiDesktopApp {
                         if !request.source_files.is_empty() {
                             panel = panel.child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .overflow_hidden()
                                     .text_ellipsis()
@@ -9124,13 +9421,13 @@ impl Render for NibiDesktopApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .text_size(px(12.))
+                                                .text_size(ui_px(12.))
                                                 .font_bold()
                                                 .child(item.display_name.clone()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(if item.can_trust() {
                                                     palette.error
                                                 } else {
@@ -9139,16 +9436,20 @@ impl Render for NibiDesktopApp {
                                                 .child(item.trust_label().to_owned()),
                                         ),
                                 )
-                                .child(div().text_size(px(11.)).child(item.display_command.clone()))
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(11.))
+                                        .child(item.display_command.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(item.meta_label()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .overflow_hidden()
                                         .text_ellipsis()
@@ -9263,7 +9564,7 @@ impl Render for NibiDesktopApp {
                                 .child("工作区 Hook 审核"),
                         );
                         panel =
-                            panel.child(div().text_size(px(12.)).child(
+                            panel.child(div().text_size(ui_px(12.)).child(
                                 "工作区 Hook 审核载荷无法解析；请刷新会话或重启内核后重试。",
                             ));
                     }
@@ -9648,16 +9949,16 @@ impl Render for NibiDesktopApp {
                                             .child(div().font_bold().child("NIBI"))
                                             .child(
                                                 div()
-                                                    .text_size(px(11.))
+                                                    .text_size(ui_px(11.))
                                                     .text_color(rgb(palette.ink_subtle))
-                                                    .child("原生桌面壳"),
+                                                    .child(self.tr("sidebar.native_shell")),
                                             ),
                                     )
                                     .child(
                                         Button::new("new-session")
                                             .ghost()
                                             .icon(IconName::Plus)
-                                            .tooltip("新建任务")
+                                            .tooltip(self.tr("sidebar.new_task"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.start_new_session(cx);
                                             })),
@@ -9666,7 +9967,7 @@ impl Render for NibiDesktopApp {
                                         Button::new("subagent-panel-toggle")
                                             .ghost()
                                             .icon(IconName::Bot)
-                                            .tooltip("子代理")
+                                            .tooltip(self.tr("sidebar.subagents"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.toggle_subagent_panel(cx);
                                             })),
@@ -9675,7 +9976,7 @@ impl Render for NibiDesktopApp {
                                         Button::new("attachment-panel-toggle")
                                             .ghost()
                                             .icon(IconName::FileText)
-                                            .tooltip("会话附件")
+                                            .tooltip(self.tr("sidebar.attachments"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.toggle_attachment_panel(cx);
                                             })),
@@ -9684,7 +9985,7 @@ impl Render for NibiDesktopApp {
                                         Button::new("artifact-panel-toggle")
                                             .ghost()
                                             .icon(IconName::File)
-                                            .tooltip("本会话产物")
+                                            .tooltip(self.tr("sidebar.artifacts"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.toggle_artifact_panel(cx);
                                             })),
@@ -9693,7 +9994,7 @@ impl Render for NibiDesktopApp {
                                         Button::new("workflow-panel-toggle")
                                             .ghost()
                                             .icon(IconName::Network)
-                                            .tooltip("工作流")
+                                            .tooltip(self.tr("sidebar.workflows"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.toggle_workflow_panel(cx);
                                             })),
@@ -9711,6 +10012,7 @@ impl Render for NibiDesktopApp {
                                     .py_1()
                                     .child(
                                         Textarea::new(&self.session_search)
+                                            .aria_label(self.tr("a11y.session_search"))
                                             .appearance(false)
                                             .bordered(false)
                                             .h(px(30.)),
@@ -9722,7 +10024,8 @@ impl Render for NibiDesktopApp {
             );
         if !workspace_items.is_empty() {
             sidebar = sidebar.child(
-                SidebarGroup::new("工作区").child(SidebarMenu::new().children(workspace_items)),
+                SidebarGroup::new(self.tr("sidebar.workspace"))
+                    .child(SidebarMenu::new().children(workspace_items)),
             );
         }
         let session_header = if self.session_filter != SessionFilter::All {
@@ -9799,7 +10102,7 @@ impl Render for NibiDesktopApp {
                             .ghost()
                             .compact()
                             .icon(IconName::SquareTerminal)
-                            .tooltip("侧栏终端")
+                            .tooltip(self.tr("sidebar.terminal"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.toggle_side_terminal(window, cx);
                             })),
@@ -9809,7 +10112,7 @@ impl Render for NibiDesktopApp {
                             .ghost()
                             .compact()
                             .icon(IconName::CircleUser)
-                            .tooltip("NIBI 账号")
+                            .tooltip(self.tr("sidebar.account"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_account_panel(cx);
                             })),
@@ -9824,7 +10127,7 @@ impl Render for NibiDesktopApp {
                                         .ghost()
                                         .icon(IconName::Folder)
                                         .label(workspace_name)
-                                        .tooltip("切换工作区")
+                                        .tooltip(self.tr("sidebar.workspace_switch"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.workspace_menu_open = !this.workspace_menu_open;
                                             cx.notify();
@@ -9832,7 +10135,7 @@ impl Render for NibiDesktopApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
                                         .child(kernel_footer),
                                 ),
@@ -9844,6 +10147,9 @@ impl Render for NibiDesktopApp {
         let onboarding_overlay: Option<AnyElement> = self.workspace_onboarding.then(|| {
             let fallback_name = workspace_display_name(&self.workspace);
             h_flex()
+                .id("workspace-onboarding")
+                .role(Role::Dialog)
+                .aria_label(self.tr("onboarding.title"))
                 .absolute()
                 .inset_0()
                 .items_center()
@@ -9858,19 +10164,24 @@ impl Render for NibiDesktopApp {
                         .border_1()
                         .border_color(rgb(palette.border))
                         .bg(rgb(palette.card))
-                        .child(div().text_size(px(22.)).font_bold().child("欢迎使用 NIBI"))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(ui_px(22.))
+                                .font_bold()
+                                .child(self.tr("onboarding.title")),
+                        )
+                        .child(
+                            div()
+                                .text_size(ui_px(13.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child("选择一个本地文件夹作为工作区，开始你的第一个任务。"),
+                                .child(self.tr("onboarding.description")),
                         )
                         .child(
                             Button::new("onboarding-pick-folder")
                                 .primary()
                                 .bg(rgb(palette.primary))
                                 .text_color(rgb(palette.primary_foreground))
-                                .label("选择文件夹…")
+                                .label(self.tr("onboarding.pick_folder"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pick_workspace_directory(cx);
                                 })),
@@ -9879,23 +10190,30 @@ impl Render for NibiDesktopApp {
                             Button::new("onboarding-use-default")
                                 .ghost()
                                 .compact()
-                                .label("暂不选择（本次使用默认目录）")
-                                .tooltip(format!("跳过引导，本次使用 {fallback_name}"))
+                                .label(self.tr("onboarding.skip"))
+                                .tooltip(crate::i18n::format(
+                                    self.locale,
+                                    "onboarding.skip_tooltip",
+                                    &[("workspace", fallback_name.as_str())],
+                                ))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.dismiss_workspace_onboarding(cx);
                                 })),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child("之后可从左下角工作区菜单打开其他文件夹，或从最近项目中移除条目。"),
+                                .child(self.tr("onboarding.hint")),
                         ),
                 )
                 .into_any_element()
         });
 
         h_flex()
+            .id("app-root")
+            .role(Role::Application)
+            .aria_label("NIBI Desktop")
             .relative()
             .size_full()
             .on_mouse_move(cx.listener(
@@ -9911,9 +10229,20 @@ impl Render for NibiDesktopApp {
             )
             .bg(rgb(palette.paper))
             .text_color(rgb(palette.ink))
-            .child(sidebar)
+            .child(
+                div()
+                    .id("sidebar-region")
+                    .role(Role::Navigation)
+                    .aria_label(self.tr("a11y.sidebar"))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(sidebar),
+            )
             .child(
                 v_flex()
+                    .id("main-workspace")
+                    .role(Role::Main)
+                    .aria_label(self.tr("a11y.main"))
                     .h_full()
                     .flex_1()
                     .min_w_0()
@@ -9927,6 +10256,9 @@ impl Render for NibiDesktopApp {
                     })
                     .child(
                         h_flex()
+                            .id("topbar-region")
+                            .role(Role::Toolbar)
+                            .aria_label(self.tr("a11y.topbar"))
                             .h(px(56.))
                             .flex_shrink_0()
                             .items_center()
@@ -10195,7 +10527,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("provider-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("Provider")
+                                    .label(self.tr("topbar.provider"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_provider_panel(window, cx);
                                     })),
@@ -10204,7 +10536,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("usage-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("用量")
+                                    .label(self.tr("topbar.usage"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_usage_panel(cx);
                                     })),
@@ -10213,7 +10545,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("debug-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("诊断")
+                                    .label(self.tr("topbar.debug"))
                                     .tooltip("会话诊断")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_debug_panel(cx);
@@ -10223,7 +10555,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("plans-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("计划")
+                                    .label(self.tr("topbar.plans"))
                                     .tooltip("历史计划")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_plans_panel(cx);
@@ -10233,7 +10565,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("file-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("文件")
+                                    .label(self.tr("topbar.files"))
                                     .tooltip("工作区文件")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_file_panel(window, cx);
@@ -10243,7 +10575,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("git-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("Git")
+                                    .label(self.tr("topbar.git"))
                                     .tooltip("工作区 Git 仓库")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_git_panel(cx);
@@ -10253,7 +10585,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("terminal-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("终端")
+                                    .label(self.tr("topbar.terminal"))
                                     .tooltip("底部终端")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_terminal_panel(window, cx);
@@ -10263,7 +10595,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("changes-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("改动")
+                                    .label(self.tr("topbar.changes"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_changes_panel(cx);
                                     })),
@@ -10272,7 +10604,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("resource-panel-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("插件/MCP")
+                                    .label(self.tr("topbar.resources"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_resource_panel(cx);
                                     })),
@@ -10281,7 +10613,7 @@ impl Render for NibiDesktopApp {
                                 Button::new("settings-toggle")
                                     .ghost()
                                     .compact()
-                                    .label("设置")
+                                    .label(self.tr("topbar.settings"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_settings_menu(window, cx);
                                     })),
@@ -10291,7 +10623,7 @@ impl Render for NibiDesktopApp {
                                     Button::new("reconnect-kernel")
                                         .secondary()
                                         .compact()
-                                        .label("重连")
+                                        .label(self.tr("topbar.reconnect"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.reconnect_kernel(cx);
                                         })),
@@ -10302,15 +10634,17 @@ impl Render for NibiDesktopApp {
                                     .ghost()
                                     .compact()
                                     .icon(IconName::Palette)
+                                    .accessibility_label(self.tr("a11y.theme_toggle"))
                                     .tooltip(theme_tooltip)
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.theme = this.theme.next();
-                                        theme::save_theme(this.theme);
-                                        cx.notify();
+                                        this.cycle_theme_preference(cx);
                                     })),
                             )
                             .child(
                                 h_flex()
+                                    .id("status-notice")
+                                    .role(Role::Status)
+                                    .aria_label(status_text.clone())
                                     .gap_2()
                                     .items_center()
                                     .px_2()
@@ -10325,7 +10659,7 @@ impl Render for NibiDesktopApp {
                                             .max_w(px(420.))
                                             .overflow_hidden()
                                             .text_ellipsis()
-                                            .text_size(px(11.))
+                                            .text_size(ui_px(11.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(status_text),
                                     ),
@@ -10397,7 +10731,7 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     div()
                                         .flex_1()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .text_color(rgb(palette.error))
                                         .child(if confirm_archived {
                                             format!(
@@ -10453,7 +10787,7 @@ impl Render for NibiDesktopApp {
                                 .child(
                                     div()
                                         .flex_1()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .text_color(rgb(palette.error))
                                         .child(format!(
                                             "确认删除全部 {archived_session_count} 个归档会话？此操作会逐个关闭并永久删除会话数据，不可恢复。"
@@ -10496,7 +10830,7 @@ impl Render for NibiDesktopApp {
                                 .border_color(rgb(palette.border))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(ui_px(12.))
                                         .text_color(rgb(palette.error))
                                         .child(notice),
                                 ),
@@ -10692,6 +11026,8 @@ impl Render for NibiDesktopApp {
                     .child(
                         div()
                             .id("conversation-scroll")
+                            .role(Role::Document)
+                            .aria_label(self.tr("a11y.conversation"))
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -10852,7 +11188,7 @@ impl Render for NibiDesktopApp {
                                                     .bg(rgb(palette.accent))
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(ui_px(11.))
                                                             .text_color(rgb(palette.ink))
                                                             .child(edit_banner),
                                                     )
@@ -11072,7 +11408,7 @@ impl Render for NibiDesktopApp {
                                                             |this| {
                                                                 this.child(
                                                                     div()
-                                                                        .text_size(px(11.))
+                                                                        .text_size(ui_px(11.))
                                                                         .text_color(rgb(
                                                                             palette.ink_subtle
                                                                         ))
@@ -11088,7 +11424,7 @@ impl Render for NibiDesktopApp {
                                                         .items_center()
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.))
+                                                                .text_size(ui_px(11.))
                                                                 .text_color(rgb(
                                                                     palette.ink_subtle,
                                                                 ))
@@ -11100,6 +11436,7 @@ impl Render for NibiDesktopApp {
                                         )
                                         .child(
                                             Textarea::new(&self.composer)
+                                                .aria_label(self.tr("a11y.composer"))
                                                 .appearance(false)
                                                 .bordered(false)
                                                 .h(px(64.)),
@@ -11115,7 +11452,7 @@ impl Render for NibiDesktopApp {
                                                         .min_w_0()
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.))
+                                                                .text_size(ui_px(11.))
                                                                 .text_color(rgb(
                                                                     palette.ink_subtle,
                                                                 ))
@@ -11137,7 +11474,7 @@ impl Render for NibiDesktopApp {
                                                                     .max_w(px(240.))
                                                                     .overflow_hidden()
                                                                     .text_ellipsis()
-                                                                    .text_size(px(11.))
+                                                                    .text_size(ui_px(11.))
                                                                     .text_color(rgb(
                                                                         palette.ink_subtle,
                                                                     ))
@@ -11147,7 +11484,7 @@ impl Render for NibiDesktopApp {
                                                         .when_some(plan_label, |this, label| {
                                                             this.child(
                                                                 div()
-                                                                    .text_size(px(11.))
+                                                                    .text_size(ui_px(11.))
                                                                     .text_color(rgb(
                                                                         palette.ink_subtle,
                                                                     ))
@@ -11289,7 +11626,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
     if let Some(error) = app.organization_error.clone() {
         children.push(
             div()
-                .text_size(px(12.))
+                .text_size(ui_px(12.))
                 .text_color(rgb(palette.error))
                 .child(error)
                 .into_any_element(),
@@ -11298,7 +11635,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
     if let Some(notice) = app.organization_notice.clone() {
         children.push(
             div()
-                .text_size(px(12.))
+                .text_size(ui_px(12.))
                 .text_color(rgb(palette.ink_subtle))
                 .child(notice)
                 .into_any_element(),
@@ -11313,7 +11650,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             .child(
                 div()
                     .font_bold()
-                    .text_size(px(13.))
+                    .text_size(ui_px(13.))
                     .child("项目（多根工作区）"),
             )
             .child(
@@ -11344,7 +11681,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 v_flex()
                     .w(px(220.))
                     .gap_1()
-                    .child(div().text_size(px(11.)).child("项目名称"))
+                    .child(div().text_size(ui_px(11.)).child("项目名称"))
                     .child(
                         Textarea::new(&app.project_name_input)
                             .appearance(false)
@@ -11358,7 +11695,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui_px(11.))
                             .child("根目录（每行一个，第一行为主根）"),
                     )
                     .child(
@@ -11395,7 +11732,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
     if app.projects.is_empty() {
         children.push(
             div()
-                .text_size(px(11.))
+                .text_size(ui_px(11.))
                 .text_color(rgb(palette.ink_subtle))
                 .child("暂无项目；可把当前工作区添加为项目，或新建多根项目。")
                 .into_any_element(),
@@ -11439,14 +11776,14 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     h_flex()
                         .items_center()
                         .gap_2()
-                        .child(div().font_bold().text_size(px(12.)).child(format!(
+                        .child(div().font_bold().text_size(ui_px(12.)).child(format!(
                             "{}{}",
                             if project.pinned { "★ " } else { "" },
                             project.name
                         )))
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format!("{} 个根", roots.len())),
                         )
@@ -11526,14 +11863,14 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             let row = if roots.is_empty() {
                 row.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("（无根目录）"),
                 )
             } else {
                 row.children(roots.into_iter().map(|root| {
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(root)
                         .into_any_element()
@@ -11552,7 +11889,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             .child(
                 div()
                     .font_bold()
-                    .text_size(px(13.))
+                    .text_size(ui_px(13.))
                     .child("分组（拖拽任务或分组调整顺序）"),
             )
             .child(
@@ -11574,7 +11911,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 v_flex()
                     .w(px(220.))
                     .gap_1()
-                    .child(div().text_size(px(11.)).child("分组名称"))
+                    .child(div().text_size(ui_px(11.)).child("分组名称"))
                     .child(
                         Textarea::new(&app.group_title_input)
                             .appearance(false)
@@ -11645,7 +11982,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 .child(
                     div()
                         .font_bold()
-                        .text_size(px(12.))
+                        .text_size(ui_px(12.))
                         .child(format!("{} · {}", group.title, member_count)),
                 )
                 .child(div().flex_1())
@@ -11691,7 +12028,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             group_children.push(
                 div()
                     .p_2()
-                    .text_size(px(11.))
+                    .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
                     .child("（空分组，可把任务拖到这里）")
                     .into_any_element(),
@@ -11732,7 +12069,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                             label: drag.label.clone(),
                         })
                     })
-                    .child(div().text_size(px(11.)).child(format!("⋮⋮ {title}")))
+                    .child(div().text_size(ui_px(11.)).child(format!("⋮⋮ {title}")))
                     .child(div().flex_1())
                     .child(
                         Button::new(format!("org-group-remove-{}-{}", group.id, member.task_id))
@@ -11780,7 +12117,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
     if group_rows.is_empty() {
         children.push(
             div()
-                .text_size(px(11.))
+                .text_size(ui_px(11.))
                 .text_color(rgb(palette.ink_subtle))
                 .child("暂无分组；新建分组后可把会话拖入分组，或使用“移到分组”。")
                 .into_any_element(),
@@ -11803,7 +12140,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
     children.push(
         div()
             .font_bold()
-            .text_size(px(13.))
+            .text_size(ui_px(13.))
             .child(format!("未分组任务（{}）", ungrouped.len()))
             .into_any_element(),
     );
@@ -11822,7 +12159,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             .when(ungrouped.is_empty(), |this| {
                 this.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("（没有未分组任务；把任务拖到这里可移出分组）"),
                 )
@@ -11853,7 +12190,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                             label: drag.label.clone(),
                         })
                     })
-                    .child(div().text_size(px(11.)).child(format!("⋮⋮ {title}")))
+                    .child(div().text_size(ui_px(11.)).child(format!("⋮⋮ {title}")))
                     .on_drop(cx.listener(
                         move |this, drag: &crate::app::actions::tasks::GroupNodeDrag, _, cx| {
                             this.drop_group_node_on_task(drag, drop_task_id.clone(), None, cx);
@@ -11900,12 +12237,12 @@ fn artifact_preset_heading(
                     .items_center()
                     .gap_2()
                     .when_some(title.map(str::to_owned), |this, title| {
-                        this.child(div().font_bold().text_size(px(12.)).child(title))
+                        this.child(div().font_bold().text_size(ui_px(12.)).child(title))
                     })
                     .when_some(trailing, |this, trailing| {
                         this.child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(trailing),
                         )
@@ -11914,7 +12251,7 @@ fn artifact_preset_heading(
             .when_some(description.map(str::to_owned), |this, description| {
                 this.child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(ui_px(10.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(description),
                 )
@@ -11948,7 +12285,7 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
                     .child(div().w(px(8.)).h(px(8.)).rounded(px(4.)).bg(rgb(color)))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(match series.unit.as_deref() {
                                 Some(unit) => format!("{}（{unit}）", series.label),
@@ -11969,7 +12306,7 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
     let Some(domain) = model.domain.clone() else {
         children.push(
             div()
-                .text_size(px(11.))
+                .text_size(ui_px(11.))
                 .text_color(rgb(palette.ink_subtle))
                 .child("暂无数据。")
                 .into_any_element(),
@@ -11996,7 +12333,7 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
     summary_parts.push(format!("{} 个点", model.points.len()));
     children.push(
         div()
-            .text_size(px(10.))
+            .text_size(ui_px(10.))
             .text_color(rgb(palette.ink_subtle))
             .child(summary_parts.join(" · "))
             .into_any_element(),
@@ -12168,13 +12505,13 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
             .gap_2()
             .child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(ui_px(10.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(first_label),
             )
             .child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(ui_px(10.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(format!(
                         "{} · {}",
@@ -12188,7 +12525,7 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
             )
             .child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(ui_px(10.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(last_label),
             )
@@ -12226,7 +12563,7 @@ fn render_artifact_preset_model(
             if table.rows.is_empty() {
                 children.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("暂无数据。")
                         .into_any_element(),
@@ -12240,7 +12577,7 @@ fn render_artifact_preset_model(
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .font_bold()
                             .child(column.label.clone())
                             .into_any_element(),
@@ -12266,7 +12603,7 @@ fn render_artifact_preset_model(
                                 .min_w_0()
                                 .overflow_hidden()
                                 .text_ellipsis()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .child(cell.clone())
                                 .into_any_element()
                         })
@@ -12296,7 +12633,7 @@ fn render_artifact_preset_model(
                 if table.rows.len() > 200 {
                     children.push(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(format!("仅显示前 200 行，共 {} 行。", table.rows.len()))
                             .into_any_element(),
@@ -12338,7 +12675,7 @@ fn render_artifact_preset_model(
                         .bg(rgb(palette.card))
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(tile.label.clone()),
                         )
@@ -12346,11 +12683,11 @@ fn render_artifact_preset_model(
                             h_flex()
                                 .gap_1()
                                 .items_baseline()
-                                .child(div().text_size(px(16.)).font_bold().child(value))
+                                .child(div().text_size(ui_px(16.)).font_bold().child(value))
                                 .when_some(tile.unit.clone(), |this, unit| {
                                     this.child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(unit),
                                     )
@@ -12389,7 +12726,7 @@ fn render_artifact_preset_model(
             if board.card_count == 0 {
                 children.push(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("暂无数据。")
                         .into_any_element(),
@@ -12403,7 +12740,7 @@ fn render_artifact_preset_model(
                         for card in &column.cards {
                             let mut card_children: Vec<AnyElement> = vec![
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(ui_px(11.))
                                     .font_bold()
                                     .overflow_hidden()
                                     .text_ellipsis()
@@ -12418,7 +12755,7 @@ fn render_artifact_preset_model(
                                         .justify_between()
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .text_color(rgb(palette.ink_subtle))
                                                 .child(detail.label.clone()),
                                         )
@@ -12429,7 +12766,7 @@ fn render_artifact_preset_model(
                                                 .overflow_hidden()
                                                 .text_ellipsis()
                                                 .text_right()
-                                                .text_size(px(10.))
+                                                .text_size(ui_px(10.))
                                                 .child(match detail.unit.as_deref() {
                                                     Some(unit) => {
                                                         format!("{} {}", detail.value, unit)
@@ -12463,7 +12800,7 @@ fn render_artifact_preset_model(
                                 h_flex()
                                     .justify_between()
                                     .items_baseline()
-                                    .child(div().text_size(px(11.)).font_bold().child(
+                                    .child(div().text_size(ui_px(11.)).font_bold().child(
                                         if column.other {
                                             "其他".to_owned()
                                         } else {
@@ -12472,7 +12809,7 @@ fn render_artifact_preset_model(
                                     ))
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
                                             .child(column.cards.len().to_string()),
                                     ),
@@ -12526,7 +12863,7 @@ fn render_attachment_preview_body(
                 .border_color(rgb(palette.border))
                 .bg(rgb(palette.paper))
                 .p_2()
-                .child(div().text_size(px(11.)).child(text.clone()))
+                .child(div().text_size(ui_px(11.)).child(text.clone()))
                 .into_any_element(),
         ),
         AttachmentPreview::Document {
@@ -12552,7 +12889,7 @@ fn render_attachment_preview_body(
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(caption),
                     )
@@ -12566,7 +12903,7 @@ fn render_attachment_preview_body(
                             .border_color(rgb(palette.border))
                             .bg(rgb(palette.paper))
                             .p_2()
-                            .child(div().text_size(px(11.)).child(text.clone()))
+                            .child(div().text_size(ui_px(11.)).child(text.clone()))
                             .into_any_element(),
                     )
                     .into_any_element(),
@@ -12584,13 +12921,13 @@ fn render_attachment_preview_body(
                 .border_1()
                 .border_color(rgb(palette.border))
                 .bg(rgb(palette.paper))
-                .child(div().text_size(px(12.)).font_bold().child(format!(
+                .child(div().text_size(ui_px(12.)).font_bold().child(format!(
                     "{kind}媒体 · {mime} · {}",
                     crate::model::format_attachment_bytes(*total_bytes)
                 )))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child("当前原生壳不内嵌播放音视频；可使用「系统打开」交给本地应用。"),
                 )

@@ -100,6 +100,120 @@ fn load_credential_from(
     Ok(Some(plain.to_owned()))
 }
 
+/// 数据根迁移暂存区的凭据校验结果；不含明文或密文内容。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CredentialVerification {
+    pub credentials_present: bool,
+    pub v1_value_count: usize,
+    pub v2_value_count: usize,
+    pub verified_v1_key: Option<String>,
+    pub verified_v2_key: Option<String>,
+    pub key_source: &'static str,
+    pub skip_reason: Option<&'static str>,
+}
+
+const REPRESENTATIVE_CREDENTIAL_KEYS: [&str; 3] = [
+    "oauth:nibi:access_token",
+    "nibi-jwttoken",
+    "nibi:license:token",
+];
+
+/// 对指定 `credentials.json` 做真实解密验证（数据根迁移用）。读取失败/结构非法/无法解密
+/// 一律 fail-closed；只报告键名与计数，不返回任何明文或密文。
+pub(crate) fn verify_credentials_file(
+    credentials_path: &Path,
+    explicit_secret: Option<&str>,
+    home: &Path,
+    username: Option<&str>,
+) -> Result<CredentialVerification, String> {
+    let metadata = match std::fs::metadata(credentials_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(CredentialVerification {
+                credentials_present: false,
+                v1_value_count: 0,
+                v2_value_count: 0,
+                verified_v1_key: None,
+                verified_v2_key: None,
+                key_source: "none",
+                skip_reason: Some("credentials-missing"),
+            });
+        }
+        Err(error) => return Err(format!("凭据校验失败：无法读取凭据文件：{error}")),
+    };
+    if metadata.len() > MAX_CREDENTIALS_BYTES {
+        return Err("凭据校验失败：凭据文件过大".to_owned());
+    }
+    let text = std::fs::read_to_string(credentials_path)
+        .map_err(|error| format!("凭据校验失败：无法读取凭据文件：{error}"))?;
+    let Value::Object(map) = serde_json::from_str::<Value>(&text)
+        .map_err(|error| format!("凭据校验失败：凭据文件不是合法 JSON：{error}"))?
+    else {
+        return Err("凭据校验失败：凭据文件结构非法".to_owned());
+    };
+    let mut entries: Vec<(String, String)> = Vec::with_capacity(map.len());
+    for (key, value) in map {
+        let Value::String(raw) = value else {
+            return Err("凭据校验失败：凭据文件结构非法".to_owned());
+        };
+        entries.push((key, raw));
+    }
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let v1: Vec<_> = entries
+        .iter()
+        .filter(|(_, value)| value.starts_with(PREFIX_V1))
+        .collect();
+    let v2: Vec<_> = entries
+        .iter()
+        .filter(|(_, value)| value.starts_with(PREFIX_V2))
+        .collect();
+    let pick = |values: &[&(String, String)]| -> Option<(String, String)> {
+        for preferred in REPRESENTATIVE_CREDENTIAL_KEYS {
+            if let Some(entry) = values.iter().find(|entry| entry.0 == preferred) {
+                return Some((entry.0.clone(), entry.1.clone()));
+            }
+        }
+        values
+            .first()
+            .map(|entry| (entry.0.clone(), entry.1.clone()))
+    };
+
+    let mut verified_v1_key = None;
+    if let Some((key, value)) = pick(&v1) {
+        decrypt_value(credentials_path, &value, explicit_secret, home, username)
+            .map_err(|_| format!("凭据校验失败：暂存区 v1 凭据无法解密（{key}）"))?;
+        verified_v1_key = Some(key);
+    }
+    let mut verified_v2_key = None;
+    if let Some((key, value)) = pick(&v2) {
+        decrypt_value(credentials_path, &value, explicit_secret, home, username)
+            .map_err(|_| format!("凭据校验失败：暂存区 v2 凭据无法解密（{key}）"))?;
+        verified_v2_key = Some(key);
+    }
+    let skip_reason = if entries.is_empty() || (v1.is_empty() && v2.is_empty()) {
+        Some("no-encrypted-values")
+    } else if v2.is_empty() {
+        Some("no-v2-values")
+    } else {
+        None
+    };
+    Ok(CredentialVerification {
+        credentials_present: true,
+        v1_value_count: v1.len(),
+        v2_value_count: v2.len(),
+        verified_v1_key,
+        verified_v2_key,
+        key_source: if explicit_secret.is_some() {
+            "env-secret"
+        } else if !v2.is_empty() {
+            "install-key"
+        } else {
+            "none"
+        },
+        skip_reason,
+    })
+}
+
 fn decrypt_value(
     credentials_path: &Path,
     value: &str,

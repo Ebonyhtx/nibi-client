@@ -1,11 +1,27 @@
-//! 原生壳读取与写回 `setting.json`（路径由 `paths::ShellPaths` 解析）的少量偏好。
+//! 原生壳读取与写回 `setting.json`（路径由 `paths::ShellPaths` 解析）的设置结构（W1-12）。
+//!
+//! 结构覆盖旧桌面 P0 设置字段：记忆/提问自动结束/模型 I/O、搜索与动态工作流、界面语言、
+//! 终端字体、代理/CA、托盘与保活、外观渲染开关、自动归档、更新与数据目录等。未建模字段
+//! 在更新时原样保留；写盘使用唯一临时文件原子替换，坏 JSON 会被隔离备份（`corrupt-*`）。
 //!
 //! 反向请求每次都会重新读取 setting.json，因此写回后新会话与回复语言立即生效；
-//! AskUserQuestion 自动结束开关与完整保留模型 I/O 开关另外通知内核刷新偏好。
+//! 部分偏好（AskUserQuestion 自动结束、完整模型 I/O、动态工作流）另外通知内核刷新。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
+
+use crate::i18n::{Locale, LocalePreference, system_locale};
+
+const MAX_SETTINGS_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowSizeSettings {
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeSettings {
@@ -18,6 +34,30 @@ pub struct NativeSettings {
     pub reply_language: String,
     pub task_auto_archive_enabled: bool,
     pub task_auto_archive_older_than_days: u32,
+    pub locale: Locale,
+    pub locale_preference: LocalePreference,
+    pub terminal_inherit_system_profile: bool,
+    pub terminal_font_family: Option<String>,
+    pub http_proxy_mode: Option<String>,
+    pub http_proxy: Option<String>,
+    pub http_proxy_no_proxy: Option<String>,
+    pub http_proxy_ca_cert_path: Option<String>,
+    pub embedded_browser_allow_insecure_certificates: bool,
+    pub file_tree_html_click_opens_browser: bool,
+    pub close_to_tray_on_windows: bool,
+    pub keep_awake_while_running: bool,
+    pub desktop_zoom_level: Option<i32>,
+    pub desktop_window_size: Option<WindowSizeSettings>,
+    pub desktop_chromium_hardware_acceleration_enabled: bool,
+    pub message_stream_show_reasoning: bool,
+    pub message_stream_show_todos: bool,
+    pub tool_grouping_explore_enabled: bool,
+    pub tool_grouping_terminal_enabled: bool,
+    pub tool_grouping_changes_enabled: bool,
+    pub nibi_interaction_behavior: String,
+    pub receive_preview_updates: bool,
+    pub auto_download_and_install_updates: bool,
+    pub data_base_dir: Option<String>,
 }
 
 impl Default for NativeSettings {
@@ -32,23 +72,42 @@ impl Default for NativeSettings {
             reply_language: String::new(),
             task_auto_archive_enabled: false,
             task_auto_archive_older_than_days: 30,
+            locale: Locale::ZhCn,
+            locale_preference: LocalePreference::System,
+            terminal_inherit_system_profile: true,
+            terminal_font_family: None,
+            http_proxy_mode: None,
+            http_proxy: None,
+            http_proxy_no_proxy: None,
+            http_proxy_ca_cert_path: None,
+            embedded_browser_allow_insecure_certificates: false,
+            file_tree_html_click_opens_browser: false,
+            close_to_tray_on_windows: true,
+            keep_awake_while_running: false,
+            desktop_zoom_level: None,
+            desktop_window_size: None,
+            desktop_chromium_hardware_acceleration_enabled: true,
+            message_stream_show_reasoning: true,
+            message_stream_show_todos: false,
+            tool_grouping_explore_enabled: true,
+            tool_grouping_terminal_enabled: true,
+            tool_grouping_changes_enabled: false,
+            nibi_interaction_behavior: "queue".to_owned(),
+            receive_preview_updates: false,
+            auto_download_and_install_updates: false,
+            data_base_dir: None,
         }
     }
 }
 
 impl NativeSettings {
     pub fn from_value(value: &Value) -> Self {
+        let (locale, locale_preference) = parse_locale_fields(value);
         Self {
-            memory_enabled: value["memoryEnabled"].as_bool().unwrap_or(false),
-            ask_auto_resolution: value["askUserQuestionAutoResolutionEnabled"]
-                .as_bool()
-                .unwrap_or(true),
-            full_retention_enabled: value["modelIoFullRetentionEnabled"]
-                .as_bool()
-                .unwrap_or(false),
-            native_search: value["nativeSearchEnhancementsEnabled"]
-                .as_bool()
-                .unwrap_or(true),
+            memory_enabled: bool_field(value, "memoryEnabled", false),
+            ask_auto_resolution: bool_field(value, "askUserQuestionAutoResolutionEnabled", true),
+            full_retention_enabled: bool_field(value, "modelIoFullRetentionEnabled", false),
+            native_search: bool_field(value, "nativeSearchEnhancementsEnabled", true),
             tool_search_mode: match value["toolSearchMode"].as_str() {
                 Some(mode @ ("auto" | "local" | "off")) => mode.to_owned(),
                 _ => "off".to_owned(),
@@ -61,13 +120,72 @@ impl NativeSettings {
                 .as_str()
                 .unwrap_or_default()
                 .trim()
-                .to_owned(),
-            task_auto_archive_enabled: value["taskAutoArchiveEnabled"].as_bool().unwrap_or(false),
+                .chars()
+                .take(256)
+                .collect(),
+            task_auto_archive_enabled: bool_field(value, "taskAutoArchiveEnabled", false),
             task_auto_archive_older_than_days: value["taskAutoArchiveOlderThanDays"]
                 .as_u64()
-                .map(|days| days.max(1) as u32)
+                .map(|days| days.clamp(1, 365) as u32)
                 .unwrap_or(30),
+            locale,
+            locale_preference,
+            terminal_inherit_system_profile: bool_field(
+                value,
+                "terminalInheritSystemProfile",
+                true,
+            ),
+            terminal_font_family: optional_trimmed(value, "terminalFontFamily"),
+            http_proxy_mode: match value["httpProxyMode"].as_str() {
+                Some(mode @ ("system" | "manual")) => Some(mode.to_owned()),
+                _ => None,
+            },
+            http_proxy: optional_trimmed(value, "httpProxy"),
+            http_proxy_no_proxy: optional_trimmed(value, "httpProxyNoProxy"),
+            http_proxy_ca_cert_path: optional_trimmed(value, "httpProxyCaCertPath"),
+            embedded_browser_allow_insecure_certificates: bool_field(
+                value,
+                "embeddedBrowserAllowInsecureCertificates",
+                false,
+            ),
+            file_tree_html_click_opens_browser: bool_field(
+                value,
+                "fileTreeHtmlClickOpensBrowser",
+                false,
+            ),
+            close_to_tray_on_windows: bool_field(value, "closeToTrayOnWindows", true),
+            keep_awake_while_running: bool_field(value, "keepAwakeWhileRunning", false),
+            desktop_zoom_level: value["desktopZoomLevel"]
+                .as_i64()
+                .filter(|level| (-3..=5).contains(level))
+                .map(|level| level as i32),
+            desktop_window_size: parse_window_size(value.get("desktopWindowSize")),
+            desktop_chromium_hardware_acceleration_enabled: bool_field(
+                value,
+                "desktopChromiumHardwareAccelerationEnabled",
+                true,
+            ),
+            message_stream_show_reasoning: bool_field(value, "messageStreamShowReasoning", true),
+            message_stream_show_todos: bool_field(value, "messageStreamShowTodos", false),
+            tool_grouping_explore_enabled: bool_field(value, "toolGroupingExploreEnabled", true),
+            tool_grouping_terminal_enabled: bool_field(value, "toolGroupingTerminalEnabled", true),
+            tool_grouping_changes_enabled: bool_field(value, "toolGroupingChangesEnabled", false),
+            nibi_interaction_behavior: match value["nibiInteractionBehavior"].as_str() {
+                Some(behavior @ ("queue" | "guide")) => behavior.to_owned(),
+                _ => "queue".to_owned(),
+            },
+            receive_preview_updates: bool_field(value, "receivePreviewUpdates", false),
+            auto_download_and_install_updates: bool_field(
+                value,
+                "autoDownloadAndInstallUpdates",
+                false,
+            ),
+            data_base_dir: optional_trimmed(value, "dataBaseDir"),
         }
+    }
+
+    pub fn resolved_locale(&self) -> Locale {
+        self.locale_preference.resolve(system_locale())
     }
 
     pub fn next_tool_search_mode(&self) -> &'static str {
@@ -96,6 +214,81 @@ impl NativeSettings {
     }
 }
 
+fn bool_field(value: &Value, key: &str, default: bool) -> bool {
+    value[key].as_bool().unwrap_or(default)
+}
+
+fn optional_trimmed(value: &Value, key: &str) -> Option<String> {
+    value[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn parse_window_size(value: Option<&Value>) -> Option<WindowSizeSettings> {
+    let value = value?;
+    let width = value["width"].as_u64()?;
+    let height = value["height"].as_u64()?;
+    if width < 480 || height < 640 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    Some(WindowSizeSettings {
+        width: width as u32,
+        height: height as u32,
+        maximized: value["maximized"].as_bool().unwrap_or(false),
+    })
+}
+
+/// 兼容旧字段 `locale`/`localePreference` 与新的 `uiLocale`/`uiLocalePreference`：
+/// 新字段仅在旧字段缺失或与降级值一致时采信；旧文件只有 `locale` 时视为显式语言偏好。
+fn parse_locale_fields(value: &Value) -> (Locale, LocalePreference) {
+    let legacy_locale = value["locale"].as_str().filter(|candidate| {
+        Locale::from_key(candidate).is_some() && matches!(*candidate, "zh-CN" | "en-US")
+    });
+    let ui_locale = value["uiLocale"]
+        .as_str()
+        .filter(|candidate| Locale::from_key(candidate).is_some());
+    let locale = match (ui_locale, legacy_locale) {
+        (Some(ui), Some(legacy)) if ui == legacy => Locale::from_key(ui).unwrap_or(Locale::ZhCn),
+        (Some(_), Some(legacy)) => Locale::from_key(legacy).unwrap_or(Locale::ZhCn),
+        (Some(ui), None) => Locale::from_key(ui).unwrap_or(Locale::ZhCn),
+        (None, Some(legacy)) => Locale::from_key(legacy).unwrap_or(Locale::ZhCn),
+        (None, None) => Locale::ZhCn,
+    };
+
+    let legacy_pref = value["localePreference"]
+        .as_str()
+        .filter(|candidate| LocalePreference::from_key(candidate).is_some());
+    let ui_pref = value["uiLocalePreference"]
+        .as_str()
+        .filter(|candidate| LocalePreference::from_key(candidate).is_some());
+    let preference = match (ui_pref, legacy_pref) {
+        (Some(ui), Some(legacy)) if ui == legacy => {
+            LocalePreference::from_key(ui).unwrap_or(LocalePreference::System)
+        }
+        (Some(_), Some(legacy)) => {
+            LocalePreference::from_key(legacy).unwrap_or(LocalePreference::System)
+        }
+        (Some(ui), None) => LocalePreference::from_key(ui).unwrap_or(LocalePreference::System),
+        (None, Some(legacy)) => {
+            LocalePreference::from_key(legacy).unwrap_or(LocalePreference::System)
+        }
+        (None, None) => {
+            // 旧 setting.json 只有 locale 时保留为显式偏好，避免升级后误切到 system。
+            if value.get("locale").is_some() {
+                match locale {
+                    Locale::ZhCn => LocalePreference::ZhCn,
+                    Locale::EnUs => LocalePreference::EnUs,
+                }
+            } else {
+                LocalePreference::System
+            }
+        }
+    };
+    (locale, preference)
+}
+
 pub fn load_settings() -> NativeSettings {
     raw_json()
         .map(|value| NativeSettings::from_value(&value))
@@ -109,25 +302,66 @@ pub(crate) fn raw_json() -> Option<Value> {
 }
 
 pub fn update_field(key: &str, value: Option<Value>) -> Result<(), String> {
-    update_if_changed(|root| {
+    update_if_changed_at(
+        &config_path().ok_or_else(|| "找不到用户目录".to_owned())?,
+        |root| {
+            let before = root.clone();
+            apply_field(root, key, value);
+            *root != before
+        },
+    )
+    .map(|_| ())
+}
+
+/// 一次读改写写入多个字段，减少多处设置的中间状态。
+pub fn update_fields(fields: &[(&str, Option<Value>)]) -> Result<bool, String> {
+    let path = config_path().ok_or_else(|| "找不到用户目录".to_owned())?;
+    update_if_changed_at(&path, |root| {
         let before = root.clone();
-        apply_field(root, key, value);
+        for (key, value) in fields {
+            apply_field(root, key, value.clone());
+        }
         *root != before
     })
-    .map(|_| ())
+}
+
+/// 写回界面语言：同时保留旧字段与真实字段，兼容旧版本读取。
+pub fn update_locale(preference: LocalePreference, resolved: Locale) -> Result<bool, String> {
+    update_fields(&[
+        ("locale", Some(json!(resolved.key()))),
+        ("localePreference", Some(json!(preference.legacy_key()))),
+        ("uiLocale", Some(json!(resolved.key()))),
+        ("uiLocalePreference", Some(json!(preference.key()))),
+    ])
+}
+
+pub fn update_terminal_font_family(font_family: Option<&str>) -> Result<bool, String> {
+    let trimmed = font_family.map(str::trim).filter(|value| !value.is_empty());
+    update_field(
+        "terminalFontFamily",
+        trimmed.map(|value| json!(value.chars().take(256).collect::<String>())),
+    )
+    .map(|_| true)
 }
 
 /// 读-改-写 `setting.json`；仅当 `mutate` 返回 `true` 时原子替换落盘。
 pub(crate) fn update_if_changed(mutate: impl FnOnce(&mut Value) -> bool) -> Result<bool, String> {
     let path = config_path().ok_or_else(|| "找不到用户目录".to_owned())?;
-    let mut root = read_value(&path)
+    update_if_changed_at(&path, mutate)
+}
+
+fn update_if_changed_at(
+    path: &Path,
+    mutate: impl FnOnce(&mut Value) -> bool,
+) -> Result<bool, String> {
+    let mut root = read_value(path)
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
     let changed = mutate(&mut root);
     if !changed {
         return Ok(false);
     }
-    write_value(&path, &root)?;
+    write_value(path, &root)?;
     Ok(true)
 }
 
@@ -152,30 +386,76 @@ fn config_path() -> Option<PathBuf> {
     crate::paths::ShellPaths::resolve().map(|paths| paths.settings_file())
 }
 
-fn read_value(path: &PathBuf) -> Option<Value> {
+fn read_value(path: &Path) -> Option<Value> {
     let metadata = std::fs::metadata(path).ok()?;
-    if metadata.len() > 4 * 1024 * 1024 {
+    if metadata.len() > MAX_SETTINGS_BYTES {
         return None;
     }
     let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    match serde_json::from_str(&text) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            // 坏 JSON（例如手动编辑写坏）保留备份并移走，后续更新重新从合法配置开始。
+            let backup = path.with_extension(format!("json.corrupt-{}", unique_stamp()));
+            match std::fs::rename(path, &backup) {
+                Ok(()) => {
+                    crate::logging::warn(
+                        "settings",
+                        &format!(
+                            "setting.json 无法解析，已备份为 {}：{error}",
+                            backup.display()
+                        ),
+                    );
+                }
+                Err(rename_error) => {
+                    crate::logging::warn(
+                        "settings",
+                        &format!("setting.json 无法解析且备份失败：{rename_error}"),
+                    );
+                }
+            }
+            None
+        }
+    }
 }
 
-fn write_value(path: &PathBuf, value: &Value) -> Result<(), String> {
+fn write_value(path: &Path, value: &Value) -> Result<(), String> {
     let Some(parent) = path.parent() else {
         return Err("配置文件缺少父目录".to_owned());
     };
     std::fs::create_dir_all(parent).map_err(|error| format!("创建配置目录失败：{error}"))?;
     let serialized =
         serde_json::to_vec_pretty(value).map_err(|error| format!("序列化配置失败：{error}"))?;
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, serialized).map_err(|error| format!("写入配置失败：{error}"))?;
-    std::fs::rename(&temp, path).map_err(|error| format!("替换配置失败：{error}"))
+    let temp = path.with_extension(format!("json.tmp-{}", unique_stamp()));
+    if let Err(error) = std::fs::write(&temp, serialized) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("写入配置失败：{error}"));
+    }
+    if let Err(error) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("替换配置失败：{error}"));
+    }
+    Ok(())
+}
+
+fn unique_stamp() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{}-{nanos}", std::process::id())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_settings_path(label: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("nibi-gpui-settings-{label}-{}", unique_stamp()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir.join("setting.json")
+    }
 
     #[test]
     fn parses_native_settings_with_defaults() {
@@ -226,6 +506,125 @@ mod tests {
     }
 
     #[test]
+    fn parses_extended_p0_settings_and_validates_bounds() {
+        let settings = NativeSettings::from_value(&json!({
+            "locale": "en-US",
+            "uiLocale": "en-US",
+            "localePreference": "en-US",
+            "uiLocalePreference": "en-US",
+            "terminalInheritSystemProfile": false,
+            "terminalFontFamily": "  MesloLGS NF  ",
+            "httpProxyMode": "manual",
+            "httpProxy": " http://127.0.0.1:7890 ",
+            "httpProxyNoProxy": "localhost",
+            "httpProxyCaCertPath": "/tmp/ca.pem",
+            "embeddedBrowserAllowInsecureCertificates": true,
+            "fileTreeHtmlClickOpensBrowser": true,
+            "closeToTrayOnWindows": false,
+            "keepAwakeWhileRunning": true,
+            "desktopZoomLevel": 5,
+            "desktopWindowSize": {"width": 1280, "height": 800, "maximized": true},
+            "desktopChromiumHardwareAccelerationEnabled": false,
+            "messageStreamShowReasoning": false,
+            "messageStreamShowTodos": true,
+            "toolGroupingExploreEnabled": false,
+            "toolGroupingTerminalEnabled": false,
+            "toolGroupingChangesEnabled": true,
+            "nibiInteractionBehavior": "guide",
+            "receivePreviewUpdates": true,
+            "autoDownloadAndInstallUpdates": true,
+            "dataBaseDir": " /data/root "
+        }));
+        assert_eq!(settings.locale, Locale::EnUs);
+        assert_eq!(settings.locale_preference, LocalePreference::EnUs);
+        assert!(!settings.terminal_inherit_system_profile);
+        assert_eq!(
+            settings.terminal_font_family.as_deref(),
+            Some("MesloLGS NF")
+        );
+        assert_eq!(settings.http_proxy_mode.as_deref(), Some("manual"));
+        assert_eq!(
+            settings.http_proxy.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(settings.http_proxy_no_proxy.as_deref(), Some("localhost"));
+        assert_eq!(
+            settings.http_proxy_ca_cert_path.as_deref(),
+            Some("/tmp/ca.pem")
+        );
+        assert!(settings.embedded_browser_allow_insecure_certificates);
+        assert!(settings.file_tree_html_click_opens_browser);
+        assert!(!settings.close_to_tray_on_windows);
+        assert!(settings.keep_awake_while_running);
+        assert_eq!(settings.desktop_zoom_level, Some(5));
+        assert_eq!(
+            settings.desktop_window_size,
+            Some(WindowSizeSettings {
+                width: 1280,
+                height: 800,
+                maximized: true,
+            })
+        );
+        assert!(!settings.desktop_chromium_hardware_acceleration_enabled);
+        assert!(!settings.message_stream_show_reasoning);
+        assert!(settings.message_stream_show_todos);
+        assert!(!settings.tool_grouping_explore_enabled);
+        assert!(!settings.tool_grouping_terminal_enabled);
+        assert!(settings.tool_grouping_changes_enabled);
+        assert_eq!(settings.nibi_interaction_behavior, "guide");
+        assert!(settings.receive_preview_updates);
+        assert!(settings.auto_download_and_install_updates);
+        assert_eq!(settings.data_base_dir.as_deref(), Some("/data/root"));
+
+        let clamped = NativeSettings::from_value(&json!({
+            "desktopZoomLevel": 6,
+            "desktopWindowSize": {"width": 479, "height": 640, "maximized": false},
+            "httpProxyMode": "bogus",
+            "nibiInteractionBehavior": "bogus",
+            "toolSearchMode": "bogus",
+            "taskAutoArchiveOlderThanDays": 999
+        }));
+        assert_eq!(clamped.desktop_zoom_level, None);
+        assert_eq!(clamped.desktop_window_size, None);
+        assert_eq!(clamped.http_proxy_mode, None);
+        assert_eq!(clamped.nibi_interaction_behavior, "queue");
+        assert_eq!(clamped.tool_search_mode, "off");
+        assert_eq!(clamped.task_auto_archive_older_than_days, 365);
+    }
+
+    #[test]
+    fn resolves_persisted_locale_fields_and_legacy_migration() {
+        let legacy_only = NativeSettings::from_value(&json!({"locale": "en-US"}));
+        assert_eq!(legacy_only.locale, Locale::EnUs);
+        assert_eq!(legacy_only.locale_preference, LocalePreference::EnUs);
+
+        let default_pref = NativeSettings::from_value(&json!({"locale": "zh-CN"}));
+        assert_eq!(default_pref.locale, Locale::ZhCn);
+        assert_eq!(default_pref.locale_preference, LocalePreference::ZhCn);
+
+        let new_pref = NativeSettings::from_value(&json!({
+            "locale": "zh-CN",
+            "localePreference": "system",
+            "uiLocale": "zh-CN",
+            "uiLocalePreference": "system"
+        }));
+        assert_eq!(new_pref.locale_preference, LocalePreference::System);
+
+        // 旧写入者改了旧字段，新字段降级后不一致：以旧字段为准。
+        let legacy_wins = NativeSettings::from_value(&json!({
+            "locale": "en-US",
+            "uiLocale": "zh-CN"
+        }));
+        assert_eq!(legacy_wins.locale, Locale::EnUs);
+        assert_eq!(legacy_wins.locale_preference, LocalePreference::EnUs);
+
+        assert_eq!(
+            NativeSettings::from_value(&json!({})).locale_preference,
+            LocalePreference::System
+        );
+    }
+
+    #[test]
     fn updates_and_removes_fields_preserving_others() {
         let mut root = json!({"memoryEnabled": false, "recentProjects": ["x"]});
         apply_field(&mut root, "memoryEnabled", Some(json!(true)));
@@ -234,5 +633,74 @@ mod tests {
         assert_eq!(root["recentProjects"], json!(["x"]));
         apply_field(&mut root, "replyLanguage", None);
         assert!(root.get("replyLanguage").is_none());
+    }
+
+    #[test]
+    fn atomic_update_preserves_unknown_and_quarantines_corrupt_file() {
+        let path = temp_settings_path("atomic");
+        let initial = json!({
+            "memoryEnabled": false,
+            "unknownField": {"keep": true}
+        });
+        write_value(&path, &initial).expect("write initial");
+        let changed = update_if_changed_at(&path, |root| {
+            root["memoryEnabled"] = json!(true);
+            true
+        })
+        .expect("update");
+        assert!(changed);
+        let parsed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(parsed["memoryEnabled"], true);
+        assert_eq!(parsed["unknownField"], json!({"keep": true}));
+
+        // no-op 不落盘（mtime 不变）。
+        let before_modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let changed = update_if_changed_at(&path, |_| false).expect("noop");
+        assert!(!changed);
+        let after_modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        assert_eq!(before_modified, after_modified);
+
+        std::fs::write(&path, "{not json").expect("write corrupt");
+        assert!(read_value(&path).is_none());
+        assert!(!path.exists());
+        let backups: Vec<_> = std::fs::read_dir(path.parent().expect("parent"))
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains("json.corrupt-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let changed = update_if_changed_at(&path, |root| {
+            root["memoryEnabled"] = json!(true);
+            true
+        })
+        .expect("rebuild");
+        assert!(changed);
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn locale_update_writes_both_legacy_and_ui_fields() {
+        let path = temp_settings_path("locale");
+        write_value(&path, &json!({"locale": "zh-CN", "keep": 1})).expect("seed");
+        update_if_changed_at(&path, |root| {
+            apply_field(root, "locale", Some(json!("en-US")));
+            apply_field(root, "localePreference", Some(json!("en-US")));
+            apply_field(root, "uiLocale", Some(json!("en-US")));
+            apply_field(root, "uiLocalePreference", Some(json!("en-US")));
+            true
+        })
+        .expect("update locale");
+        let parsed = NativeSettings::from_value(
+            &serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json"),
+        );
+        assert_eq!(parsed.locale, Locale::EnUs);
+        assert_eq!(parsed.locale_preference, LocalePreference::EnUs);
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

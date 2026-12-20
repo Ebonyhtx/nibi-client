@@ -1,8 +1,4 @@
-//! NIBI Folio Desk 四主题配色，取值来自 packages/ui/src/styles.css 的 `.theme-nibi-*`。
-
-use std::path::PathBuf;
-
-use serde_json::Value;
+//! NIBI Folio Desk 四主题配色与主题偏好（W1-12）：light/mist/dark/obsidian + system。
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeKind {
@@ -10,6 +6,84 @@ pub enum ThemeKind {
     Mist,
     Dark,
     Obsidian,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemePreference {
+    System,
+    #[default]
+    Light,
+    Mist,
+    Dark,
+    Obsidian,
+}
+
+impl ThemePreference {
+    #[cfg(test)]
+    pub const ALL: [ThemePreference; 5] = [
+        ThemePreference::System,
+        ThemePreference::Light,
+        ThemePreference::Mist,
+        ThemePreference::Dark,
+        ThemePreference::Obsidian,
+    ];
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::System => Self::Light,
+            Self::Light => Self::Mist,
+            Self::Mist => Self::Dark,
+            Self::Dark => Self::Obsidian,
+            Self::Obsidian => Self::System,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Mist => "mist",
+            Self::Dark => "dark",
+            Self::Obsidian => "obsidian",
+        }
+    }
+
+    pub fn i18n_key(self) -> &'static str {
+        match self {
+            Self::System => "settings.theme.system",
+            Self::Light => "settings.theme.light",
+            Self::Mist => "settings.theme.mist",
+            Self::Dark => "settings.theme.dark",
+            Self::Obsidian => "settings.theme.obsidian",
+        }
+    }
+
+    pub fn from_key(value: &str) -> Option<Self> {
+        match value.trim() {
+            "system" => Some(Self::System),
+            "light" | "nibi-light" => Some(Self::Light),
+            "mist" | "nibi-mist" => Some(Self::Mist),
+            "dark" | "nibi-dark" => Some(Self::Dark),
+            "obsidian" | "nibi-obsidian" => Some(Self::Obsidian),
+            _ => None,
+        }
+    }
+
+    /// `system` 在浅色下回落到宣纸浅、深色下回落到墨夜深（与旧 `applyTheme` 一致）。
+    pub fn resolve(self, system_dark: bool) -> ThemeKind {
+        match self {
+            Self::System if system_dark => ThemeKind::Dark,
+            Self::System => ThemeKind::Light,
+            Self::Light => ThemeKind::Light,
+            Self::Mist => ThemeKind::Mist,
+            Self::Dark => ThemeKind::Dark,
+            Self::Obsidian => ThemeKind::Obsidian,
+        }
+    }
+
+    pub fn is_system(self) -> bool {
+        self == Self::System
+    }
 }
 
 impl ThemeKind {
@@ -133,52 +207,20 @@ pub struct Palette {
     pub error_bg: u32,
 }
 
-fn config_path() -> Option<PathBuf> {
+fn config_path() -> Option<std::path::PathBuf> {
     crate::paths::ShellPaths::resolve().map(|paths| paths.theme_file())
 }
 
-pub fn load_theme() -> ThemeKind {
-    let Some(path) = config_path() else {
-        return ThemeKind::Light;
-    };
-    let Ok(metadata) = std::fs::metadata(&path) else {
-        return ThemeKind::Light;
-    };
-    if metadata.len() > 256 * 1024 {
-        return ThemeKind::Light;
-    }
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return ThemeKind::Light;
-    };
-    serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|value| value["theme"].as_str().and_then(ThemeKind::from_key))
-        .unwrap_or(ThemeKind::Light)
+/// 读取外观文件（`gpui-desktop.json`）；旧文件只有 `theme` 字段时按主题偏好加载。
+pub fn load_appearance() -> crate::appearance::AppearanceSettings {
+    config_path()
+        .map(|path| crate::appearance::load_appearance_from(&path))
+        .unwrap_or_default()
 }
 
-pub fn save_theme(theme: ThemeKind) {
-    let Some(path) = config_path() else {
-        return;
-    };
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    if std::fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    let mut value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-    value["theme"] = Value::String(theme.key().to_owned());
-    let Ok(serialized) = serde_json::to_vec_pretty(&value) else {
-        return;
-    };
-    let temp = path.with_extension("json.tmp");
-    if std::fs::write(&temp, serialized).is_ok() {
-        let _ = std::fs::rename(&temp, &path);
-    }
+pub fn save_appearance(settings: &crate::appearance::AppearanceSettings) -> Result<(), String> {
+    let path = config_path().ok_or_else(|| "找不到用户目录".to_owned())?;
+    crate::appearance::save_appearance_to(&path, settings)
 }
 
 #[cfg(test)]
@@ -201,5 +243,34 @@ mod tests {
             Some(ThemeKind::Obsidian)
         );
         assert_eq!(ThemeKind::from_key("unknown"), None);
+    }
+
+    #[test]
+    fn theme_preference_supports_four_themes_and_system() {
+        for preference in ThemePreference::ALL {
+            assert_eq!(
+                ThemePreference::from_key(preference.key()),
+                Some(preference)
+            );
+        }
+        assert_eq!(
+            ThemePreference::from_key("nibi-light"),
+            Some(ThemePreference::Light)
+        );
+        assert_eq!(
+            ThemePreference::from_key("nibi-dark"),
+            Some(ThemePreference::Dark)
+        );
+        assert_eq!(
+            ThemePreference::from_key("system"),
+            Some(ThemePreference::System)
+        );
+        assert_eq!(ThemePreference::System.resolve(false), ThemeKind::Light);
+        assert_eq!(ThemePreference::System.resolve(true), ThemeKind::Dark);
+        assert_eq!(ThemePreference::Mist.resolve(true), ThemeKind::Mist);
+        assert_eq!(ThemePreference::Obsidian.next(), ThemePreference::System);
+        assert_eq!(ThemePreference::System.next(), ThemePreference::Light);
+        assert!(ThemePreference::System.is_system());
+        assert_eq!(ThemePreference::Dark.i18n_key(), "settings.theme.dark");
     }
 }

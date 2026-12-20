@@ -14,7 +14,13 @@ pub struct NibiDesktopApp {
     pub(super) model_menu_open: bool,
     pub(super) draft_model: Option<ModelOption>,
     pub(super) settings: NativeSettings,
+    pub(super) appearance: crate::appearance::AppearanceSettings,
+    pub(super) locale: crate::i18n::Locale,
+    pub(super) system_dark: bool,
     pub(super) settings_menu_open: bool,
+    pub(super) data_base_dir_pending: Option<PathBuf>,
+    pub(super) data_base_dir_busy: bool,
+    pub(super) data_base_dir_status: Option<String>,
     pub(super) resource_panel_open: bool,
     pub(super) resource_loading: bool,
     pub(super) resource_error: Option<String>,
@@ -354,6 +360,7 @@ pub struct NibiDesktopApp {
     pub(super) permission_feedback: Entity<TextareaState>,
     pub(super) rename_input: Entity<TextareaState>,
     pub(super) reply_language_input: Entity<TextareaState>,
+    pub(super) terminal_font_input: Entity<TextareaState>,
     pub(super) session_search: Entity<TextareaState>,
     pub(super) model_search: Entity<TextareaState>,
     pub(super) file_search: Entity<TextareaState>,
@@ -396,6 +403,11 @@ impl NibiDesktopApp {
         let reply_language_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("例如：简体中文（留空表示不指定）")
+                .auto_grow(1, 2)
+        });
+        let terminal_font_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("MesloLGS NF, monospace")
                 .auto_grow(1, 2)
         });
         let session_search = cx.new(|cx| {
@@ -567,6 +579,9 @@ impl NibiDesktopApp {
                     cx,
                 );
             });
+        let appearance_subscription = cx.observe_window_appearance(window, |this, window, cx| {
+            this.handle_system_appearance_changed(window.appearance(), cx);
+        });
 
         let mut requested_workspace = match pending_launch.route() {
             Some(LaunchRoute::OpenWorkspace(path)) => Some(PathBuf::from(path)),
@@ -647,6 +662,14 @@ impl NibiDesktopApp {
         let initial_file_dir = workspace.clone();
         let window_active = window.is_window_active();
         let window_visible = window.is_visible();
+        let settings_snapshot = settings::load_settings();
+        let locale = settings_snapshot.resolved_locale();
+        let appearance = theme::load_appearance();
+        let system_dark = matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        let resolved_theme = appearance.theme.resolve(system_dark);
         let mut app = Self {
             workspace,
             workspaces,
@@ -655,8 +678,14 @@ impl NibiDesktopApp {
             models: load_model_catalog(),
             model_menu_open: false,
             draft_model: None,
-            settings: settings::load_settings(),
+            settings: settings_snapshot,
+            appearance,
+            locale,
+            system_dark,
             settings_menu_open: false,
+            data_base_dir_pending: None,
+            data_base_dir_busy: false,
+            data_base_dir_status: None,
             resource_panel_open: false,
             resource_loading: false,
             resource_error: None,
@@ -896,7 +925,7 @@ impl NibiDesktopApp {
             conversation_scroll_to_bottom: false,
             conversation_force_bottom: false,
             sidebar_collapsed: false,
-            theme: theme::load_theme(),
+            theme: resolved_theme,
             draft_mode: false,
             sending: false,
             stopping: false,
@@ -994,6 +1023,7 @@ impl NibiDesktopApp {
             permission_feedback,
             rename_input,
             reply_language_input,
+            terminal_font_input,
             session_search,
             model_search,
             file_search,
@@ -1012,6 +1042,7 @@ impl NibiDesktopApp {
                 quit_subscription,
                 activation_subscription,
                 visibility_subscription,
+                appearance_subscription,
             ],
         };
         app.ensure_countdown_timer(cx);

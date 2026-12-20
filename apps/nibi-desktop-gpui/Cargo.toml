@@ -25,6 +25,7 @@ zip = { version = "9.10.0", default-features = false, features = ["deflate-flate
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Security",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",
