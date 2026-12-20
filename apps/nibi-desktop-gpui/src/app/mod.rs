@@ -2,6 +2,10 @@
 
 mod actions;
 mod automations_view;
+mod browser_view;
+pub(crate) use browser_view::{
+    BrowserPendingExport, BrowserPermissionPrompt, BrowserScriptRequest, BrowserTab,
+};
 mod extensions_view;
 mod import_view;
 mod menus;

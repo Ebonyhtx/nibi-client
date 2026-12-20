@@ -77,6 +77,7 @@ pub struct NativeSettings {
     pub http_proxy_ca_cert_path: Option<String>,
     pub embedded_browser_allow_insecure_certificates: bool,
     pub file_tree_html_click_opens_browser: bool,
+    pub embedded_browser_viewport_preference: crate::browser::BrowserViewportPreference,
     pub close_to_tray_on_windows: bool,
     pub close_to_tray_linux_migration_initialized: bool,
     pub keep_awake_while_running: bool,
@@ -123,6 +124,8 @@ impl Default for NativeSettings {
             http_proxy_ca_cert_path: None,
             embedded_browser_allow_insecure_certificates: false,
             file_tree_html_click_opens_browser: false,
+            embedded_browser_viewport_preference:
+                crate::browser::BrowserViewportPreference::default(),
             close_to_tray_on_windows: true,
             close_to_tray_linux_migration_initialized: false,
             keep_awake_while_running: false,
@@ -204,6 +207,10 @@ impl NativeSettings {
                 "fileTreeHtmlClickOpensBrowser",
                 false,
             ),
+            embedded_browser_viewport_preference:
+                crate::browser::BrowserViewportPreference::from_settings_value(
+                    value.get("embeddedBrowserViewportPreference"),
+                ),
             close_to_tray_on_windows: bool_field(value, "closeToTrayOnWindows", true),
             close_to_tray_linux_migration_initialized: bool_field(
                 value,

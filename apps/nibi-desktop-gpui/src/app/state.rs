@@ -469,6 +469,32 @@ pub struct NibiDesktopApp {
     pub(super) terminal_error: Option<String>,
     pub(super) terminal_bottom_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) terminal_side_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    // W2-08 内置浏览器（WebView2 宿主 + 标签/权限/设计模式 UI 状态）
+    pub(super) browser_host: crate::browser_host::BrowserHost,
+    pub(super) browser_shared: crate::browser_host::BrowserHostShared,
+    pub(super) browser_permissions: crate::browser::SitePermissionStore,
+    pub(super) browser_recent_visits: crate::browser::BrowserRecentVisits,
+    pub(super) browser_panel_open: bool,
+    pub(super) browser_tabs: Vec<BrowserTab>,
+    pub(super) browser_active_tab_id: Option<String>,
+    pub(super) browser_next_tab_id: u64,
+    pub(super) browser_address_input: Entity<TextareaState>,
+    pub(super) browser_style_input: Entity<TextareaState>,
+    pub(super) browser_text_input: Entity<TextareaState>,
+    pub(super) browser_variable_input: Entity<TextareaState>,
+    pub(super) browser_selected_variable: Option<String>,
+    pub(super) browser_sites_open: bool,
+    pub(super) browser_error: Option<String>,
+    pub(super) browser_notice: Option<String>,
+    pub(super) browser_permission_prompt: Option<BrowserPermissionPrompt>,
+    pub(super) browser_permission_queue: VecDeque<BrowserPermissionPrompt>,
+    pub(super) browser_script_requests: BTreeMap<String, BrowserScriptRequest>,
+    pub(super) browser_request_seq: u64,
+    pub(super) browser_pending_export: Option<BrowserPendingExport>,
+    pub(super) browser_import_busy: bool,
+    pub(super) browser_import_status: Option<String>,
+    pub(super) browser_clear_busy: bool,
+    pub(super) browser_clear_all_confirm: bool,
     pub(super) additional_directories: Vec<PathBuf>,
     pub(super) pending_quotes: Vec<PendingQuote>,
     pub(super) quote_comment_input: Entity<TextareaState>,
@@ -560,6 +586,27 @@ impl NibiDesktopApp {
         let settings_search_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("搜索设置项…")
+                .auto_grow(1, 1)
+        });
+        let browser_address_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("输入网址或本机 HTML 路径…")
+                .auto_grow(1, 1)
+                .submit_on_enter(true)
+        });
+        let browser_style_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("样式值，如 #2563eb / 16px…")
+                .auto_grow(1, 1)
+        });
+        let browser_text_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("元素文字…")
+                .auto_grow(1, 1)
+        });
+        let browser_variable_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("CSS 变量值…")
                 .auto_grow(1, 1)
         });
         let http_proxy_input = cx.new(|cx| {
@@ -857,6 +904,15 @@ impl NibiDesktopApp {
             },
         );
 
+        let browser_address_subscription = cx.subscribe_in(
+            &browser_address_input,
+            window,
+            |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_browser_address(window, cx);
+                }
+            },
+        );
         let quit_subscription = cx.on_app_quit(|this, _cx| {
             this.shutdown_for_quit();
             async {}
@@ -971,6 +1027,28 @@ impl NibiDesktopApp {
         let terminal_side_focus = cx.focus_handle();
         let terminal_bottom_bounds = Rc::new(Cell::new(None));
         let terminal_side_bounds = Rc::new(Cell::new(None));
+        let browser_config_dir = crate::paths::ShellPaths::resolve()
+            .map(|paths| paths.config_dir().join("browser"))
+            .unwrap_or_else(|| std::env::temp_dir().join("nibi-gpui-browser"));
+        let browser_permissions = crate::browser::SitePermissionStore::new(Some(
+            browser_config_dir.join(crate::browser::SITE_PERMISSIONS_FILE),
+        ));
+        let browser_recent_visits = crate::browser::BrowserRecentVisits::new(Some(
+            browser_config_dir.join(crate::browser::RECENT_VISITS_FILE),
+        ));
+        let browser_preview_key = crate::browser_preview::LocalPreviewKey::generate()
+            .unwrap_or_else(|_| {
+                let nanos = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos();
+                let mut seed = [0u8; 32];
+                seed[..16].copy_from_slice(&nanos.to_le_bytes());
+                seed[16..24].copy_from_slice(&(std::process::id() as u64).to_le_bytes());
+                crate::browser_preview::LocalPreviewKey::from_key_bytes(seed)
+            });
+        let browser_shared = crate::browser_host::BrowserHostShared::new();
+        browser_shared.sync_permissions(&browser_permissions);
         let initial_file_dir = workspace.clone();
         let window_active = window.is_window_active();
         let window_visible = window.is_visible();
@@ -991,6 +1069,12 @@ impl NibiDesktopApp {
             settings_snapshot.close_to_tray_on_windows = false;
             settings_snapshot.close_to_tray_linux_migration_initialized = true;
         }
+        let browser_host = crate::browser_host::BrowserHost::new(
+            browser_config_dir.join("webview2-profile"),
+            browser_preview_key,
+            browser_shared.clone(),
+            settings_snapshot.embedded_browser_allow_insecure_certificates,
+        );
         let locale = settings_snapshot.resolved_locale();
         // Onboarding Record（H02）：NIBI 不做首启问卷（旧桌面 NIBI_ONBOARDING_DISABLED=true），
         // 判定链路保留：认领匿名记录 → shouldOnboard 落盘决策；失败保守不打扰，不阻塞启动。
@@ -1485,6 +1569,31 @@ impl NibiDesktopApp {
             terminal_error: None,
             terminal_bottom_bounds,
             terminal_side_bounds,
+            browser_host,
+            browser_shared,
+            browser_permissions,
+            browser_recent_visits,
+            browser_panel_open: false,
+            browser_tabs: Vec::new(),
+            browser_active_tab_id: None,
+            browser_next_tab_id: 1,
+            browser_address_input,
+            browser_style_input,
+            browser_text_input,
+            browser_variable_input,
+            browser_selected_variable: None,
+            browser_sites_open: false,
+            browser_error: None,
+            browser_notice: None,
+            browser_permission_prompt: None,
+            browser_permission_queue: VecDeque::new(),
+            browser_script_requests: BTreeMap::new(),
+            browser_request_seq: 1,
+            browser_pending_export: None,
+            browser_import_busy: false,
+            browser_import_status: None,
+            browser_clear_busy: false,
+            browser_clear_all_confirm: false,
             additional_directories: Vec::new(),
             pending_quotes: Vec::new(),
             quote_comment_input,
@@ -1540,6 +1649,7 @@ impl NibiDesktopApp {
                 file_search_subscription,
                 file_rename_subscription,
                 settings_search_subscription,
+                browser_address_subscription,
                 quit_subscription,
                 activation_subscription,
                 visibility_subscription,
@@ -1558,6 +1668,7 @@ impl NibiDesktopApp {
         app.spawn_attachment_upload_listener(attachment_upload_rx, cx);
         app.spawn_worktree_listener(worktree_event_rx, cx);
         app.spawn_terminal_listener(terminal_event_rx, cx);
+        app.spawn_browser_event_listener(window, cx);
         app.spawn_worktree_reaper(cx);
         app.install_worktree_quit_guard(window, cx);
         app.initialize_native_shell(window, cx);

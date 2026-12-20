@@ -134,6 +134,17 @@ impl NibiDesktopApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.settings.file_tree_html_click_opens_browser
+            && path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+                })
+        {
+            self.open_local_html_in_browser(&path, window, cx);
+            return;
+        }
         match files::read_file_preview(&path, &self.workspace) {
             Ok(preview) => {
                 self.file_editing = false;

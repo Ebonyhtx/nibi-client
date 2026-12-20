@@ -74,7 +74,7 @@ W2-02 在 `apps/nibi-desktop-gpui` 落地：
 
 - 模型与供应商（打开 Provider 面板）、使用统计（打开用量面板）仍跳转独立面板。
 - 插件/MCP/技能/命令/钩子/子代理/个性化/记忆 8 个分区已在 W2-03 改为原生扩展管理器（见 `docs/desktop/gpui-extension-management.md`），资源面板与子代理面板入口保留在管理器标题栏/头部。
-- 已落地：数据同步分区（六类归档导出/导入）与项目分区（Project Sync 创建/加入/上传/拉取/冲突）随 W2-07 完成；未迁移占位：浏览器（W2-08）、电脑操控（W2-09）、远程设备（W3-01）。
+- 已落地：数据同步分区（六类归档导出/导入）与项目分区（Project Sync 创建/加入/上传/拉取/冲突）随 W2-07 完成；浏览器分区随 W2-08 完成（不安全证书 / 文件树 HTML 点击打开浏览器 / 导入 Chrome 数据与状态 / 清除缓存 / 清除全部两步确认 / 站点权限与视口偏好重置，详见 `docs/desktop/gpui-browser-design.md`）；未迁移占位：电脑操控（W2-09）、远程设备（W3-01）。
 
 ## 4. 代理 / CA 子进程环境（`src/network.rs`、`src/kernel.rs`）
 
@@ -111,13 +111,13 @@ W2-02 在 `apps/nibi-desktop-gpui` 落地：
 
 ## 7. i18n 与无障碍
 
-- zh-CN / en-US 目录各 341 键（W2-02 新增 138 键：分组/分区标题、搜索、常规/外观/行为/记忆/归档控件、占位边界、引导两步与网络错误）；键集合与占位符集合一致检查通过。
+- zh-CN / en-US 目录在 W2-02 的 341 键基础上，W2-08 新增 132 键（浏览器面板/设计模式/设置浏览器分区）；键集合与占位符集合一致检查通过。
 - 新分区导航按钮、搜索输入与结果列表保留可访问标签；设置面板仍为 `Role::Region` + `a11y.settings`。
 
 ## 8. 边界（未在本轮完成）
 
 - 扩展本地 CRUD/市场已随 W2-03 落地；签名撤销/包 hash 同意绑定/付费 License `plugins` 门禁、插件执行宿主/UI bridge 与工作区 MCP trust 已随 W2-04 落地（Host/协议面，WebView 页面渲染归 W2-08）；网络市场源抓取/联网撤销刷新、MCP OAuth 运行时/共享开关、Hook 工作区信任评审与扩展文案 i18n 仍归后续（W2-11/W2-12；详见 `docs/desktop/plugin-security-and-runtime.md` §7 与 `docs/desktop/gpui-extension-management.md`）。
-- 浏览器（W2-08）、电脑操控/预装工具（W2-09）、远程工作区（W3-01）对应字段（`embeddedBrowserAllowInsecureCertificates`、`fileTreeHtmlClickOpensBrowser`、`computerUse*` 等）仍只在 `setting.json` 原样保留，不暴露无效控件。
+- 浏览器偏好（`embeddedBrowserAllowInsecureCertificates`、`fileTreeHtmlClickOpensBrowser`、`embeddedBrowserViewportPreference`）已随 W2-08 在设置「浏览器」分区真实读写；电脑操控/预装工具（W2-09）、远程工作区（W3-01）对应字段（`computerUse*` 等）仍只在 `setting.json` 原样保留，不暴露无效控件。
 - 自动更新器/安装器：W2-11；两个更新偏好先保存，`check_for_updates` 仍是本地提示。
 - 外部 Agent 导入、六类数据同步归档、Project Sync 与 Onboarding Record 已随 W2-07 落地，边界见 `docs/desktop/gpui-share-sync-import.md` §4。
 - 仍只在 `setting.json` 保留/解析、但 GPUI 侧尚未呈现或消费的渲染偏好：`terminalInheritSystemProfile`、`messageStreamShowReasoning`、`messageStreamShowTodos`、`toolGroupingExploreEnabled`、`toolGroupingTerminalEnabled`、`toolGroupingChangesEnabled`、`nibiInteractionBehavior`（GPUI 会话渲染与交互尚未接入对应视觉/队列分支）。

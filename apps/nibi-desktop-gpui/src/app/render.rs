@@ -14,6 +14,7 @@ impl Render for NibiDesktopApp {
         let viewport_size = window.viewport_size();
         let viewport_height = f32::from(viewport_size.height);
         self.sync_terminal_sizes(viewport_size);
+        self.sync_browser_host_layout(window);
         let palette = self.theme.palette();
         let ui_scale = self.appearance.ui_scale();
         let code_scale = f32::from(self.appearance.code_font_size_px) / 12.0;
@@ -66,6 +67,9 @@ impl Render for NibiDesktopApp {
             let focused = self.terminal_side_focus.is_focused(window);
             self.render_side_terminal(focused, cx)
         });
+        let browser_panel_overlay: Option<AnyElement> = self
+            .browser_panel_open
+            .then(|| self.render_browser_panel(palette, window, cx));
         let selected_title = if self.automations_view_open {
             "自动化".to_owned()
         } else if draft_mode {
@@ -4611,6 +4615,32 @@ impl Render for NibiDesktopApp {
                                             preview.mime,
                                             preview.size_label()
                                         )),
+                                )
+                                .when(
+                                    path.extension()
+                                        .and_then(|extension| extension.to_str())
+                                        .is_some_and(|extension| {
+                                            extension.eq_ignore_ascii_case("html")
+                                                || extension.eq_ignore_ascii_case("htm")
+                                        }),
+                                    |this| {
+                                        let path_for_browser = path.clone();
+                                        this.child(
+                                            Button::new("file-open-in-browser")
+                                                .ghost()
+                                                .compact()
+                                                .label(self.tr("browser.open_in_browser"))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.open_local_html_in_browser(
+                                                            &path_for_browser,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                )),
+                                        )
+                                    },
                                 )
                                 .when(can_edit, |this| {
                                     this.child(
@@ -9703,6 +9733,16 @@ impl Render for NibiDesktopApp {
                             })),
                     )
                     .child(
+                        Button::new("sidebar-browser-toggle")
+                            .ghost()
+                            .compact()
+                            .icon(IconName::Globe)
+                            .tooltip(self.tr("sidebar.browser"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_browser_panel(window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("account-panel-toggle")
                             .ghost()
                             .compact()
@@ -10499,6 +10539,16 @@ impl Render for NibiDesktopApp {
                                     .tooltip("工作区文件")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_file_panel(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("browser-panel-toggle")
+                                    .ghost()
+                                    .compact()
+                                    .label(self.tr("topbar.browser"))
+                                    .tooltip(self.tr("sidebar.browser"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_browser_panel(window, cx);
                                     })),
                             )
                             .child(
@@ -11501,6 +11551,9 @@ impl Render for NibiDesktopApp {
                     .when_some(terminal_panel, |this, panel| this.child(panel)),
             )
             .when_some(side_terminal_overlay, |this, panel| {
+                this.child(panel)
+            })
+            .when_some(browser_panel_overlay, |this, panel| {
                 this.child(panel)
             })
             .when_some(onboarding_overlay, |this, overlay| this.child(overlay))

@@ -252,9 +252,7 @@ impl NibiDesktopApp {
             | SettingsSection::Hooks
             | SettingsSection::Personalization
             | SettingsSection::Subagents => self.render_extension_manager(palette, cx),
-            SettingsSection::Browser => {
-                self.render_settings_placeholder(palette, "settings.placeholder.browser", None)
-            }
+            SettingsSection::Browser => self.render_settings_browser(palette, cx),
             SettingsSection::ComputerUse => {
                 self.render_settings_placeholder(palette, "settings.placeholder.computerUse", None)
             }
@@ -410,6 +408,198 @@ impl NibiDesktopApp {
         } else {
             "settings.off"
         })
+    }
+
+    fn render_settings_browser(
+        &self,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let insecure_label = self
+            .on_off(self.settings.embedded_browser_allow_insecure_certificates)
+            .to_owned();
+        let html_click_label = self
+            .on_off(self.settings.file_tree_html_click_opens_browser)
+            .to_owned();
+        let pref = self.settings.embedded_browser_viewport_preference;
+        let viewport_summary = format!(
+            "{} · {}×{} · {}",
+            match pref.mode {
+                crate::browser::BrowserViewportMode::Normal => self.tr("browser.viewport.normal"),
+                crate::browser::BrowserViewportMode::Responsive => {
+                    self.tr("browser.viewport.responsive")
+                }
+            },
+            pref.viewport.width,
+            pref.viewport.height,
+            pref.zoom.label()
+        );
+        let permission_count: usize = self
+            .browser_permissions
+            .snapshot()
+            .values()
+            .map(|permissions| permissions.len())
+            .sum();
+        let import_status = self
+            .browser_import_status
+            .clone()
+            .unwrap_or_else(|| self.tr("settings.browser.import_description").to_owned());
+        let security_group = self.settings_group(
+            &palette,
+            "settings.browser.security",
+            None,
+            vec![
+                self.settings_row(
+                    &palette,
+                    "embeddedBrowserAllowInsecureCertificates",
+                    self.tr("settings.browser.allow_insecure_certs").to_owned(),
+                    Some(
+                        self.tr("settings.browser.allow_insecure_certs_description")
+                            .to_owned(),
+                    ),
+                    self.toggle_button(
+                        "setting-embedded-browser-insecure-certs".to_owned(),
+                        insecure_label,
+                        false,
+                        cx,
+                        |this, cx| this.toggle_embedded_browser_allow_insecure_certificates(cx),
+                    ),
+                ),
+                self.settings_row(
+                    &palette,
+                    "fileTreeHtmlClickOpensBrowser",
+                    self.tr("settings.browser.html_click_opens_browser")
+                        .to_owned(),
+                    Some(
+                        self.tr("settings.browser.html_click_opens_browser_description")
+                            .to_owned(),
+                    ),
+                    self.toggle_button(
+                        "setting-file-tree-html-opens-browser".to_owned(),
+                        html_click_label,
+                        false,
+                        cx,
+                        |this, cx| this.toggle_file_tree_html_click_opens_browser(cx),
+                    ),
+                ),
+            ],
+        );
+        let data_group = self.settings_group(
+            &palette,
+            "settings.browser.data",
+            None,
+            vec![
+                self.settings_row(
+                    &palette,
+                    "chromeBrowserDataImport",
+                    self.tr("settings.browser.chrome_import").to_owned(),
+                    Some(import_status),
+                    Button::new("settings-browser-import-chrome")
+                        .secondary()
+                        .compact()
+                        .label(if self.browser_import_busy {
+                            self.tr("settings.browser.importing")
+                        } else {
+                            self.tr("settings.browser.import_button")
+                        })
+                        .disabled(self.browser_import_busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.browser_import_chrome_data(window, cx);
+                        }))
+                        .into_any_element(),
+                ),
+                self.settings_row(
+                    &palette,
+                    "embeddedBrowserClearCache",
+                    self.tr("settings.browser.clear_cache").to_owned(),
+                    Some(
+                        self.tr("settings.browser.clear_cache_description")
+                            .to_owned(),
+                    ),
+                    Button::new("settings-browser-clear-cache")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.browser.clear_cache"))
+                        .disabled(self.browser_clear_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.browser_clear_data_request(
+                                crate::browser_data::BrowserDataClearMode::Cache,
+                                false,
+                                cx,
+                            );
+                        }))
+                        .into_any_element(),
+                ),
+                self.settings_row(
+                    &palette,
+                    "embeddedBrowserClearAll",
+                    self.tr("settings.browser.clear_all").to_owned(),
+                    Some(self.tr("settings.browser.clear_all_description").to_owned()),
+                    Button::new("settings-browser-clear-all")
+                        .secondary()
+                        .compact()
+                        .label(if self.browser_clear_all_confirm {
+                            self.tr("settings.browser.clear_all_confirm")
+                        } else {
+                            self.tr("settings.browser.clear_all")
+                        })
+                        .disabled(self.browser_clear_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.browser_clear_data_request(
+                                crate::browser_data::BrowserDataClearMode::All,
+                                true,
+                                cx,
+                            );
+                        }))
+                        .into_any_element(),
+                ),
+            ],
+        );
+        let sites_group = self.settings_group(
+            &palette,
+            "settings.browser.sites",
+            None,
+            vec![
+                self.settings_row(
+                    &palette,
+                    "embeddedBrowserSitePermissions",
+                    self.tr("settings.browser.site_permissions").to_owned(),
+                    Some(format!(
+                        "{}：{}",
+                        self.tr("settings.browser.site_permissions_count"),
+                        permission_count
+                    )),
+                    Button::new("settings-browser-open-sites")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.browser.open_sites"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_browser_sites_from_settings(window, cx);
+                        }))
+                        .into_any_element(),
+                ),
+                self.settings_row(
+                    &palette,
+                    "embeddedBrowserViewportPreference",
+                    self.tr("settings.browser.viewport_preference").to_owned(),
+                    Some(viewport_summary),
+                    Button::new("settings-browser-reset-viewport")
+                        .secondary()
+                        .compact()
+                        .label(self.tr("settings.browser.reset_viewport"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.browser_reset_viewport_preference(window, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            ],
+        );
+        v_flex()
+            .gap_2()
+            .child(security_group)
+            .child(data_group)
+            .child(sites_group)
+            .into_any_element()
     }
 
     fn render_settings_general(

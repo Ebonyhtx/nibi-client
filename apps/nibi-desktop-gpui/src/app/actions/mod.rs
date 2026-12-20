@@ -3,6 +3,7 @@
 mod account;
 mod app_control;
 pub(in crate::app) mod automations;
+mod browser;
 mod changes;
 mod composer;
 mod data_sync;
