@@ -52,7 +52,8 @@ fn main() {
         cx.activate(true);
 
         let window_options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(1180.), px(760.)), cx)),
+            window_bounds: Some(app::startup_window_bounds(cx)),
+            window_min_size: Some(app::min_window_size()),
             ..Default::default()
         };
         gpui_kit::open_window(window_options, cx, move |window, cx| {

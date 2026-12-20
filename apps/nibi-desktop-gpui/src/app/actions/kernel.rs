@@ -785,6 +785,8 @@ impl NibiDesktopApp {
         self.pending_session_to_open = None;
         self.resume_watermark = None;
         self.session_lifecycle_loading = false;
+        self.pending_interaction_tracker.reset();
+        self.session_phase_baseline = None;
         self.unread_tracker = crate::session_lifecycle::SessionUnreadTracker::new(
             self.window_active,
             self.window_visible,
@@ -965,6 +967,7 @@ impl NibiDesktopApp {
             }
         }
         self.unread_tracker.session_selected(&session_id);
+        self.pending_interaction_tracker.reset();
         self.unsubscribe_conversation(cx);
         self.resync_in_flight = false;
         self.session_lifecycle = None;
@@ -1094,6 +1097,7 @@ impl NibiDesktopApp {
                             self.conversation_state.apply_snapshot(snapshot);
                             self.conversation_state.seq = self.conversation_state.seq.max(to_seq);
                             self.sync_pending_interaction_state();
+                            self.handle_pending_interaction_notifications(cx);
                             self.sync_selected_title();
                             self.sync_searchable_text();
                             let scroll_to_bottom = self.conversation_force_bottom
@@ -1113,6 +1117,7 @@ impl NibiDesktopApp {
                         self.conversation_state.seq = self.conversation_state.seq.max(to_seq);
                         if changed {
                             self.sync_pending_interaction_state();
+                            self.handle_pending_interaction_notifications(cx);
                             self.sync_selected_title();
                             if self.conversation_state.phase != "running" {
                                 self.sync_searchable_text();
@@ -1234,6 +1239,7 @@ impl NibiDesktopApp {
                 }
                 self.reconcile_selected_session_after_removal(cx);
                 self.reconcile_session_index(cx);
+                self.emit_terminal_notifications(cx);
                 cx.notify();
             }
             "deltas" => {
@@ -1321,6 +1327,7 @@ impl NibiDesktopApp {
                     }
                     cx.notify();
                 }
+                self.emit_terminal_notifications(cx);
             }
             _ => {}
         }
@@ -1435,6 +1442,7 @@ impl NibiDesktopApp {
         }
         self.resume_watermark = None;
         self.pending_session_to_open = None;
+        self.pending_interaction_tracker.reset();
         self.session_lifecycle_loading = false;
         self.release_editing_queue_lock(cx);
         self.cancel_inflight_prompt_enhance(cx);
@@ -1518,6 +1526,7 @@ impl NibiDesktopApp {
     /// 退出前同步清理：停掉登录子进程，清空连接状态，再关闭内核 stdin 并等待其退出。
     /// 不在此路径发新的 RPC（内核马上关闭，避免阻塞超过 GPUI 的退出预算）。
     pub(in crate::app) fn shutdown_for_quit(&mut self) {
+        self.shutdown_native_shell();
         self.terminal_service.dispose_all();
         self.terminal_tabs.clear();
         self.terminal_active_tab = None;

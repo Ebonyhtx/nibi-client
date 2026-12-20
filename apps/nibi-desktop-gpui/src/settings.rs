@@ -7,6 +7,7 @@
 //! 反向请求每次都会重新读取 setting.json，因此写回后新会话与回复语言立即生效；
 //! 部分偏好（AskUserQuestion 自动结束、完整模型 I/O、动态工作流）另外通知内核刷新。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -36,6 +37,7 @@ pub struct NativeSettings {
     pub task_auto_archive_older_than_days: u32,
     pub locale: Locale,
     pub locale_preference: LocalePreference,
+    pub shortcut_bindings: BTreeMap<String, Vec<String>>,
     pub terminal_inherit_system_profile: bool,
     pub terminal_font_family: Option<String>,
     pub http_proxy_mode: Option<String>,
@@ -45,7 +47,10 @@ pub struct NativeSettings {
     pub embedded_browser_allow_insecure_certificates: bool,
     pub file_tree_html_click_opens_browser: bool,
     pub close_to_tray_on_windows: bool,
+    pub close_to_tray_linux_migration_initialized: bool,
     pub keep_awake_while_running: bool,
+    pub task_notification_enabled: bool,
+    pub task_notification_sound_enabled: bool,
     pub desktop_zoom_level: Option<i32>,
     pub desktop_window_size: Option<WindowSizeSettings>,
     pub desktop_chromium_hardware_acceleration_enabled: bool,
@@ -74,6 +79,7 @@ impl Default for NativeSettings {
             task_auto_archive_older_than_days: 30,
             locale: Locale::ZhCn,
             locale_preference: LocalePreference::System,
+            shortcut_bindings: BTreeMap::new(),
             terminal_inherit_system_profile: true,
             terminal_font_family: None,
             http_proxy_mode: None,
@@ -83,7 +89,10 @@ impl Default for NativeSettings {
             embedded_browser_allow_insecure_certificates: false,
             file_tree_html_click_opens_browser: false,
             close_to_tray_on_windows: true,
+            close_to_tray_linux_migration_initialized: false,
             keep_awake_while_running: false,
+            task_notification_enabled: true,
+            task_notification_sound_enabled: true,
             desktop_zoom_level: None,
             desktop_window_size: None,
             desktop_chromium_hardware_acceleration_enabled: true,
@@ -130,6 +139,7 @@ impl NativeSettings {
                 .unwrap_or(30),
             locale,
             locale_preference,
+            shortcut_bindings: parse_shortcut_bindings(value.get("shortcutBindings")),
             terminal_inherit_system_profile: bool_field(
                 value,
                 "terminalInheritSystemProfile",
@@ -154,7 +164,18 @@ impl NativeSettings {
                 false,
             ),
             close_to_tray_on_windows: bool_field(value, "closeToTrayOnWindows", true),
+            close_to_tray_linux_migration_initialized: bool_field(
+                value,
+                "closeToTrayLinuxMigrationInitialized",
+                false,
+            ),
             keep_awake_while_running: bool_field(value, "keepAwakeWhileRunning", false),
+            task_notification_enabled: bool_field(value, "taskNotificationEnabled", true),
+            task_notification_sound_enabled: bool_field(
+                value,
+                "taskNotificationSoundEnabled",
+                true,
+            ),
             desktop_zoom_level: value["desktopZoomLevel"]
                 .as_i64()
                 .filter(|level| (-3..=5).contains(level))
@@ -224,6 +245,25 @@ fn optional_trimmed(value: &Value, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
+}
+
+fn parse_shortcut_bindings(value: Option<&Value>) -> BTreeMap<String, Vec<String>> {
+    let Some(object) = value.and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+    let mut bindings = BTreeMap::new();
+    for (command, entries) in object {
+        let Some(entries) = entries.as_array() else {
+            continue;
+        };
+        let valid: Vec<String> = entries
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        bindings.insert(command.clone(), valid);
+    }
+    bindings
 }
 
 fn parse_window_size(value: Option<&Value>) -> Option<WindowSizeSettings> {
@@ -533,7 +573,15 @@ mod tests {
             "nibiInteractionBehavior": "guide",
             "receivePreviewUpdates": true,
             "autoDownloadAndInstallUpdates": true,
-            "dataBaseDir": " /data/root "
+            "dataBaseDir": " /data/root ",
+            "shortcutBindings": {
+                "newTask": ["CmdOrCtrl+Shift+n", 42],
+                "openSettings": [],
+                "bogus": "not-an-array"
+            },
+            "closeToTrayLinuxMigrationInitialized": true,
+            "taskNotificationEnabled": false,
+            "taskNotificationSoundEnabled": false
         }));
         assert_eq!(settings.locale, Locale::EnUs);
         assert_eq!(settings.locale_preference, LocalePreference::EnUs);
@@ -575,6 +623,18 @@ mod tests {
         assert!(settings.receive_preview_updates);
         assert!(settings.auto_download_and_install_updates);
         assert_eq!(settings.data_base_dir.as_deref(), Some("/data/root"));
+        assert_eq!(
+            settings.shortcut_bindings.get("newTask"),
+            Some(&vec!["CmdOrCtrl+Shift+n".to_owned()])
+        );
+        assert_eq!(
+            settings.shortcut_bindings.get("openSettings"),
+            Some(&Vec::<String>::new())
+        );
+        assert!(!settings.shortcut_bindings.contains_key("bogus"));
+        assert!(settings.close_to_tray_linux_migration_initialized);
+        assert!(!settings.task_notification_enabled);
+        assert!(!settings.task_notification_sound_enabled);
 
         let clamped = NativeSettings::from_value(&json!({
             "desktopZoomLevel": 6,
@@ -587,6 +647,9 @@ mod tests {
         assert_eq!(clamped.desktop_zoom_level, None);
         assert_eq!(clamped.desktop_window_size, None);
         assert_eq!(clamped.http_proxy_mode, None);
+        assert!(!clamped.close_to_tray_linux_migration_initialized);
+        assert!(clamped.task_notification_enabled);
+        assert!(clamped.task_notification_sound_enabled);
         assert_eq!(clamped.nibi_interaction_behavior, "queue");
         assert_eq!(clamped.tool_search_mode, "off");
         assert_eq!(clamped.task_auto_archive_older_than_days, 365);

@@ -1,6 +1,7 @@
 //! NibiDesktopApp 组合根（W0-01）：状态/动作/渲染已拆分到 `app/{state,actions/*,render}`。
 
 mod actions;
+mod menus;
 mod render;
 mod state;
 
@@ -154,11 +155,31 @@ thread_local! {
     static UI_FONT_SCALE_BITS: Cell<u32> = const { Cell::new(1.0_f32.to_bits()) };
     /// 代码字号缩放（以 12px 为 1.0），用于文件预览与 Git 差异等代码视图。
     static CODE_FONT_SCALE_BITS: Cell<u32> = const { Cell::new(1.0_f32.to_bits()) };
+    /// 窗口缩放因子（W2-01，1.1^level）；渲染前写入并作用于壳内全部 px 字面量。
+    static ZOOM_FACTOR_BITS: Cell<u32> = const { Cell::new(1.0_f32.to_bits()) };
 }
 
 pub(super) fn set_ui_and_code_font_scale(ui_scale: f32, code_scale: f32) {
     UI_FONT_SCALE_BITS.with(|cell| cell.set(ui_scale.to_bits()));
     CODE_FONT_SCALE_BITS.with(|cell| cell.set(code_scale.to_bits()));
+}
+
+pub(super) fn set_zoom_factor(zoom: f32) {
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    ZOOM_FACTOR_BITS.with(|cell| cell.set(zoom.to_bits()));
+}
+
+pub(super) fn current_zoom_factor() -> f32 {
+    ZOOM_FACTOR_BITS.with(|cell| f32::from_bits(cell.get()))
+}
+
+/// 应用窗口缩放后的像素值：壳内所有 `px(...)` 字面量、`ui_px`/`code_px` 与 rem 基准共用。
+pub(super) fn px(base: f32) -> Pixels {
+    gpui_kit::px(base * current_zoom_factor())
 }
 
 pub(super) fn ui_px(base: f32) -> Pixels {
@@ -169,6 +190,26 @@ pub(super) fn ui_px(base: f32) -> Pixels {
 pub(super) fn code_px(base: f32) -> Pixels {
     let scale = CODE_FONT_SCALE_BITS.with(|cell| f32::from_bits(cell.get()));
     px(base * scale)
+}
+
+/// 主窗口启动 bounds：读取 `setting.json.desktopWindowSize` 并按主显示器工作区 clamp。
+pub fn startup_window_bounds(cx: &mut gpui_kit::App) -> gpui_kit::WindowBounds {
+    let settings = crate::settings::load_settings();
+    crate::window_state::startup_window_bounds(&settings, cx)
+}
+
+pub fn min_window_size() -> gpui_kit::Size<Pixels> {
+    crate::window_state::min_window_size()
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ShortcutRecording {
+    pub(super) command: crate::shortcuts::ShortcutCommand,
+    pub(super) mode: crate::shortcuts::ShortcutRecordMode,
+    pub(super) preview: Option<String>,
+    pub(super) error: Option<String>,
+    pub(super) conflict_binding: Option<String>,
+    pub(super) conflict_owner: Option<crate::shortcuts::ShortcutCommand>,
 }
 
 pub(super) fn scroll_distance_from_bottom(offset_y: f32, max_offset_y: f32) -> f32 {

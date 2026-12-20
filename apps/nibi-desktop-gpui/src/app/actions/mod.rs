@@ -8,6 +8,7 @@ mod files;
 mod git;
 mod kernel;
 mod launch;
+mod native_shell;
 mod panels;
 mod resources;
 mod session;

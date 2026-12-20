@@ -38,12 +38,8 @@ impl NibiDesktopApp {
         }
     }
 
-    fn focus_window(&self, cx: &mut Context<Self>) {
-        let handle = self.window_handle;
-        let _ = handle.update(cx, |_, window, cx| {
-            window.activate_window();
-            cx.activate(true);
-        });
+    fn focus_window(&mut self, cx: &mut Context<Self>) {
+        self.show_main_window(cx);
     }
 
     fn open_external_workspace(&mut self, path: &str, cx: &mut Context<Self>) {

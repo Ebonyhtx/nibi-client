@@ -367,6 +367,28 @@ pub struct NibiDesktopApp {
     pub(super) conversation: Entity<TextViewState>,
     pub(super) plan_detail: Entity<TextViewState>,
     pub(super) scroll_handle: ScrollHandle,
+    pub(super) zoom_level: i32,
+    pub(super) about_open: bool,
+    pub(super) about_info: crate::about::AboutInfo,
+    pub(super) app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
+    pub(super) tray: Option<crate::native_shell::Tray>,
+    pub(super) taskbar_badge: Option<crate::native_shell::TaskbarBadge>,
+    pub(super) hidden_to_tray: bool,
+    pub(super) explicit_quit: bool,
+    pub(super) window_closing: bool,
+    pub(super) last_window_maximized: bool,
+    pub(super) window_size_persist_generation: u64,
+    pub(super) keep_awake_guard: Option<ActivityGuard>,
+    pub(super) keep_awake_pending: bool,
+    pub(super) shortcut_recording: Option<ShortcutRecording>,
+    pub(super) pending_interaction_tracker: crate::task_notifications::PendingInteractionTracker,
+    pub(super) task_notification_deduper: crate::task_notifications::NotificationDeduper,
+    pub(super) session_phase_baseline:
+        Option<BTreeMap<String, crate::task_notifications::SessionPhaseSnapshot>>,
+    pub(super) notification_targets: BTreeMap<String, String>,
+    pub(super) active_notification_tags: VecDeque<String>,
+    pub(super) notification_sequence: u64,
+    pub(super) self_weak: WeakEntity<Self>,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
@@ -582,6 +604,9 @@ impl NibiDesktopApp {
         let appearance_subscription = cx.observe_window_appearance(window, |this, window, cx| {
             this.handle_system_appearance_changed(window.appearance(), cx);
         });
+        let window_bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
+            this.handle_window_bounds_changed(window, cx);
+        });
 
         let mut requested_workspace = match pending_launch.route() {
             Some(LaunchRoute::OpenWorkspace(path)) => Some(PathBuf::from(path)),
@@ -662,8 +687,33 @@ impl NibiDesktopApp {
         let initial_file_dir = workspace.clone();
         let window_active = window.is_window_active();
         let window_visible = window.is_visible();
-        let settings_snapshot = settings::load_settings();
+        let mut settings_snapshot = settings::load_settings();
+        if crate::native_shell::linux_close_to_tray_migration_needed(
+            crate::native_shell::current_platform(),
+            settings_snapshot.close_to_tray_linux_migration_initialized,
+        ) {
+            if let Err(error) = settings::update_fields(&[
+                ("closeToTrayOnWindows", Some(json!(false))),
+                ("closeToTrayLinuxMigrationInitialized", Some(json!(true))),
+            ]) {
+                crate::logging::warn(
+                    "native-shell",
+                    &format!("保存 Linux 托盘迁移偏好失败：{error}"),
+                );
+            }
+            settings_snapshot.close_to_tray_on_windows = false;
+            settings_snapshot.close_to_tray_linux_migration_initialized = true;
+        }
         let locale = settings_snapshot.resolved_locale();
+        let zoom_level =
+            crate::window_state::normalized_zoom_level(settings_snapshot.desktop_zoom_level);
+        let last_window_maximized = settings_snapshot
+            .desktop_window_size
+            .as_ref()
+            .is_some_and(|size| size.maximized);
+        let about_info = crate::about::AboutInfo::current();
+        let app_menu_bar = gpui_kit::component::menu::AppMenuBar::new(cx);
+        let self_weak = cx.weak_entity();
         let appearance = theme::load_appearance();
         let system_dark = matches!(
             window.appearance(),
@@ -1031,6 +1081,28 @@ impl NibiDesktopApp {
             conversation,
             plan_detail,
             scroll_handle: ScrollHandle::new(),
+            zoom_level,
+            about_open: false,
+            about_info,
+            app_menu_bar,
+            tray: None,
+            taskbar_badge: None,
+            hidden_to_tray: false,
+            explicit_quit: false,
+            window_closing: false,
+            last_window_maximized,
+            window_size_persist_generation: 0,
+            keep_awake_guard: None,
+            keep_awake_pending: false,
+            shortcut_recording: None,
+            pending_interaction_tracker:
+                crate::task_notifications::PendingInteractionTracker::default(),
+            task_notification_deduper: crate::task_notifications::NotificationDeduper::default(),
+            session_phase_baseline: None,
+            notification_targets: BTreeMap::new(),
+            active_notification_tags: VecDeque::new(),
+            notification_sequence: 0,
+            self_weak,
             _subscriptions: vec![
                 subscription,
                 reply_subscription,
@@ -1043,6 +1115,7 @@ impl NibiDesktopApp {
                 activation_subscription,
                 visibility_subscription,
                 appearance_subscription,
+                window_bounds_subscription,
             ],
         };
         app.ensure_countdown_timer(cx);
@@ -1058,6 +1131,7 @@ impl NibiDesktopApp {
         app.spawn_terminal_listener(terminal_event_rx, cx);
         app.spawn_worktree_reaper(cx);
         app.install_worktree_quit_guard(window, cx);
+        app.initialize_native_shell(window, cx);
         app.handle_launch_request(pending_launch, cx);
         app
     }

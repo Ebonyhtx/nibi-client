@@ -17,8 +17,17 @@ impl Render for NibiDesktopApp {
         let palette = self.theme.palette();
         let ui_scale = self.appearance.ui_scale();
         let code_scale = f32::from(self.appearance.code_font_size_px) / 12.0;
+        set_zoom_factor(crate::window_state::zoom_factor(self.zoom_level));
         set_ui_and_code_font_scale(ui_scale, code_scale);
         window.set_rem_size(px(16.0 * ui_scale));
+        let unread_count = if self.settings.task_notification_enabled {
+            self.task_index.unread_count()
+        } else {
+            0
+        };
+        if let Some(badge) = self.taskbar_badge.as_mut() {
+            badge.set_unread(window, unread_count);
+        }
         let theme_label_key = self.appearance.theme.i18n_key();
         let theme_tooltip = crate::i18n::format(
             self.locale,
@@ -1618,6 +1627,7 @@ impl Render for NibiDesktopApp {
                         .child(status),
                 );
             }
+            let native_shell_section = self.render_native_shell_settings(palette, cx);
             Some(
                 v_flex()
                     .id("settings-panel")
@@ -1901,6 +1911,7 @@ impl Render for NibiDesktopApp {
                                     })),
                             ),
                     )
+                    .child(native_shell_section)
                     .child(
                         div()
                             .text_size(ui_px(11.))
@@ -10210,12 +10221,123 @@ impl Render for NibiDesktopApp {
                 .into_any_element()
         });
 
+        let about_overlay: Option<AnyElement> = self.about_open.then(|| {
+            let about = &self.about_info;
+            let year = about.copyright_year.to_string();
+            let mut details = v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .font_bold()
+                        .text_size(ui_px(16.))
+                        .child(crate::i18n::format(
+                            self.locale,
+                            "about.version",
+                            &[("version", about.version.as_str())],
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(crate::i18n::format(
+                            self.locale,
+                            "about.copyright",
+                            &[("year", year.as_str())],
+                        )),
+                );
+            if crate::about::optimized_for_apple_silicon() {
+                details = details.child(
+                    div()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(self.tr("about.optimized_for_apple_silicon")),
+                );
+            }
+            details = details
+                .child(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(crate::i18n::format(
+                            self.locale,
+                            "about.commit",
+                            &[("commit", about.commit.as_str())],
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(crate::i18n::format(
+                            self.locale,
+                            "about.build_time",
+                            &[("time", about.build_time.as_str())],
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(crate::i18n::format(
+                            self.locale,
+                            "about.environment",
+                            &[("env", about.environment.as_str())],
+                        )),
+                );
+            h_flex()
+                .id("about-overlay")
+                .role(Role::Dialog)
+                .aria_label(self.tr("about.title"))
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x00000066))
+                .child(
+                    v_flex()
+                        .w(px(360.))
+                        .gap_3()
+                        .p_6()
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.card))
+                        .child(
+                            div()
+                                .font_bold()
+                                .text_size(ui_px(15.))
+                                .child(self.tr("about.title")),
+                        )
+                        .child(details)
+                        .child(
+                            h_flex().justify_end().child(
+                                Button::new("about-ok")
+                                    .primary()
+                                    .compact()
+                                    .bg(rgb(palette.primary))
+                                    .text_color(rgb(palette.primary_foreground))
+                                    .label(self.tr("about.ok"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_about(cx);
+                                    })),
+                            ),
+                        ),
+                )
+                .into_any_element()
+        });
+
         h_flex()
             .id("app-root")
             .role(Role::Application)
             .aria_label("NIBI Desktop")
             .relative()
             .size_full()
+            .capture_key_down(cx.listener(
+                |this, event: &gpui_kit::KeyDownEvent, _window, cx| {
+                    this.handle_shortcut_recording_key(event, cx);
+                },
+            ))
             .on_mouse_move(cx.listener(
                 |this, event: &MouseMoveEvent, window, cx| {
                     this.handle_terminal_resize_drag(event, window.viewport_size(), cx);
@@ -10253,6 +10375,20 @@ impl Render for NibiDesktopApp {
                     ))
                     .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| {
                         style.bg(rgb(palette.accent))
+                    })
+                    .when(!cfg!(target_os = "macos"), |this| {
+                        this.child(
+                            h_flex()
+                                .id("app-menu-bar-region")
+                                .h(px(28.))
+                                .flex_shrink_0()
+                                .items_center()
+                                .px_2()
+                                .border_b_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.card))
+                                .child(self.app_menu_bar.clone()),
+                        )
                     })
                     .child(
                         h_flex()
@@ -11570,6 +11706,7 @@ impl Render for NibiDesktopApp {
             .when_some(worktree_creation_overlay, |this, overlay| this.child(overlay))
             .when_some(worktree_panel_overlay, |this, panel| this.child(panel))
             .when_some(worktree_quit_overlay, |this, overlay| this.child(overlay))
+            .when_some(about_overlay, |this, overlay| this.child(overlay))
     }
 }
 

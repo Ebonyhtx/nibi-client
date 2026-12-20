@@ -361,6 +361,10 @@ impl NibiDesktopApp {
                 self.settings.locale = resolved;
                 self.locale = resolved;
                 self.status_notice = None;
+                if let Some(tray) = self.tray.as_mut() {
+                    tray.set_locale(self.locale);
+                }
+                self.refresh_application_menus(cx);
             }
             Err(error) => {
                 self.status_notice =
@@ -528,6 +532,10 @@ impl NibiDesktopApp {
             self.terminal_font_input
                 .update(cx, |state, cx| state.set_value(terminal_font, window, cx));
             self.data_base_dir_pending = None;
+            if let Some(tray) = self.tray.as_mut() {
+                tray.set_locale(self.locale);
+            }
+            self.refresh_application_menus(cx);
         }
         cx.notify();
     }

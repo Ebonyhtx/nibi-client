@@ -33,6 +33,7 @@
 - [GPUI 原生壳文件、Git 与预览深化](desktop/gpui-files-git-preview.md)：重命名/删除/搜索、512 KiB 文本与 PDF/DOCX/XLSX 文本抽取、图片/媒体信息卡、文件链接行号、Git 丢弃/推送/拉取/提交图/分支比较与 workspace 检查点
 - [GPUI 原生壳会话生命周期与订阅可靠性](desktop/gpui-session-lifecycle.md)：`session/lifecycle/getState|ensureReady|stop|restart`、激活前加载与 2 分钟 idle 回收、跨会话来源解析/跳转、未读联动（后台完成、前台离开补记与 CAS 自动清除）、重连 `logEpoch+seq` 水位续订
 - [GPUI 原生壳设置、i18n 与无障碍基础](desktop/gpui-settings-i18n-a11y.md)：`setting.json` P0 字段与原子写、数据根迁移暂存/校验/回滚、四主题+system、界面/代码/终端字体、zh-CN/en-US 目录与键检查、AccessKit role/name 基础
+- [GPUI 原生壳完整化](desktop/gpui-native-shell.md)：Windows 托盘/关闭到托盘、应用菜单、快捷键自定义与冲突检测、窗口状态/缩放、keep awake、任务通知/系统声音路由、Windows 任务栏未读角标、关于/检查更新入口与平台边界
 - [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
 - [开发运行（Electron）](desktop/dev-runtime.md)
 - [可配置数据目录（Electron）](desktop/configurable-data-directory.md)

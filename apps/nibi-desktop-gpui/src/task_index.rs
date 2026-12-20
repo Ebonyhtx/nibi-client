@@ -543,6 +543,14 @@ impl TaskIndex {
         self.unread.get(session_id).copied()
     }
 
+    /// 当前工作区未删除任务中的未读数量（排除归档任务），与侧栏蓝点同源。
+    pub fn unread_count(&self) -> usize {
+        self.unread
+            .keys()
+            .filter(|session_id| !self.archived.contains(*session_id))
+            .count()
+    }
+
     pub fn set_unread(&mut self, session_id: &str, unread: bool) -> Result<Option<i64>, String> {
         let Some(store) = self.store.as_mut() else {
             return Err(self.unavailable_error());
@@ -2096,6 +2104,7 @@ mod tests {
             .expect("unread third")
             .expect("marker3");
         assert!(marker3 > marker2);
+        assert_eq!(index.unread_count(), 1);
 
         index.set_pinned("s2", true).expect("pin s2");
         let archived = index
@@ -2105,7 +2114,9 @@ mod tests {
         assert!(!archived.contains(&"s3".to_owned()));
 
         assert!(index.is_archived("s1"));
+        assert_eq!(index.unread_count(), 0);
         index.set_archived("s1", false).expect("unarchive s1");
+        assert_eq!(index.unread_count(), 1);
         let now = now_millis();
         let active = vec![(workspace_path.clone(), "s3".to_owned())];
         let archived_after_unarchive = index

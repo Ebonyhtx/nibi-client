@@ -10,7 +10,7 @@ W1-12 在 `apps/nibi-desktop-gpui` 落地以下基础能力：
 - `setting.json` 的 P0 设置数据结构、默认值、旧字段兼容、未知字段保留与原子写盘；坏 JSON 隔离备份。
 - 数据根迁移（`.nibi/machine`、`.nibi/v2`、`.nibi/workspace`）：暂存复制、依赖/缓存过滤、凭据真实解密校验、同安装密钥非覆盖合并、冲突拒绝、发布失败回滚、bootstrap `setting.json.dataBaseDir` 原子改写，以及设置面板中的选择 → 确认 → 复制中 → 重启生效流程。
 - 四主题 + `system` 偏好（宣纸浅/雾色/墨夜深/曜石），系统外观变化监听，界面字号与代码字号设置（12–20px，默认 14/12），终端字体持久化。
-- zh-CN / en-US 原生壳消息目录（101 键）、`{name}` 占位符替换、缺失键回退英文再回退键名、重复键/键集合/占位符一致性测试，以及 Windows/macOS/Linux 系统语言解析。
+- zh-CN / en-US 原生壳消息目录（W1-12 101 键；W2-01 扩至 203 键）、`{name}` 占位符替换、缺失键回退英文再回退键名、重复键/键集合/占位符一致性测试，以及 Windows/macOS/Linux 系统语言解析。
 - 关键区域的 AccessKit `role` / 可访问名称基础：应用根、侧栏导航、主工作区、顶栏工具栏、状态提示、会话内容、首次引导对话框、设置面板、搜索框与输入框。
 
 **边界**：旧 Electron 桌面 8000+ 键文案没有整体复制进原生壳；W1-12 的目录覆盖原生壳已接入的壳层、设置、首次引导与无障碍关键路径，其余面板文案（资源、诊断、用量、Provider、Workflow 等）仍在后续切片迁入。`setting.json` 的代理/CA、硬件加速、托盘/保活、窗口尺寸/缩放等字段已建模与持久化，但完整设置 UI、分区/搜索/跳转与系统集成归 `W2-02`；其他语言懒加载、高对比/减少动效归 `W2-12`。
@@ -63,7 +63,7 @@ W1-12 在 `apps/nibi-desktop-gpui` 落地以下基础能力：
 - 语言 `Locale`：`ZhCn`（`zh-CN`）、`EnUs`（`en-US`）。其他语言在 W1-12 一律回退英文；系统语言解析 `resolve_locale_from_language_tag`：`zh` 前缀（含 `zh-Hant-TW`）→ 中文，其余/缺失 → 英文。
 - 偏好 `LocalePreference`：`System` / `ZhCn` / `EnUs`；`next()` 循环 `System → ZhCn → EnUs → System`；`resolve(system_locale)` 解析生效语言。写回时同时写 `locale`/`localePreference`/`uiLocale`/`uiLocalePreference` 四个字段兼容旧桌面。
 - 系统语言探测：Windows 调 `windows_sys::Win32::Globalization::GetUserDefaultLocaleName`（Cargo 新增 `windows-sys` 的 `Win32_Globalization` feature）；Unix 读 `LC_ALL` → `LC_MESSAGES` → `LANG`。
-- 目录：`ZH_CN` / `EN_US` 各 101 键（`a11y.*`、`common.*`、`onboarding.*`、`settings.*`、`sidebar.*`、`topbar.*`）；`t` 回退顺序：目标语言 → 英文 → 键名；`format` 按 `{name}` 替换，缺参保留占位符使缺失可见。
+- 目录：`ZH_CN` / `EN_US` 各 203 键（W1-12 基线 101 键，W2-01 增加菜单/托盘/关于/通知/快捷键/系统设置 102 键）（`a11y.*`、`common.*`、`onboarding.*`、`settings.*`、`sidebar.*`、`topbar.*`）；`t` 回退顺序：目标语言 → 英文 → 键名；`format` 按 `{name}` 替换，缺参保留占位符使缺失可见。
 - 键检查（`validate_catalogs`）：重复键、zh/en 键集合差异、占位符集合差异都判失败；单测 `catalogs_are_complete_and_consistent` 锁住。
 - 已接入范围：顶栏按钮与主题提示、侧栏工具提示/原生壳副标题/工作区标题、首次引导、设置面板全部控件与错误/状态提示、无障碍区域名称。其余旧面板文案按后续切片迁移。
 

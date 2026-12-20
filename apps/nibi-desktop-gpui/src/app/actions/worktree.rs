@@ -119,17 +119,10 @@ impl NibiDesktopApp {
                 return true;
             };
             root.update(cx, |app, cx| {
-                if app.worktree_quit_allow {
+                if app.window_closing || app.worktree_quit_allow {
                     return true;
                 }
-                if app.worktree_service.creating_count() > 0 {
-                    if !app.worktree_quit_confirm {
-                        app.worktree_quit_confirm = true;
-                        cx.notify();
-                    }
-                    return false;
-                }
-                true
+                app.handle_window_close_request(window, cx)
             })
         });
     }
@@ -146,6 +139,9 @@ impl NibiDesktopApp {
     ) {
         self.worktree_quit_allow = true;
         self.worktree_quit_confirm = false;
+        self.explicit_quit = true;
+        self.window_closing = true;
+        self.window_size_persist_generation = self.window_size_persist_generation.wrapping_add(1);
         window.remove_window();
         cx.quit();
     }

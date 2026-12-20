@@ -12,6 +12,7 @@ gpui-kit = "1.0.0"
 ignore = "0.4"
 pdf-extract = "0.12.1"
 portable-pty = "0.9.0"
+raw-window-handle = "0.6"
 ring = "0.17"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 roxmltree = "0.21"
@@ -23,6 +24,17 @@ vt100 = "0.18.1"
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",

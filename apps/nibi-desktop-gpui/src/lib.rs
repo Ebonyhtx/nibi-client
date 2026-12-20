@@ -2,6 +2,7 @@
 //!
 //! 二进制入口在 `src/main.rs`；库目标供集成测试（fake-kernel 契约、启动参数等）直接使用。
 
+mod about;
 mod account;
 pub mod app;
 pub mod app_control;
@@ -28,6 +29,7 @@ pub mod logging;
 mod mentions;
 mod model;
 mod models;
+pub mod native_shell;
 mod notifications;
 pub mod paths;
 mod plans;
@@ -39,14 +41,17 @@ mod resources;
 pub mod reverse;
 mod session_lifecycle;
 mod settings;
+mod shortcuts;
 pub mod single_instance;
 mod storage;
 mod subagents;
 mod task_groups;
 mod task_index;
+mod task_notifications;
 pub mod terminal;
 mod theme;
 mod usage;
+pub mod window_state;
 mod workflows;
 mod workspace;
 mod worktree;
