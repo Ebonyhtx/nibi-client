@@ -295,6 +295,7 @@ impl Tray {
 pub struct TaskbarBadge {
     #[cfg(windows)]
     inner: Option<windows_impl::TaskbarOverlay>,
+    #[cfg(windows)]
     last_label: Option<String>,
 }
 
