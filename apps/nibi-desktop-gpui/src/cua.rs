@@ -3741,10 +3741,10 @@ mod tests {
             Some(&resources),
             "x64",
             Some("39.0.0"),
-            "C:\\NIBI\\nibi.exe",
+            "C:\\Users\\demo\\nibi.exe",
         )
         .expect("runtime");
-        assert_eq!(runtime.command, "C:\\NIBI\\nibi.exe");
+        assert_eq!(runtime.command, "C:\\Users\\demo\\nibi.exe");
         assert!(runtime.entry_path.ends_with("main.js"));
         assert!(runtime.addon_path.ends_with("addon.node"));
         assert_eq!(

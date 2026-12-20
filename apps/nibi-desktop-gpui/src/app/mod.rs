@@ -8,13 +8,16 @@ pub(crate) use browser_view::{
     BrowserPendingExport, BrowserPermissionPrompt, BrowserScriptRequest, BrowserTab,
 };
 mod extensions_view;
+mod feedback_view;
 mod import_view;
 mod menus;
 mod preinstalled_tools_view;
 mod render;
+mod resource_manager_view;
 mod settings_view;
 mod share_view;
 mod state;
+mod trajectory_view;
 
 pub use state::NibiDesktopApp;
 

@@ -1200,6 +1200,19 @@ impl NibiDesktopApp {
                 }
             }
             KernelEvent::Telemetry { method, payload } => {
+                if method == "process/networkRequests" {
+                    let ingested = crate::resource_monitor::ingest_kernel_network_batch(&payload);
+                    if ingested > 0
+                        && self.resource_manager.open
+                        && self.resource_manager.tab
+                            == crate::app::resource_manager_view::ResourceManagerTab::Network
+                    {
+                        if let Ok(snapshot) = crate::resource_monitor::network_capture_snapshot() {
+                            self.resource_manager.network_snapshot = Some(snapshot);
+                        }
+                        cx.notify();
+                    }
+                }
                 let notice = TelemetryNotice::from_payload(&method, &payload, now_millis());
                 push_bounded(&mut self.telemetry_notices, notice);
                 if self.debug_panel_open {

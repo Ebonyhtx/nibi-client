@@ -1,4 +1,4 @@
-# GPUI 原生壳退出清理、日志与流式渲染（W0-06 / W0-07 / W0-09 / W0-10）
+# GPUI 原生壳退出清理、日志与流式渲染（W0-06 / W0-07 / W0-09 / W0-10；W2-10 扩展日志/崩溃归档）
 
 ## 1. 优雅退出与进程清理（W0-06）
 
@@ -17,12 +17,12 @@
 
 - **目录与轮转**：`<config_dir>/logs/YYYY-MM-DD.log`（本地时区日期；Windows 用 `GetLocalTime`，Unix 用 `localtime_r`）；行格式 `[YYYY-MM-DD HH:MM:SS] [LEVEL] [pid:<pid>] [<source>] <message>`；启动时清理超过 14 天的日期命名 `.log`（非日期文件不动）。
 - **内核 stderr**：`KernelClient` 以 `Stdio::piped()` 启动内核并起 `nibi-kernel-stderr` 线程逐行读取，经 `logging::kernel_stderr_line` 以 `kernel-stderr` 来源写入日志（单行最长 4000 字符）。
-- **脱敏**：写入日志与导出时统一走 `redact_log_text`：
+- **脱敏（W2-10 对齐旧 `logRedaction.ts`）**：写入日志与导出时统一走 `redact_log_text`，反馈正文另走 `redact_feedback_text`/`redact_feedback_diagnostic_text`（占位符 `[REDACTED]`）：
   - PEM `PRIVATE KEY` 块 → `***REDACTED***`；
-  - 敏感键名（`password/passwd/pwd/secret/token/credential/api_key/access_key/private_key/auth/cookie/dsn/database_url/db_url/connection_string`，大小写与 `-`/`_` 归一）对应的 JSON 字符串/赋值/Header/查询参数值 → `***REDACTED***`；`Bearer <token>` 保留 `Bearer ***REDACTED***`；连接串 `scheme://user:pass@host` 只脱敏凭据部分；
-  - 计数键豁免：`max_tokens`、`budget_tokens`、`prompt_tokens`、`completion_tokens`、`token_count`、`thinking_*` 及 `*_tokens`/`*_token_count` 常用前缀，以及 `public_key`、`keyword(s)`、`tokenizer`、`build_snapshot`、`author*` 等非敏感键。
-- **panic / 崩溃钩子**：`init_logging()` 安装 `std::panic::set_hook`，panic 时记录位置、payload 与 `Backtrace::force_capture()`，写入日常日志并追加 `<config_dir>/crash/panic.log`（同样脱敏）。这是 Rust 侧基线；原生 minidump/WER 收集留待 W2-10。
-- **导出入口**：诊断面板新增「导出日志」按钮，调用 `logging::export_logs_now()` 将 `<config_dir>/logs`、`<config_dir>/crash` 与 `<storage_root>/cli/log` 脱敏复制到 `<data_base>/.nibi/export-log/nibi-logs-<YYYYMMDD-HHMMSS>/`，附 `about.txt`（版本/时间/平台/文件数）；`logs/` 下按 3 天 mtime 过滤；跳过 `credentials.json`/`.credentials.json`/`sessions`/`checkpoints`/`certs`/`debug` 等凭据与高敏目录；符号链接不跟随；不生成 zip（目录导出，zip 打包随 W2-10）。
+  - 敏感键名（`password/passwd/pwd/secret/token/credential/api_key/access_key/private_key/auth/cookie/dsn/connection_string/database_url/db_url`，大小写与 `-`/`_` 归一）对应的 JSON 字符串/赋值/Header/查询参数值 → 脱敏；`Bearer <token>` 保留 `Bearer ***REDACTED***`；连接串 `scheme://user:pass@host` 只脱敏凭据部分；普通 URL 去 query/fragment/userinfo，query 敏感键整段 path 隐藏；行首敏感赋值按旧规则把行内剩余内容视为值（后面仍有 `=` 赋值时逐字段处理）；反馈 diagnostic 还包括用户目录 `[USER_PATH]`、邮箱 `[EMAIL]`、正文键整行/整值 `[REDACTED]` 与 JSON 递归清洗；
+  - 计数键豁免为显式白名单：`token_count`/`tokenizer` 及 `prompt/completion/total/input/output/reasoning/max/budget/audio/candidates/thoughts/cached*/uncached*/cache*` 等前缀的 `*_tokens`/`*_token_count`/`*_tokens_details`；支持嵌套键末段（如 `thinking.budget_tokens`）；`access_tokens`/`refresh_tokens`/`session_tokens` 等凭据复数键仍脱敏；另有 `public_key`、`keyword(s)`、`build_snapshot`、`author*` 非敏感键豁免。
+- **panic / 崩溃钩子（W2-10 扩展）**：`init_logging()` 安装 `std::panic::set_hook`，panic 时记录位置、payload 与 `Backtrace::force_capture()`，写入日常日志并追加 `<config_dir>/crash/panic.log`（同样脱敏）；同一初始化流程调用 `initialize_crash_capture` 建立 `<config_dir>/crash/{live,archive}`、归档上一轮残留 dump 并执行保留策略（最近 5 个 `.dmp`，除最新外总 ≤100 MiB，保留 mtime 与同名 `.dmp.json`，稳定 ≥1000 ms 才归档，清理孤立元数据）。Windows 安装 `SetUnhandledExceptionFilter` + `MiniDumpWriteDump` 并在 panic hook 中写 `<config_dir>/crash/archive/panic-*.dmp`；macOS/Linux 只保留 panic 日志，不写原生 dump。
+- **导出入口**：诊断面板「导出日志」按钮调用 `logging::export_logs_now()`，将 `<config_dir>/logs`、`<config_dir>/crash` 与 `<storage_root>/cli/log` 脱敏输出到 `<data_base>/.nibi/export-log/nibi-logs-<YYYYMMDD-HHMMSS>.zip`（打包失败回退同名目录，Unix 权限 `0600`），附 `about.txt`（版本/时间/平台/文件数）；`logs/` 按 3 天 mtime 过滤；跳过 `credentials.json`/`.credentials.json`/`sessions`/`session-bindings`/`checkpoints`/`certs`/`agent-config`/`debug`/退役运行时目录/依赖缓存；符号链接不跟随；文本按 UTF-8/UTF-16 解码后逐行脱敏。反馈完整日志归档共用同一过滤/脱敏边界（见 `docs/desktop/gpui-observability-feedback.md`）。
 
 ## 3. 流式渲染与滚动性能（W0-09）
 

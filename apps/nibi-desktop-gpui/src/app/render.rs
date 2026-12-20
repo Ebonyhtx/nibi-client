@@ -3671,6 +3671,41 @@ impl Render for NibiDesktopApp {
                     .collect();
                 sections.push(v_flex().gap_2().children(process_cards).into_any_element());
             }
+            let crash_dumps = crate::paths::ShellPaths::resolve()
+                .map(|paths| {
+                    let crash = crate::logging::resolve_crash_capture_paths(paths.config_dir());
+                    crate::logging::list_archived_crash_dumps(&crash.archive_dir)
+                })
+                .unwrap_or_default();
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(ui_px(12.))
+                    .child(format!("崩溃留档 · {}", crash_dumps.len()))
+                    .into_any_element(),
+            );
+            if crash_dumps.is_empty() {
+                sections.push(
+                    div()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child("暂无本地崩溃留档。")
+                        .into_any_element(),
+                );
+            } else {
+                for (name, bytes) in crash_dumps {
+                    sections.push(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!(
+                                "{name} · {}",
+                                crate::storage_catalog::format_storage_bytes(bytes)
+                            ))
+                            .into_any_element(),
+                    );
+                }
+            }
             Some(
                 v_flex()
                     .gap_2()
@@ -3697,6 +3732,33 @@ impl Render for NibiDesktopApp {
                                     .disabled(self.debug_loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_debug(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("debug-model-trajectory")
+                                    .ghost()
+                                    .compact()
+                                    .label("模型轨迹")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_model_trajectory(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("debug-resource-manager")
+                                    .ghost()
+                                    .compact()
+                                    .label("资源管理器")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_resource_manager(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("debug-feedback")
+                                    .ghost()
+                                    .compact()
+                                    .label("反馈")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_feedback_center(cx);
                                     })),
                             )
                             .child(
@@ -10145,6 +10207,18 @@ impl Render for NibiDesktopApp {
         let preinstalled_tools_overlay: Option<AnyElement> = self
             .preinstalled_tools_open
             .then(|| self.render_preinstalled_tools_overlay(palette, cx));
+        let resource_manager_overlay: Option<AnyElement> = self
+            .resource_manager
+            .open
+            .then(|| self.render_resource_manager_overlay(palette, cx));
+        let trajectory_overlay: Option<AnyElement> = self
+            .trajectory_viewer
+            .open
+            .then(|| self.render_trajectory_overlay(palette, cx));
+        let feedback_overlay: Option<AnyElement> = self
+            .feedback_center
+            .open
+            .then(|| self.render_feedback_overlay(palette, cx));
         let cua_indicator_overlay = self.render_cua_indicator_overlay(palette, window, cx);
 
         h_flex()
@@ -11595,6 +11669,9 @@ impl Render for NibiDesktopApp {
             .when_some(share_overlay, |this, overlay| this.child(overlay))
             .when_some(external_import_overlay, |this, overlay| this.child(overlay))
             .when_some(preinstalled_tools_overlay, |this, overlay| this.child(overlay))
+            .when_some(resource_manager_overlay, |this, overlay| this.child(overlay))
+            .when_some(trajectory_overlay, |this, overlay| this.child(overlay))
+            .when_some(feedback_overlay, |this, overlay| this.child(overlay))
     }
 }
 

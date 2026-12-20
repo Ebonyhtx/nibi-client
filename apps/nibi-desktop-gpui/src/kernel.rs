@@ -312,6 +312,20 @@ impl KernelClient {
         self.request_with_timeout(method, params, REQUEST_TIMEOUT)
     }
 
+    /// 向内核发送无 id 的 NDJSON 通知（如 `process/networkCapture`）。
+    pub fn notify(&self, method: &str, params: Value) -> bool {
+        write_line(&self.stdin, &json!({"method": method, "params": params}))
+    }
+
+    /// 内核子进程 PID（资源管理器取消采样/终止保护使用）。
+    pub fn child_pid(&self) -> Option<u32> {
+        self.child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|child| child.id())
+    }
+
     pub fn request_with_timeout(
         &self,
         method: &str,

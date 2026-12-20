@@ -571,6 +571,10 @@ pub struct NibiDesktopApp {
     pub(super) cua_observation_dismissed: Option<String>,
     pub(super) cua_settings_notice: Option<String>,
     pub(super) cua_settings_error: Option<String>,
+    // ── W2-10 观测/反馈/存储/资源 ────────────────────────────────────────
+    pub(super) resource_manager: crate::app::resource_manager_view::ResourceManagerUi,
+    pub(super) trajectory_viewer: crate::app::trajectory_view::TrajectoryViewerUi,
+    pub(super) feedback_center: crate::app::feedback_view::FeedbackUi,
     pub(super) self_weak: WeakEntity<Self>,
     pub(super) _subscriptions: Vec<Subscription>,
 }
@@ -966,6 +970,50 @@ impl NibiDesktopApp {
         let window_bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
             this.handle_window_bounds_changed(window, cx);
         });
+        let feedback_center = crate::app::feedback_view::FeedbackUi::new(window, cx);
+        let trajectory_viewer = crate::app::trajectory_view::TrajectoryViewerUi::new(window, cx);
+        let feedback_description_subscription = cx.subscribe_in(
+            &feedback_center.description_input,
+            window,
+            |this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.feedback_form_changed(cx);
+                }
+            },
+        );
+        let feedback_contact_subscription = cx.subscribe_in(
+            &feedback_center.contact_input,
+            window,
+            |this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.feedback_form_changed(cx);
+                }
+            },
+        );
+        let feedback_comment_subscription = cx.subscribe_in(
+            &feedback_center.comment_input,
+            window,
+            |this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.feedback_form_changed(cx);
+                }
+            },
+        );
+        let trajectory_search_subscription = cx.subscribe_in(
+            &trajectory_viewer.search_input,
+            window,
+            |this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let query = this
+                        .trajectory_viewer
+                        .search_input
+                        .read(cx)
+                        .value()
+                        .to_string();
+                    this.set_trajectory_query(query, cx);
+                }
+            },
+        );
 
         let mut requested_workspace = match pending_launch.route() {
             Some(LaunchRoute::OpenWorkspace(path)) => Some(PathBuf::from(path)),
@@ -1702,6 +1750,9 @@ impl NibiDesktopApp {
             cua_observation_dismissed: None,
             cua_settings_notice: None,
             cua_settings_error: None,
+            resource_manager: crate::app::resource_manager_view::ResourceManagerUi::default(),
+            trajectory_viewer,
+            feedback_center,
             self_weak,
             _subscriptions: vec![
                 subscription,
@@ -1718,6 +1769,10 @@ impl NibiDesktopApp {
                 visibility_subscription,
                 appearance_subscription,
                 window_bounds_subscription,
+                feedback_description_subscription,
+                feedback_contact_subscription,
+                feedback_comment_subscription,
+                trajectory_search_subscription,
             ],
         };
         app.ensure_countdown_timer(cx);

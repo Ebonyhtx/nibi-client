@@ -100,6 +100,8 @@ impl HttpTransport for CurlTransport {
         if !request.url.starts_with("http://") && !request.url.starts_with("https://") {
             return Err("仅允许 http/https 请求地址".to_owned());
         }
+        // 资源管理器网络捕获：只记录方法/脱敏 URL/时间，未开启捕获时为零成本。
+        crate::resource_monitor::record_http_request(&request.method, &request.url);
         let temp = temp_work_dir()?;
         let result = execute_curl(request, &temp);
         let _ = fs::remove_dir_all(&temp);
