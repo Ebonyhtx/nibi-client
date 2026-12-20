@@ -1801,6 +1801,23 @@ impl KernelClient {
         )
     }
 
+    /// 插件 `nibi.sessions.read` 能力的只读载荷：只暴露协议承诺的会话元数据。
+    pub fn plugin_sessions_metadata(
+        &self,
+        workspace: &Path,
+        limit: Option<u32>,
+    ) -> Result<Value, String> {
+        let limit = limit.unwrap_or(50).clamp(1, 100);
+        let result = self.request(
+            "session/list",
+            json!({
+                "workspace": workspace_ref(workspace),
+                "limit": limit,
+            }),
+        )?;
+        Ok(plugin_sessions_metadata_value(&result))
+    }
+
     pub fn plugin_reference_catalog(
         &self,
         workspace: &Path,
@@ -2039,6 +2056,43 @@ fn normalize_dynamic_workflow_mode(mode: &str) -> &str {
         "disabled" | "onDemand" | "alwaysOn" => mode,
         _ => "alwaysOn",
     }
+}
+
+fn plugin_sessions_metadata_value(result: &Value) -> Value {
+    let sessions = result
+        .get("sessions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Value::Array(
+        sessions
+            .iter()
+            .filter_map(|session| {
+                let id = session
+                    .get("sessionId")
+                    .or_else(|| session.get("id"))
+                    .and_then(Value::as_str)?;
+                let parent_id = session
+                    .get("parentSessionId")
+                    .or_else(|| session.get("parentId"))
+                    .and_then(Value::as_str);
+                let title = session.get("title").and_then(Value::as_str).unwrap_or("");
+                let created_at = session.get("createdAt").and_then(Value::as_u64);
+                let updated_at = session
+                    .get("updatedAt")
+                    .or_else(|| session.get("lastActivityAt"))
+                    .and_then(Value::as_u64)
+                    .or(created_at);
+                Some(json!({
+                    "id": id,
+                    "parentId": parent_id,
+                    "title": title,
+                    "createdAt": created_at,
+                    "updatedAt": updated_at,
+                }))
+            })
+            .collect(),
+    )
 }
 
 fn workspace_ref(workspace: &Path) -> Value {
@@ -3130,5 +3184,26 @@ mod tests {
             }
             other => panic!("unexpected event: {other:?}"),
         }
+    }
+    #[test]
+    fn plugin_sessions_metadata_only_exposes_promised_fields() {
+        let value = plugin_sessions_metadata_value(&json!({
+            "sessions": [{
+                "sessionId": "s1",
+                "parentSessionId": "p1",
+                "title": "Hello",
+                "createdAt": 10,
+                "updatedAt": 20,
+                "prompt": "secret prompt",
+                "filePath": "/secret"
+            }]
+        }));
+        assert_eq!(value[0]["id"], json!("s1"));
+        assert_eq!(value[0]["parentId"], json!("p1"));
+        assert_eq!(value[0]["title"], json!("Hello"));
+        assert_eq!(value[0]["createdAt"], json!(10));
+        assert_eq!(value[0]["updatedAt"], json!(20));
+        assert!(value[0].get("prompt").is_none());
+        assert!(value[0].get("filePath").is_none());
     }
 }

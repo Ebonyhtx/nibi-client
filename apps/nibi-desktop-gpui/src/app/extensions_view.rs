@@ -161,18 +161,42 @@ impl NibiDesktopApp {
             self.extension_title_block(
                 palette,
                 "插件",
-                "启用/停用、卸载与恢复内置插件；权限确认与审计事件写入现有 plugin-consents / plugin-audit 文件。",
+                "启用/停用、卸载与恢复内置插件；权限与敏感能力逐版本确认，安装/启用/发现层统一经过签名撤销与付费 License 门禁，写 plugin-consents / plugin-grants / plugin-audit。",
                 Some(header_extra),
                 cx,
             ),
         );
 
+        let runtime_active = self
+            .plugin_runtime_statuses
+            .iter()
+            .filter(|status| status.state == "active")
+            .count();
         children.push(
-            div()
-                .pt_1()
-                .font_bold()
-                .text_size(ui_px(12.))
-                .child(format!("已发现插件 · {}", snapshot.plugins.len()))
+            h_flex()
+                .justify_between()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .pt_1()
+                        .font_bold()
+                        .text_size(ui_px(12.))
+                        .child(format!(
+                            "已发现插件 · {} · 运行时活跃 {}",
+                            snapshot.plugins.len(),
+                            runtime_active
+                        )),
+                )
+                .child(
+                    Button::new("plugin-runtime-restart")
+                        .ghost()
+                        .compact()
+                        .label("重启插件运行时")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.restart_plugin_runtime_action(cx);
+                        })),
+                )
                 .into_any_element(),
         );
         if snapshot.plugins.is_empty() {
@@ -199,12 +223,21 @@ impl NibiDesktopApp {
             };
             let status_label = if plugin.suppressed {
                 "已卸载（可恢复）"
+            } else if plugin.revoked_action.as_deref() == Some("block") {
+                "已撤销（禁止启用）"
+            } else if !plugin.license_allowed {
+                "会员未授权"
             } else if plugin.enabled {
                 "已启用"
+            } else if !plugin.capability_consent_granted {
+                "待能力授权"
             } else {
                 "已停用"
             };
-            let status_color = if plugin.suppressed {
+            let status_color = if plugin.suppressed
+                || plugin.revoked_action.as_deref() == Some("block")
+                || !plugin.license_allowed
+            {
                 palette.error
             } else if plugin.enabled {
                 palette.success
@@ -267,6 +300,96 @@ impl NibiDesktopApp {
                     .text_color(rgb(palette.ink_subtle))
                     .child(meta.join(" · ")),
             );
+            if let Some(entry) = &plugin.runtime_entry {
+                let runtime_label = match self
+                    .plugin_runtime_statuses
+                    .iter()
+                    .find(|status| status.plugin_id == plugin.id)
+                {
+                    Some(status) if status.state == "active" => {
+                        format!("运行中（{}）", status.tier)
+                    }
+                    Some(status) => format!(
+                        "启动失败：{}",
+                        status.detail.as_deref().unwrap_or("未知错误")
+                    ),
+                    None => "未启动（启用并刷新后由宿主拉起）".to_owned(),
+                };
+                row = row.child(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(format!("扩展入口：{entry} · 运行时：{runtime_label}")),
+                );
+            }
+            if let Some(hash) = &plugin.package_hash {
+                let short = hash.chars().take(19).collect::<String>();
+                row = row.child(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(format!("包 hash：{short}…（同意绑定当前包内容）")),
+                );
+            }
+            if plugin.paid {
+                let license_text = if plugin.license_allowed {
+                    "已授权".to_owned()
+                } else {
+                    format!(
+                        "未授权：{}",
+                        plugin
+                            .license_error
+                            .as_deref()
+                            .unwrap_or("需要有效会员授权")
+                    )
+                };
+                row = row.child(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(if plugin.license_allowed {
+                            palette.ink_subtle
+                        } else {
+                            palette.error
+                        }))
+                        .child(format!("付费插件 · License plugins：{license_text}")),
+                );
+            }
+            if let Some(action) = &plugin.revoked_action {
+                let label = if action == "block" {
+                    "签名撤销：block（禁止安装/更新/启用）"
+                } else {
+                    "签名撤销：warn（仍可运行，请注意风险）"
+                };
+                let reason = plugin
+                    .revoked_reason
+                    .as_deref()
+                    .map(|reason| format!(" · {reason}"))
+                    .unwrap_or_default();
+                row = row.child(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.error))
+                        .child(format!("{label}{reason}")),
+                );
+            }
+            if !plugin.sensitive_capabilities.is_empty() {
+                let grant_label = if matches!(plugin.trust.as_str(), "builtin" | "official") {
+                    "官方自动授权"
+                } else if plugin.capability_consent_granted {
+                    "已授权当前版本"
+                } else {
+                    "未授权（启用前需同意）"
+                };
+                row = row.child(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(format!(
+                            "敏感能力：{} · {grant_label}",
+                            plugin.sensitive_capabilities.join(", ")
+                        )),
+                );
+            }
             if !plugin.permissions.is_empty() {
                 row = row.child(
                     div()
@@ -341,15 +464,40 @@ impl NibiDesktopApp {
                 } else {
                     let toggle_id = plugin.id.clone();
                     let enable = !plugin.enabled;
+                    let toggle_blocked = plugin.revoked_action.as_deref() == Some("block")
+                        || !plugin.license_allowed;
                     actions = actions.child(
                         Button::new(format!("plugin-toggle-{}", plugin.id))
                             .secondary()
                             .compact()
+                            .disabled(toggle_blocked)
                             .label(if plugin.enabled { "停用" } else { "启用" })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.toggle_plugin_enabled_action(&toggle_id, enable, window, cx);
                             })),
                     );
+                    if matches!(plugin.trust.as_str(), "community" | "local")
+                        && !plugin.sensitive_capabilities.is_empty()
+                        && plugin.capability_consent_granted
+                    {
+                        let revoke_id = plugin.id.clone();
+                        let revoke_key = format!("plugin-grants-revoke:{}", plugin.id);
+                        let revoke_confirm =
+                            self.extension_confirm.as_deref() == Some(revoke_key.as_str());
+                        actions = actions.child(
+                            Button::new(format!("plugin-grants-revoke-{}", plugin.id))
+                                .ghost()
+                                .compact()
+                                .label(if revoke_confirm {
+                                    "确认撤销能力授权"
+                                } else {
+                                    "撤销能力授权"
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.revoke_plugin_grants_action(&revoke_id, window, cx);
+                                })),
+                        );
+                    }
                     if plugin.installed || plugin.builtin {
                         let uninstall_id = plugin.id.clone();
                         actions = actions.child(
@@ -385,7 +533,7 @@ impl NibiDesktopApp {
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child("支持本地目录 / marketplace.json 源与已缓存清单安装；网络刷新、签名与付费门禁归后续阶段。")
+                .child("支持本地目录 / marketplace.json 源与已缓存清单安装；网络刷新归后续阶段；安装/更新校验包 hash、签名撤销名单与付费 License plugins。")
                 .into_any_element(),
         );
         for market in &snapshot.marketplaces {
@@ -579,7 +727,7 @@ impl NibiDesktopApp {
                                 .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .child(format!(
-                                    "已安装 {}；更新需联网/签名源，后续阶段支持",
+                                    "已安装 {}；网络/签名源更新后续阶段支持",
                                     entry.installed_version.as_deref().unwrap_or("旧版本")
                                 )),
                         );
@@ -589,10 +737,49 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("源需联网/签名，后续阶段支持"),
+                            .child("网络/签名源后续阶段支持"),
                     );
                 }
                 children.push(row.into_any_element());
+            }
+        }
+
+        if !snapshot.ui_surfaces.is_empty() {
+            children.push(
+                div()
+                    .pt_2()
+                    .font_bold()
+                    .text_size(ui_px(12.))
+                    .child(format!("插件 UI 面板入口 · {}", snapshot.ui_surfaces.len()))
+                    .into_any_element(),
+            );
+            children.push(
+                div()
+                    .text_size(ui_px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child("来自已启用插件清单 ui.surfaces[]；Host 侧已封装 mcp/ui* 协议，页面沙箱渲染由 W2-08 WebView 宿主接管。")
+                    .into_any_element(),
+            );
+            for surface in &snapshot.ui_surfaces {
+                let slot = surface
+                    .slot
+                    .as_deref()
+                    .map(|slot| format!(" · 插槽 {slot}"))
+                    .unwrap_or_default();
+                children.push(
+                    div()
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .child(format!(
+                            "{} · {} · {} · {}{}",
+                            surface.title.display(None),
+                            surface.plugin_id,
+                            surface.id,
+                            surface.server,
+                            slot
+                        ))
+                        .into_any_element(),
+                );
             }
         }
 
@@ -785,59 +972,145 @@ impl NibiDesktopApp {
                         this.extension_delete_item(ExtensionKind::Mcp, &selector, window, cx);
                     })),
             );
-            children.push(
-                v_flex()
-                    .gap_1()
-                    .p_2()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(rgb(palette.border))
-                    .bg(rgb(palette.paper))
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                v_flex()
-                                    .gap_0()
-                                    .min_w_0()
-                                    .child(div().font_bold().child(record.name.clone()))
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(10.))
-                                            .text_color(rgb(palette.ink_subtle))
-                                            .child(format!(
-                                                "{}{} · {} · {}",
-                                                record.scope.label(),
-                                                if record.enabled {
-                                                    " · 已启用"
-                                                } else {
-                                                    " · 已停用"
-                                                },
-                                                transport,
-                                                summary
-                                            )),
-                                    ),
-                            )
-                            .child(actions),
+            let mut card = v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            v_flex()
+                                .gap_0()
+                                .min_w_0()
+                                .child(div().font_bold().child(record.name.clone()))
+                                .child(
+                                    div()
+                                        .text_size(ui_px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(format!(
+                                            "{}{} · {} · {}",
+                                            record.scope.label(),
+                                            if record.enabled {
+                                                " · 已启用"
+                                            } else {
+                                                " · 已停用"
+                                            },
+                                            transport,
+                                            summary
+                                        )),
+                                ),
+                        )
+                        .child(actions),
+                )
+                .when_some(kernel_status, |this, status| {
+                    this.child(
+                        div()
+                            .text_size(ui_px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(format!("内核状态：{status}")),
                     )
-                    .when_some(kernel_status, |this, status| {
-                        this.child(
+                });
+            if let Some(trust_state) = record.trust.clone() {
+                if trust_state.store_corrupt {
+                    card = card.child(
+                        div()
+                            .text_size(ui_px(10.))
+                            .text_color(rgb(palette.error))
+                            .child("工作区 MCP 信任存储损坏：内核拒绝执行，宿主不会覆盖原文件；修复后重试。"),
+                    );
+                } else if !trust_state.reviewable {
+                    card = card.child(
+                        div()
+                            .text_size(ui_px(10.))
+                            .text_color(rgb(palette.error))
+                            .child("声明无法审核（字段不合法或含未知字段），按未信任处理。"),
+                    );
+                } else {
+                    let trust_label = if trust_state.trusted {
+                        "已信任当前声明"
+                    } else if trust_state.declaration_changed {
+                        "声明已变化：旧信任失效，需重新确认"
+                    } else {
+                        "未信任：内核不会执行该工作区声明"
+                    };
+                    let trust_color = if trust_state.trusted {
+                        palette.success
+                    } else {
+                        palette.error
+                    };
+                    let digest_short = trust_state
+                        .declaration_digest
+                        .chars()
+                        .take(12)
+                        .collect::<String>();
+                    card = card
+                        .child(
+                            div()
+                                .text_size(ui_px(10.))
+                                .text_color(rgb(trust_color))
+                                .child(format!("MCP trust：{trust_label} · 摘要 {digest_short}…")),
+                        )
+                        .child(
                             div()
                                 .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child(format!("内核状态：{status}")),
-                        )
-                    })
-                    .into_any_element(),
-            );
+                                .child(format!(
+                                    "归一化声明：{}",
+                                    if trust_state.display.is_empty() {
+                                        trust_state.transport.clone()
+                                    } else {
+                                        format!(
+                                            "{} · {}",
+                                            trust_state.transport, trust_state.display
+                                        )
+                                    }
+                                )),
+                        );
+                    let trust_name = record.name.clone();
+                    let trust_digest = trust_state.declaration_digest.clone();
+                    let trusted = trust_state.trusted;
+                    let revoke_key = format!("mcp-trust-revoke:{}", record.name);
+                    let revoke_confirm =
+                        self.extension_confirm.as_deref() == Some(revoke_key.as_str());
+                    let label = if trusted {
+                        if revoke_confirm {
+                            "确认撤销信任"
+                        } else {
+                            "撤销信任"
+                        }
+                    } else {
+                        "信任此声明"
+                    };
+                    card = card.child(
+                        Button::new(format!("mcp-trust-{}", record.name))
+                            .secondary()
+                            .compact()
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.decide_workspace_mcp_trust_action(
+                                    &trust_name,
+                                    &trust_digest,
+                                    !trusted,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    );
+                }
+            }
+            children.push(card.into_any_element());
         }
         children.push(
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child("OAuth 配置保存在 server 配置的 oauth 字段；工作区 MCP trust 审核与跨设备共享开关归后续阶段。")
+                .child("OAuth 配置保存在 server 配置的 oauth 字段；工作区 MCP 声明需逐条信任后才由内核执行；跨设备共享开关归后续阶段。")
                 .into_any_element(),
         );
         v_flex().gap_2().children(children).into_any_element()

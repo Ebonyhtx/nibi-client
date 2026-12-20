@@ -47,7 +47,7 @@ const KNOWN_PERMISSIONS: &[&str] = &[
     "code",
     "full-access",
 ];
-const PLUGIN_MANIFEST_PATHS: &[&str] = &[
+pub(crate) const PLUGIN_MANIFEST_PATHS: &[&str] = &[
     "plugin.json",
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
@@ -88,6 +88,9 @@ const PLUGIN_AUDIT_TYPES: &[&str] = &[
     "plugin_disabled",
     "plugin_updated",
     "plugin_restored",
+    "plugin_revoked",
+    "plugin_revocation_warning",
+    "plugin_membership_denied",
     "marketplace_added",
     "marketplace_removed",
     "marketplace_refreshed",
@@ -149,16 +152,16 @@ pub struct ExtensionPaths {
     cli_root: PathBuf,
     plugin_root: PathBuf,
     workspace: PathBuf,
+    credentials_file: Option<PathBuf>,
 }
 
 impl ExtensionPaths {
     pub fn resolve(workspace: &Path) -> Option<Self> {
         let shell = ShellPaths::resolve()?;
-        Some(Self::from_roots(
-            shell.home(),
-            shell.storage_root(),
-            workspace,
-        ))
+        let credentials_file = shell.credentials_file();
+        let mut paths = Self::from_roots(shell.home(), shell.storage_root(), workspace);
+        paths.credentials_file = Some(credentials_file);
+        Some(paths)
     }
 
     pub fn from_roots(home: &Path, storage_root: &Path, workspace: &Path) -> Self {
@@ -174,7 +177,22 @@ impl ExtensionPaths {
             cli_root,
             plugin_root,
             workspace: workspace.to_path_buf(),
+            credentials_file: None,
         }
+    }
+
+    /// 测试/嵌入方指定 v2 `credentials.json` 位置（付费插件门禁事实来源）。
+    pub fn with_credentials_file(mut self, path: PathBuf) -> Self {
+        self.credentials_file = Some(path);
+        self
+    }
+
+    pub fn credentials_file(&self) -> Option<&Path> {
+        self.credentials_file.as_deref()
+    }
+
+    pub fn trust_store_path(&self) -> PathBuf {
+        crate::mcp_trust::trust_store_path(&self.storage_root)
     }
 
     pub fn home(&self) -> &Path {
@@ -290,6 +308,15 @@ pub struct PluginRecord {
     pub permissions: Vec<String>,
     pub capabilities: Vec<String>,
     pub consent_granted: bool,
+    pub sensitive_capabilities: Vec<String>,
+    pub capability_consent_granted: bool,
+    pub package_hash: Option<String>,
+    pub paid: bool,
+    pub license_allowed: bool,
+    pub license_error: Option<String>,
+    pub revoked_action: Option<String>,
+    pub revoked_reason: Option<String>,
+    pub runtime_entry: Option<String>,
     pub skills: Vec<String>,
     pub mcp_servers: Vec<String>,
     pub subagents: Vec<String>,
@@ -318,6 +345,17 @@ pub struct MarketplacePluginRecord {
     pub installable: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpTrustState {
+    pub declaration_digest: String,
+    pub trusted: bool,
+    pub declaration_changed: bool,
+    pub reviewable: bool,
+    pub store_corrupt: bool,
+    pub transport: String,
+    pub display: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpRecord {
     pub name: String,
@@ -326,6 +364,7 @@ pub struct McpRecord {
     pub enabled: bool,
     pub source: String,
     pub path: PathBuf,
+    pub trust: Option<McpTrustState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -425,6 +464,7 @@ pub struct ExtensionSnapshot {
     pub personalization: String,
     pub personalization_exists: bool,
     pub audit: Vec<PluginAuditRecord>,
+    pub ui_surfaces: Vec<crate::plugin_ui_bridge::PluginUiSurface>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -438,7 +478,7 @@ pub enum PluginMutation {
 
 // ── 基础 IO / JSON / 时间 ─────────────────────────────────────────────────
 
-fn unique_stamp() -> String {
+pub(crate) fn unique_stamp() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
@@ -684,6 +724,8 @@ struct ManifestInfo {
     permissions: Vec<String>,
     capabilities: Vec<String>,
     has_code: bool,
+    runtime_entry: Option<String>,
+    paid: bool,
     has_hooks: bool,
     has_mcp: bool,
     skills: Vec<String>,
@@ -703,6 +745,34 @@ fn flatten_manifest(raw: &Value) -> Option<&Map<String, Value>> {
         return Some(extension);
     }
     Some(object)
+}
+
+fn safe_runtime_entry(root: &Path, entry: Option<&str>) -> Option<String> {
+    let entry = entry?.trim();
+    if entry.is_empty() {
+        return None;
+    }
+    let normalized = entry.replace('\\', "/");
+    if normalized.starts_with('/') || normalized.contains(':') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => return None,
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let relative = parts.join("/");
+    let path = root.join(&relative);
+    if !path.is_file() || !canonical_parent_inside(root, &path) {
+        return None;
+    }
+    Some(relative)
 }
 
 fn read_manifest_in_root(root: &Path) -> Option<ManifestInfo> {
@@ -771,7 +841,10 @@ fn read_manifest_in_root(root: &Path) -> Option<ManifestInfo> {
         || root.join("mcp.json").is_file()
         || root.join(".mcp.json").is_file();
     let has_hooks = pick("hooks").is_object() || pick("hooks").is_array();
-    let has_code = pick("runtime").is_object();
+    let runtime = pick("runtime");
+    let has_code = runtime.is_object();
+    let runtime_entry = safe_runtime_entry(root, runtime.get("entry").and_then(Value::as_str));
+    let paid = pick("paid").as_bool().unwrap_or(false);
     let skills = collect_skill_names(root);
     let mcp_servers = pick("mcpServers")
         .as_object()
@@ -785,6 +858,8 @@ fn read_manifest_in_root(root: &Path) -> Option<ManifestInfo> {
         permissions,
         capabilities,
         has_code,
+        runtime_entry,
+        paid,
         has_hooks,
         has_mcp,
         skills,
@@ -871,7 +946,12 @@ fn required_permissions(manifest: &ManifestInfo, trust: &str) -> Vec<String> {
     required.into_iter().collect()
 }
 
-fn consent_covers(consent: Option<&Value>, version: &str, required: &[String]) -> bool {
+fn consent_covers(
+    consent: Option<&Value>,
+    version: &str,
+    required: &[String],
+    package_hash: Option<&str>,
+) -> bool {
     let Some(record) = consent.and_then(Value::as_object) else {
         return false;
     };
@@ -886,9 +966,20 @@ fn consent_covers(consent: Option<&Value>, version: &str, required: &[String]) -
                 .collect::<BTreeSet<_>>()
         })
         .unwrap_or_default();
-    required
+    if !required
         .iter()
         .all(|permission| granted.contains(permission))
+    {
+        return false;
+    }
+    // 同意绑定包内容 hash：记录里有旧 hash 且与当前内容不同 → 同版本换了内容也必须重新确认。
+    if let Some(package_hash) = package_hash
+        && let Some(record_hash) = record.get("packageHash").and_then(Value::as_str)
+        && record_hash != package_hash
+    {
+        return false;
+    }
+    true
 }
 
 fn read_plugin_consents(plugin_root: &Path) -> Map<String, Value> {
@@ -941,7 +1032,7 @@ pub fn read_plugin_audit(plugin_root: &Path, limit: usize) -> Vec<PluginAuditRec
     events
 }
 
-fn append_plugin_audit(plugin_root: &Path, event: Value) {
+pub(crate) fn append_plugin_audit(plugin_root: &Path, event: Value) {
     if fs::create_dir_all(plugin_root).is_err() {
         return;
     }
@@ -958,6 +1049,15 @@ struct InstalledRecord {
     marketplace: String,
     version: String,
     install_path: String,
+    package_hash: Option<String>,
+    paid: bool,
+}
+
+fn valid_package_hash(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix(crate::plugin_security::PLUGIN_PACKAGE_HASH_PREFIX) else {
+        return false;
+    };
+    hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn installed_plugins_state_path(paths: &ExtensionPaths) -> PathBuf {
@@ -996,6 +1096,12 @@ fn read_installed_records(paths: &ExtensionPaths) -> Vec<InstalledRecord> {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned(),
+                    package_hash: object
+                        .get("packageHash")
+                        .and_then(Value::as_str)
+                        .filter(|hash| valid_package_hash(hash))
+                        .map(str::to_owned),
+                    paid: object.get("paid").and_then(Value::as_bool).unwrap_or(false),
                 })
             })
             .collect(),
@@ -1030,6 +1136,12 @@ fn read_installed_records(paths: &ExtensionPaths) -> Vec<InstalledRecord> {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned(),
+                    package_hash: item
+                        .get("packageHash")
+                        .and_then(Value::as_str)
+                        .filter(|hash| valid_package_hash(hash))
+                        .map(str::to_owned),
+                    paid: item.get("paid").and_then(Value::as_bool).unwrap_or(false),
                 })
             })
             .collect(),
@@ -1118,7 +1230,14 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
         let _ = dir;
     }
     let consents = read_plugin_consents(paths.plugin_root());
+    let capability_grants = crate::plugin_runtime::read_plugin_grants(paths.plugin_root());
     let installed = read_installed_records(paths);
+    let revocations = crate::plugin_security::load_signed_revocations(paths.plugin_root());
+    let paid_facts = paths
+        .credentials_file()
+        .map(|file| crate::plugin_security::load_paid_plugin_facts(file, paths.home()))
+        .unwrap_or_default();
+    let now_ms = crate::plugin_security::now_ms();
     let mut records: Vec<PluginRecord> = Vec::new();
     let mut seen_ids = BTreeSet::new();
 
@@ -1127,7 +1246,9 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
                          source: String,
                          trust: String,
                          installed_flag: bool,
-                         version_override: Option<String>| {
+                         version_override: Option<String>,
+                         package_hash: Option<String>,
+                         paid_record: bool| {
         let Some(manifest) = read_manifest_in_root(&root) else {
             return;
         };
@@ -1135,8 +1256,9 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
         if !seen_ids.insert(id.clone()) {
             return;
         }
+        let version = version_override.unwrap_or_else(|| manifest.version.clone());
         let workspace_override = workspace_enabled.get(&id).copied();
-        let enabled = workspace_override
+        let configured_enabled = workspace_override
             .or_else(|| user_enabled.get(&id).copied())
             .unwrap_or_else(|| {
                 source == "inline"
@@ -1144,7 +1266,51 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
                         && DEFAULT_OFFICIAL_PLUGIN_IDS.contains(&id.as_str()))
             });
         let required = required_permissions(&manifest, &trust);
-        let consent_granted = consent_covers(consents.get(&id), &manifest.version, &required);
+        let matched = crate::plugin_security::evaluate_revocation(
+            revocations.as_ref(),
+            &id,
+            Some(&version),
+            package_hash.as_deref(),
+        );
+        let revoked_action = matched.as_ref().map(|entry| match entry.action {
+            crate::plugin_security::RevocationAction::Block => "block".to_owned(),
+            crate::plugin_security::RevocationAction::Warn => "warn".to_owned(),
+        });
+        let revoked_reason = matched.and_then(|entry| entry.reason);
+        let revoked_block = revoked_action.as_deref() == Some("block");
+        let paid = paid_record || manifest.paid;
+        let (license_allowed, license_error) = if paid {
+            let decision = crate::plugin_security::evaluate_paid_plugin_production(
+                &paid_facts,
+                &manifest.name,
+                now_ms,
+            );
+            if decision.allowed {
+                (true, None)
+            } else {
+                (false, Some(decision.message))
+            }
+        } else {
+            (true, None)
+        };
+        let consent_granted = consent_covers(
+            consents.get(&id),
+            &version,
+            &required,
+            package_hash.as_deref(),
+        );
+        let sensitive_grants =
+            crate::plugin_runtime::sensitive_capability_grants(&manifest.capabilities);
+        let sensitive_capabilities = sensitive_grants
+            .iter()
+            .map(|grant| grant.id.clone())
+            .collect::<Vec<_>>();
+        let capability_consent_granted = matches!(trust.as_str(), "builtin" | "official")
+            || crate::plugin_runtime::plugin_grants_cover(
+                capability_grants.plugins.get(&id),
+                &version,
+                &sensitive_grants,
+            );
         let is_builtin = source == "official" || source == "builtin";
         let suppressed_flag = suppressed.contains(&id);
         records.push(PluginRecord {
@@ -1152,7 +1318,7 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
             title: manifest.name.clone(),
             name: manifest.name,
             description: manifest.description,
-            version: version_override.unwrap_or(manifest.version),
+            version,
             marketplace: marketplace.clone(),
             category: if is_builtin {
                 "official".to_owned()
@@ -1161,7 +1327,11 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
             },
             source,
             trust,
-            enabled: enabled && !suppressed_flag,
+            enabled: configured_enabled
+                && !suppressed_flag
+                && !revoked_block
+                && license_allowed
+                && capability_consent_granted,
             installed: installed_flag,
             builtin: is_builtin,
             suppressed: suppressed_flag,
@@ -1171,6 +1341,15 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
             permissions: required,
             capabilities: manifest.capabilities,
             consent_granted,
+            sensitive_capabilities,
+            capability_consent_granted,
+            package_hash,
+            paid,
+            license_allowed,
+            license_error,
+            revoked_action,
+            revoked_reason,
+            runtime_entry: manifest.runtime_entry,
             skills: manifest.skills,
             mcp_servers: manifest.mcp_servers,
             subagents: manifest.subagents,
@@ -1199,6 +1378,8 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
                 "local".to_owned(),
                 false,
                 None,
+                None,
+                false,
             );
         }
     }
@@ -1210,6 +1391,8 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
             "official".to_owned(),
             false,
             None,
+            None,
+            false,
         );
     }
     for record in &installed {
@@ -1226,10 +1409,20 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
             trust.to_owned(),
             true,
             Some(record.version.clone()),
+            record.package_hash.clone(),
+            record.paid,
         );
     }
     records.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(records)
+}
+
+/// 仅加载插件列表（启动时拉起扩展宿主用，不扫描技能/命令/钩子等其它分区）。
+pub fn load_plugin_list(
+    paths: &ExtensionPaths,
+    catalog_plugins: &[PluginCatalogEntry],
+) -> Result<Vec<PluginRecord>, String> {
+    load_plugins(paths, catalog_plugins)
 }
 
 fn load_plugins(
@@ -1256,7 +1449,7 @@ fn load_plugins(
             existing.skills = entry.skill_names.clone();
             existing.mcp_servers = entry.mcp_servers.clone();
             existing.subagents = entry.subagent_names.clone();
-            existing.enabled = entry.enabled && !existing.suppressed;
+            existing.enabled = existing.enabled && !existing.suppressed;
             continue;
         }
         let marketplace = entry.marketplace.clone();
@@ -1271,7 +1464,8 @@ fn load_plugins(
         let is_builtin = marketplace == OFFICIAL_MARKETPLACE;
         let trust = if is_builtin { "official" } else { "community" };
         let required = Vec::new();
-        let consent_granted = consent_covers(consents.get(&entry.plugin_id), "0.0.0", &required);
+        let consent_granted =
+            consent_covers(consents.get(&entry.plugin_id), "0.0.0", &required, None);
         by_id.insert(
             entry.plugin_id.clone(),
             PluginRecord {
@@ -1298,6 +1492,15 @@ fn load_plugins(
                 permissions: required,
                 capabilities: Vec::new(),
                 consent_granted,
+                sensitive_capabilities: Vec::new(),
+                capability_consent_granted: true,
+                package_hash: None,
+                paid: false,
+                license_allowed: true,
+                license_error: None,
+                revoked_action: None,
+                revoked_reason: None,
+                runtime_entry: None,
                 skills: entry.skill_names.clone(),
                 mcp_servers: entry.mcp_servers.clone(),
                 subagents: entry.subagent_names.clone(),
@@ -1336,6 +1539,15 @@ fn load_plugins(
                 permissions: Vec::new(),
                 capabilities: Vec::new(),
                 consent_granted: false,
+                sensitive_capabilities: Vec::new(),
+                capability_consent_granted: false,
+                package_hash: None,
+                paid: false,
+                license_allowed: true,
+                license_error: None,
+                revoked_action: None,
+                revoked_reason: None,
+                runtime_entry: None,
                 skills: Vec::new(),
                 mcp_servers: Vec::new(),
                 subagents: Vec::new(),
@@ -1381,36 +1593,114 @@ pub fn set_plugin_enabled(
     accept_permissions: bool,
 ) -> Result<PluginMutation, String> {
     if enabled {
+        if plugin.revoked_action.as_deref() == Some("block") {
+            let suffix = plugin
+                .revoked_reason
+                .as_deref()
+                .map(|reason| format!("：{reason}"))
+                .unwrap_or_default();
+            return Err(format!("插件 {} 已被撤销，不能启用{suffix}", plugin.id));
+        }
+        let revocations = crate::plugin_security::load_signed_revocations(paths.plugin_root());
+        if let Some(matched) = crate::plugin_security::evaluate_revocation(
+            revocations.as_ref(),
+            &plugin.id,
+            Some(&plugin.version),
+            plugin.package_hash.as_deref(),
+        ) && matched.action == crate::plugin_security::RevocationAction::Block
+        {
+            let suffix = matched
+                .reason
+                .map(|reason| format!("：{reason}"))
+                .unwrap_or_default();
+            return Err(format!("插件 {} 已被撤销，不能启用{suffix}", plugin.id));
+        }
+        if plugin.paid {
+            let facts = paths
+                .credentials_file()
+                .map(|file| crate::plugin_security::load_paid_plugin_facts(file, paths.home()))
+                .unwrap_or_default();
+            let decision = crate::plugin_security::evaluate_paid_plugin_production(
+                &facts,
+                &plugin.name,
+                crate::plugin_security::now_ms(),
+            );
+            if !decision.allowed {
+                append_plugin_audit(
+                    paths.plugin_root(),
+                    json!({
+                        "at": now_iso(),
+                        "pluginId": plugin.id,
+                        "type": "plugin_membership_denied",
+                        "version": plugin.version,
+                    }),
+                );
+                return Err(decision.message);
+            }
+        }
         let required = plugin.permissions.clone();
-        let needs_consent =
-            matches!(plugin.trust.as_str(), "community" | "local") && !required.is_empty();
-        if needs_consent && !plugin.consent_granted {
+        let community = matches!(plugin.trust.as_str(), "community" | "local");
+        let sensitive_grants =
+            crate::plugin_runtime::sensitive_capability_grants(&plugin.capabilities);
+        let sensitive_ids = sensitive_grants
+            .iter()
+            .map(|grant| grant.id.clone())
+            .collect::<Vec<_>>();
+        let consents = read_plugin_consents(paths.plugin_root());
+        let permission_missing = community
+            && !required.is_empty()
+            && !consent_covers(
+                consents.get(&plugin.id),
+                &plugin.version,
+                &required,
+                plugin.package_hash.as_deref(),
+            );
+        let current_grants = crate::plugin_runtime::read_plugin_grants(paths.plugin_root());
+        let capability_missing = community
+            && !sensitive_grants.is_empty()
+            && !crate::plugin_runtime::plugin_grants_cover(
+                current_grants.plugins.get(&plugin.id),
+                &plugin.version,
+                &sensitive_grants,
+            );
+        if permission_missing || capability_missing {
             if !accept_permissions {
                 return Ok(PluginMutation::ConsentRequired {
                     permissions: required,
-                    capabilities: plugin.capabilities.clone(),
+                    capabilities: sensitive_ids,
                 });
             }
-            let mut consents = read_plugin_consents(paths.plugin_root());
-            consents.insert(
-                plugin.id.clone(),
-                json!({
+            if permission_missing {
+                let mut consents = read_plugin_consents(paths.plugin_root());
+                let mut record = json!({
                     "grantedAt": now_iso(),
                     "permissions": required,
                     "version": plugin.version,
-                }),
-            );
-            write_plugin_consents(paths.plugin_root(), &consents)?;
-            append_plugin_audit(
-                paths.plugin_root(),
-                json!({
-                    "at": now_iso(),
-                    "permissions": required,
-                    "pluginId": plugin.id,
-                    "type": "consent_granted",
-                    "version": plugin.version,
-                }),
-            );
+                });
+                if let Some(hash) = &plugin.package_hash {
+                    record["packageHash"] = json!(hash);
+                }
+                consents.insert(plugin.id.clone(), record);
+                write_plugin_consents(paths.plugin_root(), &consents)?;
+                append_plugin_audit(
+                    paths.plugin_root(),
+                    json!({
+                        "at": now_iso(),
+                        "permissions": required,
+                        "pluginId": plugin.id,
+                        "type": "consent_granted",
+                        "version": plugin.version,
+                    }),
+                );
+            }
+            if capability_missing {
+                crate::plugin_runtime::write_plugin_grants(
+                    paths.plugin_root(),
+                    &plugin.id,
+                    &plugin.version,
+                    &sensitive_grants,
+                )?;
+            }
         }
         remove_plugin_enabled_override(&paths.workspace_config_path(), &plugin.id)?;
         update_plugin_enabled_config(&paths.user_config_path(), &plugin.id, true)?;
@@ -2138,35 +2428,28 @@ pub fn install_marketplace_plugin(
         "community"
     };
     let required = required_permissions(&source_manifest, trust);
-    if trust == "community" && !required.is_empty() {
-        let consents = read_plugin_consents(paths.plugin_root());
-        if !consent_covers(consents.get(&plugin_id), &version, &required) {
-            if !accept_permissions {
-                return Ok(PluginMutation::ConsentRequired {
-                    permissions: required,
-                    capabilities: source_manifest.capabilities,
-                });
-            }
-            let mut consents = read_plugin_consents(paths.plugin_root());
-            consents.insert(
-                plugin_id.clone(),
-                json!({
-                    "grantedAt": now_iso(),
-                    "permissions": required,
-                    "version": version,
-                }),
-            );
-            write_plugin_consents(paths.plugin_root(), &consents)?;
+    let paid = entry.get("paid").and_then(Value::as_bool).unwrap_or(false) || source_manifest.paid;
+    if paid {
+        let facts = paths
+            .credentials_file()
+            .map(|file| crate::plugin_security::load_paid_plugin_facts(file, paths.home()))
+            .unwrap_or_default();
+        let decision = crate::plugin_security::evaluate_paid_plugin_production(
+            &facts,
+            name,
+            crate::plugin_security::now_ms(),
+        );
+        if !decision.allowed {
             append_plugin_audit(
                 paths.plugin_root(),
                 json!({
                     "at": now_iso(),
-                    "permissions": required,
                     "pluginId": plugin_id,
-                    "type": "consent_granted",
+                    "type": "plugin_membership_denied",
                     "version": version,
                 }),
             );
+            return Err(decision.message);
         }
     }
     let cache_root = paths.plugin_root().join("cache");
@@ -2182,31 +2465,159 @@ pub fn install_marketplace_plugin(
         unique_stamp()
     ));
     copy_directory_tree(&source_root, &staging)?;
-    if target.exists() {
-        fs::remove_dir_all(&target).map_err(|error| format!("清理旧插件缓存失败：{error}"))?;
+    let package_hash = match crate::plugin_security::compute_plugin_package_hash(&staging) {
+        Ok(hash) => hash,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+    };
+    let revocations = crate::plugin_security::load_signed_revocations(paths.plugin_root());
+    let revocation = crate::plugin_security::evaluate_revocation(
+        revocations.as_ref(),
+        &plugin_id,
+        Some(&version),
+        Some(&package_hash),
+    );
+    if let Some(matched) = &revocation {
+        match matched.action {
+            crate::plugin_security::RevocationAction::Block => {
+                let _ = fs::remove_dir_all(&staging);
+                append_plugin_audit(
+                    paths.plugin_root(),
+                    json!({
+                        "at": now_iso(),
+                        "pluginId": plugin_id,
+                        "type": "plugin_revoked",
+                        "version": version,
+                    }),
+                );
+                let suffix = matched
+                    .reason
+                    .as_deref()
+                    .map(|reason| format!("：{reason}"))
+                    .unwrap_or_default();
+                return Err(format!("插件 {plugin_id} 已被撤销，不能安装或更新{suffix}"));
+            }
+            crate::plugin_security::RevocationAction::Warn => {
+                append_plugin_audit(
+                    paths.plugin_root(),
+                    json!({
+                        "at": now_iso(),
+                        "pluginId": plugin_id,
+                        "type": "plugin_revocation_warning",
+                        "version": version,
+                    }),
+                );
+            }
+        }
     }
-    fs::rename(&staging, &target).map_err(|error| {
+    let community = trust == "community";
+    let sensitive_grants =
+        crate::plugin_runtime::sensitive_capability_grants(&source_manifest.capabilities);
+    let sensitive_ids = sensitive_grants
+        .iter()
+        .map(|grant| grant.id.clone())
+        .collect::<Vec<_>>();
+    let consents = read_plugin_consents(paths.plugin_root());
+    let permission_missing = community
+        && !required.is_empty()
+        && !consent_covers(
+            consents.get(&plugin_id),
+            &version,
+            &required,
+            Some(&package_hash),
+        );
+    let current_grants = crate::plugin_runtime::read_plugin_grants(paths.plugin_root());
+    let capability_missing = community
+        && !sensitive_grants.is_empty()
+        && !crate::plugin_runtime::plugin_grants_cover(
+            current_grants.plugins.get(&plugin_id),
+            &version,
+            &sensitive_grants,
+        );
+    if permission_missing || capability_missing {
+        if !accept_permissions {
+            let _ = fs::remove_dir_all(&staging);
+            return Ok(PluginMutation::ConsentRequired {
+                permissions: required,
+                capabilities: sensitive_ids,
+            });
+        }
+        if permission_missing {
+            let mut consents = read_plugin_consents(paths.plugin_root());
+            consents.insert(
+                plugin_id.clone(),
+                json!({
+                    "grantedAt": now_iso(),
+                    "permissions": required,
+                    "version": version,
+                    "packageHash": package_hash,
+                }),
+            );
+            if let Err(error) = write_plugin_consents(paths.plugin_root(), &consents) {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error);
+            }
+            append_plugin_audit(
+                paths.plugin_root(),
+                json!({
+                    "at": now_iso(),
+                    "permissions": required,
+                    "pluginId": plugin_id,
+                    "type": "consent_granted",
+                    "version": version,
+                }),
+            );
+        }
+        if capability_missing
+            && let Err(error) = crate::plugin_runtime::write_plugin_grants(
+                paths.plugin_root(),
+                &plugin_id,
+                &version,
+                &sensitive_grants,
+            )
+        {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+    }
+    if target.exists()
+        && let Err(error) = fs::remove_dir_all(&target)
+    {
         let _ = fs::remove_dir_all(&staging);
-        format!("启用插件缓存失败：{error}")
-    })?;
+        return Err(format!("清理旧插件缓存失败：{error}"));
+    }
+    if let Err(error) = fs::rename(&staging, &target) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!("启用插件缓存失败：{error}"));
+    }
     let now = now_iso();
-    update_installed_records(paths, |plugins| {
+    let recorded_marketplace = marketplace.to_owned();
+    let recorded_name = name.to_owned();
+    let recorded_version = version.clone();
+    let recorded_hash = package_hash.clone();
+    let recorded_target = target.to_string_lossy().into_owned();
+    let recorded_paid = paid;
+    let recorded_id = plugin_id.clone();
+    update_installed_records(paths, move |plugins| {
         let existing = plugins
             .iter_mut()
-            .find(|item| item.get("id").and_then(Value::as_str) == Some(plugin_id.as_str()));
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(recorded_id.as_str()));
         match existing {
             Some(item) => {
                 if let Some(object) = item.as_object_mut() {
-                    object.insert("name".to_owned(), Value::String(name.to_owned()));
+                    object.insert("name".to_owned(), Value::String(recorded_name));
                     object.insert(
                         "marketplace".to_owned(),
-                        Value::String(marketplace.to_owned()),
+                        Value::String(recorded_marketplace),
                     );
-                    object.insert("version".to_owned(), Value::String(version.clone()));
-                    object.insert(
-                        "installPath".to_owned(),
-                        Value::String(target.to_string_lossy().into_owned()),
-                    );
+                    object.insert("version".to_owned(), Value::String(recorded_version));
+                    object.insert("installPath".to_owned(), Value::String(recorded_target));
+                    object.insert("packageHash".to_owned(), Value::String(recorded_hash));
+                    if recorded_paid {
+                        object.insert("paid".to_owned(), Value::Bool(true));
+                    }
                     object.insert("updatedAt".to_owned(), Value::String(now.clone()));
                     object.insert("state".to_owned(), Value::String("installed".to_owned()));
                     object.remove("removedAt");
@@ -2217,16 +2628,23 @@ pub fn install_marketplace_plugin(
                     object.insert("installedAt".to_owned(), Value::String(now.clone()));
                 }
             }
-            None => plugins.push(json!({
-                "id": plugin_id,
-                "name": name,
-                "marketplace": marketplace,
-                "version": version,
-                "installPath": target.to_string_lossy(),
-                "installedAt": now,
-                "updatedAt": now,
-                "scope": "user",
-            })),
+            None => {
+                let mut record = json!({
+                    "id": recorded_id,
+                    "name": recorded_name,
+                    "marketplace": recorded_marketplace,
+                    "version": recorded_version,
+                    "installPath": recorded_target,
+                    "packageHash": recorded_hash,
+                    "installedAt": now,
+                    "updatedAt": now,
+                    "scope": "user",
+                });
+                if recorded_paid {
+                    record["paid"] = json!(true);
+                }
+                plugins.push(record);
+            }
         }
     })?;
     update_plugin_enabled_config(&paths.user_config_path(), &plugin_id, true)?;
@@ -2350,6 +2768,46 @@ fn load_mcp_servers(paths: &ExtensionPaths) -> Result<Vec<McpRecord>, String> {
                 config: Value::Object(config.as_object().cloned().unwrap_or_default()),
                 source: source.clone(),
                 path: path.clone(),
+                trust: None,
+            });
+        }
+    }
+    let workspace_identity = crate::mcp_trust::workspace_identity(&paths.workspace);
+    let workspace_servers: Vec<(String, Value, bool)> = records
+        .iter()
+        .filter(|record| record.scope == ExtensionScope::Workspace)
+        .map(|record| (record.name.clone(), record.config.clone(), record.enabled))
+        .collect();
+    if !workspace_servers.is_empty() {
+        let inspection = crate::mcp_trust::inspect_workspace_mcp_trust(
+            &paths.trust_store_path(),
+            &workspace_identity,
+            &paths.workspace,
+            &workspace_servers,
+        );
+        for record in &mut records {
+            if record.scope != ExtensionScope::Workspace {
+                continue;
+            }
+            record.trust = Some(match inspection.reviews.get(&record.name) {
+                Some(review) => McpTrustState {
+                    declaration_digest: review.declaration_digest.clone(),
+                    trusted: review.trusted,
+                    declaration_changed: review.declaration_changed,
+                    reviewable: true,
+                    store_corrupt: inspection.store_corrupt,
+                    transport: review.transport.clone(),
+                    display: review.display.clone(),
+                },
+                None => McpTrustState {
+                    declaration_digest: String::new(),
+                    trusted: false,
+                    declaration_changed: false,
+                    reviewable: false,
+                    store_corrupt: inspection.store_corrupt,
+                    transport: String::new(),
+                    display: String::new(),
+                },
             });
         }
     }
@@ -2505,6 +2963,41 @@ pub fn set_mcp_enabled(
         config.remove("enable");
         Ok(())
     })
+}
+
+/// 撤销社区/本地插件的敏感能力授权（`plugin-grants.json` + `grants_revoked` 审计）。
+/// 发现层会把仍配置启用的插件显示为停用；重新启用需再次同意当前版本能力。
+pub fn revoke_plugin_capability_grants(
+    paths: &ExtensionPaths,
+    plugin_id: &str,
+) -> Result<bool, String> {
+    crate::plugin_runtime::revoke_plugin_grants(paths.plugin_root(), plugin_id)
+}
+
+/// 设置页对工作区 MCP 声明做信任/撤销决定（写入用户域 security/workspace-mcp-trust-v1.json）。
+pub fn decide_workspace_mcp_trust(
+    paths: &ExtensionPaths,
+    name: &str,
+    declaration_digest: &str,
+    trusted: bool,
+) -> Result<(), String> {
+    let records = load_mcp_servers(paths)?;
+    let servers: Vec<(String, Value, bool)> = records
+        .iter()
+        .filter(|record| record.scope == ExtensionScope::Workspace)
+        .map(|record| (record.name.clone(), record.config.clone(), record.enabled))
+        .collect();
+    let workspace_identity = crate::mcp_trust::workspace_identity(&paths.workspace);
+    crate::mcp_trust::decide_workspace_mcp_trust(
+        &paths.trust_store_path(),
+        &workspace_identity,
+        &paths.workspace,
+        &servers,
+        name,
+        declaration_digest,
+        trusted,
+        None,
+    )
 }
 
 // ── Markdown frontmatter 读写 ──────────────────────────────────────────────
@@ -4145,6 +4638,7 @@ pub fn load_snapshot(
     let output_styles = load_output_styles(paths)?;
     let (personalization, personalization_exists) = load_personalization(paths)?;
     let audit = read_plugin_audit(paths.plugin_root(), 20);
+    let ui_surfaces = crate::plugin_ui_bridge::list_plugin_ui_surfaces(&plugins);
     Ok(ExtensionSnapshot {
         plugins,
         marketplaces,
@@ -4159,6 +4653,7 @@ pub fn load_snapshot(
         personalization,
         personalization_exists,
         audit,
+        ui_surfaces,
     })
 }
 
@@ -4254,7 +4749,8 @@ mod tests {
         assert!(consent_covers(
             consents.get("demo@inline"),
             "1.2.3",
-            &plugin.permissions
+            &plugin.permissions,
+            None
         ));
         let config = read_json_object_strict(&env.paths.user_config_path()).expect("config");
         assert_eq!(
@@ -4290,6 +4786,15 @@ mod tests {
             permissions: Vec::new(),
             capabilities: Vec::new(),
             consent_granted: false,
+            sensitive_capabilities: Vec::new(),
+            capability_consent_granted: false,
+            package_hash: None,
+            paid: false,
+            license_allowed: true,
+            license_error: None,
+            revoked_action: None,
+            revoked_reason: None,
+            runtime_entry: None,
             skills: Vec::new(),
             mcp_servers: Vec::new(),
             subagents: Vec::new(),
@@ -4698,5 +5203,334 @@ mod tests {
                 .iter()
                 .any(|style| !style.is_builtin)
         );
+    }
+    #[test]
+    fn marketplace_install_binds_package_hash_and_content_change_requires_consent() {
+        let env = TestEnv::new("hash");
+        let market_dir = env.paths.workspace().join("hash-market");
+        let plugin_src = market_dir.join("plugins").join("hashy");
+        write_plugin(
+            &plugin_src,
+            json!({
+                "name": "hashy",
+                "version": "1.0.0",
+                "description": "hash plugin",
+                "permissions": ["network"]
+            }),
+        );
+        fs::create_dir_all(&market_dir).expect("market dir");
+        fs::write(
+            market_dir.join("marketplace.json"),
+            serde_json::to_string_pretty(&json!({
+                "name": "hash-market",
+                "plugins": [{"name": "hashy", "source": "./plugins/hashy", "version": "1.0.0"}]
+            }))
+            .expect("manifest"),
+        )
+        .expect("write manifest");
+        let source = market_dir.to_string_lossy().into_owned();
+        add_marketplace(&env.paths, "hash-market", &source).expect("add market");
+        let mutation =
+            install_marketplace_plugin(&env.paths, "hash-market", "hashy", true).expect("install");
+        assert_eq!(mutation, PluginMutation::Applied);
+        let installed = read_installed_records(&env.paths);
+        let first_hash = installed[0].package_hash.clone().expect("package hash");
+        assert!(valid_package_hash(&first_hash));
+        let consents = read_plugin_consents(env.paths.plugin_root());
+        assert_eq!(
+            consents
+                .get("hashy@hash-market")
+                .and_then(|value| value.get("packageHash"))
+                .and_then(Value::as_str),
+            Some(first_hash.as_str())
+        );
+        let plugins = load_local_plugins(&env.paths).expect("plugins");
+        let plugin = plugins
+            .iter()
+            .find(|plugin| plugin.id == "hashy@hash-market")
+            .expect("plugin");
+        assert_eq!(plugin.package_hash.as_deref(), Some(first_hash.as_str()));
+        assert!(plugin.consent_granted);
+
+        // 同版本内容变化：同意绑定旧包 hash，必须重新确认并刷新记录。
+        fs::write(plugin_src.join("extra.txt"), "changed").expect("change content");
+        let mutation = install_marketplace_plugin(&env.paths, "hash-market", "hashy", false)
+            .expect("consent required");
+        assert!(matches!(mutation, PluginMutation::ConsentRequired { .. }));
+        install_marketplace_plugin(&env.paths, "hash-market", "hashy", true).expect("reinstall");
+        let installed = read_installed_records(&env.paths);
+        let second_hash = installed[0].package_hash.clone().expect("new hash");
+        assert_ne!(first_hash, second_hash);
+        let consents = read_plugin_consents(env.paths.plugin_root());
+        assert_eq!(
+            consents
+                .get("hashy@hash-market")
+                .and_then(|value| value.get("packageHash"))
+                .and_then(Value::as_str),
+            Some(second_hash.as_str())
+        );
+    }
+
+    #[test]
+    fn sensitive_capability_grants_and_security_gate_wiring() {
+        let env = TestEnv::new("grants");
+        let plugin_root = env.paths.home().join("plugins").join("runtime-demo");
+        write_plugin(
+            &plugin_root,
+            json!({
+                "name": "runtime-demo",
+                "version": "2.0.0",
+                "permissions": ["filesystem.read"],
+                "capabilities": ["nibi.sessions.read", "nibi.settings.own"],
+                "runtime": {"apiVersion": "1", "entry": "index.js"}
+            }),
+        );
+        fs::write(
+            plugin_root.join("index.js"),
+            "export function activate() {}",
+        )
+        .expect("entry");
+        fs::write(
+            env.paths.user_config_path(),
+            serde_json::to_string_pretty(&json!({
+                "plugins": {"dirs": [plugin_root.to_string_lossy()]}
+            }))
+            .expect("config"),
+        )
+        .expect("write config");
+        let plugins = load_local_plugins(&env.paths).expect("plugins");
+        let plugin = plugins
+            .iter()
+            .find(|plugin| plugin.id == "runtime-demo@inline")
+            .expect("plugin");
+        assert_eq!(plugin.sensitive_capabilities, vec!["nibi.sessions.read"]);
+        assert!(!plugin.capability_consent_granted);
+        assert_eq!(plugin.runtime_entry.as_deref(), Some("index.js"));
+        assert!(plugin.permissions.contains(&"code".to_owned()));
+        // 敏感能力未授权：即使配置默认启用，发现层也按停用呈现。
+        assert!(!plugin.enabled);
+
+        let mutation = set_plugin_enabled(&env.paths, plugin, true, false).expect("consent");
+        match mutation {
+            PluginMutation::ConsentRequired {
+                permissions,
+                capabilities,
+            } => {
+                assert!(permissions.contains(&"filesystem.read".to_owned()));
+                assert_eq!(capabilities, vec!["nibi.sessions.read"]);
+            }
+            other => panic!("unexpected mutation: {other:?}"),
+        }
+        set_plugin_enabled(&env.paths, plugin, true, true).expect("accept");
+        let plugins = load_local_plugins(&env.paths).expect("plugins");
+        let plugin = plugins
+            .iter()
+            .find(|plugin| plugin.id == "runtime-demo@inline")
+            .expect("plugin");
+        assert!(plugin.capability_consent_granted);
+        assert!(plugin.enabled);
+        let grants = crate::plugin_runtime::read_plugin_grants(env.paths.plugin_root());
+        assert!(crate::plugin_runtime::plugin_grants_cover(
+            grants.plugins.get("runtime-demo@inline"),
+            "2.0.0",
+            &[crate::plugin_runtime::CapabilityGrant::workspace(
+                "nibi.sessions.read"
+            )]
+        ));
+
+        assert!(
+            revoke_plugin_capability_grants(&env.paths, "runtime-demo@inline").expect("revoke")
+        );
+        let plugins = load_local_plugins(&env.paths).expect("plugins");
+        let plugin = plugins
+            .iter()
+            .find(|plugin| plugin.id == "runtime-demo@inline")
+            .expect("plugin");
+        assert!(!plugin.capability_consent_granted);
+        assert!(!plugin.enabled);
+        let audit = read_plugin_audit(env.paths.plugin_root(), 50);
+        assert!(
+            audit
+                .iter()
+                .any(|event| event.event_type == "grants_updated")
+        );
+        assert!(
+            audit
+                .iter()
+                .any(|event| event.event_type == "grants_revoked")
+        );
+
+        // 手动构造 block 撤销与会员未授权记录：启用门禁在写配置前拒绝。
+        let mut blocked = plugin.clone();
+        blocked.revoked_action = Some("block".to_owned());
+        blocked.revoked_reason = Some("security".to_owned());
+        blocked.capability_consent_granted = true;
+        let error = set_plugin_enabled(&env.paths, &blocked, true, true).expect_err("blocked");
+        assert!(error.contains("已被撤销"), "unexpected error: {error}");
+        let mut paid = plugin.clone();
+        paid.enabled = false;
+        paid.capability_consent_granted = true;
+        paid.paid = true;
+        paid.license_allowed = false;
+        let error = set_plugin_enabled(&env.paths, &paid, true, true).expect_err("paid denied");
+        assert!(error.contains("会员凭证"), "unexpected error: {error}");
+        let audit = read_plugin_audit(env.paths.plugin_root(), 60);
+        assert!(
+            audit
+                .iter()
+                .any(|event| event.event_type == "plugin_membership_denied")
+        );
+    }
+
+    #[test]
+    fn paid_marketplace_install_fails_closed_without_license_credentials() {
+        let env = TestEnv::new("paid");
+        let market_dir = env.paths.workspace().join("paid-market");
+        let plugin_src = market_dir.join("plugins").join("pro");
+        write_plugin(
+            &plugin_src,
+            json!({
+                "name": "pro",
+                "version": "1.0.0",
+                "paid": true,
+                "description": "paid plugin"
+            }),
+        );
+        fs::create_dir_all(&market_dir).expect("market dir");
+        fs::write(
+            market_dir.join("marketplace.json"),
+            serde_json::to_string_pretty(&json!({
+                "name": "paid-market",
+                "plugins": [{"name": "pro", "source": "./plugins/pro", "version": "1.0.0", "paid": true}]
+            }))
+            .expect("manifest"),
+        )
+        .expect("write manifest");
+        let source = market_dir.to_string_lossy().into_owned();
+        add_marketplace(&env.paths, "paid-market", &source).expect("add market");
+        let error = install_marketplace_plugin(&env.paths, "paid-market", "pro", true)
+            .expect_err("paid install must fail closed");
+        assert!(error.contains("会员凭证"), "unexpected error: {error}");
+        assert!(read_installed_records(&env.paths).is_empty());
+        let cache_root = env
+            .paths
+            .plugin_root()
+            .join("cache")
+            .join("paid-market")
+            .join("pro");
+        assert!(!cache_root.exists());
+        let audit = read_plugin_audit(env.paths.plugin_root(), 20);
+        assert!(
+            audit
+                .iter()
+                .any(|event| event.event_type == "plugin_membership_denied")
+        );
+    }
+
+    #[test]
+    fn workspace_mcp_trust_decide_revoke_changed_and_corrupt_fail_closed() {
+        let env = TestEnv::new("mcptrust");
+        let workspace_config = env.paths.workspace_config_path();
+        fs::create_dir_all(workspace_config.parent().unwrap()).expect("ws .nibi");
+        fs::write(
+            &workspace_config,
+            serde_json::to_string_pretty(&json!({
+                "mcp": {"servers": {
+                    "alpha": {"type": "stdio", "command": "npx", "args": ["-y", "alpha"], "env": {"TOKEN": "secret"}}
+                }}
+            }))
+            .expect("config"),
+        )
+        .expect("write config");
+        let records = load_mcp_servers(&env.paths).expect("mcp");
+        let record = records.first().expect("workspace record");
+        assert_eq!(record.scope, ExtensionScope::Workspace);
+        let trust = record.trust.clone().expect("trust state");
+        assert!(trust.reviewable);
+        assert!(!trust.trusted);
+        assert!(!trust.declaration_changed);
+        assert!(trust.display.contains("alpha"));
+        assert!(!trust.display.contains("secret"));
+
+        decide_workspace_mcp_trust(&env.paths, "alpha", &trust.declaration_digest, true)
+            .expect("trust");
+        let records = load_mcp_servers(&env.paths).expect("mcp");
+        let trust = records[0].trust.clone().expect("trust");
+        assert!(trust.trusted);
+        assert!(!trust.declaration_changed);
+
+        // 执行字段变化：旧授权立即失效，用旧摘要决策被拒绝。
+        fs::write(
+            &workspace_config,
+            serde_json::to_string_pretty(&json!({
+                "mcp": {"servers": {
+                    "alpha": {"type": "stdio", "command": "npx", "args": ["-y", "alpha-v2"]}
+                }}
+            }))
+            .expect("config"),
+        )
+        .expect("write config");
+        let records = load_mcp_servers(&env.paths).expect("mcp");
+        let trust = records[0].trust.clone().expect("trust");
+        assert!(!trust.trusted);
+        assert!(trust.declaration_changed);
+        assert!(
+            decide_workspace_mcp_trust(&env.paths, "alpha", &trust.declaration_digest, true)
+                .is_ok()
+        );
+
+        // 撤销信任后回到未信任；存储损坏时拒绝写入并保留原字节。
+        let latest = load_mcp_servers(&env.paths).expect("mcp")[0]
+            .trust
+            .clone()
+            .expect("trust");
+        decide_workspace_mcp_trust(&env.paths, "alpha", &latest.declaration_digest, false)
+            .expect("revoke");
+        let trust = load_mcp_servers(&env.paths).expect("mcp")[0]
+            .trust
+            .clone()
+            .expect("trust");
+        assert!(!trust.trusted);
+        // 旧的摘要记录仍留在存储里（与 Node 同口径）：读取结论仍是「声明已变化」。
+        assert!(trust.declaration_changed);
+
+        let store_path = env.paths.trust_store_path();
+        fs::create_dir_all(store_path.parent().unwrap()).expect("security dir");
+        fs::write(&store_path, b"{broken").expect("corrupt");
+        let records = load_mcp_servers(&env.paths).expect("mcp");
+        let trust = records[0].trust.clone().expect("trust");
+        assert!(trust.store_corrupt);
+        assert!(
+            decide_workspace_mcp_trust(&env.paths, "alpha", &trust.declaration_digest, true)
+                .is_err()
+        );
+        assert_eq!(fs::read(&store_path).expect("read"), b"{broken");
+    }
+
+    #[test]
+    fn runtime_entry_stays_inside_plugin_root() {
+        let env = TestEnv::new("entry");
+        let root = env.paths.workspace().join("plugin");
+        fs::create_dir_all(&root).expect("root");
+        fs::write(root.join("index.js"), "").expect("entry");
+        assert_eq!(
+            safe_runtime_entry(&root, Some("index.js")).as_deref(),
+            Some("index.js")
+        );
+        for bad in ["../index.js", "/etc/passwd", "C:\\evil.js", "missing.js"] {
+            assert!(
+                safe_runtime_entry(&root, Some(bad)).is_none(),
+                "bad entry: {bad}"
+            );
+        }
+        let manifest = json!({
+            "name": "demo",
+            "version": "1.0.0",
+            "runtime": {"apiVersion": "1", "entry": "index.js"}
+        });
+        write_plugin(&root, manifest);
+        let info = read_manifest_in_root(&root).expect("manifest");
+        assert_eq!(info.runtime_entry.as_deref(), Some("index.js"));
+        assert!(required_permissions(&info, "local").contains(&"code".to_owned()));
     }
 }

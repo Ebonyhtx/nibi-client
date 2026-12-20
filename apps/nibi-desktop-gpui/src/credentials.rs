@@ -43,6 +43,15 @@ pub(crate) fn load_credential(key: &str) -> Result<Option<String>, String> {
     let Some(paths) = crate::paths::ShellPaths::resolve() else {
         return Ok(None);
     };
+    load_credential_at(&paths.credentials_file(), key, paths.home())
+}
+
+/// 指定凭据文件路径读取（付费插件门禁可在测试中注入临时文件）。
+pub(crate) fn load_credential_at(
+    credentials_path: &Path,
+    key: &str,
+    home: &Path,
+) -> Result<Option<String>, String> {
     let secret = std::env::var(ENV_CREDENTIAL_SECRET)
         .ok()
         .map(|value| value.trim().to_owned())
@@ -53,10 +62,10 @@ pub(crate) fn load_credential(key: &str) -> Result<Option<String>, String> {
         std::env::var("USER").ok()
     };
     load_credential_from(
-        &paths.credentials_file(),
+        credentials_path,
         key,
         secret.as_deref(),
-        paths.home(),
+        home,
         username.as_deref(),
     )
 }

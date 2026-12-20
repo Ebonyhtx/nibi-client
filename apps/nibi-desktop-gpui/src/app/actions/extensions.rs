@@ -61,6 +61,7 @@ impl NibiDesktopApp {
                             app.extension_snapshot = snapshot;
                             app.extension_error = None;
                             app.seed_extension_editor_if_needed(window, cx);
+                            app.sync_plugin_runtime(cx);
                         }
                         Err(error) => {
                             app.extension_error = Some(format!("读取扩展管理数据失败：{error}"));
@@ -1074,6 +1075,194 @@ impl NibiDesktopApp {
         }
     }
 
+    fn cancel_plugin_runtime(&mut self) {
+        if let Some(host) = self.plugin_runtime.take() {
+            std::thread::spawn(move || drop(host));
+        }
+        self.plugin_runtime_statuses.clear();
+        self.plugin_runtime_signature = None;
+    }
+
+    /// 按当前扩展快照对账插件扩展宿主：启用且声明 runtime 的插件集合/版本/授权变化时重启宿主。
+    pub(in crate::app) fn sync_plugin_runtime(&mut self, cx: &mut Context<Self>) {
+        if self.plugin_runtime_syncing {
+            return;
+        }
+        let fingerprint =
+            plugin_runtime_fingerprint(&self.workspace, &self.extension_snapshot.plugins);
+        if self.plugin_runtime_signature.as_deref() == Some(fingerprint.as_str()) {
+            return;
+        }
+        let runtime_plugins = self
+            .extension_snapshot
+            .plugins
+            .iter()
+            .filter(|plugin| plugin.enabled && plugin.runtime_entry.is_some())
+            .cloned()
+            .collect::<Vec<_>>();
+        if runtime_plugins.is_empty() {
+            if self.plugin_runtime.is_some() {
+                self.cancel_plugin_runtime();
+            }
+            self.plugin_runtime_statuses.clear();
+            self.plugin_runtime_signature = Some(fingerprint);
+            return;
+        }
+        let Ok(paths) = self.extension_paths() else {
+            self.extension_error = Some("无法解析插件目录，插件运行时未启动".to_owned());
+            return;
+        };
+        let workspace = self.workspace.clone();
+        let kernel = self.kernel.clone();
+        self.plugin_runtime_syncing = true;
+        cx.spawn(async move |this, cx| {
+            let workspace_for_task = workspace.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let workspace_for_read = paths.workspace().to_path_buf();
+                    let read_sessions =
+                        kernel.map(|kernel| -> crate::plugin_runtime::ReadSessionsHandler {
+                            let workspace_for_read = workspace_for_read.clone();
+                            std::sync::Arc::new(move |limit| {
+                                kernel.plugin_sessions_metadata(&workspace_for_read, limit)
+                            })
+                        });
+                    let handlers = crate::plugin_runtime::RuntimeHandlers {
+                        read_sessions,
+                        ..Default::default()
+                    };
+                    let host = crate::plugin_runtime::PluginRuntimeHost::start(
+                        paths.plugin_root(),
+                        paths.workspace(),
+                        &runtime_plugins,
+                        handlers,
+                        crate::plugin_runtime::RuntimeOptions::default(),
+                    );
+                    (host, fingerprint)
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                app.plugin_runtime_syncing = false;
+                let (host, fingerprint) = result;
+                if app.workspace != workspace_for_task {
+                    std::thread::spawn(move || drop(host));
+                    return;
+                }
+                if let Some(old) = app.plugin_runtime.take() {
+                    std::thread::spawn(move || drop(old));
+                }
+                app.plugin_runtime_statuses = host.statuses().to_vec();
+                app.plugin_runtime_signature = Some(fingerprint);
+                app.plugin_runtime = Some(host);
+                let latest =
+                    plugin_runtime_fingerprint(&app.workspace, &app.extension_snapshot.plugins);
+                let stale = app.plugin_runtime_signature.as_deref() != Some(latest.as_str());
+                cx.notify();
+                if stale {
+                    app.sync_plugin_runtime(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn restart_plugin_runtime_action(&mut self, cx: &mut Context<Self>) {
+        self.cancel_plugin_runtime();
+        self.plugin_runtime_syncing = false;
+        self.sync_plugin_runtime(cx);
+        self.extension_notice = Some("正在重启插件运行时…".to_owned());
+        self.extension_error = None;
+        cx.notify();
+    }
+
+    pub(in crate::app) fn revoke_plugin_grants_action(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = format!("plugin-grants-revoke:{id}");
+        if self.extension_confirm.as_deref() != Some(key.as_str()) {
+            self.extension_confirm = Some(key);
+            self.extension_notice =
+                Some("再次点击确认撤销敏感能力授权（插件将停用，重新启用需再次同意）".to_owned());
+            self.extension_error = None;
+            cx.notify();
+            return;
+        }
+        let result = self
+            .extension_paths()
+            .and_then(|paths| extensions::revoke_plugin_capability_grants(&paths, id));
+        self.extension_confirm = None;
+        match result {
+            Ok(true) => {
+                self.extension_notice = Some(format!("已撤销敏感能力授权：{id}"));
+                self.extension_error = None;
+                if self.kernel.is_some() {
+                    self.refresh_resources(false, cx);
+                }
+                self.refresh_extensions(window, cx);
+            }
+            Ok(false) => {
+                self.extension_error = Some(format!("插件没有可撤销的能力授权：{id}"));
+                self.extension_notice = None;
+                cx.notify();
+            }
+            Err(error) => {
+                self.extension_error = Some(error);
+                self.extension_notice = None;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(in crate::app) fn decide_workspace_mcp_trust_action(
+        &mut self,
+        name: &str,
+        declaration_digest: &str,
+        trusted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = format!("mcp-trust-revoke:{name}");
+        if !trusted && self.extension_confirm.as_deref() != Some(key.as_str()) {
+            self.extension_confirm = Some(key);
+            self.extension_notice = Some(format!(
+                "再次点击确认撤销工作区 MCP「{name}」的信任（内核将拒绝执行该声明）"
+            ));
+            self.extension_error = None;
+            cx.notify();
+            return;
+        }
+        let result = self.extension_paths().and_then(|paths| {
+            extensions::decide_workspace_mcp_trust(&paths, name, declaration_digest, trusted)
+        });
+        self.extension_confirm = None;
+        match result {
+            Ok(()) => {
+                self.extension_notice = Some(if trusted {
+                    format!("已信任工作区 MCP 声明：{name}")
+                } else {
+                    format!("已撤销工作区 MCP 信任：{name}")
+                });
+                self.extension_error = None;
+                if self.kernel.is_some() {
+                    self.refresh_resources(false, cx);
+                }
+                self.refresh_extensions(window, cx);
+            }
+            Err(error) => {
+                self.extension_error = Some(error);
+                self.extension_notice = None;
+                cx.notify();
+            }
+        }
+    }
+
     pub(in crate::app) fn install_marketplace_plugin_action(
         &mut self,
         marketplace: &str,
@@ -1136,6 +1325,31 @@ impl NibiDesktopApp {
             }
         }
     }
+}
+
+fn plugin_runtime_fingerprint(
+    workspace: &std::path::Path,
+    plugins: &[crate::extensions::PluginRecord],
+) -> String {
+    let mut parts = vec![format!("workspace:{}", workspace.to_string_lossy())];
+    let mut runtime_parts = plugins
+        .iter()
+        .filter(|plugin| plugin.enabled && plugin.runtime_entry.is_some())
+        .map(|plugin| {
+            format!(
+                "{}|{}|{}|{}|{}|{}",
+                plugin.id,
+                plugin.version,
+                plugin.trust,
+                plugin.package_hash.as_deref().unwrap_or_default(),
+                plugin.capabilities.join(","),
+                plugin.runtime_entry.as_deref().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>();
+    runtime_parts.sort();
+    parts.extend(runtime_parts);
+    parts.join("\n")
 }
 
 pub(in crate::app) fn mcp_selector(scope: ExtensionScope, name: &str) -> String {

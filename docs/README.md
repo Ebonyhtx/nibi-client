@@ -35,6 +35,7 @@
 - [GPUI 原生壳设置、i18n 与无障碍基础](desktop/gpui-settings-i18n-a11y.md)：`setting.json` P0 字段与原子写、数据根迁移暂存/校验/回滚、四主题+system、界面/代码/终端字体、zh-CN/en-US 目录与键检查、AccessKit role/name 基础
 - [GPUI 原生壳完整化](desktop/gpui-native-shell.md)：Windows 托盘/关闭到托盘、应用菜单、快捷键自定义与冲突检测、窗口状态/缩放、keep awake、任务通知/系统声音路由、Windows 任务栏未读角标、关于/检查更新入口与平台边界
 - [GPUI 原生壳扩展管理 CRUD / 市场](desktop/gpui-extension-management.md)：插件清单/权限同意/启停/卸载/恢复内置/审计、本地市场源与安装升级、MCP CRUD、Skills/Commands/Subagents/Hooks/Memory/Output Styles/AGENTS.md、磁盘契约与未覆盖边界
+- [GPUI 原生壳插件安全、扩展宿主与 UI bridge](desktop/plugin-security-and-runtime.md)：内容签名与签名撤销快照、包 hash 同意绑定、付费 License `plugins` 门禁、工作区 MCP trust、T1/T2/T3 Node 扩展宿主与敏感能力授权/审计、`mcp/ui*` 桥接与 `ui.surfaces[]` 投影、UI 接线与 W2-08/网络边界
 - [GPUI 原生壳完整设置与系统集成](desktop/gpui-settings-system.md)：20 分区导航与分组、搜索/跳转、代理/No Proxy/CA 子进程注入、Windows 集成终端 Shell、更新/硬件加速兼容控件、窗口复位、两步首次引导、设置分组与后续任务边界
 - [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
 - [开发运行（Electron）](desktop/dev-runtime.md)

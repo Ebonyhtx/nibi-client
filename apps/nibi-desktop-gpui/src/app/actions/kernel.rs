@@ -702,6 +702,33 @@ impl NibiDesktopApp {
                     }
                 })
                 .detach();
+
+                // 启动后异步加载启用插件的 runtime 声明并对账扩展宿主（不阻塞首屏）。
+                let runtime_workspace = workspace.clone();
+                cx.spawn(async move |this, cx| {
+                    let task_workspace = runtime_workspace.clone();
+                    let plugins = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let paths =
+                                crate::extensions::ExtensionPaths::resolve(&task_workspace)?;
+                            crate::extensions::load_plugin_list(&paths, &[]).ok()
+                        })
+                        .await;
+                    if let (Some(plugins), Some(entity)) = (plugins, this.upgrade()) {
+                        entity.update(cx, |app, cx| {
+                            if app.workspace != runtime_workspace
+                                || app.kernel_generation != generation
+                            {
+                                return;
+                            }
+                            app.extension_snapshot.plugins = plugins;
+                            app.sync_plugin_runtime(cx);
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
             }
             Err(error) => {
                 self.kernel_status = KernelStatus::Error(error.clone());

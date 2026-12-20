@@ -16,6 +16,8 @@ W2-03 在 `apps/nibi-desktop-gpui` 把旧 Electron/Node Host 的扩展管理面�
 
 未在本轮覆盖的边界（明确留给后续任务）：网络市场源抓取/下载/刷新、插件包签名与撤销/付费门禁、插件执行宿主/UI bridge/沙箱、工作区 MCP trust 与共享开关、MCP OAuth 运行时授权流、Hook 工作区信任评审流、资源面板中的扩展编辑入口（当前编辑全部在设置分区完成）。
 
+> W2-04 已在此基础上补齐：签名撤销快照、包 hash 同意绑定、付费 License `plugins` 门禁、工作区 MCP trust、Node 扩展宿主/能力授权与 `mcp/ui*` 桥接；建议以 [`plugin-security-and-runtime.md`](plugin-security-and-runtime.md) 为准了解现行行为（网络市场刷新、WebView 页面沙箱渲染等剩余边界见该文 §7）。
+
 ## 2. 事实源与磁盘契约（`src/extensions.rs`）
 
 扩展数据直接复用旧客户端与 Rust 内核的现有文件位置，不另建存储：
