@@ -973,6 +973,7 @@ impl NibiDesktopApp {
                     && self.sessions.iter().any(|session| session.id == pending)
                 {
                     self.activate_session(pending, cx);
+                    self.consume_pending_share_imports(cx);
                     cx.notify();
                     return;
                 }
@@ -982,6 +983,7 @@ impl NibiDesktopApp {
                 } else {
                     self.start_new_session(cx);
                 }
+                self.consume_pending_share_imports(cx);
             }
             Err(error) => {
                 self.kernel_status = KernelStatus::Error(error.clone());

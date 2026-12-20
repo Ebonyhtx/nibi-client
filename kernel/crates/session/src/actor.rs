@@ -1016,6 +1016,42 @@ impl Actor {
             Command::WorkflowLaunch { text, launch } => {
                 self.workflow_launch(id, text, launch).await
             }
+            Command::AttachSharedContext { text, provenance } => {
+                self.attach_shared_context(id, text, provenance).await
+            }
+        }
+    }
+
+    /// 分享导入的共享上下文：追加一条只给模型看的 Meta user 消息（源 `shared_context`）并落库。
+    /// 不开启回合、不显示为用户气泡；随后的首次用户输入在同一轮上下文里看到它。
+    async fn attach_shared_context(
+        &mut self,
+        id: CommandId,
+        text: String,
+        provenance: serde_json::Value,
+    ) -> Ack {
+        let message = Message::User(UserMessage {
+            id: self.deps.ids.message(),
+            content: vec![ContentBlock::Text { text }],
+            origin: UserOrigin::Meta {
+                source: "shared_context".to_owned(),
+                origin_meta: Some(provenance),
+            },
+        });
+        match self
+            .commit(
+                Some(id),
+                vec![Fact::MessageAppended {
+                    message: message.clone(),
+                }],
+            )
+            .await
+        {
+            Ok(()) => {
+                self.messages.push(message);
+                accepted()
+            }
+            Err(reason) => rejected(reason),
         }
     }
 

@@ -1901,10 +1901,32 @@ pub fn publish_projection(
     limits: &SharePublishLimits,
     accepted_at: i64,
 ) -> Result<ShareRecord, ShareError> {
+    publish_projection_with_progress(
+        api,
+        title,
+        access_mode,
+        projection,
+        limits,
+        accepted_at,
+        &mut |_| {},
+    )
+}
+
+/// 同 [`publish_projection`]，但把准备/上传/确认阶段通过回调反馈给 UI（上传进度）。
+pub fn publish_projection_with_progress(
+    api: &ShareApi<'_>,
+    title: &str,
+    access_mode: AccessMode,
+    projection: &PublicProjection,
+    limits: &SharePublishLimits,
+    accepted_at: i64,
+    progress: &mut dyn FnMut(&str),
+) -> Result<ShareRecord, ShareError> {
     let title = title.trim();
     if title.is_empty() {
         return Err(ShareError::new("invalid_contract", "分享标题不能为空。"));
     }
+    progress("正在读取分享能力…");
     let capabilities = api.capabilities()?;
     if !capabilities.access_modes.contains(&access_mode) {
         return Err(ShareError::new(
@@ -1912,6 +1934,7 @@ pub fn publish_projection(
             "当前服务端不支持所选分享权限模式。",
         ));
     }
+    progress("正在创建分享上传会话…");
     let confirm_request = build_confirm_request(projection, limits, accepted_at)?;
     let payload_sha256 = sha256_json(&confirm_request);
     let preparation = api.prepare(
@@ -1925,11 +1948,14 @@ pub fn publish_projection(
     if let SharePreparation::Confirmed { share, .. } = preparation {
         return Ok(share);
     }
-    for item in &projection.artifact_payloads {
+    let total = projection.artifact_payloads.len();
+    for (index, item) in projection.artifact_payloads.iter().enumerate() {
+        progress(&format!("正在上传产物 {}/{}…", index + 1, total));
         let size = item.bytes.len() as u64;
         let timeout = 30 + size.div_ceil(128 * 1024);
         api.upload_artifact(&preparation_id, &item.descriptor, &item.bytes, timeout)?;
     }
+    progress("正在确认发布…");
     api.confirm(&preparation_id, &confirm_request)
 }
 
@@ -1948,9 +1974,11 @@ pub struct ImportedShareEntry {
 pub struct StagedShareImport {
     pub share_id: String,
     pub share_code: String,
+    pub context_id: String,
     pub share_url: String,
     pub title: String,
     pub markdown: String,
+    pub markdown_sha256: String,
     pub format_version: u32,
     pub rows: Vec<Value>,
     pub raw_rows: Vec<Value>,
@@ -1967,23 +1995,55 @@ impl StagedShareImport {
     }
 
     pub fn legacy_create_params(&self, workspace_path: &str, session_id: &str) -> Value {
-        json!({
+        self.import_create_params(workspace_path, session_id, true)
+    }
+
+    /// 旧桌面导入会话的 `session/create` 参数：标题带来源前缀（zh/en 两套）、完整 provenance
+    /// （contextId / markdownSha256 / installedArtifacts）与 canonical `shareUrl`（`/cn/share/<code>`）。
+    pub fn import_create_params(&self, workspace_path: &str, session_id: &str, zh: bool) -> Value {
+        let prefix = if zh {
+            "来自分享："
+        } else {
+            "From Share: "
+        };
+        let installed: Vec<Value> = self
+            .artifacts
+            .iter()
+            .filter_map(|artifact| {
+                let artifact_id = artifact["artifact_id"].as_str()?;
+                let relative = artifact["workspaceRelativePath"].as_str()?;
+                Some(json!({
+                    "artifactId": artifact_id,
+                    "workspaceRelativePath": relative,
+                }))
+            })
+            .collect();
+        let mut params = json!({
             "sessionId": session_id,
             "workspace": {"workspacePath": workspace_path},
             "importedHistory": {
                 "source": "sharedContext",
-                "title": format!("来自分享：{}", self.title),
+                "title": format!("{prefix}{}", self.title),
                 "markdown": self.markdown,
                 "provenance": {
                     "shareId": self.share_id,
+                    "contextId": self.context_id,
                     "shareUrl": self.share_url,
                     "status": "pending",
                     "projectionSha256": self.integrity.projection_sha256,
                     "artifactSetSha256": self.integrity.artifact_set_sha256,
                     "formatterVersion": SHARE_CONTEXT_FORMATTER_VERSION,
+                    "markdownSha256": self.markdown_sha256,
+                    "installedArtifacts": installed,
                 }
             }
-        })
+        });
+        if session_id.trim().is_empty()
+            && let Some(object) = params.as_object_mut()
+        {
+            object.remove("sessionId");
+        }
+        params
     }
 }
 
@@ -2023,80 +2083,197 @@ pub fn valid_share_code(code: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'-'))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledShareArtifact {
+    pub artifact_id: String,
+    pub workspace_relative_path: String,
+    pub display_name: String,
+    pub mime_type: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedContextDocument {
+    pub markdown: String,
+    pub markdown_sha256: String,
+    pub unsupported_kinds: Vec<String>,
+}
+
+fn fenced_block(value: &str) -> String {
+    let fence = if value.contains("```") { "````" } else { "```" };
+    format!("{fence}\n{value}\n{fence}")
+}
+
+/// 对齐旧桌面 `sharedContextFormatter.ts` 的 `formatSharedContextV1`：分享上下文正文（模型侧）的
+/// 唯一格式来源；未知 row kind 不阻断导入但记入 `unsupported_kinds`，`subagent`/`hookInvocation`
+/// 与缺失安装产物属于契约错误。
+pub fn format_shared_context_v1(
+    share_title: &str,
+    rows: &[Value],
+    installed: &[InstalledShareArtifact],
+) -> Result<SharedContextDocument, ShareError> {
+    let by_id: BTreeMap<&str, &InstalledShareArtifact> = installed
+        .iter()
+        .map(|artifact| (artifact.artifact_id.as_str(), artifact))
+        .collect();
+    let mut sections: Vec<String> = vec![format!("# Shared conversation: {share_title}")];
+    let mut unsupported: BTreeSet<String> = BTreeSet::new();
+    for row in rows {
+        let kind = row["kind"].as_str().unwrap_or_default();
+        match kind {
+            "turnHeader" => {}
+            "userInput" => {
+                let text = row["text"].as_str().unwrap_or_default();
+                let mut attachment_lines: Vec<String> = Vec::new();
+                if let Some(attachments) = row["attachments"].as_array() {
+                    for attachment in attachments {
+                        let reference = attachment["ref"].as_str().unwrap_or_default();
+                        let artifact_id = reference.strip_prefix("nibi-artifact://share/");
+                        if let Some(artifact) = artifact_id.and_then(|id| by_id.get(id).copied()) {
+                            attachment_lines.push(format!("- {}", artifact.display_name));
+                            attachment_lines
+                                .push(format!("  - Path: {}", artifact.workspace_relative_path));
+                            attachment_lines.push(format!("  - MIME: {}", artifact.mime_type));
+                            attachment_lines.push(format!("  - SHA-256: {}", artifact.sha256));
+                        }
+                    }
+                }
+                let mut section = format!("## User\n\n{text}");
+                if !attachment_lines.is_empty() {
+                    section.push_str(&format!(
+                        "\n\n### Attachments\n\n{}",
+                        attachment_lines.join("\n")
+                    ));
+                }
+                sections.push(section);
+            }
+            "assistantText" => sections.push(format!(
+                "## Assistant\n\n{}",
+                row["text"].as_str().unwrap_or_default()
+            )),
+            "reasoning" => sections.push(format!(
+                "## Reasoning\n\n{}",
+                row["text"].as_str().unwrap_or_default()
+            )),
+            "toolCall" => {
+                let tool_name = row["toolName"].as_str().unwrap_or("tool");
+                let input = row["inputText"].as_str().unwrap_or_default();
+                let mut section = format!(
+                    "## Tool: {tool_name}\n\n### Input\n\n{}",
+                    fenced_block(input)
+                );
+                if let Some(output) = row["output"]["text"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                {
+                    section.push_str(&format!("\n\n### Output\n\n{}", fenced_block(output)));
+                }
+                sections.push(section);
+            }
+            "timelineMarker" => {
+                let marker = row.get("marker").cloned().unwrap_or(Value::Null);
+                sections.push(format!(
+                    "## Timeline\n\n{}",
+                    fenced_block(
+                        &serde_json::to_string(&marker).unwrap_or_else(|_| "null".to_owned())
+                    )
+                ));
+            }
+            "artifact" => {
+                let artifact_version = row["artifactVersionId"].as_str().unwrap_or_default();
+                let Some(artifact) = by_id.get(artifact_version).copied() else {
+                    return Err(ShareError::new(
+                        "invalid_contract",
+                        "Shared context artifact was not installed",
+                    ));
+                };
+                sections.push(
+                    [
+                        format!("## Artifact: {}", artifact.display_name),
+                        format!("- Path: {}", artifact.workspace_relative_path),
+                        format!("- MIME: {}", artifact.mime_type),
+                        format!("- SHA-256: {}", artifact.sha256),
+                    ]
+                    .join("\n"),
+                );
+            }
+            "subagent" | "hookInvocation" => {
+                return Err(ShareError::new(
+                    "invalid_contract",
+                    format!("Unsupported shared context row: {kind}"),
+                ));
+            }
+            other => {
+                unsupported.insert(other.to_owned());
+            }
+        }
+    }
+    let markdown = format!("{}\n", sections.join("\n\n"));
+    let markdown_sha256 = sha256_hex(markdown.as_bytes());
+    Ok(SharedContextDocument {
+        markdown,
+        markdown_sha256,
+        unsupported_kinds: unsupported.into_iter().collect(),
+    })
+}
+
+fn installed_from_artifact_values(artifacts: &[Value]) -> Vec<InstalledShareArtifact> {
+    artifacts
+        .iter()
+        .filter_map(|artifact| {
+            let artifact_id = artifact["artifact_id"]
+                .as_str()
+                .or_else(|| artifact["artifactId"].as_str())?
+                .to_owned();
+            Some(InstalledShareArtifact {
+                artifact_id,
+                workspace_relative_path: artifact["workspaceRelativePath"]
+                    .as_str()
+                    .or_else(|| artifact["local_path"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                display_name: artifact["display_name"]
+                    .as_str()
+                    .or_else(|| artifact["displayName"].as_str())
+                    .unwrap_or("artifact")
+                    .to_owned(),
+                mime_type: artifact["mime_type"]
+                    .as_str()
+                    .or_else(|| artifact["mimeType"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                sha256: artifact["sha256"].as_str().unwrap_or_default().to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// 兼容只读摘要调用：按 V1 格式输出，单行契约错误时跳过该行而不丢整段。
 pub fn format_shared_context_markdown(
     title: &str,
     rows: &[Value],
     artifacts: &[Value],
-    share_url: &str,
+    _share_url: &str,
 ) -> String {
-    let mut out = String::new();
-    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("# {}\n\n", title.trim()));
-    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("来源：{share_url}\n\n"));
-    for row in rows {
-        let kind = row["kind"].as_str().unwrap_or_default();
-        let text = row["text"].as_str().unwrap_or_default().trim();
-        match kind {
-            "userInput" if !text.is_empty() => {
-                let _ = std::fmt::Write::write_fmt(&mut out, format_args!("## User\n\n{text}\n\n"));
-            }
-            "assistantText" if !text.is_empty() => {
-                let _ = std::fmt::Write::write_fmt(
-                    &mut out,
-                    format_args!("## Assistant\n\n{text}\n\n"),
-                );
-            }
-            "reasoning" if !text.is_empty() => {
-                let _ = std::fmt::Write::write_fmt(
-                    &mut out,
-                    format_args!("## Reasoning\n\n{text}\n\n"),
-                );
-            }
-            "toolCall" => {
-                let name = row["toolName"].as_str().unwrap_or("tool");
-                let status = row["status"].as_str().unwrap_or("unknown");
-                let summary = row["output"]["text"]
-                    .as_str()
-                    .or_else(|| row["inputText"].as_str())
-                    .unwrap_or_default()
-                    .trim();
-                let _ = std::fmt::Write::write_fmt(
-                    &mut out,
-                    format_args!(
-                        "## Tool · {name} ({status})\n\n{}\n\n",
-                        crate::model::truncate_chars(summary, 2000)
-                    ),
-                );
-            }
-            "artifact" => {
-                let name = row["displayName"].as_str().unwrap_or("artifact");
-                let mime = row["mimeType"].as_str().unwrap_or("");
-                let sha = row["sha256"].as_str().unwrap_or("");
-                let _ = std::fmt::Write::write_fmt(
-                    &mut out,
-                    format_args!("- Artifact: {name} ({mime}, sha256 {sha})\n"),
-                );
-            }
-            "timelineMarker" => {
-                let marker = row["marker"]["type"].as_str().unwrap_or("timeline");
-                let _ =
-                    std::fmt::Write::write_fmt(&mut out, format_args!("> Timeline: {marker}\n\n"));
-            }
-            _ => {}
+    let installed = installed_from_artifact_values(artifacts);
+    match format_shared_context_v1(title, rows, &installed) {
+        Ok(document) => document.markdown,
+        Err(_) => {
+            let filtered: Vec<Value> = rows
+                .iter()
+                .filter(|row| {
+                    !matches!(
+                        row["kind"].as_str().unwrap_or_default(),
+                        "subagent" | "hookInvocation"
+                    )
+                })
+                .cloned()
+                .collect();
+            format_shared_context_v1(title, &filtered, &installed)
+                .map(|document| document.markdown)
+                .unwrap_or_default()
         }
     }
-    if !artifacts.is_empty() {
-        out.push_str("\n## Artifacts\n\n");
-        for artifact in artifacts {
-            let name = artifact["display_name"].as_str().unwrap_or("artifact");
-            let mime = artifact["mime_type"].as_str().unwrap_or("");
-            let sha = artifact["sha256"].as_str().unwrap_or("");
-            let _ = std::fmt::Write::write_fmt(
-                &mut out,
-                format_args!("- {name} · {mime} · sha256 {sha}\n"),
-            );
-        }
-    }
-    out
 }
 
 pub fn share_import_root(workspace: &Path) -> PathBuf {
@@ -2191,11 +2368,13 @@ pub fn stage_share_import(
     if share_id.is_empty() {
         return Err(ShareError::new("invalid_contract", "share_id 非法。"));
     }
+    // canonical 分享地址（provenance 持久化与 sharedContextImport 校验要求 `/cn/share/<code>`）。
     let share_url = format!(
-        "{}/share/{}",
+        "{}/cn/share/{}",
         default_share_origin.trim_end_matches('/'),
         share_code
     );
+    let context_id = format!("shared-context-{}", uuid_token());
     let root = share_import_root(workspace);
     fs::create_dir_all(&root)
         .map_err(|error| ShareError::new("unavailable", format!("创建分享目录失败：{error}")))?;
@@ -2257,12 +2436,25 @@ pub fn stage_share_import(
             fs::write(&path, &response.body).map_err(|error| {
                 ShareError::new("unavailable", format!("写入分享产物失败：{error}"))
             })?;
+            let workspace_relative_path =
+                format!(".nibi-share/{share_id}/shared-artifacts/{file_name}");
             let mut item = descriptor;
             if let Some(object) = item.as_object_mut() {
                 object.insert(
                     "local_path".to_owned(),
                     json!(format!("shared-artifacts/{file_name}")),
                 );
+                object.insert(
+                    "workspaceRelativePath".to_owned(),
+                    json!(workspace_relative_path),
+                );
+                // 旧桌面只读副本 schema 的 camelCase 别名（兼容同工作区的 Electron 读者）。
+                let artifact_id = object.get("artifact_id").cloned().unwrap_or(Value::Null);
+                let display_name = object.get("display_name").cloned().unwrap_or(Value::Null);
+                let mime_type = object.get("mime_type").cloned().unwrap_or(Value::Null);
+                object.insert("artifactId".to_owned(), artifact_id);
+                object.insert("displayName".to_owned(), display_name);
+                object.insert("mimeType".to_owned(), mime_type);
             }
             staged_artifacts.push(item);
         }
@@ -2271,21 +2463,20 @@ pub fn stage_share_import(
         } else {
             continuation.share.title.clone()
         };
-        let markdown = format_shared_context_markdown(
-            &title,
-            &continuation.rows,
-            &staged_artifacts,
-            &share_url,
-        );
+        let installed = installed_from_artifact_values(&staged_artifacts);
+        let document = format_shared_context_v1(&title, &continuation.rows, &installed)?;
+        let markdown = document.markdown;
         let conversation = json!({
             "formatVersion": 1,
             "shareId": share_id,
             "shareCode": share_code,
+            "contextId": context_id,
             "shareUrl": share_url,
             "title": title,
             "markdown": markdown,
             "formatterVersion": SHARE_CONTEXT_FORMATTER_VERSION,
             "rawRows": continuation.raw_rows,
+            "rows": continuation.raw_rows,
             "content_blocks": continuation.content_blocks,
             "artifacts": staged_artifacts,
             "integrity": {
@@ -2309,19 +2500,25 @@ pub fn stage_share_import(
         fs::rename(&staging, &final_dir).map_err(|error| {
             ShareError::new("unavailable", format!("提交分享导入目录失败：{error}"))
         })?;
+        let mut unsupported_kinds = continuation.unsupported_kinds;
+        unsupported_kinds.extend(document.unsupported_kinds);
+        unsupported_kinds.sort();
+        unsupported_kinds.dedup();
         Ok(StagedShareImport {
             share_id,
             share_code: share_code.to_owned(),
+            context_id,
             share_url,
             title,
             markdown,
+            markdown_sha256: document.markdown_sha256,
             format_version: SHARE_CONTEXT_FORMATTER_VERSION,
             rows: continuation.rows,
             raw_rows: continuation.raw_rows,
             artifacts: staged_artifacts,
             integrity: continuation.integrity,
             unsupported_row_count: continuation.unsupported_row_count,
-            unsupported_kinds: continuation.unsupported_kinds,
+            unsupported_kinds,
             directory: final_dir,
         })
     })();
@@ -2394,7 +2591,11 @@ pub fn read_staged_shared_context(
     let text = fs::read_to_string(root.join("shared-conversation.json")).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     let markdown = value["markdown"].as_str()?.to_owned();
-    let rows = value["rawRows"].as_array().cloned().unwrap_or_default();
+    let rows = value["rawRows"]
+        .as_array()
+        .or_else(|| value["rows"].as_array())
+        .cloned()
+        .unwrap_or_default();
     let artifacts = value["artifacts"].as_array().cloned().unwrap_or_default();
     Some((markdown, rows, artifacts))
 }
@@ -2965,10 +3166,26 @@ mod tests {
         )
         .expect("staged");
         assert_eq!(staged.share_id, "share_1");
+        assert_eq!(staged.share_url, "https://nibistudio.cn/cn/share/code_1");
+        assert!(staged.context_id.starts_with("shared-context-"));
         assert!(staged.markdown.contains("shared hello"));
+        assert!(
+            staged
+                .markdown
+                .starts_with("# Shared conversation: Shared\n")
+        );
+        assert_eq!(
+            staged.markdown_sha256,
+            sha256_hex(staged.markdown.as_bytes())
+        );
         let artifact = &staged.artifacts[0];
         let local = artifact["local_path"].as_str().unwrap();
         assert!(!local.contains(".."));
+        assert_eq!(
+            artifact["workspaceRelativePath"].as_str().unwrap(),
+            format!(".nibi-share/share_1/{local}")
+        );
+        assert_eq!(artifact["artifactId"], artifact["artifact_id"]);
         assert_eq!(std::fs::read(staged.directory.join(local)).unwrap(), bytes);
         assert!(staged.marker_path().is_file());
         let conversation: Value = serde_json::from_str(
@@ -2977,9 +3194,39 @@ mod tests {
         .unwrap();
         assert_eq!(conversation["formatVersion"], json!(1));
         assert_eq!(conversation["rawRows"][0]["text"], json!("shared hello"));
+        assert_eq!(conversation["rows"][0]["text"], json!("shared hello"));
+        assert_eq!(conversation["contextId"], json!(staged.context_id));
+        assert_eq!(conversation["shareUrl"], json!(staged.share_url));
         let params = staged.legacy_create_params("/workspace", "sess-1");
         assert_eq!(params["sessionId"], json!("sess-1"));
         assert_eq!(params["importedHistory"]["source"], json!("sharedContext"));
+        assert_eq!(
+            params["importedHistory"]["title"],
+            json!("来自分享：Shared")
+        );
+        assert_eq!(
+            params["importedHistory"]["provenance"]["contextId"],
+            json!(staged.context_id)
+        );
+        assert_eq!(
+            params["importedHistory"]["provenance"]["shareUrl"],
+            json!("https://nibistudio.cn/cn/share/code_1")
+        );
+        assert_eq!(
+            params["importedHistory"]["provenance"]["markdownSha256"],
+            json!(staged.markdown_sha256)
+        );
+        assert_eq!(
+            params["importedHistory"]["provenance"]["installedArtifacts"][0]["artifactId"],
+            json!("art-1")
+        );
+        assert_eq!(
+            params["importedHistory"]["provenance"]["installedArtifacts"][0]["workspaceRelativePath"],
+            json!(format!(".nibi-share/share_1/{local}"))
+        );
+        let en = staged.import_create_params("/workspace", "", false);
+        assert_eq!(en["importedHistory"]["title"], json!("From Share: Shared"));
+        assert!(en.get("sessionId").is_none());
         assert!(
             params["importedHistory"]["markdown"]
                 .as_str()
@@ -3049,6 +3296,67 @@ mod tests {
             .unwrap_or_default();
         assert!(leftovers.is_empty(), "staging not cleaned: {leftovers:?}");
         let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn v1_formatter_matches_legacy_shared_context_format() {
+        let rows = vec![
+            json!({"kind": "turnHeader"}),
+            json!({
+                "kind": "userInput",
+                "text": "问题",
+                "attachments": [
+                    {"ref": "nibi-artifact://share/art-1"},
+                    {"ref": "nibi-artifact://local/other"}
+                ]
+            }),
+            json!({"kind": "reasoning", "text": "思考"}),
+            json!({"kind": "assistantText", "text": "回答"}),
+            json!({
+                "kind": "toolCall",
+                "toolName": "Bash",
+                "inputText": "echo hi",
+                "output": {"text": "hi\n"}
+            }),
+            json!({"kind": "timelineMarker", "marker": {"type": "compact", "status": "done"}}),
+            json!({"kind": "artifact", "artifactVersionId": "art-1"}),
+            json!({"kind": "futureKind"}),
+        ];
+        let installed = vec![InstalledShareArtifact {
+            artifact_id: "art-1".to_owned(),
+            workspace_relative_path: ".nibi-share/s1/shared-artifacts/a.txt".to_owned(),
+            display_name: "a.txt".to_owned(),
+            mime_type: "text/plain".to_owned(),
+            sha256: "abc".to_owned(),
+        }];
+        let document = format_shared_context_v1("标题", &rows, &installed).expect("format");
+        let expected = "# Shared conversation: 标题\n\n\
+## User\n\n问题\n\n### Attachments\n\n- a.txt\n  - Path: .nibi-share/s1/shared-artifacts/a.txt\n  - MIME: text/plain\n  - SHA-256: abc\n\n\
+## Reasoning\n\n思考\n\n\
+## Assistant\n\n回答\n\n\
+## Tool: Bash\n\n### Input\n\n```\necho hi\n```\n\n### Output\n\n```\nhi\n\n```\n\n\
+## Timeline\n\n```\n{\"type\":\"compact\",\"status\":\"done\"}\n```\n\n\
+## Artifact: a.txt\n- Path: .nibi-share/s1/shared-artifacts/a.txt\n- MIME: text/plain\n- SHA-256: abc\n";
+        assert_eq!(document.markdown, expected);
+        assert_eq!(document.markdown_sha256, sha256_hex(expected.as_bytes()));
+        assert_eq!(document.unsupported_kinds, vec!["futureKind".to_owned()]);
+        let unsupported =
+            format_shared_context_v1("T", &[json!({"kind": "subagent"})], &installed).unwrap_err();
+        assert_eq!(unsupported.kind, "invalid_contract");
+        let missing_artifact = format_shared_context_v1(
+            "T",
+            &[json!({"kind": "artifact", "artifactVersionId": "x"})],
+            &installed,
+        )
+        .unwrap_err();
+        assert_eq!(missing_artifact.kind, "invalid_contract");
+        let fenced = format_shared_context_v1(
+            "T",
+            &[json!({"kind": "toolCall", "toolName": "X", "inputText": "```", "output": null})],
+            &installed,
+        )
+        .expect("fenced");
+        assert!(fenced.markdown.contains("````\n```\n````"));
     }
 
     #[test]

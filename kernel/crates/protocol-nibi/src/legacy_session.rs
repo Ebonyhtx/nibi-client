@@ -112,6 +112,20 @@ fn tool_policy(params: &Value) -> Option<ToolPolicy> {
     (!policy.is_empty()).then_some(policy)
 }
 
+/// `importedHistory.source == "sharedContext"` 且带 `provenance` 对象：返回标题、创建时间、
+/// 共享上下文正文与 provenance（走内核的共享上下文导入路径，正文不落成可见用户消息）。
+fn shared_context_import(params: &Value) -> Option<(Option<String>, Option<u64>, String, Value)> {
+    let imported = params.get("importedHistory").filter(|value| !value.is_null())?;
+    if imported["source"].as_str() != Some("sharedContext") {
+        return None;
+    }
+    let provenance = imported.get("provenance").filter(|value| value.is_object())?;
+    let markdown = imported["markdown"].as_str()?.to_owned();
+    let title = imported["title"].as_str().map(str::to_owned);
+    let created_at = imported["createdAt"].as_u64();
+    Some((title, created_at, markdown, provenance.clone()))
+}
+
 /// `importedHistory`（Claude Code 迁移 / 分享上下文）→ 标题、创建时间与消息。
 fn imported_history(
     params: &Value,
@@ -246,7 +260,6 @@ pub async fn create(server: &Server, params: &Value) -> Result<Value, RpcError> 
     let ignored: Vec<&str> = [
         "toolAllowlist",
         "toolDenylist",
-        "importedHistory",
         "titleGenerationEnabled",
     ]
     .into_iter()
@@ -285,7 +298,22 @@ pub async fn create(server: &Server, params: &Value) -> Result<Value, RpcError> 
         plan,
     };
     let parent = params["parentSessionId"].as_str().map(SessionId::new);
-    let id = match (imported_history(params), deferred) {
+    let id = if let Some((title, created_at, markdown, provenance)) = shared_context_import(params) {
+        if deferred {
+            tracing::warn!(
+                event = "protocol.legacy.deferred_with_shared_context",
+                "legacy session/create asked for deferred persistence together with a shared context import;                  the import entry is persisted immediately"
+            );
+        }
+        server
+            .kernel
+            .create_session_with_shared_context(
+                request, title, created_at, parent, markdown, provenance,
+            )
+            .await
+            .map_err(|error| kernel_error(&error))?
+    } else {
+        match (imported_history(params), deferred) {
         // 导入历史本身就要立刻写正文与标题，deferred 在这里没有意义（Host 的导入入口都用
         // immediate）；点名并立即落库，而不是假装能延后。
         (Some((title, created_at, history)), true) => {
@@ -332,6 +360,7 @@ pub async fn create(server: &Server, params: &Value) -> Result<Value, RpcError> 
             .create_session(request)
             .await
             .map_err(|error| kernel_error(&error))?,
+        }
     };
     let directories = apply_directories(params);
     if !directories.is_empty()

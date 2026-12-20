@@ -3,9 +3,11 @@
 mod actions;
 mod automations_view;
 mod extensions_view;
+mod import_view;
 mod menus;
 mod render;
 mod settings_view;
+mod share_view;
 mod state;
 
 pub use state::NibiDesktopApp;
@@ -113,6 +115,13 @@ enum KernelStatus {
     Starting,
     Ready,
     Error(String),
+}
+
+/// 分享面板中的可选轮次（已完成轮次，旧到新或新到旧由构造方决定）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ShareTurnChoice {
+    pub id: String,
+    pub label: String,
 }
 
 /// 扩展管理删除动作的二次确认键（视图与动作共用同一字符串）。

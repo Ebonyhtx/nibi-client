@@ -95,6 +95,8 @@ pub struct NativeSettings {
     pub auto_download_and_install_updates: bool,
     pub data_base_dir: Option<String>,
     pub last_settings_section: Option<String>,
+    pub onboarding_occupation: Option<String>,
+    pub proactive_suggestions_enabled: bool,
 }
 
 impl Default for NativeSettings {
@@ -139,6 +141,8 @@ impl Default for NativeSettings {
             auto_download_and_install_updates: false,
             data_base_dir: None,
             last_settings_section: None,
+            onboarding_occupation: None,
+            proactive_suggestions_enabled: false,
         }
     }
 }
@@ -240,6 +244,8 @@ impl NativeSettings {
             ),
             data_base_dir: optional_trimmed(value, "dataBaseDir"),
             last_settings_section: optional_trimmed(value, "lastSettingsSection"),
+            onboarding_occupation: optional_trimmed(value, "onboardingOccupation"),
+            proactive_suggestions_enabled: bool_field(value, "proactiveSuggestionsEnabled", false),
         }
     }
 

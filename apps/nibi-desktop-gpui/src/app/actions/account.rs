@@ -62,6 +62,7 @@ impl NibiDesktopApp {
                                                 app.login_notice =
                                                     Some("已登录 NIBI 账号。".to_owned());
                                                 app.login_error = None;
+                                                app.handle_logged_in_identity(cx);
                                             }
                                             Err(error) => {
                                                 app.login_error = Some(error);
@@ -122,6 +123,7 @@ impl NibiDesktopApp {
                                 app.account_credentials_present = false;
                                 app.login_notice = Some("已退出 NIBI 账号。".to_owned());
                                 app.login_error = None;
+                                app.handle_logged_out_identity(cx);
                             }
                             Err(error) => {
                                 app.login_error = Some(error);

@@ -13,9 +13,9 @@ W2-02 在 `apps/nibi-desktop-gpui` 落地：
 - **集成终端 Shell（Windows）**：探测 CMD 与 Git Bash（系统路径 + PATH 反推），循环选择写入 `integratedTerminalShell`，由 `reverse.rs` 的 `session/requestRuntimePreferences` 继续下发给 Rust 内核。
 - **更新偏好与硬件加速**：`receivePreviewUpdates`、`autoDownloadAndInstallUpdates`、`desktopChromiumHardwareAccelerationEnabled` 控件；硬件加速明确标注仅旧 Electron 桌面使用，GPUI 壳只保存兼容值；自动更新器/安装器归 W2-11，界面有提示。
 - **窗口尺寸/缩放 UI**：缩放按钮（-3..=5，1.1 步进）与窗口恢复尺寸显示、恢复默认 1200×800（最大化时先退出最大化再调整）并持久化 `desktopWindowSize`。
-- **两步首次引导**：工作区选择 → 初始偏好（通知/保持唤醒/关闭到托盘）→ 开始使用；可从设置「打开引导」与 `openOnboarding` 快捷键重新打开。
+- **两步首次引导**：工作区选择 → 初始偏好（职业/角色、记忆、主动建议、通知/保持唤醒/关闭到托盘，按 Onboarding Record 最近作答预填并写回 record/settings）→ 开始使用；可从设置「打开引导」与 `openOnboarding` 快捷键重新打开（旧桌面口径不自动弹问卷）。
 - **数据目录迁移体验**：沿用 W1-12 的选择 → 确认 → 复制中 → 重启生效流程，并纳入常规分区「存储、更新与引导」。
-- **设置同步边界**：与旧 Electron 桌面共享同一份 `setting.json`（旧字段兼容写回、未知字段保留）；跨设备六类数据同步与外部 Agent 导入向导归 W2-07，数据同步分区显示该边界与引导入口。
+- **设置同步边界**：与旧 Electron 桌面共享同一份 `setting.json`（旧字段兼容写回、未知字段保留）；W2-07 已将「数据同步」分区落为六类 `.nibi-sync.zip` 导出/导入 UI、「项目」分区落为项目云同步 UI，外部导入在插件/MCP/技能/命令管理器浮层中提供。
 
 ## 2. 设置导航与搜索（`src/settings_nav.rs`、`src/app/settings_view.rs`）
 
@@ -74,7 +74,7 @@ W2-02 在 `apps/nibi-desktop-gpui` 落地：
 
 - 模型与供应商（打开 Provider 面板）、使用统计（打开用量面板）仍跳转独立面板。
 - 插件/MCP/技能/命令/钩子/子代理/个性化/记忆 8 个分区已在 W2-03 改为原生扩展管理器（见 `docs/desktop/gpui-extension-management.md`），资源面板与子代理面板入口保留在管理器标题栏/头部。
-- 未迁移占位：浏览器（W2-08）、电脑操控（W2-09）、远程设备（W3-01）、数据同步（W2-07 + 共享 `setting.json` 说明）、项目管理（侧栏项目管理维护）。
+- 已落地：数据同步分区（六类归档导出/导入）与项目分区（Project Sync 创建/加入/上传/拉取/冲突）随 W2-07 完成；未迁移占位：浏览器（W2-08）、电脑操控（W2-09）、远程设备（W3-01）。
 
 ## 4. 代理 / CA 子进程环境（`src/network.rs`、`src/kernel.rs`）
 
@@ -116,10 +116,10 @@ W2-02 在 `apps/nibi-desktop-gpui` 落地：
 
 ## 8. 边界（未在本轮完成）
 
-- 扩展本地 CRUD/市场已随 W2-03 落地；签名撤销/包 hash 同意绑定/付费 License `plugins` 门禁、插件执行宿主/UI bridge 与工作区 MCP trust 已随 W2-04 落地（Host/协议面，WebView 页面渲染归 W2-08）；网络市场源抓取/联网撤销刷新、MCP OAuth 运行时/共享开关、Hook 工作区信任评审与扩展文案 i18n 仍归后续（W2-07/W2-11/W2-12；详见 `docs/desktop/plugin-security-and-runtime.md` §7 与 `docs/desktop/gpui-extension-management.md`）。
+- 扩展本地 CRUD/市场已随 W2-03 落地；签名撤销/包 hash 同意绑定/付费 License `plugins` 门禁、插件执行宿主/UI bridge 与工作区 MCP trust 已随 W2-04 落地（Host/协议面，WebView 页面渲染归 W2-08）；网络市场源抓取/联网撤销刷新、MCP OAuth 运行时/共享开关、Hook 工作区信任评审与扩展文案 i18n 仍归后续（W2-11/W2-12；详见 `docs/desktop/plugin-security-and-runtime.md` §7 与 `docs/desktop/gpui-extension-management.md`）。
 - 浏览器（W2-08）、电脑操控/预装工具（W2-09）、远程工作区（W3-01）对应字段（`embeddedBrowserAllowInsecureCertificates`、`fileTreeHtmlClickOpensBrowser`、`computerUse*` 等）仍只在 `setting.json` 原样保留，不暴露无效控件。
 - 自动更新器/安装器：W2-11；两个更新偏好先保存，`check_for_updates` 仍是本地提示。
-- 设置同步（外部 Agent 导入向导、六类数据同步）与 Onboarding Record：W2-07。
+- 外部 Agent 导入、六类数据同步归档、Project Sync 与 Onboarding Record 已随 W2-07 落地，边界见 `docs/desktop/gpui-share-sync-import.md` §4。
 - 仍只在 `setting.json` 保留/解析、但 GPUI 侧尚未呈现或消费的渲染偏好：`terminalInheritSystemProfile`、`messageStreamShowReasoning`、`messageStreamShowTodos`、`toolGroupingExploreEnabled`、`toolGroupingTerminalEnabled`、`toolGroupingChangesEnabled`、`nibiInteractionBehavior`（GPUI 会话渲染与交互尚未接入对应视觉/队列分支）。
 - 硬件加速：GPUI 原生壳不使用 Chromium，`desktopChromiumHardwareAccelerationEnabled` 仅保存给旧 Electron 桌面兼容；GPUI 不调用 Chromium 开关。
 - 真实窗口 UI 人工点验（搜索键盘操作、代理实际连通、目录迁移中断/恢复演练）未在本轮执行，由纯逻辑单测与编译/CI 覆盖。

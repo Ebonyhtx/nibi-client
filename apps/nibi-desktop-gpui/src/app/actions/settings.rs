@@ -646,7 +646,9 @@ impl NibiDesktopApp {
         match settings::update_field("memoryEnabled", Some(json!(next))) {
             Ok(()) => {
                 self.settings.memory_enabled = next;
+                self.onboarding_memory_enabled = next;
                 self.status_notice = None;
+                self.write_record_preferences(Some(next), None);
             }
             Err(error) => {
                 self.status_notice = Some(format!("保存设置失败：{error}"));

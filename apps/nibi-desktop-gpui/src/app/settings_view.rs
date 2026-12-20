@@ -277,12 +277,8 @@ impl NibiDesktopApp {
                         .into_any_element(),
                 ),
             ),
-            SettingsSection::Projects => {
-                self.render_settings_placeholder(palette, "settings.placeholder.projects", None)
-            }
-            SettingsSection::DataSync => {
-                self.render_settings_placeholder(palette, "settings.placeholder.dataSync", None)
-            }
+            SettingsSection::Projects => self.render_projects_section(palette, cx),
+            SettingsSection::DataSync => self.render_data_sync_section(palette, cx),
         }
     }
 
@@ -1315,6 +1311,26 @@ impl NibiDesktopApp {
                     false,
                     cx,
                     |this, cx| this.toggle_full_retention(cx),
+                ),
+            ),
+            self.settings_row(
+                &palette,
+                "agentBehavior.proactiveSuggestions",
+                self.tr("settings.proactiveSuggestions").to_owned(),
+                Some(
+                    self.tr("settings.proactiveSuggestionsDescription")
+                        .to_owned(),
+                ),
+                self.toggle_button(
+                    "setting-proactive-suggestions".to_owned(),
+                    i18n_format(
+                        locale,
+                        "settings.proactive_suggestions",
+                        &[("state", on_off(self.settings.proactive_suggestions_enabled))],
+                    ),
+                    false,
+                    cx,
+                    |this, cx| this.toggle_proactive_suggestions(cx),
                 ),
             ),
         ];

@@ -133,6 +133,21 @@ pub fn local_credentials_present() -> bool {
         })
 }
 
+/// 当前已登录的 NIBI 账号 id（来自加密凭据 `oauth:nibi:user_info` 的 `id`/`sub`）。
+/// 未登录、文件缺失或解密失败返回 `None`（引导记录按匿名身份处理）。
+pub fn current_user_id() -> Option<String> {
+    let profile = crate::credentials::load_credential("oauth:nibi:user_info").ok()??;
+    let value: Value = serde_json::from_str(&profile).ok()?;
+    ["id", "sub", "user_id", "userId"].iter().find_map(|key| {
+        value
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    })
+}
+
 pub fn open_url(url: &str) -> Result<(), String> {
     let url = url.trim();
     if !(url.starts_with("https://") || url.starts_with("http://")) {

@@ -9855,6 +9855,48 @@ impl Render for NibiDesktopApp {
                             )),
                     )
                     .child(
+                        Button::new("onboarding-cycle-occupation")
+                            .secondary()
+                            .compact()
+                            .label(crate::i18n::format(
+                                locale,
+                                "onboarding.occupation_label",
+                                &[("value", self.onboarding_occupation_label())],
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cycle_onboarding_occupation(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("onboarding-toggle-memory")
+                            .secondary()
+                            .compact()
+                            .label(crate::i18n::format(
+                                locale,
+                                "onboarding.memory_label",
+                                &[("state", on_off(self.onboarding_memory_enabled))],
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_onboarding_memory(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("onboarding-toggle-proactive")
+                            .secondary()
+                            .compact()
+                            .label(crate::i18n::format(
+                                locale,
+                                "onboarding.proactive_label",
+                                &[(
+                                    "state",
+                                    on_off(self.onboarding_proactive_suggestions_enabled),
+                                )],
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_onboarding_proactive(cx);
+                            })),
+                    )
+                    .child(
                         Button::new("onboarding-toggle-notifications")
                             .secondary()
                             .compact()
@@ -9893,6 +9935,14 @@ impl Render for NibiDesktopApp {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_close_to_tray(cx);
                             })),
+                    );
+                }
+                if let Some(notice) = self.onboarding_record_notice.clone() {
+                    body = body.child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.error))
+                            .child(notice),
                     );
                 }
                 body = body.child(
@@ -10039,6 +10089,13 @@ impl Render for NibiDesktopApp {
                 )
                 .into_any_element()
         });
+
+        let share_overlay: Option<AnyElement> = self
+            .share_panel_open
+            .then(|| self.render_share_overlay(palette, cx));
+        let external_import_overlay: Option<AnyElement> = self
+            .external_import_open
+            .then(|| self.render_external_import_overlay(palette, cx));
 
         h_flex()
             .id("app-root")
@@ -10225,6 +10282,17 @@ impl Render for NibiDesktopApp {
                                         .disabled(!can_edit_session || sending)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.export_conversation_markdown(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("share-conversation")
+                                        .ghost()
+                                        .compact()
+                                        .label("分享")
+                                        .tooltip("创建会话分享链接或导入分享")
+                                        .disabled(deleting)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_share_panel(window, cx);
                                         })),
                                 )
                                 .child(
@@ -11440,6 +11508,8 @@ impl Render for NibiDesktopApp {
             .when_some(worktree_panel_overlay, |this, panel| this.child(panel))
             .when_some(worktree_quit_overlay, |this, overlay| this.child(overlay))
             .when_some(about_overlay, |this, overlay| this.child(overlay))
+            .when_some(share_overlay, |this, overlay| this.child(overlay))
+            .when_some(external_import_overlay, |this, overlay| this.child(overlay))
     }
 }
 

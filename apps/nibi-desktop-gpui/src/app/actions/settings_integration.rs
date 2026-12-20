@@ -26,6 +26,9 @@ impl NibiDesktopApp {
         if self.extension_kind_for_section().is_some() {
             self.refresh_extensions(window, cx);
         }
+        if section == SettingsSection::Projects {
+            self.refresh_project_sync(cx);
+        }
         cx.notify();
     }
 
@@ -270,7 +273,8 @@ impl NibiDesktopApp {
         self.workspace_onboarding = true;
         self.onboarding_step = 0;
         self.onboarding_pending_workspace = None;
-        cx.notify();
+        self.onboarding_record_notice = None;
+        self.prefill_onboarding_from_record(cx);
     }
 
     pub(in crate::app) fn toggle_onboarding_from_shortcut(&mut self, cx: &mut Context<Self>) {
@@ -302,6 +306,9 @@ impl NibiDesktopApp {
     }
 
     pub(in crate::app) fn onboarding_finish(&mut self, cx: &mut Context<Self>) {
+        if !self.complete_onboarding_record(cx) {
+            return;
+        }
         let pending = self.onboarding_pending_workspace.take();
         self.onboarding_step = 0;
         if let Some(workspace) = pending {
@@ -315,6 +322,7 @@ impl NibiDesktopApp {
     pub(in crate::app) fn close_onboarding(&mut self, cx: &mut Context<Self>) {
         self.onboarding_step = 0;
         self.onboarding_pending_workspace = None;
+        self.dismiss_onboarding_record(cx);
         self.dismiss_workspace_onboarding(cx);
     }
 

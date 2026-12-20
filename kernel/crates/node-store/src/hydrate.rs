@@ -139,7 +139,8 @@ fn node_notice_source(info: &Value, parts: &[Value]) -> Option<String> {
 fn user(record: &WithParts) -> Option<Message> {
     let info = &record.info;
     let shared = &info["metadata"]["sharedContextStatus"];
-    if info["source"] == "shared_context" && !shared.is_null() && *shared != "attached" {
+    let shared_source = info["source"] == "shared_context";
+    if shared_source && !shared.is_null() && *shared != "attached" {
         // 共享上下文在首次发送前只是候选，不能提前进入模型上下文。
         return None;
     }
@@ -174,7 +175,11 @@ fn user(record: &WithParts) -> Option<Message> {
             let launch = part["metadata"]["source"] == "workflow_launch";
             // 后台通知的 synthetic text part 同理：provider 历史保留（跨库读否则丢通知）。
             if !(visible_text(part)
-                && (summary || part["synthetic"] != true || launch || notice_source.is_some()))
+                && (summary
+                    || part["synthetic"] != true
+                    || launch
+                    || notice_source.is_some()
+                    || shared_source))
             {
                 return None;
             }
@@ -201,6 +206,15 @@ fn user(record: &WithParts) -> Option<Message> {
             // Node 把 originMeta 放在记录级 metadata（后台通知才有），原样带回去。
             UserOrigin::Meta {
                 source,
+                origin_meta: info["metadata"]["originMeta"]
+                    .as_object()
+                    .map(|_| info["metadata"]["originMeta"].clone()),
+            }
+        } else if shared_source {
+            // 分享导入的共享上下文（只给模型看）：Rust 写入的记录把 provenance 放在
+            // `metadata.originMeta`；还原成 Meta 消息，冷投影不渲染用户气泡、模型上下文照常包含。
+            UserOrigin::Meta {
+                source: "shared_context".to_owned(),
                 origin_meta: info["metadata"]["originMeta"]
                     .as_object()
                     .map(|_| info["metadata"]["originMeta"].clone()),

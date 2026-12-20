@@ -4,7 +4,7 @@
 > 分支：`feat/gpui-desktop`  
 > 首轮审计基线提交：`fc06f8a6`（2026-12-20，CI 通过）
 > 旧桌面功能基线：NIBI 4.3.0
-> 当前进度：W0 全部、W1-01～W1-12、W2-01～W2-06 完成；W2-07 开发暂停（仅落未接 UI 的基础切片，状态仍 `[ ]`）
+> 当前进度：W0 全部、W1-01～W1-12、W2-01～W2-07 完成；下一项 W2-08（嵌入浏览器与设计模式）
 > 最后更新：2026-12-20
 
 ## 0. 跟踪约定
@@ -68,15 +68,15 @@
 
 | 维度 | 现状 | 证据/说明 |
 |---|---|---|
-| GPUI 规模 | 约 110,962 行 Rust / 105 个源文件（含测试）；`app/render.rs` 13,089 行 | `apps/nibi-desktop-gpui/src`（2026-12-20 W2-07 暂停时统计，含未接 UI 的 `http.rs`/`share.rs`/`data_sync.rs` 基础切片） |
+| GPUI 规模 | 约 120,063 行 Rust / 115 个源文件（含测试）；`app/render.rs` 13,159 行 | `apps/nibi-desktop-gpui/src`（2026-12-20 W2-07 完成时统计，含分享/同步/导入引擎、动作与视图） |
 | 前向协议 | 95 个 dispatch endpoint 中调用 42 个（44%） | `kernel/crates/protocol-nibi/src/server.rs:725-1127` |
 | V4 命令 | 36 个全部有包装；W1-07 已补齐发送/编辑/目标/停止/队列的交付、模型、模式、引用与执行 ID 字段；W1-08 已补齐 `createSession.cwd/worktreeCreation` 与 `forkAssistant.targetCwd`（含 `baseRevision`/`baseLogEpoch`/`sessionId` 信封） | `schema/nibi-commands.json`、`kernel.rs` |
 | 反向请求 | 基线 19 个中只应答 2 个；W1-01/W1-02 已由路由器统一应答或显式拒绝（pending/超时/取消） | `src/reverse.rs`、`src/credentials.rs` |
 | 出站通知 | 基线只处理 storageState/frame；W0-08 已补 lifecycle/telemetry；W1-01 增加反向取消通知消费 | `kernel.rs`、`notifications.rs`、`reverse.rs` |
-| 测试 | 365 个 `#[test]`（362 active、3 ignored）+ fake-kernel 契约 7 项 | 各模块测试；无真实窗口 UI 状态/异步测试（W2-07 暂停前基础切片新增 http 3、share 9、data_sync 3，共 15 项，未接 UI；W2-06 新增 calendar 2、cron 3、schedule 5、automation 3、service 11、scheduler 2、reverse 1、UI 纯函数 4；W2-05 新增 dwf_sidecar 4、workflow_transcript 5、model/workflows/commands 各 1；W2-04 新增 plugin_security 6、mcp_trust 4、plugin_runtime 4、plugin_ui_bridge 3、extensions 5、kernel 1；W2-03 新增 extensions 5；W2-02 新增 settings_nav 7、network 5、settings 3；W2-01 新增 shortcuts 9、window_state 3、about 2、task_notifications 5、native_shell 6、menus 2，settings/task_index 扩断言；W1-12 起含 i18n 3 项、appearance 3 项、settings 6 项、data_root 5 项、theme 2 项；W1-11 起含 session_lifecycle 7 项、model 来源/缓存 2 项、kernel 订阅参数 1 项；W1-10 起含 files 8 项、documents 4 项、attachments/artifact 各 1 项及 git 3 项/git_checkpoint 2 项；W1-09 起含 terminal 10 项 + actions/terminal 链接高亮 1 项；W1-08 起含 worktree 6 项 + worktree_service 7 项；W1-07 起含 attachment_upload 5 项、prompt_history 3 项、model 推导 1 项；W1-06 起含 workspace 持久化 6 项、W1-04 起含 task_index 10 项、W1-03 起含 app_control 7 项、W1-05 起含 task_groups 2 项与项目/未读/自动归档/搜索用例） |
+| 测试 | 382 个 `#[test]`（379 active、3 ignored）+ fake-kernel 契约 7 项 | 各模块测试；无真实窗口 UI 状态/异步测试（W2-07 完成：http 3、share 10、data_sync 3、external_import 4、onboarding_record 5、project_sync 4、actions/share 1、actions/importing 2，共 32 项（暂停前 15 + 续作 17）；W2-06 新增 calendar 2、cron 3、schedule 5、automation 3、service 11、scheduler 2、reverse 1、UI 纯函数 4；W2-05 新增 dwf_sidecar 4、workflow_transcript 5、model/workflows/commands 各 1；W2-04 新增 plugin_security 6、mcp_trust 4、plugin_runtime 4、plugin_ui_bridge 3、extensions 5、kernel 1；W2-03 新增 extensions 5；W2-02 新增 settings_nav 7、network 5、settings 3；W2-01 新增 shortcuts 9、window_state 3、about 2、task_notifications 5、native_shell 6、menus 2，settings/task_index 扩断言；W1-12 起含 i18n 3 项、appearance 3 项、settings 6 项、data_root 5 项、theme 2 项；W1-11 起含 session_lifecycle 7 项、model 来源/缓存 2 项、kernel 订阅参数 1 项；W1-10 起含 files 8 项、documents 4 项、attachments/artifact 各 1 项及 git 3 项/git_checkpoint 2 项；W1-09 起含 terminal 10 项 + actions/terminal 链接高亮 1 项；W1-08 起含 worktree 6 项 + worktree_service 7 项；W1-07 起含 attachment_upload 5 项、prompt_history 3 项、model 推导 1 项；W1-06 起含 workspace 持久化 6 项、W1-04 起含 task_index 10 项、W1-03 起含 app_control 7 项、W1-05 起含 task_groups 2 项与项目/未读/自动归档/搜索用例） |
 | CI | 基线仅 Windows；W0-11 已扩为 Windows/macOS/Linux `fmt/clippy/test/build --locked` + supply-chain（cargo deny/audit、test-support 门禁），path filter 纳入内核协议/共享契约 | `.github/workflows/gpui-desktop.yml` |
 | 原生壳 | W2-01 已落 Windows 托盘/关闭到托盘/任务栏角标/通知与声音/应用菜单/25 条快捷键与录制/窗口尺寸缩放/keep awake/关于；多窗口、macOS Dock/Linux 角标、Linux 托盘宿主、自动更新器仍待后续 | `native_shell.rs`、`shortcuts.rs`、`window_state.rs`、`task_notifications.rs`、`app/menus.rs`；见 `docs/desktop/gpui-native-shell.md` |
-| 设置 | W2-02 已落 20 分区/5 组导航、搜索索引与跳转、代理/No Proxy/CA 子进程 env 注入、Windows 集成终端 Shell、更新/硬件加速兼容开关、窗口尺寸复位、两步引导；W2-03 已把插件/MCP/技能/命令/钩子/子代理/个性化/记忆 8 个分区落为本地扩展管理器（插件权限同意/审计/卸载恢复/本地市场安装升级、MCP CRUD、Skills/Commands/Subagents/Hooks/Memory/Output Styles/AGENTS.md CRUD）；W2-04 在插件/MCP 管理器补撤销与付费门禁展示、包 hash/运行时状态/敏感能力授权与撤销、重启运行时、UI 面板入口列表以及工作区 MCP trust 审核/撤销；W2-07/08/09/11/12 对应分区仍为占位/边界 | `settings_nav.rs`、`network.rs`、`app/settings_view.rs`、`app/actions/settings_integration.rs`；见 `docs/desktop/gpui-settings-system.md`、`docs/desktop/gpui-extension-management.md` |
+| 设置 | W2-02 已落 20 分区/5 组导航、搜索索引与跳转、代理/No Proxy/CA 子进程 env 注入、Windows 集成终端 Shell、更新/硬件加速兼容开关、窗口尺寸复位、两步引导；W2-03 已把插件/MCP/技能/命令/钩子/子代理/个性化/记忆 8 个分区落为本地扩展管理器（插件权限同意/审计/卸载恢复/本地市场安装升级、MCP CRUD、Skills/Commands/Subagents/Hooks/Memory/Output Styles/AGENTS.md CRUD）；W2-04 在插件/MCP 管理器补撤销与付费门禁展示、包 hash/运行时状态/敏感能力授权与撤销、重启运行时、UI 面板入口列表以及工作区 MCP trust 审核/撤销；W2-07 已将数据同步与项目分区落为真实 UI（六类归档导出/导入、项目云同步/冲突解决）并新增分享/外部导入浮层；W2-08/09/11/12 对应分区仍为占位/边界 | `settings_nav.rs`、`network.rs`、`app/settings_view.rs`、`app/actions/settings_integration.rs`；见 `docs/desktop/gpui-settings-system.md`、`docs/desktop/gpui-extension-management.md` |
 | Windows 形态 | W0-04 已落：release `windows_subsystem="windows"`、图标/版本/AUMID、所有子进程 `CREATE_NO_WINDOW` | `main.rs`、`build.rs`、`platform.rs`、`kernel.rs` |
 | 数据目录 | W0-02 已落：`ShellPaths` 统一 `NIBI_STORAGE_DIR`/`NIBI_DATA_BASE_DIR`/`NIBI_SETTINGS_DIR` 与旧 `setting.json.dataBaseDir` bootstrap 映射；主题/设置/任务索引/模型/账号/反向请求均接入 | `paths.rs`；见 `docs/desktop/gpui-shell-paths.md` |
 | 内核发现 | W0-03 已落：优先 exe 旁 `resources/rust-kernel/nibi-rs[.exe]`（macOS 查 `../Resources/rust-kernel`），开发回退源码树/PATH | `paths.rs`、`host/mod.rs` |
@@ -87,7 +87,7 @@
 ### 2.1 当前缺口与优先级（W2-06 后，2026-12-20）
 
 1. **P0 基线**：首轮审计的 Host 服务层、反向请求路由、任务索引/项目/分组/未读、Windows 形态、单实例/深链/退出清理、WebView2 可行性均已在 W0/W1 收口（证据见 §5 已勾选项与 §2 上表）。
-2. **当前 P1 缺口**：W2-07 分享/同步/导入（开发已暂停，仅落 `http.rs`/`share.rs`/`data_sync.rs` 基础切片，未接 UI）、W2-08 嵌入浏览器与设计模式、W2-09 CUA 与预装工具、W2-10 观测/反馈/存储/资源、W2-11 自动更新与打包、W2-12 多语言与外观深化。
+2. **当前 P1 缺口**：W2-08 嵌入浏览器与设计模式、W2-09 CUA 与预装工具、W2-10 观测/反馈/存储/资源、W2-11 自动更新与打包、W2-12 多语言与外观深化（W2-07 已完成，见 §5/§10）。
 3. **P2 缺口**：远程工作区（SSH/WSL/Docker/Source Server）、手机远控 Relay V2、Bot 渠道、云内容/场景、多窗口/性能遥测。
 4. **高风险决策**：WebView2 子 HWND 集成的 airspace/焦点约束（spike 已给结论，实现待 W2-08）；Node sidecar 过渡范围与零 Node 目标（W3-08）；数据目录/任务索引与旧桌面兼容；unsigned beta 下的更新信任。
 
@@ -131,7 +131,7 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 编号 | 服务组 | 范围与验收要点 | 状态 |
 |---|---|---|---|
 | H01 | Window Host 与服务装配 | 窗口级 Host façade、服务注册、事件总线、typed request/response | [ ] |
-| H02 | 服务通道全集 | file、media-preview、system、terminal、git、git-checkpoint、managed-worktrees、setting、credential、nibi-task、window-controller、nibi-agent、project、task-groups、remote-*、conversation-share、project-sync、file-watcher、oauth、provider-*、usage-stats、client-config/scenes、skills/mcp/plugin sync、plugins、subagents、commands、hooks、memory、output-style、bots、feedback、prompt-attachment-transfer、onboarding-record 等等价能力 | [ ] |
+| H02 | 服务通道全集 | file、media-preview、system、terminal、git、git-checkpoint、managed-worktrees、setting、credential、nibi-task、window-controller、nibi-agent、project、task-groups、remote-*、conversation-share、project-sync、file-watcher、oauth、provider-*、usage-stats、client-config/scenes、skills/mcp/plugin sync、plugins、subagents、commands、hooks、memory、output-style、bots、feedback、prompt-attachment-transfer、onboarding-record 等等价能力 | [~] |
 | H03 | V4/CLI 桥接与帧分发 | 进程管理/健康检查/重启、订阅/取消订阅、分片重组、rowsRange、ACK、CAS、断线重连、水位续传 | [~] |
 | H04 | 反向请求路由 | runtime prefs、reply language、subagents runtime config、provider runtime headers(+cancel)、browser list/execute、topic resource、bot reply、appControl 7 项、automation 5 项 | [~] |
 | H05 | session-control / appControl | 12 个 session-control + 4 个 app-control 工具语义、幂等 requestId/retryOf、权限 scope、pending map/timeout | [ ] |
@@ -142,7 +142,7 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | H10 | 终端 | PTY（Windows ConPTY + Unix PTY）、多 tab、resize、退出清理、工作区隔离、Shell 探测、链接、主题 | [x] |
 | H11 | 自动化调度 | Cron 规则、automation repo、调度循环、Run Now、20 上限事务、派发重试、目标 session、Bot 投递 | [x] |
 | H12 | 附件上传与传输 | begin/chunk/commit/abort、attachmentStat/previewSource、本地零拷贝、远端暂存、PDF 分页、进度/重试/并发 2 | [~] |
-| H13 | 会话分享 | 预检/发布/上传/权限/完整性/产物发现/内联图片/工具输出精简/`.nibi-share` 导入/继续对话/Web 落地页 | [ ] |
+| H13 | 会话分享 | 预检/发布/上传/权限/完整性/产物发现/内联图片/工具输出精简/`.nibi-share` 导入/继续对话/Web 落地页 | [x] |
 | H14 | Bot 服务 | 飞书/Lark、Telegram、微信、Webhook、群协作、topic、卡片、附件、自动化投递 | [ ] |
 | H15 | 远程工作区/Source Server | SSH/WSL/Docker/Source Server 连接、安装/升级/重装/停止、远端项目/会话/文件/终端/Git、重连、Provider Provisioning | [ ] |
 | H16 | R2 Server CLI/daemon | `nibi serve`、`--daemon`、supervisor/daemon、平台服务注册、崩溃退避、compat manifest、linux x64/arm64 | [ ] |
@@ -152,11 +152,11 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | H20 | 浏览器与 CUA | 嵌入浏览器 tabs/权限/站点权限/证书/视口/Chrome 数据/设计模式；CUA helper/权限 onboarding/PiP/操作横幅/后台输入 | [ ] |
 | H21 | 预装工具 | 检测/安装/更新/版本、Python/LibreOffice/PDF/转换、Windows entry shim、license 清单、数学建模插件识别 | [ ] |
 | H22 | 反馈/日志/诊断/遥测/资源/存储 | 反馈中心、日志导出/脱敏/保留、崩溃捕获、资源管理器、模型轨迹、存储全 catalog 扫描/清理；遥测仅 NIBI/空 | [~] |
-| H23 | 客户端配置/场景/云内容/云同步 | client-config、client-scenes、cloud-content、marketing-touch、onboarding、project-sync | [ ] |
+| H23 | 客户端配置/场景/云内容/云同步 | client-config、client-scenes、cloud-content、marketing-touch、onboarding、project-sync | [~] |
 | H24 | 后台进程监督与生命周期 | Host/CLI 崩溃恢复、退出屏障/关停阶段、worktree-creating blocker、数据库启动恢复、idle 回收、进程树回收 | [~] |
 
 > 状态含义：`[~]` 表示已有部分基础或仅限本地会话子集，不代表完整 H 服务已交付。
-> 状态更新到 W2-06（2026-12-20）：H06（W1-04/W1-05）与 H11（W2-06）已完整落地；H09/H10 已落地；W2-07 仅暂停前基础切片，H13 仍 `[ ]`；未列项以 §5 与各专项文档为准。
+> 状态更新到 W2-07（2026-12-20）：H06（W1-04/W1-05）与 H11（W2-06）已完整落地；H09/H10 已落地；H13 已落地；H19/H23/H02 随 W2-07 收口部分后仍为 `[~]`；未列项以 §5 与各专项文档为准。
 
 ---
 
@@ -235,14 +235,14 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | W2-04 | 插件沙箱与付费门禁 | 插件执行宿主/UI bridge/sampling/app tools、签名/撤销、License `plugins`、Rust/Node 双门禁、工作区信任 | W2-03 | [x] |
 | W2-05 | 动态工作流完整 | 会话内 DWF 作者/运行/呈现/transcript/通知、`/workflow` 真实执行、authoring 工具、debugger、Node DWF sidecar 监督 | W1-01 | [x] |
 | W2-06 | 自动化/Cron 完整 | 定时任务主视图、调度规则/时区/锚点、Run Now、编辑/历史/结算、20 上限、目标会话与 Bot 投递、调度器崩溃恢复 | W1-04/W1-01 | [x] |
-| W2-07 | 分享/同步/导入 | 会话分享创建/预检/上传/权限/完整性/Web 落地页/导入；项目云同步；六类数据同步；外部 Agent 导入；插件创建器；Onboarding Record | W1-01 | [ ] |
+| W2-07 | 分享/同步/导入 | 会话分享创建/预检/上传/权限/完整性/Web 落地页/导入；项目云同步；六类数据同步；外部 Agent 导入；插件创建器；Onboarding Record | W1-01 | [x] |
 | W2-08 | 嵌入浏览器与设计模式 | 基于 WebView2/等价方案实现 tabs、权限/站点权限/证书/视口、Chrome 数据导入、本地预览、下载保护、导出/PDF/截图、设计模式 | W0-12 | [ ] |
 | W2-09 | CUA 与预装工具 | CUA helper/权限 onboarding/PiP/操作横幅/后台输入/operation-event/子代理边界；预装工具检测/安装/更新/shim/license | W0-01/W0-12 | [ ] |
 | W2-10 | 观测/反馈/存储/资源 | 模型轨迹查看器、完整诊断、资源管理器、存储全 catalog 扫描/清理、反馈中心（草稿/列表/评论/附件/日志/设备快照）、日志导出/保留/脱敏 | W0-07 | [ ] |
 | W2-11 | 自动更新与打包流程 | manifest/stable-preview/跳过/下载安装/强制更新/LKG/发布后说明/Windows 交接；NSIS/AppImage/deb/rpm/pacman 配置；自动更新状态机 | W0-03/05/06 | [ ] |
 | W2-12 | 多语言与外观深化 | ja/ko/ru/es/pt/hi/id/tr 懒加载与回退；快捷键录制/系统缩放；系统外观跟随/减少动效/高对比；菜单/托盘/通知本地化 | W1-12 | [ ] |
 
-> **W2-07 状态（2026-12-20）**：开发已暂停，计划状态仍为 `[ ]`。已落未接 UI 的基础切片：`src/http.rs`（curl 传输）、`src/share.rs`（分享契约/公共投影/完整性/导入 staging 引擎）、`src/data_sync.rs`（六类数据同步归档引擎）；尚未完成：项目云同步、外部 Agent 导入、插件创建器、Onboarding Record、分享/同步/导入 UI 与深链/设置分区/i18n。继续时从上述切片接续，不得把 W2-07 勾为完成。
+> **W2-07 状态（2026-12-20）**：已完成并勾选 `[x]`。落地：`src/http.rs`、`src/share.rs`（+V1 格式化器/完整 provenance/阶段进度）、`src/external_import.rs`、`src/onboarding_record.rs`、`src/project_sync.rs`、`src/app/actions/{share,data_sync,project_sync,importing,onboarding_identity}.rs`、`src/app/{share_view,import_view}.rs`；设置「数据同步」「项目」分区、顶栏分享与外部导入浮层、插件创建器入口、深链分享导入队列、引导记录完成/关闭/回填接线；内核补齐 Rust sharedContext 导入记录/attachments/attach 路径。边界：额外预览卡产物发现、Source Server 配对式数据同步、引导记录服务器上传与真实窗口/在线服务人工点验未在本轮完成，详见 `docs/desktop/gpui-share-sync-import.md`。
 
 **Phase 2 退出门禁 G2**
 
@@ -458,3 +458,4 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 2026-12-20 | W2-05 动态工作流完成（Host/协议面；内核 display/设置调整与打包资产见边界） | 新增 `dwf_sidecar.rs`（显式 `NIBI_DWF_ENGINE_CMD` 优先；解析 `NIBI_DWF_ENGINE_BUNDLE`/随包 `resources/nibi/nibi.cjs`/源码树 `apps/nibi-cli/packages/cli/dist/nibi.cjs` 与 `NIBI_NODE_BINARY`/随包 `node-runtime`/PATH `node`，向 `nibi-rs app-server` 子进程注入 `NIBI_DWF_ENGINE_CMD` 与 `NIBI_BUNDLED_SKILLS_DIR`；缺组合时降级并记日志；sidecar 进程由内核读取循环与 `Process::drop` 监督回收）、`workflow_transcript.rs`（V4 工作流行渲染：terminal/escalation/hole/stall/`workflowBlocked` 通知、`workflowLaunch` 启动与 `amend` 设置调整、10 个作者/观察工具卡入参与 `display` 诊断/因果图摘要、工作流权限确认窗结构化说明；长文本与列表有界截断）；`model.rs` 接入 `render_row_markdown` 并实现 `workflowRun.updated`/`workflowRun.removed` 增量（revision 取 max、完整 header 才出生、header→删除→upsert、不自行裁剪）；`workflows.rs` 增 `parse_live_workflow_debugger`/状态与停止原因标签，`app/state.rs`+`actions/workflows.rs`+`render.rs` 增运行卡片「调试」开关与实时调试器（状态/用量/并发/模型/谱系、阶段与轮次、待答问题、留白、子代理、步骤、报告/产物计数）及待答/待补全徽标；`commands.rs` 钉住 `/workflow` 目录呈现与内核透传。边界：Rust 内核 `workflow_authoring.rs` 仍只消费 `author/prepare` 的 `{ok,input,gate}`/`author/execute` 的 `{ok,content,isError}` 且 `ToolOutput.display` 为 `Null`、权限请求不带归一化入参/`display`/`adjustable_settings`，确认窗设置调整与 `workflowRefine` 需内核补齐；完成卡以通知行摘要呈现而非回合尾独立四格卡；通知行不随投影活翻转；旧 `zcode.dev/workflow/*` 未实现；正式包 Node/`nibi.cjs` 资产归 W2-11、零 Node 归 W3-08；真实窗口未人工点验（AC-P1-05 部分通过）；见 `docs/desktop/gpui-dynamic-workflow.md`；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked` 通过（316 passed / 3 ignored；fake-kernel 7 passed）；无依赖变更 |
 | 2026-12-20 | W2-06 自动化/Cron 完成（Host/协议面；远程 Host 与 Bot 实际投递见边界） | 新增 `src/automation/calendar.rs`（本地时区/日历 FFI，Windows `SystemTimeToTzSpecificLocalTime`/`TzSpecificLocalTimeToSystemTime` 与 Unix libc `localtime_r`/`mktime`）、`cron.rs`（5 段 cron 解析/下一与前触发/一次性固定日历识别/`*/N` 分钟间隔推断）、`schedule.rs`（六单位 scheduleRule、锚点推进、月度 ≤1200、2/29 与溢出跳过、carrier 1..200 互斥、相对延迟、一次性 60s grace/30min 陈旧窗口）、`mod.rs`（AutomationRecord 协议投影、模型/模式/Bot 校验、create/update 协议解析、runId 解析/生成）、`service.rs`（`tasks-index.sqlite` 上 CRUD/20 上限 `AUTOMATION_CREATE_LIMIT_REACHED`/更新生命周期/restart 仅 failed/runNow 单飞/claim_due/claim_manual_runs/心跳与 10min stale 回收/misfire skipped/30s 指数退避上限 15min 最多 5 次/派发成功失败结算/模型冻结与损坏错误/任务 `cronAutomationId` 绑定与 `nibi-default-group-cron` 分组/终态按 `lastActivityAt >= run.updated_at` 守卫结算）；新增 `src/automation_scheduler.rs`（`nibi-automation-scheduler` 线程 20s 轮询 + wake，无内核跳过认领，`ensureReady`/`createSession` + `sendText` 派发透传 `automationId`/`botDeliveryTarget`/`toolDisallowlist`/`mode`/`planEnabled`/`modelSelection`，dispose 释放在途认领）；`reverse.rs`/`host/mod.rs`/`kernel.rs` 接入真实 `automation/*` 服务、`SendTextExtras` 新增字段与 `spawn_with_dispatcher_and_router`；`app/state.rs` + `app/actions/automations.rs` + `app/automations_view.rs` + `app/actions/kernel.rs`/`session.rs`/`render.rs` + `i18n.rs` 增自动化入口、列表筛选/卡片、创建编辑表单、历史、Run Now/暂停继续/重启/删除、5 秒静默刷新与终态回写。边界：无远程 Host 路由、Bot 实际回推归 W3-04、跟随默认模型不冻结、调度器为进程内线程、目标会话/Bot 字段编辑页只读、真实窗口未人工点验；AC-P1-06 通过（Host/协议面）；见 `docs/desktop/gpui-automations.md`；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked` 通过（347 passed / 3 ignored；fake-kernel 7 passed）；无依赖变更 |
 | 2026-12-20 | W2-07 暂停并收口基础切片 | 按运营者要求暂停 W2-07 开发，先整理工作区、审计文档与记忆；W2-07 仅落 `http.rs`（curl 传输与凭据只走 stdin 配置）、`share.rs`（会话分享契约/公共投影/RFC8785 风格 canonical JSON 完整性/发布与导入 staging）、`data_sync.rs`（六类数据同步归档导出/导入、createOnly/overwrite 冲突与保留目标端覆盖状态/插件 data）；三模块单测 15 项通过（http 3、share 9、data_sync 3），尚未接 UI/动作/深链，未完成项目云同步、外部导入、插件创建器、Onboarding Record；计划 W2-07 仍为 `[ ]`；同步修正计划审计快照与 W2-04/设置文档漂移；顺带拆开 `src/logging.rs` PEM 测试夹具字面量使 `check-public-repo.mjs` 通过（17822 文件）；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked` 通过（362 passed / 3 ignored；fake-kernel 7 passed）；无依赖变更 |
+| 2026-12-20 | W2-07 分享/同步/导入完成 | 新增 `external_import.rs`（16 Agent Skills/Commands/Plugins + 12 类 MCP 来源发现、复制/软链/Windows junction、配置原子合并与回滚）、`onboarding_record.rs`（record v2/deviceMid/认领/shouldOnboard/设置回填/偏好回写/本机任务证据）、`project_sync.rs`（manifest/50MiB 扫描/409 冲突草稿/拉取备份/逐文件选边）、`app/actions/{share,data_sync,project_sync,importing,onboarding_identity}.rs` 与 `app/{share_view,import_view}.rs`；`share.rs` 补 V1 格式化器、V1 provenance/contextId/markdownSha256/installedArtifacts、canonical `/cn/share/` 与带进度发布；内核补 `SharedContextAttach`/`AttachSharedContext`、`create_session_with_shared_context`、`context_refs` attach、`v4/shared_context_import` 记录与 hydrate；设置新增数据同步/项目分区、顶栏分享与外部导入、插件创建器、深链分享导入队列、引导记录与主动建议/记忆回写；页面与 i18n 键补齐；边界：额外预览卡产物发现、Source Server 配对式数据同步、上传服务器与真实窗口/在线服务人工点验未完成；见 `docs/desktop/gpui-share-sync-import.md`；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked` 通过（379 passed / 3 ignored；fake-kernel 7 passed）；内核定向测试 runtime shared_context 4、protocol legacy_session 20、commands 42、node-store hydrate 5 通过；无依赖变更 |

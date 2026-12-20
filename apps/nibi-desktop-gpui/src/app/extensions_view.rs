@@ -3,6 +3,7 @@
 
 use crate::app::*;
 use crate::extensions::{ExtensionKind, ExtensionScope};
+use crate::external_import::ImportCategory;
 use gpui_kit::component::StyledExt as _;
 
 impl NibiDesktopApp {
@@ -148,13 +149,36 @@ impl NibiDesktopApp {
     fn render_plugin_manager(&self, palette: theme::Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut children = self.extension_banner(palette);
         let snapshot = &self.extension_snapshot;
-        let header_extra = Button::new("extensions-open-resource-panel")
-            .secondary()
-            .compact()
-            .label("会话资源面板")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.open_resource_panel_from_settings(cx);
-            }))
+        let header_extra = h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("plugin-external-import")
+                    .secondary()
+                    .compact()
+                    .label("外部导入")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_external_import(ImportCategory::Plugins, cx);
+                    })),
+            )
+            .child(
+                Button::new("plugin-creator-start")
+                    .secondary()
+                    .compact()
+                    .label("创建插件")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.start_plugin_creator(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("extensions-open-resource-panel")
+                    .secondary()
+                    .compact()
+                    .label("会话资源面板")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_resource_panel_from_settings(cx);
+                    })),
+            )
             .into_any_element();
         children.insert(
             0,
@@ -813,13 +837,27 @@ impl NibiDesktopApp {
 
     fn render_mcp_manager(&self, palette: theme::Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut children = self.extension_banner(palette);
-        let connect_button = Button::new("extensions-mcp-connect")
-            .secondary()
-            .compact()
-            .label("连接并刷新 MCP 状态")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.refresh_resources(true, cx);
-            }))
+        let connect_button = h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("mcp-external-import")
+                    .secondary()
+                    .compact()
+                    .label("外部导入")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_external_import(ImportCategory::McpServers, cx);
+                    })),
+            )
+            .child(
+                Button::new("extensions-mcp-connect")
+                    .secondary()
+                    .compact()
+                    .label("连接并刷新 MCP 状态")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh_resources(true, cx);
+                    })),
+            )
             .into_any_element();
         children.insert(
             0,
@@ -1126,7 +1164,30 @@ impl NibiDesktopApp {
                 palette,
                 "技能",
                 "在用户/工作区 .nibi/skills 目录创建、编辑、启停与删除技能；插件技能由插件管理。",
-                None,
+                Some(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("skill-external-import")
+                                .secondary()
+                                .compact()
+                                .label("外部导入")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_external_import(ImportCategory::Skills, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("skill-plugin-creator")
+                                .secondary()
+                                .compact()
+                                .label("创建插件")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.start_plugin_creator(window, cx);
+                                })),
+                        )
+                        .into_any_element(),
+                ),
                 cx,
             ),
         );
@@ -1338,7 +1399,16 @@ impl NibiDesktopApp {
                 palette,
                 "命令",
                 "在用户/工作区 .nibi/commands 目录创建、编辑、启停与删除 Markdown 斜杠命令。",
-                None,
+                Some(
+                    Button::new("command-external-import")
+                        .secondary()
+                        .compact()
+                        .label("外部导入")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_external_import(ImportCategory::Commands, cx);
+                        }))
+                        .into_any_element(),
+                ),
                 cx,
             ),
         );

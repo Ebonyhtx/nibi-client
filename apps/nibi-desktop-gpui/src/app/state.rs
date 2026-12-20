@@ -263,8 +263,65 @@ pub struct NibiDesktopApp {
     pub(super) pending_oauth_callback: Option<String>,
     #[allow(dead_code, reason = "支付回调路由暂存：会员购买接入后消费")]
     pub(super) pending_payment_callback: Option<String>,
-    #[allow(dead_code, reason = "分享导入队列：分享模块接入后消费")]
+    /// 深链收到的分享导入码队列（内核就绪 / 空闲时消费）。
     pub(super) pending_share_imports: Vec<String>,
+    // ── W2-07：会话分享发布与导入 ──
+    pub(super) share_panel_open: bool,
+    pub(super) share_turns: Vec<ShareTurnChoice>,
+    pub(super) share_selected_turns: BTreeSet<String>,
+    pub(super) share_access_mode: crate::share::AccessMode,
+    pub(super) share_busy: bool,
+    pub(super) share_phase: Option<String>,
+    pub(super) share_error: Option<String>,
+    pub(super) share_notice: Option<String>,
+    pub(super) share_result: Option<crate::share::ShareRecord>,
+    pub(super) share_capabilities: Option<crate::share::ShareCapabilities>,
+    pub(super) share_title_input: Entity<TextareaState>,
+    pub(super) share_import_code_input: Entity<TextareaState>,
+    pub(super) share_import_busy: bool,
+    pub(super) share_import_error: Option<String>,
+    pub(super) share_import_notice: Option<String>,
+    // ── W2-07：外部 Agent 导入 ──
+    pub(super) external_import_open: bool,
+    pub(super) external_import_category: crate::external_import::ImportCategory,
+    pub(super) external_import_result: Option<crate::external_import::DiscoveryResult>,
+    pub(super) external_import_selected: BTreeSet<String>,
+    pub(super) external_import_target_scope: Option<crate::external_import::ImportScope>,
+    pub(super) external_import_mode: crate::external_import::ImportMode,
+    pub(super) external_import_busy: bool,
+    pub(super) external_import_error: Option<String>,
+    pub(super) external_import_summary: Option<crate::external_import::ImportSummary>,
+    // ── W2-07：六类数据同步 ──
+    pub(super) data_sync_categories: BTreeSet<crate::data_sync::SyncCategory>,
+    pub(super) data_sync_mode: crate::data_sync::ImportMode,
+    pub(super) data_sync_busy: bool,
+    pub(super) data_sync_error: Option<String>,
+    pub(super) data_sync_notice: Option<String>,
+    pub(super) data_sync_export: Option<crate::data_sync::ExportSummary>,
+    pub(super) data_sync_import: Option<crate::data_sync::ImportSummary>,
+    // ── W2-07：项目云同步 ──
+    pub(super) project_sync_logged_in: bool,
+    pub(super) project_sync_loading: bool,
+    pub(super) project_sync_action: Option<String>,
+    pub(super) project_sync_error: Option<String>,
+    pub(super) project_sync_notice: Option<String>,
+    pub(super) project_sync_projects: Vec<crate::project_sync::ProjectSummary>,
+    pub(super) project_sync_selected: Option<String>,
+    pub(super) project_sync_status: Option<crate::project_sync::ProjectStatus>,
+    pub(super) project_sync_manifest: Option<crate::project_sync::ProjectManifest>,
+    pub(super) project_sync_conflicts: Vec<crate::project_sync::MergeConflictDetail>,
+    pub(super) project_sync_conflict_revision: Option<u64>,
+    pub(super) project_sync_conflict_project: Option<String>,
+    pub(super) project_sync_conflict_choices: BTreeMap<String, String>,
+    pub(super) project_sync_name_input: Entity<TextareaState>,
+    pub(super) project_sync_join_input: Entity<TextareaState>,
+    pub(super) project_sync_message_input: Entity<TextareaState>,
+    // ── W2-07：Onboarding Record ──
+    pub(super) onboarding_occupation: Option<String>,
+    pub(super) onboarding_memory_enabled: bool,
+    pub(super) onboarding_proactive_suggestions_enabled: bool,
+    pub(super) onboarding_record_user_id: Option<String>,
+    pub(super) onboarding_record_notice: Option<String>,
     pub(super) sessions: Vec<SessionSummary>,
     pub(super) session_filter: SessionFilter,
     pub(super) task_index: TaskIndex,
@@ -651,6 +708,31 @@ impl NibiDesktopApp {
                 .placeholder("本地市场目录或 marketplace.json 路径…")
                 .auto_grow(1, 2)
         });
+        let share_title_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("分享标题（留空使用当前会话标题）…")
+                .auto_grow(1, 1)
+        });
+        let share_import_code_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("粘贴分享链接或分享码…")
+                .auto_grow(1, 1)
+        });
+        let project_sync_name_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("新项目名称…")
+                .auto_grow(1, 1)
+        });
+        let project_sync_join_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("邀请码…")
+                .auto_grow(1, 1)
+        });
+        let project_sync_message_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("版本说明（可选）…")
+                .auto_grow(1, 1)
+        });
         let conversation = cx.new(|cx| TextViewState::markdown("正在连接 Rust 内核…", cx));
         let plan_detail = cx.new(|cx| TextViewState::markdown("", cx));
         let file_editor = cx.new(|cx| {
@@ -910,6 +992,21 @@ impl NibiDesktopApp {
             settings_snapshot.close_to_tray_linux_migration_initialized = true;
         }
         let locale = settings_snapshot.resolved_locale();
+        // Onboarding Record（H02）：NIBI 不做首启问卷（旧桌面 NIBI_ONBOARDING_DISABLED=true），
+        // 判定链路保留：认领匿名记录 → shouldOnboard 落盘决策；失败保守不打扰，不阻塞启动。
+        let onboarding_record_user_id = account::current_user_id();
+        let _ = crate::onboarding_record::claim_anonymous_now(onboarding_record_user_id.as_deref());
+        let _ = crate::onboarding_record::should_onboard_now(onboarding_record_user_id.as_deref());
+        let latest_onboarding =
+            crate::onboarding_record::get_latest_entry_now(onboarding_record_user_id.as_deref());
+        let onboarding_occupation = latest_onboarding
+            .as_ref()
+            .and_then(|entry| entry.occupation.clone())
+            .or_else(|| settings_snapshot.onboarding_occupation.clone())
+            .or_else(|| Some("developer".to_owned()));
+        let onboarding_memory_enabled = settings_snapshot.memory_enabled;
+        let onboarding_proactive_suggestions_enabled =
+            settings_snapshot.proactive_suggestions_enabled;
         let settings_section = settings_snapshot
             .last_settings_section
             .as_deref()
@@ -1189,6 +1286,58 @@ impl NibiDesktopApp {
             pending_oauth_callback: None,
             pending_payment_callback: None,
             pending_share_imports: Vec::new(),
+            share_panel_open: false,
+            share_turns: Vec::new(),
+            share_selected_turns: BTreeSet::new(),
+            share_access_mode: crate::share::AccessMode::Private,
+            share_busy: false,
+            share_phase: None,
+            share_error: None,
+            share_notice: None,
+            share_result: None,
+            share_capabilities: None,
+            share_title_input,
+            share_import_code_input,
+            share_import_busy: false,
+            share_import_error: None,
+            share_import_notice: None,
+            external_import_open: false,
+            external_import_category: crate::external_import::ImportCategory::Skills,
+            external_import_result: None,
+            external_import_selected: BTreeSet::new(),
+            external_import_target_scope: None,
+            external_import_mode: crate::external_import::ImportMode::Copy,
+            external_import_busy: false,
+            external_import_error: None,
+            external_import_summary: None,
+            data_sync_categories: crate::data_sync::SyncCategory::ALL.into_iter().collect(),
+            data_sync_mode: crate::data_sync::ImportMode::CreateOnly,
+            data_sync_busy: false,
+            data_sync_error: None,
+            data_sync_notice: None,
+            data_sync_export: None,
+            data_sync_import: None,
+            project_sync_logged_in: false,
+            project_sync_loading: false,
+            project_sync_action: None,
+            project_sync_error: None,
+            project_sync_notice: None,
+            project_sync_projects: Vec::new(),
+            project_sync_selected: None,
+            project_sync_status: None,
+            project_sync_manifest: None,
+            project_sync_conflicts: Vec::new(),
+            project_sync_conflict_revision: None,
+            project_sync_conflict_project: None,
+            project_sync_conflict_choices: BTreeMap::new(),
+            project_sync_name_input,
+            project_sync_join_input,
+            project_sync_message_input,
+            onboarding_occupation,
+            onboarding_memory_enabled,
+            onboarding_proactive_suggestions_enabled,
+            onboarding_record_user_id,
+            onboarding_record_notice: None,
             sessions: Vec::new(),
             session_filter: SessionFilter::All,
             task_index,

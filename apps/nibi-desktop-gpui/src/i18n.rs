@@ -846,6 +846,15 @@ pub const ZH_CN: &[(&str, &str)] = &[
     ("onboarding.summary_notifications", "任务通知：{state}"),
     ("onboarding.summary_keep_awake", "保持唤醒：{state}"),
     ("onboarding.summary_close_to_tray", "关闭到托盘：{state}"),
+    ("onboarding.occupation_label", "职业/角色：{value}"),
+    ("onboarding.memory_label", "记忆：{state}"),
+    ("onboarding.proactive_label", "主动建议：{state}"),
+    ("settings.proactiveSuggestions", "主动任务推荐"),
+    (
+        "settings.proactiveSuggestionsDescription",
+        "在办公界面模式下根据当前上下文主动推荐可执行的任务（手动修改会同步回写引导记录）。",
+    ),
+    ("settings.proactive_suggestions", "主动建议：{state}"),
 ];
 
 pub const EN_US: &[(&str, &str)] = &[
@@ -1560,6 +1569,24 @@ pub const EN_US: &[(&str, &str)] = &[
     ),
     ("onboarding.summary_keep_awake", "Keep awake: {state}"),
     ("onboarding.summary_close_to_tray", "Close to tray: {state}"),
+    ("onboarding.occupation_label", "Occupation: {value}"),
+    ("onboarding.memory_label", "Memory: {state}"),
+    (
+        "onboarding.proactive_label",
+        "Proactive suggestions: {state}",
+    ),
+    (
+        "settings.proactiveSuggestions",
+        "Proactive task suggestions",
+    ),
+    (
+        "settings.proactiveSuggestionsDescription",
+        "Suggest actionable tasks from the current context in office mode (changes are written back to the onboarding record).",
+    ),
+    (
+        "settings.proactive_suggestions",
+        "Proactive suggestions: {state}",
+    ),
 ];
 
 #[cfg(test)]

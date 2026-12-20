@@ -88,6 +88,7 @@ impl NibiDesktopApp {
                         self.pending_share_imports.push(code.clone());
                     }
                     self.status_notice = Some(format!("已收到分享导入请求（{code}）。"));
+                    self.consume_pending_share_imports(cx);
                     cx.notify();
                 }
                 None => {
