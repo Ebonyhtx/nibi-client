@@ -624,6 +624,7 @@ impl NibiDesktopApp {
         if self.draft_mode {
             return;
         }
+        self.unread_tracker.user_toggled_unread(&session_id);
         if let Some(expected) = self.task_index.unread_at(&session_id) {
             match self
                 .task_index
@@ -832,7 +833,9 @@ impl NibiDesktopApp {
         let Some(session_id) = self.selected_session.clone() else {
             return;
         };
-        let markdown = self.conversation_state.markdown_text();
+        let markdown = self
+            .conversation_state
+            .markdown_text_with_sessions(&self.sessions);
         let text: String = markdown.chars().take(SEARCHABLE_TEXT_LIMIT).collect();
         if let Err(error) = self.task_index.set_searchable_text(&session_id, &text) {
             crate::logging::warn("task-search", &format!("更新搜索正文失败：{error}"));

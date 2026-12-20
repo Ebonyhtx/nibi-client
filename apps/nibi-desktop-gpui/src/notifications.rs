@@ -54,6 +54,14 @@ impl LifecycleSnapshot {
         self.state == "faulted"
     }
 
+    pub fn is_ready(&self) -> bool {
+        self.state == "ready"
+    }
+
+    pub fn is_unloaded(&self) -> bool {
+        self.state == "unloaded"
+    }
+
     pub fn label(&self) -> String {
         let mut label = format!(
             "{} · gen {} · rev {}",
@@ -166,6 +174,8 @@ mod tests {
         }))
         .expect("ready");
         assert!(!ready.is_faulted());
+        assert!(ready.is_ready());
+        assert!(!ready.is_unloaded());
         assert_eq!(ready.last_error, None);
 
         assert!(LifecycleSnapshot::parse(&json!({"state": "ready"})).is_none());

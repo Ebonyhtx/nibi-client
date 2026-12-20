@@ -215,6 +215,11 @@ pub struct NibiDesktopApp {
     pub(super) conversation_subscription: Option<ConversationSubscription>,
     pub(super) resync_in_flight: bool,
     pub(super) session_lifecycle: Option<LifecycleSnapshot>,
+    pub(super) session_lifecycle_loading: bool,
+    pub(super) resume_watermark: Option<crate::session_lifecycle::ResumeWatermark>,
+    pub(super) unread_tracker: crate::session_lifecycle::SessionUnreadTracker,
+    pub(super) window_active: bool,
+    pub(super) window_visible: bool,
     pub(super) telemetry_notices: VecDeque<TelemetryNotice>,
     pub(super) window_handle: AnyWindowHandle,
     #[allow(dead_code, reason = "主实例单实例锁与 IPC 端点守卫：保持到窗口销毁")]
@@ -551,6 +556,17 @@ impl NibiDesktopApp {
             this.shutdown_for_quit();
             async {}
         });
+        let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
+            this.handle_window_state_changed(window.is_window_active(), window.is_visible(), cx);
+        });
+        let visibility_subscription =
+            cx.observe_window_visibility(window, |this, _, window, cx| {
+                this.handle_window_state_changed(
+                    window.is_window_active(),
+                    window.is_visible(),
+                    cx,
+                );
+            });
 
         let mut requested_workspace = match pending_launch.route() {
             Some(LaunchRoute::OpenWorkspace(path)) => Some(PathBuf::from(path)),
@@ -629,6 +645,8 @@ impl NibiDesktopApp {
         let terminal_bottom_bounds = Rc::new(Cell::new(None));
         let terminal_side_bounds = Rc::new(Cell::new(None));
         let initial_file_dir = workspace.clone();
+        let window_active = window.is_window_active();
+        let window_visible = window.is_visible();
         let mut app = Self {
             workspace,
             workspaces,
@@ -838,6 +856,14 @@ impl NibiDesktopApp {
             conversation_subscription: None,
             resync_in_flight: false,
             session_lifecycle: None,
+            session_lifecycle_loading: false,
+            resume_watermark: None,
+            unread_tracker: crate::session_lifecycle::SessionUnreadTracker::new(
+                window_active,
+                window_visible,
+            ),
+            window_active,
+            window_visible,
             telemetry_notices: VecDeque::new(),
             window_handle: window.window_handle(),
             launch_guard,
@@ -984,6 +1010,8 @@ impl NibiDesktopApp {
                 file_search_subscription,
                 file_rename_subscription,
                 quit_subscription,
+                activation_subscription,
+                visibility_subscription,
             ],
         };
         app.ensure_countdown_timer(cx);

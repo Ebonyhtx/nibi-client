@@ -103,7 +103,11 @@ impl NibiDesktopApp {
 
     pub(in crate::app) fn refresh_markdown(&mut self, cx: &mut Context<Self>) {
         let conversation = self.conversation.clone();
-        let markdown = files::linkify_file_references(&self.conversation_state.markdown_text());
+        let markdown = files::linkify_file_references(
+            &self
+                .conversation_state
+                .markdown_text_with_sessions(&self.sessions),
+        );
         conversation.update(cx, |state, cx| state.set_text(&markdown, cx));
     }
 

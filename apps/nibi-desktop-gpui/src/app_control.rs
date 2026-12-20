@@ -831,6 +831,7 @@ mod tests {
             phase: "idle".to_owned(),
             pending_kind: None,
             pending_tool: None,
+            has_background_work: false,
             last_activity_at: 100,
         }
     }

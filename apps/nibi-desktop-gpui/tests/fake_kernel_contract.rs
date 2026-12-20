@@ -57,6 +57,10 @@ fn main() -> ExitCode {
             "worktree_contract_capabilities_release_and_command_query",
             worktree_contract_capabilities_release_and_command_query,
         ),
+        (
+            "lifecycle_get_state_ensure_ready_stop_and_restart_contract",
+            lifecycle_get_state_ensure_ready_stop_and_restart_contract,
+        ),
     ];
     let mut failures = 0usize;
     for (name, test) in tests {
@@ -603,6 +607,72 @@ fn worktree_contract_capabilities_release_and_command_query() {
     }
 }
 
+fn lifecycle_get_state_ensure_ready_stop_and_restart_contract() {
+    let workspace = temp_workspace("lifecycle", json!({"scenario": "basic"}));
+    let binary = std::env::current_exe().expect("current exe");
+    let client = KernelClient::spawn_with_binary(&binary, &workspace).expect("spawn fake kernel");
+
+    let snapshot = client
+        .session_lifecycle_state("s1")
+        .expect("getState snapshot");
+    assert_eq!(snapshot.session_id, "s1");
+    assert_eq!(snapshot.state, "ready");
+    assert_eq!(snapshot.generation, 1);
+    assert_eq!(snapshot.revision, 2);
+    assert_eq!(snapshot.last_error, None);
+    assert!(snapshot.is_ready());
+
+    let missing = client
+        .session_lifecycle_state("missing")
+        .expect_err("missing session must fail");
+    assert!(missing.contains("Session unavailable"), "{missing}");
+
+    client.ensure_session_ready("s1").expect("ensureReady");
+    client.stop_session_runtime("s1").expect("stop");
+    client.restart_session_lifecycle("s1").expect("restart");
+
+    let calls = client
+        .request("test/lifecycleCalls", json!({}))
+        .expect("lifecycle calls probe");
+    let calls = calls["calls"].as_array().expect("calls array");
+    let methods: Vec<&str> = calls
+        .iter()
+        .filter_map(|call| call["method"].as_str())
+        .collect();
+    assert_eq!(
+        methods,
+        vec![
+            "session/lifecycle/getState",
+            "session/lifecycle/getState",
+            "session/lifecycle/ensureReady",
+            "session/lifecycle/stop",
+            "session/lifecycle/restart",
+        ]
+    );
+    for (index, call) in calls.iter().enumerate() {
+        assert!(
+            call["params"].get("workspace").is_none(),
+            "lifecycle calls rely on persisted workspace: {call}"
+        );
+        let expected_id = if index == 1 { "missing" } else { "s1" };
+        assert_eq!(call["params"]["sessionId"], json!(expected_id));
+    }
+
+    client
+        .subscribe_conversation(&workspace, "s1", Some(("epoch-1", 42)))
+        .expect("subscribe with resume base");
+    let last_subscribe = client
+        .request("test/lastSubscribe", json!({}))
+        .expect("last subscribe probe");
+    assert_eq!(last_subscribe["topic"], json!("conversation/s1"));
+    assert_eq!(
+        last_subscribe["base"],
+        json!({"logEpoch": "epoch-1", "seq": 42})
+    );
+    client.shutdown();
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
 fn generate_text_timeout_cancel_and_graceful_shutdown() {
     let workspace = temp_workspace(
         "timeout",
@@ -817,6 +887,8 @@ struct FakeState {
     last_generate: Option<Value>,
     last_command: Option<Value>,
     last_release: Option<Value>,
+    last_subscribe: Option<Value>,
+    lifecycle_calls: Vec<Value>,
 }
 
 fn run_fake_kernel() {
@@ -833,6 +905,8 @@ fn run_fake_kernel() {
         last_generate: None,
         last_command: None,
         last_release: None,
+        last_subscribe: None,
+        lifecycle_calls: Vec::new(),
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -1061,7 +1135,47 @@ fn handle_fake_request(
                 state.last_release.clone().unwrap_or(Value::Null),
             );
         }
+        "test/lastSubscribe" => {
+            respond(
+                stdout,
+                id,
+                state.last_subscribe.clone().unwrap_or(Value::Null),
+            );
+        }
+        "test/lifecycleCalls" => {
+            respond(stdout, id, json!({"calls": state.lifecycle_calls}));
+        }
+        "session/lifecycle/getState" => {
+            state
+                .lifecycle_calls
+                .push(json!({"method": method, "params": params}));
+            let session_id = params["sessionId"].as_str().unwrap_or_default();
+            if session_id == "missing" {
+                respond_error(stdout, id, -32000, "Session unavailable: missing");
+            } else {
+                respond(
+                    stdout,
+                    id,
+                    json!({
+                        "sessionId": session_id,
+                        "state": "ready",
+                        "generation": 1,
+                        "revision": 2,
+                        "lastError": null
+                    }),
+                );
+            }
+        }
+        "session/lifecycle/ensureReady"
+        | "session/lifecycle/stop"
+        | "session/lifecycle/restart" => {
+            state
+                .lifecycle_calls
+                .push(json!({"method": method, "params": params}));
+            respond(stdout, id, json!({"completed": true}));
+        }
         "v4/conversation/subscribe" => {
+            state.last_subscribe = Some(params.clone());
             let topic = params["topic"].as_str().unwrap_or_default();
             if topic.starts_with("sessions-index/") {
                 respond(

@@ -31,6 +31,7 @@
 - [GPUI 原生壳受管 Worktree](desktop/gpui-worktree.md)：受管布局与 Git adapter、新任务/分叉创建与 `cwd`/`worktreeCreation`/`targetCwd`、失败重试/继续/放弃、面板/list/remove/prune/reaper、移除门禁、HostQuitBlocker、`worktree_root`
 - [GPUI 原生壳终端 PTY](desktop/gpui-terminal.md)：ConPTY/Unix PTY、Shell/CWD/环境探测、DSR 握手、底部多 tab 与侧栏终端、resize/输入/粘贴/复制/滚动、链接、四主题 ANSI 配色、工作区隔离/worktree 占用门禁
 - [GPUI 原生壳文件、Git 与预览深化](desktop/gpui-files-git-preview.md)：重命名/删除/搜索、512 KiB 文本与 PDF/DOCX/XLSX 文本抽取、图片/媒体信息卡、文件链接行号、Git 丢弃/推送/拉取/提交图/分支比较与 workspace 检查点
+- [GPUI 原生壳会话生命周期与订阅可靠性](desktop/gpui-session-lifecycle.md)：`session/lifecycle/getState|ensureReady|stop|restart`、激活前加载与 2 分钟 idle 回收、跨会话来源解析/跳转、未读联动（后台完成、前台离开补记与 CAS 自动清除）、重连 `logEpoch+seq` 水位续订
 - [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
 - [开发运行（Electron）](desktop/dev-runtime.md)
 - [可配置数据目录（Electron）](desktop/configurable-data-directory.md)

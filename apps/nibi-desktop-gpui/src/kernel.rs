@@ -21,9 +21,12 @@ use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::app_control::AppControlDispatcher;
 use crate::model::SessionSummary;
+use crate::notifications::LifecycleSnapshot;
 use crate::reverse::{Responder, ReverseResponse, ReverseRouter};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// 会话冷加载（`ensureReady`/`restart`）可能初始化会话级 MCP/插件，给足 60s。
+const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// `workspace/generateText`：内核自身 60s 超时 + 取消缓冲，必须长于普通请求的 30s。
 const GENERATE_TEXT_TIMEOUT: Duration = Duration::from_secs(75);
 /// 超时后尽力通知内核取消；必须是短超时，避免收尾阶段再次挂住。
@@ -437,17 +440,8 @@ impl KernelClient {
         session_id: &str,
         base: Option<(&str, u64)>,
     ) -> Result<SubscriptionAck, String> {
-        let mut params = json!({
-            "topic": format!("conversation/{session_id}"),
-            "connectionId": self.connection_id,
-            "clientMode": "desktop-continuous",
-            "workspace": workspace_ref(workspace),
-            "workflowRunDeltas": true,
-            "historyFirst": true,
-        });
-        if let Some((log_epoch, seq)) = base {
-            params["base"] = json!({"logEpoch": log_epoch, "seq": seq});
-        }
+        let params =
+            subscribe_conversation_params(workspace, session_id, &self.connection_id, base);
         let result = self.request("v4/conversation/subscribe", params)?;
         parse_subscription_ack(&result)
     }
@@ -1582,20 +1576,52 @@ impl KernelClient {
         Ok(text.to_owned())
     }
 
-    pub fn restart_session_lifecycle(
-        &self,
-        session_id: &str,
-        workspace: &Path,
-    ) -> Result<Value, String> {
+    /// `session/lifecycle/getState`：只读观察运行实例状态，不隐式启动。
+    pub fn session_lifecycle_state(&self, session_id: &str) -> Result<LifecycleSnapshot, String> {
         let value = self.request(
-            "session/lifecycle/restart",
-            json!({"sessionId": session_id, "workspace": workspace_ref(workspace)}),
+            "session/lifecycle/getState",
+            json!({"sessionId": session_id}),
         )?;
-        if value["completed"].as_bool() == Some(true) {
-            Ok(value)
-        } else {
-            Err(format!("重启会话返回异常：{value}"))
+        let snapshot = LifecycleSnapshot::parse(&value)
+            .ok_or_else(|| format!("会话生命周期响应无效：{value}"))?;
+        if snapshot.session_id != session_id {
+            return Err(format!(
+                "会话生命周期响应会话不匹配：期望 {session_id}，实际 {}",
+                snapshot.session_id
+            ));
         }
+        Ok(snapshot)
+    }
+
+    /// `session/lifecycle/ensureReady`：幂等加载运行实例（内核按持久记录定位 workspace，
+    /// 协议能力 `sessionLifecycleWorkspace=false`，不随请求携带 workspace）。
+    pub fn ensure_session_ready(&self, session_id: &str) -> Result<(), String> {
+        let value = self.request_with_timeout(
+            "session/lifecycle/ensureReady",
+            json!({"sessionId": session_id}),
+            LIFECYCLE_TIMEOUT,
+        )?;
+        expect_lifecycle_completed("加载会话运行实例", &value)
+    }
+
+    /// `session/lifecycle/stop`：幂等释放运行实例；不删持久会话与历史。
+    pub fn stop_session_runtime(&self, session_id: &str) -> Result<(), String> {
+        let value = self.request_with_timeout(
+            "session/lifecycle/stop",
+            json!({"sessionId": session_id}),
+            LIFECYCLE_TIMEOUT,
+        )?;
+        expect_lifecycle_completed("释放会话运行实例", &value)
+    }
+
+    /// `session/lifecycle/restart`：原子 stop → ensureReady。
+    pub fn restart_session_lifecycle(&self, session_id: &str) -> Result<(), String> {
+        let value = self.request_with_timeout(
+            "session/lifecycle/restart",
+            json!({"sessionId": session_id}),
+            LIFECYCLE_TIMEOUT,
+        )?;
+        expect_lifecycle_completed("重启会话", &value)
     }
 
     pub fn read_workspace_presentation(&self, workspace: &Path) -> Result<Value, String> {
@@ -2461,6 +2487,34 @@ impl RequestFailure {
     }
 }
 
+fn subscribe_conversation_params(
+    workspace: &Path,
+    session_id: &str,
+    connection_id: &str,
+    base: Option<(&str, u64)>,
+) -> Value {
+    let mut params = json!({
+        "topic": format!("conversation/{session_id}"),
+        "connectionId": connection_id,
+        "clientMode": "desktop-continuous",
+        "workspace": workspace_ref(workspace),
+        "workflowRunDeltas": true,
+        "historyFirst": true,
+    });
+    if let Some((log_epoch, seq)) = base {
+        params["base"] = json!({"logEpoch": log_epoch, "seq": seq});
+    }
+    params
+}
+
+fn expect_lifecycle_completed(action: &str, value: &Value) -> Result<(), String> {
+    if value["completed"].as_bool() == Some(true) {
+        Ok(())
+    } else {
+        Err(format!("{action}返回异常：{value}"))
+    }
+}
+
 fn parse_subscription_ack(result: &Value) -> Result<SubscriptionAck, String> {
     let ack = &result["ack"];
     let subscription_id = ack["subscriptionId"]
@@ -2663,6 +2717,22 @@ mod tests {
     #[test]
     fn crc32_matches_standard_check_value() {
         assert_eq!(crc32(b"123456789"), "cbf43926");
+    }
+
+    #[test]
+    fn subscribe_params_only_include_resume_base_when_supplied() {
+        let workspace = Path::new("C:/workspace");
+        let without_base = subscribe_conversation_params(workspace, "s1", "connection-1", None);
+        assert_eq!(without_base["topic"], json!("conversation/s1"));
+        assert_eq!(without_base["connectionId"], json!("connection-1"));
+        assert_eq!(without_base["clientMode"], json!("desktop-continuous"));
+        assert_eq!(without_base["historyFirst"], json!(true));
+        assert_eq!(without_base["workflowRunDeltas"], json!(true));
+        assert!(without_base.get("base").is_none());
+
+        let with_base =
+            subscribe_conversation_params(workspace, "s1", "connection-1", Some(("epoch-7", 91)));
+        assert_eq!(with_base["base"], json!({"logEpoch": "epoch-7", "seq": 91}));
     }
 
     #[test]

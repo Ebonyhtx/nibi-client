@@ -23,7 +23,8 @@ impl NibiDesktopApp {
         .detach();
     }
 
-    /// 订阅当前会话；已有水位（logEpoch + seq）时带 `base` 请求续传，否则内核回快照。
+    /// 订阅当前会话：先 `ensureReady` 幂等恢复运行实例，再以重连水位
+    /// （`logEpoch + seq`）或当前会话水位带 `base` 订阅续传，最后 `getState` 校准生命周期快照。
     pub(in crate::app) fn subscribe_session(&mut self, session_id: String, cx: &mut Context<Self>) {
         let Some(client) = self.kernel.clone() else {
             return;
@@ -40,13 +41,21 @@ impl NibiDesktopApp {
             })
             .ok()
             .flatten();
-        let base = {
-            let state = &self.conversation_state;
-            match state.log_epoch.as_deref().filter(|epoch| !epoch.is_empty()) {
-                Some(epoch) if state.seq > 0 => Some((epoch.to_owned(), state.seq)),
-                _ => None,
-            }
-        };
+        let base = self
+            .resume_watermark
+            .as_ref()
+            .and_then(|watermark| {
+                watermark
+                    .base_for(&session_id)
+                    .map(|(epoch, seq)| (epoch.to_owned(), seq))
+            })
+            .or_else(|| {
+                let state = &self.conversation_state;
+                match state.log_epoch.as_deref().filter(|epoch| !epoch.is_empty()) {
+                    Some(epoch) if state.seq > 0 => Some((epoch.to_owned(), state.seq)),
+                    _ => None,
+                }
+            });
         cx.spawn(async move |this, cx| {
             let subscribe_workspace = workspace.clone();
             let subscribe_session = session_id.clone();
@@ -57,11 +66,16 @@ impl NibiDesktopApp {
                 .spawn(async move {
                     let base_ref = base.as_ref().map(|(epoch, seq)| (epoch.as_str(), *seq));
                     gate_service.run_guarded_session_operation(&gate_session, gate_cwd, || {
-                        client_for_subscribe.subscribe_conversation(
+                        client_for_subscribe.ensure_session_ready(&subscribe_session)?;
+                        let ack = client_for_subscribe.subscribe_conversation(
                             &subscribe_workspace,
                             &subscribe_session,
                             base_ref,
-                        )
+                        )?;
+                        let lifecycle = client_for_subscribe
+                            .session_lifecycle_state(&subscribe_session)
+                            .ok();
+                        Ok::<_, String>((ack, lifecycle))
                     })
                 })
                 .await;
@@ -74,7 +88,7 @@ impl NibiDesktopApp {
                     return;
                 }
                 match result {
-                    Ok(ack) => {
+                    Ok((ack, lifecycle)) => {
                         if app.selected_session.as_deref() == Some(session_id.as_str()) {
                             if !ack.log_epoch.is_empty() {
                                 app.conversation_state.log_epoch = Some(ack.log_epoch.clone());
@@ -84,6 +98,16 @@ impl NibiDesktopApp {
                                 subscription_id: ack.subscription_id.clone(),
                             });
                             app.resync_in_flight = false;
+                            if app
+                                .resume_watermark
+                                .as_ref()
+                                .is_some_and(|watermark| watermark.session_id == session_id)
+                            {
+                                app.resume_watermark = None;
+                            }
+                            if let Some(snapshot) = lifecycle {
+                                app.apply_lifecycle_snapshot(snapshot);
+                            }
                         } else {
                             stale_subscription = Some(ack.subscription_id);
                         }
@@ -109,6 +133,219 @@ impl NibiDesktopApp {
                     })
                     .await;
             }
+        })
+        .detach();
+    }
+
+    /// 应用生命周期快照：只接受当前选中会话，并按 revision 丢弃迟到的旧观察。
+    pub(in crate::app) fn apply_lifecycle_snapshot(&mut self, snapshot: LifecycleSnapshot) -> bool {
+        if self.selected_session.as_deref() != Some(snapshot.session_id.as_str()) {
+            return false;
+        }
+        if let Some(existing) = &self.session_lifecycle
+            && existing.session_id == snapshot.session_id
+            && snapshot.revision < existing.revision
+        {
+            return false;
+        }
+        let was_faulted = self
+            .session_lifecycle
+            .as_ref()
+            .is_some_and(LifecycleSnapshot::is_faulted);
+        if snapshot.is_faulted() {
+            self.status_notice = Some(format!("会话运行实例异常：{}", snapshot.label()));
+        } else if snapshot.is_ready() && was_faulted {
+            self.status_notice = Some("会话运行实例已恢复。".to_owned());
+        }
+        self.session_lifecycle = Some(snapshot);
+        true
+    }
+
+    pub(in crate::app) fn refresh_session_lifecycle(&mut self, cx: &mut Context<Self>) {
+        if self.session_lifecycle_loading || self.draft_mode {
+            return;
+        }
+        let Some(session_id) = self.selected_session.clone() else {
+            return;
+        };
+        let Some(client) = self.kernel.clone() else {
+            self.status_notice = Some("Rust 内核未连接。".to_owned());
+            cx.notify();
+            return;
+        };
+        let generation = self.kernel_generation;
+        self.session_lifecycle_loading = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.session_lifecycle_state(&session_id) })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation {
+                    return;
+                }
+                app.session_lifecycle_loading = false;
+                match result {
+                    Ok(snapshot) => {
+                        app.apply_lifecycle_snapshot(snapshot);
+                    }
+                    Err(error) => {
+                        app.status_notice = Some(format!("读取会话生命周期失败：{error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn handle_window_state_changed(
+        &mut self,
+        active: bool,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.window_active = active;
+        self.window_visible = visible;
+        let effects = self.unread_tracker.window_state_changed(
+            active,
+            visible,
+            self.selected_session.as_deref(),
+            self.draft_mode,
+        );
+        if !effects.is_empty() {
+            self.apply_unread_effects(effects, cx);
+        }
+    }
+
+    fn apply_unread_effects(
+        &mut self,
+        effects: Vec<crate::session_lifecycle::UnreadEffect>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::session_lifecycle::UnreadEffect;
+        for effect in effects {
+            match effect {
+                UnreadEffect::MarkUnread {
+                    session_id,
+                    clear_on_return,
+                } => match self.task_index.set_unread(&session_id, true) {
+                    Ok(Some(marker)) => {
+                        self.unread_tracker
+                            .record_marker(&session_id, marker, clear_on_return);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        crate::logging::warn(
+                            "task-unread",
+                            &format!("标记未读失败（{session_id}）：{error}"),
+                        );
+                    }
+                },
+                UnreadEffect::ClearUnread {
+                    session_id,
+                    expected_marker,
+                } => {
+                    if let Err(error) = self
+                        .task_index
+                        .clear_unread_if_matches(&session_id, expected_marker)
+                    {
+                        crate::logging::warn(
+                            "task-unread",
+                            &format!("自动清除未读失败（{session_id}）：{error}"),
+                        );
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn schedule_session_idle_reclaim(&mut self, session_id: String, cx: &mut Context<Self>) {
+        if session_id.trim().is_empty() {
+            return;
+        }
+        let generation = self.kernel_generation;
+        let workspace = self.workspace.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::session_lifecycle::SESSION_IDLE_RECLAIM_DELAY)
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation || app.workspace != workspace {
+                    return;
+                }
+                app.reclaim_idle_session(session_id, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn reclaim_idle_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        if !crate::session_lifecycle::should_reclaim_idle_session(
+            &session_id,
+            self.selected_session.as_deref(),
+            self.draft_mode,
+            &self.sessions,
+        ) {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            return;
+        };
+        let generation = self.kernel_generation;
+        cx.spawn(async move |this, cx| {
+            let io_session_id = session_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let snapshot = client.session_lifecycle_state(&io_session_id)?;
+                    if !crate::session_lifecycle::lifecycle_needs_stop(&snapshot) {
+                        return Ok(false);
+                    }
+                    client.stop_session_runtime(&io_session_id)?;
+                    Ok::<bool, String>(true)
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(true) => {
+                        crate::logging::info(
+                            "session-lifecycle",
+                            &format!("已释放空闲会话运行实例：{session_id}"),
+                        );
+                        if app.selected_session.as_deref() == Some(session_id.as_str())
+                            && app
+                                .session_lifecycle
+                                .as_ref()
+                                .is_some_and(|snapshot| snapshot.session_id == session_id)
+                        {
+                            app.session_lifecycle = None;
+                            cx.notify();
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        crate::logging::warn(
+                            "session-lifecycle",
+                            &format!("检查空闲会话失败（{session_id}）：{error}"),
+                        );
+                    }
+                }
+            });
         })
         .detach();
     }
@@ -277,6 +514,19 @@ impl NibiDesktopApp {
         if !matches!(self.kernel_status, KernelStatus::Error(_)) {
             return;
         }
+        let previous_selected = self.selected_session.clone();
+        let was_draft = self.draft_mode;
+        self.resume_watermark = crate::session_lifecycle::ResumeWatermark::from_state(
+            previous_selected.as_deref(),
+            self.conversation_state.log_epoch.as_deref(),
+            self.conversation_state.seq,
+        );
+        self.pending_session_to_open = if was_draft { None } else { previous_selected };
+        self.session_lifecycle_loading = false;
+        self.unread_tracker = crate::session_lifecycle::SessionUnreadTracker::new(
+            self.window_active,
+            self.window_visible,
+        );
         self.release_editing_queue_lock(cx);
         self.sessions.clear();
         self.session_filter = SessionFilter::All;
@@ -353,6 +603,7 @@ impl NibiDesktopApp {
         self.conversation_subscription = None;
         self.resync_in_flight = false;
         self.session_lifecycle = None;
+        self.session_lifecycle_loading = false;
         self.telemetry_notices.clear();
         self.host.set_workspace(self.workspace.clone());
         self.host.shutdown_kernel();
@@ -532,6 +783,12 @@ impl NibiDesktopApp {
         self.clear_pending_quotes();
         self.pending_composer_restore = None;
         self.pending_session_to_open = None;
+        self.resume_watermark = None;
+        self.session_lifecycle_loading = false;
+        self.unread_tracker = crate::session_lifecycle::SessionUnreadTracker::new(
+            self.window_active,
+            self.window_visible,
+        );
         self.worktree_active_creation = None;
         self.worktree_action_busy = None;
         self.worktree_creation_action_error = None;
@@ -686,13 +943,32 @@ impl NibiDesktopApp {
     }
 
     pub(in crate::app) fn activate_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        let previous_session = self.selected_session.clone();
         if self.selected_session.as_deref() != Some(session_id.as_str()) {
             self.release_editing_queue_lock(cx);
             self.cancel_inflight_prompt_enhance(cx);
+            if let Some(previous) = previous_session
+                && previous != session_id
+            {
+                let effects = self.unread_tracker.session_left(&previous);
+                if !effects.is_empty() {
+                    self.apply_unread_effects(effects, cx);
+                }
+                self.schedule_session_idle_reclaim(previous, cx);
+            }
+            if self
+                .resume_watermark
+                .as_ref()
+                .is_some_and(|watermark| watermark.session_id != session_id)
+            {
+                self.resume_watermark = None;
+            }
         }
+        self.unread_tracker.session_selected(&session_id);
         self.unsubscribe_conversation(cx);
         self.resync_in_flight = false;
         self.session_lifecycle = None;
+        self.session_lifecycle_loading = false;
         self.clear_deletion_state();
         self.draft_mode = false;
         self.model_menu_open = false;
@@ -855,19 +1131,8 @@ impl NibiDesktopApp {
             } => {
                 if self.selected_session.as_deref() == Some(session_id.as_str())
                     && let Some(snapshot) = LifecycleSnapshot::parse(&payload)
+                    && self.apply_lifecycle_snapshot(snapshot)
                 {
-                    if snapshot.is_faulted() {
-                        self.status_notice =
-                            Some(format!("会话运行实例异常：{}", snapshot.label()));
-                    } else if snapshot.state == "ready"
-                        && self
-                            .session_lifecycle
-                            .as_ref()
-                            .is_some_and(LifecycleSnapshot::is_faulted)
-                    {
-                        self.status_notice = Some("会话运行实例已恢复。".to_owned());
-                    }
-                    self.session_lifecycle = Some(snapshot);
                     cx.notify();
                 }
             }
@@ -952,8 +1217,21 @@ impl NibiDesktopApp {
                     .filter_map(SessionSummary::from_value)
                     .collect();
                 sessions.sort_by_key(|session| std::cmp::Reverse(session.last_activity_at));
+                let previous_ids: Vec<String> = self
+                    .sessions
+                    .iter()
+                    .map(|session| session.id.clone())
+                    .collect();
                 self.sessions = sessions;
+                for session_id in previous_ids {
+                    if !self.sessions.iter().any(|session| session.id == session_id) {
+                        self.unread_tracker.remove_session(&session_id);
+                    }
+                }
                 self.sync_task_index();
+                if !self.draft_mode && self.selected_session.is_some() {
+                    self.refresh_markdown(cx);
+                }
                 self.reconcile_selected_session_after_removal(cx);
                 self.reconcile_session_index(cx);
                 cx.notify();
@@ -963,10 +1241,30 @@ impl NibiDesktopApp {
                     return;
                 };
                 let mut changed = false;
+                let mut titles_changed = false;
+                let mut completions: Vec<String> = Vec::new();
+                let mut removed_ids: Vec<String> = Vec::new();
                 for delta in deltas {
                     match delta["op"].as_str().unwrap_or_default() {
                         "session.upserted" => {
                             if let Some(summary) = SessionSummary::from_value(&delta["session"]) {
+                                let previous = self
+                                    .sessions
+                                    .iter()
+                                    .find(|session| session.id == summary.id)
+                                    .cloned();
+                                if crate::session_lifecycle::is_completion_transition(
+                                    previous.as_ref(),
+                                    &summary,
+                                ) {
+                                    completions.push(summary.id.clone());
+                                }
+                                if previous
+                                    .as_ref()
+                                    .is_none_or(|previous| previous.title != summary.title)
+                                {
+                                    titles_changed = true;
+                                }
                                 if let Some(existing) = self
                                     .sessions
                                     .iter_mut()
@@ -988,6 +1286,8 @@ impl NibiDesktopApp {
                                 self.sessions.retain(|session| session.id != session_id);
                                 if self.sessions.len() != before {
                                     changed = true;
+                                    titles_changed = true;
+                                    removed_ids.push(session_id.to_owned());
                                     if self.selected_session.as_deref() == Some(session_id)
                                         && !self.draft_mode
                                     {
@@ -1001,6 +1301,24 @@ impl NibiDesktopApp {
                 }
                 if changed {
                     self.sync_task_index();
+                    for session_id in &removed_ids {
+                        self.unread_tracker.remove_session(session_id);
+                    }
+                    if titles_changed && !self.draft_mode && self.selected_session.is_some() {
+                        self.refresh_markdown(cx);
+                    }
+                    for session_id in completions {
+                        let already_unread = self.task_index.unread_at(&session_id).is_some();
+                        let effects = self.unread_tracker.session_completed(
+                            &session_id,
+                            self.selected_session.as_deref(),
+                            self.draft_mode,
+                            already_unread,
+                        );
+                        if !effects.is_empty() {
+                            self.apply_unread_effects(effects, cx);
+                        }
+                    }
                     cx.notify();
                 }
             }
@@ -1108,6 +1426,16 @@ impl NibiDesktopApp {
         if self.sending || self.deleting {
             return;
         }
+        if let Some(previous) = self.selected_session.clone() {
+            let effects = self.unread_tracker.session_left(&previous);
+            if !effects.is_empty() {
+                self.apply_unread_effects(effects, cx);
+            }
+            self.schedule_session_idle_reclaim(previous, cx);
+        }
+        self.resume_watermark = None;
+        self.pending_session_to_open = None;
+        self.session_lifecycle_loading = false;
         self.release_editing_queue_lock(cx);
         self.cancel_inflight_prompt_enhance(cx);
         self.unsubscribe_conversation(cx);

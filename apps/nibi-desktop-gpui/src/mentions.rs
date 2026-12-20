@@ -186,6 +186,7 @@ mod tests {
             phase: "idle".to_owned(),
             pending_kind: None,
             pending_tool: None,
+            has_background_work: false,
             last_activity_at: 0,
         };
         assert_eq!(session_mention(&session), "[#修（bug） 任务](#sess_123)");

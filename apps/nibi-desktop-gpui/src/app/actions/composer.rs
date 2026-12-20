@@ -1605,6 +1605,7 @@ impl NibiDesktopApp {
                                             phase: "running".to_owned(),
                                             pending_kind: None,
                                             pending_tool: None,
+                                            has_background_work: false,
                                             last_activity_at: now_millis(),
                                         },
                                     );

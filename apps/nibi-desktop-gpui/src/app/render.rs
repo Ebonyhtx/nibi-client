@@ -3493,10 +3493,30 @@ impl Render for NibiDesktopApp {
                     .gap_1()
                     .child(div().font_bold().text_size(px(12.)).child("会话生命周期"))
                     .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child(lifecycle_label),
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(lifecycle_label),
+                            )
+                            .child(
+                                Button::new("session-lifecycle-refresh")
+                                    .ghost()
+                                    .compact()
+                                    .label(if self.session_lifecycle_loading {
+                                        "读取中…"
+                                    } else {
+                                        "刷新"
+                                    })
+                                    .disabled(self.session_lifecycle_loading || self.draft_mode)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_session_lifecycle(cx);
+                                    })),
+                            ),
                     )
                     .into_any_element(),
             );

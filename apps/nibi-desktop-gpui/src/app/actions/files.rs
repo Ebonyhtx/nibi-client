@@ -177,6 +177,17 @@ impl NibiDesktopApp {
             }
             return;
         }
+        if url.starts_with("nibi-session://") {
+            if let Some(session_id) = crate::model::parse_session_link_target(url)
+                && self.sessions.iter().any(|session| session.id == session_id)
+            {
+                self.activate_session(session_id, cx);
+            } else {
+                self.status_notice = Some("来源会话已删除或不可用。".to_owned());
+                cx.notify();
+            }
+            return;
+        }
         match files::resolve_file_link(&self.workspace, url) {
             Ok(target) => {
                 self.file_panel_open = true;

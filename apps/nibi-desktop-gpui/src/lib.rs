@@ -34,6 +34,7 @@ mod prompt_history;
 mod providers;
 mod resources;
 pub mod reverse;
+mod session_lifecycle;
 mod settings;
 pub mod single_instance;
 mod storage;

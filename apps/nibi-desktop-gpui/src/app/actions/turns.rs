@@ -25,7 +25,6 @@ impl NibiDesktopApp {
             cx.notify();
             return;
         };
-        let workspace = self.workspace.clone();
         let generation = self.kernel_generation;
         self.restarting = true;
         self.status_notice = None;
@@ -33,9 +32,7 @@ impl NibiDesktopApp {
             let session_for_call = session_id.clone();
             let result = cx
                 .background_executor()
-                .spawn(
-                    async move { client.restart_session_lifecycle(&session_for_call, &workspace) },
-                )
+                .spawn(async move { client.restart_session_lifecycle(&session_for_call) })
                 .await;
             if let Some(entity) = this.upgrade() {
                 entity.update(cx, |app, cx| {
@@ -138,6 +135,7 @@ impl NibiDesktopApp {
                                         phase: "idle".to_owned(),
                                         pending_kind: None,
                                         pending_tool: None,
+                                        has_background_work: false,
                                         last_activity_at: now_millis(),
                                     },
                                 );
@@ -177,7 +175,9 @@ impl NibiDesktopApp {
             .find(|session| session.id == session_id)
             .map(|session| session.title.clone())
             .unwrap_or_else(|| "conversation".to_owned());
-        let body = self.conversation_state.markdown();
+        let body = self
+            .conversation_state
+            .markdown_with_sessions(&self.sessions);
         let markdown = format!(
             "# {title}
 

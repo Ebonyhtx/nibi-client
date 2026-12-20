@@ -16,6 +16,7 @@ pub struct SessionSummary {
     pub phase: String,
     pub pending_kind: Option<String>,
     pub pending_tool: Option<String>,
+    pub has_background_work: bool,
     pub last_activity_at: u64,
 }
 
@@ -52,6 +53,7 @@ impl SessionSummary {
             phase,
             pending_kind,
             pending_tool,
+            has_background_work: value["hasBackgroundWork"].as_bool().unwrap_or(false),
             last_activity_at,
         })
     }
@@ -600,6 +602,131 @@ pub fn parse_shared_context_import(value: &Value) -> Option<SharedContextImport>
 
 pub const EMPTY_CONVERSATION_MARKDOWN: &str = "这个会话还没有消息。在下方输入第一条任务开始对话。";
 
+/// 跨会话来源（U30）：新数据写 `source.kind=session`；`originMeta.senderSessionId` 是
+/// mailbox/后台回复持久化的同一事实。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowSessionSource {
+    pub session_id: String,
+    pub title: Option<String>,
+}
+
+pub fn read_row_session_source(row: &Value) -> Option<RowSessionSource> {
+    if row["source"]["kind"].as_str() == Some("session") {
+        let session_id = row["source"]["sessionId"].as_str()?.trim();
+        if !session_id.is_empty() {
+            let title = row["source"]["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+                .map(str::to_owned);
+            return Some(RowSessionSource {
+                session_id: session_id.to_owned(),
+                title,
+            });
+        }
+    }
+    let sender = row["originMeta"]["senderSessionId"].as_str()?.trim();
+    if sender.is_empty() {
+        return None;
+    }
+    let title = row["originMeta"]["senderLabel"]
+        .as_str()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned);
+    Some(RowSessionSource {
+        session_id: sender.to_owned(),
+        title,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSourceHint {
+    pub name: String,
+    pub navigable: bool,
+}
+
+pub const UNKNOWN_SESSION_SOURCE_LABEL: &str = "另一个会话";
+
+/// 来源会话 → 提示模型：标题按「当前会话列表 → 旧快照 → 兜底」回落；只有当前列表里仍存在
+/// 来源会话时才可点击，避免猜路径/跳错会话。
+pub fn resolve_session_source_hint(
+    source: &RowSessionSource,
+    sessions: &[SessionSummary],
+) -> SessionSourceHint {
+    let known = sessions
+        .iter()
+        .find(|session| session.id == source.session_id);
+    let name = known
+        .map(|session| session.title.trim())
+        .filter(|title| !title.is_empty())
+        .or_else(|| {
+            source
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+        })
+        .unwrap_or(UNKNOWN_SESSION_SOURCE_LABEL)
+        .to_owned();
+    SessionSourceHint {
+        name,
+        navigable: known.is_some(),
+    }
+}
+
+pub fn session_link_target(session_id: &str) -> String {
+    format!("nibi-session://{}", encode_uri_component(session_id))
+}
+
+pub fn parse_session_link_target(url: &str) -> Option<String> {
+    let encoded = url.strip_prefix("nibi-session://")?;
+    let decoded = decode_uri_component(encoded);
+    (!decoded.trim().is_empty()).then_some(decoded)
+}
+
+fn encode_uri_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(*byte as char);
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn decode_uri_component(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (
+                (bytes[index + 1] as char).to_digit(16),
+                (bytes[index + 2] as char).to_digit(16),
+            )
+        {
+            out.push((high * 16 + low) as u8);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn escape_markdown_link_label(label: &str) -> String {
+    label
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace(['\r', '\n'], " ")
+}
+
 /// 会话 Markdown 的行级缓存（W0-09）。
 ///
 /// 流式 token 通常只改最后一行：只重渲染受影响行并只拼接该行之后的后缀，避免每帧
@@ -612,6 +739,8 @@ struct MarkdownCache {
     valid: bool,
     dirty_from: Option<u64>,
     row_render_count: usize,
+    /// 来源会话解析只依赖会话 id 与标题；仅这两者变化时全量重渲染。
+    source_signature: Vec<(String, String)>,
 }
 
 impl MarkdownCache {
@@ -642,13 +771,22 @@ impl MarkdownCache {
         );
     }
 
-    fn ensure(&mut self, rows: &BTreeMap<u64, Value>) {
+    fn ensure(&mut self, rows: &BTreeMap<u64, Value>, sessions: &[SessionSummary]) {
+        let mut signature: Vec<(String, String)> = sessions
+            .iter()
+            .map(|session| (session.id.clone(), session.title.clone()))
+            .collect();
+        signature.sort();
+        if self.source_signature != signature {
+            self.source_signature = signature;
+            self.invalidate_all();
+        }
         if !self.valid {
             self.segments.clear();
             self.ends.clear();
             self.full.clear();
             for (row_id, row) in rows {
-                let segment = render_row_markdown(row);
+                let segment = render_row_markdown(row, sessions);
                 self.row_render_count += 1;
                 self.full.push_str(&segment);
                 self.ends.insert(*row_id, self.full.len());
@@ -674,7 +812,7 @@ impl MarkdownCache {
         let row_render_count = &mut self.row_render_count;
         for (row_id, row) in rows.range(from_row_id..) {
             if let std::collections::btree_map::Entry::Vacant(entry) = segments.entry(*row_id) {
-                entry.insert(render_row_markdown(row));
+                entry.insert(render_row_markdown(row, sessions));
                 *row_render_count += 1;
             }
             if let Some(segment) = segments.get(row_id) {
@@ -1541,17 +1679,29 @@ impl ConversationState {
 
 impl ConversationState {
     /// 返回缓存的 Markdown 显示文本（借用缓存，避免每帧克隆整段长会话）。
+    #[cfg(test)]
     pub fn markdown_text(&self) -> Ref<'_, str> {
-        self.markdown_cache.borrow_mut().ensure(&self.rows);
+        self.markdown_text_with_sessions(&[])
+    }
+
+    pub fn markdown_text_with_sessions(&self, sessions: &[SessionSummary]) -> Ref<'_, str> {
+        self.markdown_cache
+            .borrow_mut()
+            .ensure(&self.rows, sessions);
         Ref::map(self.markdown_cache.borrow(), |cache| cache.display())
     }
 
+    #[cfg(test)]
     pub fn markdown(&self) -> String {
         self.markdown_text().to_owned()
     }
+
+    pub fn markdown_with_sessions(&self, sessions: &[SessionSummary]) -> String {
+        self.markdown_text_with_sessions(sessions).to_owned()
+    }
 }
 
-fn render_row_markdown(row: &Value) -> String {
+fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
     let mut out = String::new();
     match row["kind"].as_str().unwrap_or_default() {
         "userInput" => {
@@ -1586,6 +1736,19 @@ fn render_row_markdown(row: &Value) -> String {
                     } else {
                         let _ = writeln!(out, "- 附件：{name}（{}）", meta.join(" · "));
                     }
+                }
+            }
+            if let Some(source) = read_row_session_source(row) {
+                let hint = resolve_session_source_hint(&source, sessions);
+                let label = escape_markdown_link_label(&hint.name);
+                if hint.navigable {
+                    let _ = writeln!(
+                        out,
+                        "\n[来自会话 {label}]({})",
+                        session_link_target(&source.session_id)
+                    );
+                } else {
+                    let _ = writeln!(out, "\n来自会话 {label}");
                 }
             }
             let _ = writeln!(out, "\n---\n");
@@ -2972,6 +3135,107 @@ mod tests {
         assert_eq!(cached, fresh.markdown());
         let snapshot_rows = fresh.markdown();
         assert_eq!(cached, snapshot_rows);
+    }
+
+    #[test]
+    fn parses_row_session_sources_and_resolves_hints_without_leaking_ids() {
+        assert!(read_row_session_source(&json!({})).is_none());
+        let from_source = read_row_session_source(&json!({
+            "source": {"kind": "session", "sessionId": "sess_source", "title": "旧标题"}
+        }))
+        .expect("source");
+        assert_eq!(from_source.session_id, "sess_source");
+        assert_eq!(from_source.title.as_deref(), Some("旧标题"));
+
+        let from_origin = read_row_session_source(&json!({
+            "originMeta": {"senderSessionId": "sess_mailbox", "senderLabel": "子会话"}
+        }))
+        .expect("originMeta");
+        assert_eq!(from_origin.session_id, "sess_mailbox");
+        assert_eq!(from_origin.title.as_deref(), Some("子会话"));
+        assert!(
+            read_row_session_source(&json!({"originMeta": {"senderSessionId": "   "}})).is_none()
+        );
+
+        let known = SessionSummary {
+            id: "sess_source".to_owned(),
+            title: "当前标题".to_owned(),
+            phase: "completedSuccess".to_owned(),
+            pending_kind: None,
+            pending_tool: None,
+            has_background_work: false,
+            last_activity_at: 10,
+        };
+        let hint = resolve_session_source_hint(&from_source, &[known]);
+        assert_eq!(hint.name, "当前标题");
+        assert!(hint.navigable);
+
+        let hint = resolve_session_source_hint(&from_source, &[]);
+        assert_eq!(hint.name, "旧标题");
+        assert!(!hint.navigable);
+
+        let unknown = RowSessionSource {
+            session_id: "sess_deleted".to_owned(),
+            title: None,
+        };
+        let hint = resolve_session_source_hint(&unknown, &[]);
+        assert_eq!(hint.name, UNKNOWN_SESSION_SOURCE_LABEL);
+        assert!(!hint.navigable);
+        assert!(!hint.name.contains("sess_deleted"));
+
+        let target = session_link_target("sess/a b");
+        assert_eq!(
+            parse_session_link_target(&target).as_deref(),
+            Some("sess/a b")
+        );
+        assert_eq!(
+            parse_session_link_target("nibi-session://sess%2Fa%20b").as_deref(),
+            Some("sess/a b")
+        );
+        assert!(parse_session_link_target("https://example.com").is_none());
+    }
+
+    #[test]
+    fn renders_session_source_hints_and_refreshes_when_sessions_change() {
+        let mut state = ConversationState::default();
+        state.apply_snapshot(&json!({
+            "rows": {
+                "window": [{
+                    "rowId": 1,
+                    "kind": "userInput",
+                    "origin": "realUser",
+                    "text": "来自别处的消息",
+                    "source": {"kind": "session", "sessionId": "sess_source", "title": "旧标题"}
+                }]
+            }
+        }));
+        let unreachable = state.markdown_with_sessions(&[]);
+        assert!(unreachable.contains("来自会话 旧标题"), "{unreachable}");
+        assert!(!unreachable.contains("nibi-session://"), "{unreachable}");
+
+        let session = SessionSummary {
+            id: "sess_source".to_owned(),
+            title: "研究助手".to_owned(),
+            phase: "completedSuccess".to_owned(),
+            pending_kind: None,
+            pending_tool: None,
+            has_background_work: false,
+            last_activity_at: 10,
+        };
+        let reachable = state.markdown_with_sessions(std::slice::from_ref(&session));
+        assert!(
+            reachable.contains("[来自会话 研究助手](nibi-session://sess_source)"),
+            "{reachable}"
+        );
+        assert!(!reachable.contains("旧标题"), "{reachable}");
+
+        let mut renamed = session.clone();
+        renamed.title = "新名字]".to_owned();
+        let refreshed = state.markdown_with_sessions(&[renamed]);
+        assert!(
+            refreshed.contains("[来自会话 新名字\\]](nibi-session://sess_source)"),
+            "{refreshed}"
+        );
     }
 
     #[test]
