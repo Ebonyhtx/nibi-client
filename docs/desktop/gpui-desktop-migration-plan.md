@@ -305,7 +305,7 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 
 ## 6. 代码与工作流规范（实施约束）
 
-1. **分支**：继续在 `feat/gpui-desktop` 开发；验证后按既有流程合入 `main` 再发版。
+1. **分支**：当前已暂停（见文首状态）；恢复后继续在 `feat/gpui-desktop` 开发，验证后按既有流程合入 `main` 再发版。
 2. **本地验证**：不跑旧仓库全量/受影响测试（避免黑框控制台）；在 GitHub Actions 跑 CI。
    GPUI 本地验证命令：`cd apps/nibi-desktop-gpui && cargo fmt && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked`。
 3. **提交前**：pre-push hook 会跑检查与 `test:unit:affected`；等待上一次 push 的 CI 完成后再 push。

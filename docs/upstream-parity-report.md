@@ -6,7 +6,7 @@
 - Upstream reference clone: `<workspace>\.ref-zcode` (read-only; plan README "版本坐标").
 - Planning sources: `<workspace>\ZCODE3.17.2到3.18.2\04-NIBI-ABSORPTION-PLAN.md` (hereafter **04**), `05-NIBI-UPSTREAM-FOLLOWUP-PLAN.md` (**05**), `06-POST-BRANDING-REAUDIT-CHECKLIST.md` (**06**), and `README.md` in the same directory.
 - Evidence rule: every status below cites either a tracked repository file or a named plan section. This report does not claim a status that could not be located in one of those two places.
-- Scope: this report describes the Electron/React desktop mainline and the Node/Rust kernel protocol contracts. The GPUI native shell (`apps/nibi-desktop-gpui`, `feat/gpui-desktop`) is still migrating; its current protocol coverage and gaps are tracked in `docs/desktop/gpui-desktop-migration-plan.md` and are not part of this report's Aligned conclusions.
+- Scope: this report describes the Electron/React desktop mainline and the Node/Rust kernel protocol contracts. The GPUI native shell (`apps/nibi-desktop-gpui`, `feat/gpui-desktop`) is paused since 2026-12-21 (completed through W2-10; next W2-11); its current protocol coverage and gaps are tracked in `docs/desktop/gpui-desktop-migration-plan.md` and are not part of this report's Aligned conclusions.
 
 ### 2026-12-19 current status
 

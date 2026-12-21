@@ -3,8 +3,6 @@
 # 远程主链阅读入口
 
 当前规格覆盖 SSH / WSL / Docker Source Server。按改动选择事实文档，不把历史计划当作当前合同。
-运行时 owner、workspace identity、单 Window Host 与 continuous/replayable 边界见
-[runtime 边界](../../agents/runtime-boundaries.md)。
 
 ```text
 R3 主规格（身份 / 连接 / 迁移）

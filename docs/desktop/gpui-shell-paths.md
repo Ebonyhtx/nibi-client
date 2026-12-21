@@ -42,10 +42,10 @@ GPUI 壳与 Electron Host / Rust 内核共用同一套本机数据布局，路�
   - `settings.rs` → `settings_file()`（`setting.json`，反向请求的运行时偏好也读它）
   - `kernel.rs` → `settings_file()`（`recent_workspaces` / 反向请求）、`apply_child_env()`
   - `theme.rs` → `theme_file()`（`config_dir/gpui-desktop.json`）
-  - `task_index.rs` → `task_index_file()`（`config_dir/gpui-task-index.json`，后续 W1-04 迁移到 SQLite）
+  - `task_index.rs` → `tasks_index_sqlite()`（`config_dir/tasks-index.sqlite` 为权威；旧的 `gpui-task-index.json` 仅作迁移输入）
   - `models.rs` → `provider_config_file()`（`config_dir/provider_config.json`）
   - `account.rs` → `credentials_file()`（`config_dir/credentials.json`，只探测键，不读密钥）
-- 预留：`tasks_index_sqlite()`（`config_dir/tasks-index.sqlite`）、`cli_root()`（`storage_root/cli`）。
+- 预留：`cli_root()`（`storage_root/cli`）。
 
 ## 3. 验收场景（单测）
 

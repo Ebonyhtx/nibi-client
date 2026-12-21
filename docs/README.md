@@ -17,8 +17,8 @@
 
 ## 桌面端
 
-- [GPUI 原生壳（feat/gpui-desktop）](../apps/nibi-desktop-gpui/README.md)
-- [GPUI 桌面端迁移实施计划](desktop/gpui-desktop-migration-plan.md)：协议覆盖缺口、Host 服务清单、Phase 0–4 与验收矩阵
+- [GPUI 原生壳（feat/gpui-desktop）](../apps/nibi-desktop-gpui/README.md)：当前暂停开发（2026-12-21），已完成 W0～W2-10，恢复时从 W2-11 开始
+- [GPUI 桌面端迁移实施计划](desktop/gpui-desktop-migration-plan.md)：协议覆盖缺口、Host 服务清单、Phase 0–4 与验收矩阵；顶部记录当前暂停状态
 - [GPUI 原生壳统一路径解析](desktop/gpui-shell-paths.md)：`ShellPaths`、`NIBI_*` 环境变量与旧 `dataBaseDir` bootstrap 映射
 - [GPUI 原生壳启动、单实例与深链](desktop/gpui-shell-launch.md)：命名互斥量/IPC 转交、`nibi://` 路由、`--open-workspace` 解析与安装器注册占位
 - [GPUI 原生壳退出清理、日志与流式渲染](desktop/gpui-shell-runtime.md)：`on_app_quit`/Job Object、内核 stderr 日志/脱敏/panic 钩子/导出、Markdown 行缓存与滚动保持、fake-kernel 契约测试
@@ -39,6 +39,10 @@
 - [GPUI 原生壳动态工作流（W2-05）](desktop/gpui-dynamic-workflow.md)：`NIBI_DWF_ENGINE_CMD`/内置技能目录注入与内核 sidecar 监督边界、会话内通知/启动卡/作者工具卡/权限说明、`workflowRun.*` 增量归约、实时调试器、`/workflow` 透传与内核/打包边界
 - [GPUI 原生壳自动化 / Cron（W2-06）](desktop/gpui-automations.md)：本地时区/cron/scheduleRule/锚点与一次性/相对延迟规则、SQLite 服务与 20 上限错误码、Run Now 单飞与心跳、调度器 20 秒轮询与崩溃恢复、派发透传（automationId/工具禁写/Bot 目标/模型冻结/模式）、目标会话与任务绑定、主视图/编辑/历史/结算与边界
 - [GPUI 原生壳完整设置与系统集成](desktop/gpui-settings-system.md)：20 分区导航与分组、搜索/跳转、代理/No Proxy/CA 子进程注入、Windows 集成终端 Shell、更新/硬件加速兼容控件、窗口复位、两步首次引导、设置分组与后续任务边界
+- [GPUI 原生壳分享 / 同步 / 导入（W2-07）](desktop/gpui-share-sync-import.md)：分享、数据同步、外部导入、插件创建器与引导记录
+- [GPUI 原生壳嵌入浏览器与设计模式（W2-08）](desktop/gpui-browser-design.md)：嵌入浏览器、设计模式与 WebView2 约束
+- [GPUI 原生壳电脑操控与预装工具（W2-09）](desktop/gpui-cua-preinstalled-tools.md)：预装工具引擎/浮层、CUA 指示/设置/权限 onboarding 与内核接线
+- [GPUI 原生壳观测、反馈、存储与资源管理（W2-10）](desktop/gpui-observability-feedback.md)：模型轨迹、诊断/崩溃留档/日志导出、资源管理器、存储 catalog 扫描与清理、反馈中心与日志脱敏
 - [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
 - [开发运行（Electron）](desktop/dev-runtime.md)
 - [可配置数据目录（Electron）](desktop/configurable-data-directory.md)
@@ -50,7 +54,7 @@
 
 ## CLI 与 Agent
 
-- [CLI 使用指南](../apps/nibi-cli/docs/usage/README.md)
+- [CLI 使用指南（内部 Node 运行时历史参考；公开 CLI 为 Rust `@nibi-studio/cli`）](../apps/nibi-cli/docs/usage/README.md)
 - [Bash shell provider](../apps/nibi-cli/docs/bash-shell-provider.md)
 - [Bash AST 权限语义](../apps/nibi-cli/docs/bash-tool-ast-permission-semantics.md)
 
@@ -93,7 +97,7 @@
 
 ## Rust 内核
 
-- [与 Node 的功能对照（切流判据）](rust-kernel-function-parity.md)：哪些已对齐、哪些是刻意的实现差异
+- [与 Node 的功能对照（已切流后的差异对照）](rust-kernel-function-parity.md)：哪些已对齐、哪些是刻意的实现差异
 - [改造台账与上游吸收记录（§5）](../kernel/CHANGELOG-FORK.md)：每一段落地的范围与证据；§5 记录跟到哪一版、为什么跟或不跟
 - [历史阶段记录（归档）](archive/rust-kernel/)：vendoring、Step 1/2、M5、DWF 路线 C 设计与 Step 4 基线；只作历史对照
 

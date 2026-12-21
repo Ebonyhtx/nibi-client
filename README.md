@@ -70,20 +70,20 @@ NIBI 保留了 ZCode 开源桌面的工作方式，但把真正执行任务的�
 
 ## 从源码开始
 
-环境要求：Node.js 24.22.1、pnpm 10.33.2、Git；Electron 桌面壳与 Rust 内核使用 Rust 1.95.0，GPUI 原生壳单独由 `apps/nibi-desktop-gpui/rust-toolchain.toml` 固定 Rust 1.100.0。
+环境要求：Node.js 24.22.1、pnpm 10.33.2、Git；Rust 内核使用 Rust 1.95.0（`kernel/rust-toolchain.toml`），GPUI 原生壳单独由 `apps/nibi-desktop-gpui/rust-toolchain.toml` 固定 Rust 1.100.0。
 
 ```bash
 pnpm bootstrap
 pnpm dev:desktop
 ```
 
-需要独立数据目录时（仅适用于 Electron 桌面壳；GPUI 壳的统一数据目录仍待迁移）：
+需要独立数据目录时（Electron 桌面壳与 GPUI 壳均通过 `NIBI_*` / `ShellPaths` 支持；GPUI 见 `docs/desktop/gpui-shell-paths.md`）：
 
 ```bash
 NIBI_DATA_BASE_DIR="$HOME/.nibi-dev" pnpm dev:desktop
 ```
 
-GPUI 原生壳（迁移中，目前 CI 仅 Windows）：
+GPUI 原生壳（2026-12-21 起暂停开发；CI 覆盖 Windows / macOS / Linux，已完成至 W2-10，恢复从 W2-11 开始）：
 
 ```bash
 cd kernel

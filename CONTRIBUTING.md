@@ -16,8 +16,10 @@ private service or credential.
 
 ## Development setup
 
-Requirements: Node.js 24.22.1, pnpm 10.33.2, Rust 1.95.0, and Git. Versions are
-pinned in [mise.toml](mise.toml) and `kernel/rust-toolchain.toml`.
+Requirements: Node.js 24.22.1, pnpm 10.33.2, and Git (pinned in
+[mise.toml](mise.toml)); the Rust kernel uses Rust 1.95.0
+(`kernel/rust-toolchain.toml`), and the GPUI shell pins Rust 1.100.0
+(`apps/nibi-desktop-gpui/rust-toolchain.toml`).
 
 ```bash
 pnpm bootstrap

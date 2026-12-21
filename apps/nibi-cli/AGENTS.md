@@ -4,7 +4,7 @@
 
 ## 工作规范（最重要）
 
-- CLI spec 位于仓库根的 `docs/design/v2/`（相对本目录是 `../../docs/design/v2/`）；新功能、行为变化先更新，bugfix 和纯重构按根规则判断。下文未带 `apps/nibi-cli/` 的代码与文档路径相对于本目录。
+- CLI spec 位于仓库根的 `docs/design/v2/`（相对本目录是 `../../docs/design/v2/`；当前仅保留少量现行规范，历史 spec 多数已移除）；新功能、行为变化先更新，bugfix 和纯重构按根规则判断。下文未带 `apps/nibi-cli/` 的代码与文档路径相对于本目录。
 - 改动任何 tool（新增、删除、schema、权限、执行、prompt、adapter、事件、UI/V4 投影等）之前，必须先阅读并更新 `../../docs/design/v2/tool/00-tool-change-chain.md`，按端到端链路检查。
 - 其次是测试 case 很关键，能证明结果是否符合预期
 - 功能文档更新到最终行为，复用已有 spec；bugfix 用回归证据留痕，非显然根因和防回归约束在修复点留中文注释。
@@ -97,7 +97,7 @@
 
 ## 验证
 
-以下命令从 z-code 仓库根目录执行；若当前已在 `apps/nibi-cli`，省略 `--dir apps/nibi-cli`。
+以下命令从 `NIBI-Client` 仓库根目录执行；若当前已在 `apps/nibi-cli`，省略 `--dir apps/nibi-cli`。
 
 - CLI 代码变更除根验证矩阵外，运行 `pnpm --dir apps/nibi-cli typecheck`、`pnpm --dir apps/nibi-cli lint`，以及受影响 CLI 包与调用方的测试。用 CLI 自身的 package scripts / Turbo 选择范围，不能用根 `pnpm test:unit:affected` 代替。
 - 无法可靠确定影响范围，或修改 CLI 公共配置、测试基础设施时，运行 `pnpm --dir apps/nibi-cli test`。必要检查通过后不重复运行；纯文档、环境阻塞、提交条件均遵循根规则。
