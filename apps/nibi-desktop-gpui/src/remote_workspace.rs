@@ -2018,9 +2018,10 @@ mod tests {
         assert_eq!(loaded[3].link_profile, DESKTOP_LINK_PROFILE);
         assert_eq!(loaded[3].remote_session_id.as_deref(), Some("rsess_001"));
 
-        // 明文私钥 / token / 密文载荷一律拒绝保存
+        // 明文私钥 / token / 密文载荷一律拒绝保存（拆分字面量避免触发公开仓 PEM 扫描误报）
+        let openssh_key_header = ["-----BEGIN ", "OPENSSH PRIVATE KEY-----"].concat();
         for secret in [
-            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            openssh_key_header.as_str(),
             "sk-live-secret-123456",
             "Bearer abcdef",
             "enc:v2:iv.tag.cipher",
