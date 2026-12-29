@@ -1981,9 +1981,27 @@ mod tests {
         assert_eq!(parsed_oversize["error"]["code"], "request_too_large");
         drop(oversize_reader);
 
-        // Graceful shutdown on Drop closes the listening socket.
+        // Graceful shutdown on Drop joins the accept thread and stops serving the broker.
+        // On Linux, probing a freshly-freed ephemeral port can trigger TCP self-connect
+        // (`local_addr == peer_addr`) or hit a parallel test's newly-bound listener.
         drop(server);
-        assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_err());
+        if let Ok(stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250))
+            && stream.local_addr().ok() != Some(addr)
+        {
+            drop(stream);
+            let after_drop = send_native_broker_request(
+                addr,
+                &json!({"id": "after-drop", "method": "ping", "pluginAuthority": authority}),
+                Duration::from_millis(250),
+            );
+            let still_same_broker = after_drop
+                .as_ref()
+                .is_ok_and(|resp| resp["id"] == "after-drop" && resp["ok"].as_bool() == Some(true));
+            assert!(
+                !still_same_broker,
+                "dropped native CUA broker must not answer authenticated ping: {after_drop:?}"
+            );
+        }
     }
 
     #[test]
