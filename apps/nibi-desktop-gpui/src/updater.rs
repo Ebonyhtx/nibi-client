@@ -4,7 +4,7 @@
 //! - 服务端 manifest provider（`GET /api/v1/releases/electron/manifest` + `NIBI_UPDATE_FEED_URL` 覆盖）；
 //! - 面向 `latest*.yml` 的严格 YAML 解析与多语言 `releaseNotesByLocale`、UTC 稳定日期格式；
 //! - Linux 按当前安装形态（AppImage / deb / rpm / pacman）严格过滤，缺格式 fail-closed 禁止跨格式回退；
-//! - 流式下载（独立 `curl` 子进程 + 取消标志立即终止）与 SHA-512 / SHA-256 完整性校验；
+//! - 流式下载（纯 Rust `reqwest` 流式传输 + 取消标志立即终止）与 SHA-512 / SHA-256 完整性校验；
 //! - 单一状态机 `UpdateStateMachine`（分离远端目标与本地 ready 包、`InstallHandoffState` 安装锁、
 //!   15min/2min 轮询、通道切换与在途延迟刷新、按通道跳过版本、自动下载偏好、被更高版本替代、
 //!   下载失败/取消恢复与 `pendingPostUpdateReleaseNotes` 启停水合）。
@@ -13,7 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1718,79 +1717,64 @@ pub fn download_and_verify_update_package(
     ));
     let _ = fs::remove_file(&part_path);
 
-    let settings = crate::settings::load_settings();
-    let mut command = Command::new("curl");
-    crate::platform::hide_console(&mut command);
-    crate::network::apply_child_network_env(&mut command);
-    command
-        .arg("--proto")
-        .arg("=http,https")
-        .arg("--proto-redir")
-        .arg("=http,https")
-        .arg("--location")
-        .arg("--fail")
-        .arg("--silent")
-        .arg("--show-error")
-        .arg("--connect-timeout")
-        .arg("20")
-        .arg("--max-time")
-        .arg("1800")
-        .arg("--output")
-        .arg(&part_path)
-        .arg("--url")
-        .arg(&file.url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    if let Some(ca) = settings
-        .http_proxy_ca_cert_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        command.arg("--cacert").arg(ca);
-    }
-    crate::resource_monitor::record_http_request("GET", &file.url);
-
-    let mut child = command
-        .spawn()
-        .map_err(|error| DownloadError::Network(format!("无法启动 curl 下载更新：{error}")))?;
-
     let mut last_reported = Instant::now() - Duration::from_secs(1);
     let mut last_bytes: u64 = 0;
 
-    let exit_status = loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
+    let download_result = crate::http::download_to_path_streaming(
+        &file.url,
+        &part_path,
+        None,
+        1800,
+        Some(cancel.as_ref()),
+        &mut |current_bytes| {
+            let monotonic = current_bytes.max(last_bytes);
+            if monotonic != last_bytes || last_reported.elapsed() >= Duration::from_millis(250) {
+                last_bytes = monotonic;
+                last_reported = Instant::now();
+                let percent = compute_progress_percent(monotonic, file.size);
+                on_progress(DownloadProgressSample {
+                    transferred_bytes: monotonic,
+                    total_bytes: file.size,
+                    percent,
+                    verifying: false,
+                });
+            }
+        },
+    );
+
+    let final_size = match download_result {
+        Ok(size) => size,
+        Err(crate::http::StreamDownloadError::Cancelled) => {
             let _ = fs::remove_file(&part_path);
             return Err(DownloadError::Cancelled);
         }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                let current_bytes = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-                let monotonic = current_bytes.max(last_bytes);
-                if monotonic != last_bytes || last_reported.elapsed() >= Duration::from_millis(250)
-                {
-                    last_bytes = monotonic;
-                    last_reported = Instant::now();
-                    let percent = compute_progress_percent(monotonic, file.size);
-                    on_progress(DownloadProgressSample {
-                        transferred_bytes: monotonic,
-                        total_bytes: file.size,
-                        percent,
-                        verifying: false,
-                    });
+        Err(crate::http::StreamDownloadError::HttpStatus(code)) => {
+            let _ = fs::remove_file(&part_path);
+            return Err(DownloadError::Network(format!(
+                "更新包下载失败（HTTP {code}）"
+            )));
+        }
+        Err(crate::http::StreamDownloadError::TooLarge { max_bytes }) => {
+            let _ = fs::remove_file(&part_path);
+            return Err(DownloadError::Network(format!(
+                "更新包超过大小限制（{max_bytes} 字节）"
+            )));
+        }
+        Err(
+            crate::http::StreamDownloadError::DiskSpace(message)
+            | crate::http::StreamDownloadError::Interrupted(message)
+            | crate::http::StreamDownloadError::Network(message),
+        ) => {
+            let _ = fs::remove_file(&part_path);
+            let scrubbed = redact_urls_in_text(message.trim());
+            return Err(DownloadError::Network(format!(
+                "更新包下载失败：{}",
+                if scrubbed.is_empty() {
+                    "网络传输中断"
+                } else {
+                    &scrubbed
                 }
-                std::thread::sleep(Duration::from_millis(120));
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = fs::remove_file(&part_path);
-                return Err(DownloadError::Network(format!("等待更新下载失败：{error}")));
-            }
+            )));
         }
     };
 
@@ -1799,25 +1783,6 @@ pub fn download_and_verify_update_package(
         return Err(DownloadError::Cancelled);
     }
 
-    if !exit_status.success() {
-        let mut stderr = String::new();
-        if let Some(mut err_pipe) = child.stderr.take() {
-            let _ = err_pipe.read_to_string(&mut stderr);
-        }
-        let _ = fs::remove_file(&part_path);
-        let scrubbed = redact_urls_in_text(stderr.trim());
-        return Err(DownloadError::Network(format!(
-            "更新包下载失败（{}）：{}",
-            exit_status.code().unwrap_or(-1),
-            if scrubbed.is_empty() {
-                "网络传输中断"
-            } else {
-                &scrubbed
-            }
-        )));
-    }
-
-    let final_size = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
     on_progress(DownloadProgressSample {
         transferred_bytes: final_size,
         total_bytes: file.size.or(Some(final_size)),

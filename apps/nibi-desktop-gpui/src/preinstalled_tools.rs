@@ -1306,6 +1306,7 @@ pub trait DownloadTransport: Send + Sync {
     ) -> Result<(), DownloadFailure>;
 }
 
+/// 预装工具下载传输（兼容既有名称，底层已切换为纯 Rust `crate::http::download_to_path_streaming`）。
 pub struct CurlDownloadTransport;
 
 impl DownloadTransport for CurlDownloadTransport {
@@ -1316,65 +1317,36 @@ impl DownloadTransport for CurlDownloadTransport {
         max_size: u64,
         on_bytes: &mut dyn FnMut(u64),
     ) -> Result<(), DownloadFailure> {
-        let mut command = Command::new("curl");
-        command
-            .args([
-                "--fail",
-                "--location",
-                "--silent",
-                "--show-error",
-                "--header",
-                "Accept-Encoding: identity",
-                "--max-filesize",
-                &max_size.to_string(),
-                "--output",
-            ])
-            .arg(dest)
-            .arg("--write-out")
-            .arg("%{http_code}")
-            .arg("--url")
-            .arg(url);
-        crate::network::apply_child_network_env(&mut command);
-        crate::platform::hide_console(&mut command);
-        let output = command.stdin(Stdio::null()).output().map_err(|error| {
-            DownloadFailure::new(
-                DownloadErrorKind::Network,
-                format!("无法运行 curl: {error}"),
-            )
-        })?;
-        let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
-        if !output.status.success() {
-            let code = output.status.code().unwrap_or(-1);
-            let kind = if code == 63 {
-                DownloadErrorKind::Checksum
-            } else if stderr.contains("no space left") || stderr.contains("disk full") {
-                DownloadErrorKind::DiskSpace
-            } else if matches!(code, 18 | 56 | 92) {
-                DownloadErrorKind::Interrupted
-            } else {
-                DownloadErrorKind::Network
-            };
-            let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            return Err(DownloadFailure::new(
-                kind,
-                if message.is_empty() {
-                    format!("curl 退出码 {code}")
-                } else {
-                    message
-                },
-            ));
-        }
-        let status = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        if !status.starts_with('2') {
-            return Err(DownloadFailure::new(
-                DownloadErrorKind::Network,
-                format!("下载响应不可用: {status}"),
-            ));
-        }
-        if let Ok(metadata) = fs::metadata(dest) {
-            on_bytes(metadata.len());
-        }
-        Ok(())
+        let mut last_bytes = 0u64;
+        let mut report = |bytes: u64| {
+            let monotonic = bytes.max(last_bytes);
+            last_bytes = monotonic;
+            on_bytes(monotonic);
+        };
+        crate::http::download_to_path_streaming(url, dest, Some(max_size), 1800, None, &mut report)
+            .map(|_| ())
+            .map_err(|error| match error {
+                crate::http::StreamDownloadError::TooLarge { max_bytes } => DownloadFailure::new(
+                    DownloadErrorKind::Checksum,
+                    format!("下载文件超过上限 ({max_bytes} 字节)"),
+                ),
+                crate::http::StreamDownloadError::DiskSpace(message) => {
+                    DownloadFailure::new(DownloadErrorKind::DiskSpace, message)
+                }
+                crate::http::StreamDownloadError::Interrupted(message) => {
+                    DownloadFailure::new(DownloadErrorKind::Interrupted, message)
+                }
+                crate::http::StreamDownloadError::Cancelled => {
+                    DownloadFailure::new(DownloadErrorKind::Interrupted, "下载已取消")
+                }
+                crate::http::StreamDownloadError::HttpStatus(code) => DownloadFailure::new(
+                    DownloadErrorKind::Network,
+                    format!("下载响应不可用: {code}"),
+                ),
+                crate::http::StreamDownloadError::Network(message) => {
+                    DownloadFailure::new(DownloadErrorKind::Network, message)
+                }
+            })
     }
 }
 

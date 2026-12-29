@@ -1874,55 +1874,97 @@ mod tests {
         assert!(service.has_terminals_under_path(&root_text));
         assert!(!service.has_terminals_under_path(&sibling_text));
 
-        service
-            .write(&info.id, "echo NIBI_PTY_TEST\r")
-            .expect("write");
-        let started = std::time::Instant::now();
+        // 原因：Windows GitHub Actions 运行器默认使用 pwsh.exe 7.6.11，冷启动期间在 PSReadLine
+        // 进入交互读取循环前会发出 `\x1b[6n` 光标位置查询（DSR）与 `\x1b[?9001h` Win32 输入模式，
+        // 过早写入的 `echo NIBI_PTY_TEST\r` 会被吞掉或延迟；且原退出循环重置了缓冲却未重置
+        // `answered_dsr`，导致后续 DSR 查询不再应答。
+        // 修复：先执行启动静默等待（最长 3s 或首块输出后停顿 250ms），跨阶段复用同一个 `collected`
+        // 与 `answered_dsr` 应答所有 `\x1b[6n`；回显阶段放宽至 25s 并每 3s 重试一次命令；
+        // 退出阶段放宽至 20s 并按需重试 `exit\r`。
         let mut collected = Vec::new();
         let mut answered_dsr = 0usize;
-        while started.elapsed() < std::time::Duration::from_secs(10) {
-            let _ = rx.try_recv();
-            let chunk = service.drain_output(&info.id);
-            collected.extend_from_slice(&chunk);
+        let mut drain_and_answer_dsr = |service: &TerminalService, id: &str| -> (usize, String) {
+            let chunk = service.drain_output(id);
+            let chunk_len = chunk.len();
+            if chunk_len > 0 {
+                collected.extend_from_slice(&chunk);
+            }
             let text = String::from_utf8_lossy(&collected).into_owned();
             let queries = text.matches("\x1b[6n").count();
             while answered_dsr < queries {
-                let _ = service.write(&info.id, "\x1b[1;1R");
+                let _ = service.write(id, "\x1b[1;1R");
                 answered_dsr += 1;
             }
-            if text.contains("NIBI_PTY_TEST") {
+            (chunk_len, text)
+        };
+
+        let settle_started = std::time::Instant::now();
+        let mut saw_output = false;
+        let mut last_output_at = settle_started;
+        while settle_started.elapsed() < std::time::Duration::from_secs(3) {
+            while rx.try_recv().is_ok() {}
+            let (chunk_len, _) = drain_and_answer_dsr(&service, &info.id);
+            if chunk_len > 0 {
+                saw_output = true;
+                last_output_at = std::time::Instant::now();
+            } else if saw_output
+                && last_output_at.elapsed() >= std::time::Duration::from_millis(250)
+            {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(40));
         }
+
+        service
+            .write(&info.id, "echo NIBI_PTY_TEST\r")
+            .expect("write");
+        let started = std::time::Instant::now();
+        let mut last_echo_sent = started;
+        let mut last_text = String::new();
+        while started.elapsed() < std::time::Duration::from_secs(25) {
+            while rx.try_recv().is_ok() {}
+            let (_, text) = drain_and_answer_dsr(&service, &info.id);
+            let found = text.contains("NIBI_PTY_TEST");
+            last_text = text;
+            if found {
+                break;
+            }
+            if last_echo_sent.elapsed() >= std::time::Duration::from_secs(3) {
+                let _ = service.write(&info.id, "echo NIBI_PTY_TEST\r");
+                last_echo_sent = std::time::Instant::now();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
         assert!(
-            String::from_utf8_lossy(&collected).contains("NIBI_PTY_TEST"),
-            "terminal output did not contain echoed marker: {}",
-            String::from_utf8_lossy(&collected)
+            last_text.contains("NIBI_PTY_TEST"),
+            "terminal output did not contain echoed marker: {last_text}"
         );
 
         service.resize(&info.id, 100, 30).expect("resize");
         service.write(&info.id, "exit\r").expect("exit write");
         let started = std::time::Instant::now();
+        let mut last_exit_sent = started;
         let mut exit_code = None;
-        let mut exit_dsr_text = Vec::new();
-        while started.elapsed() < std::time::Duration::from_secs(10) {
-            let chunk = service.drain_output(&info.id);
-            exit_dsr_text.extend_from_slice(&chunk);
-            let text = String::from_utf8_lossy(&exit_dsr_text).into_owned();
-            let queries = text.matches("\x1b[6n").count();
-            while answered_dsr < queries {
-                let _ = service.write(&info.id, "\x1b[1;1R");
-                answered_dsr += 1;
-            }
-            match rx.try_recv() {
-                Ok(TerminalEvent::Exit { code, .. }) => {
-                    exit_code = Some(code);
-                    break;
+        while started.elapsed() < std::time::Duration::from_secs(20) {
+            let _ = drain_and_answer_dsr(&service, &info.id);
+            loop {
+                match rx.try_recv() {
+                    Ok(TerminalEvent::Exit { code, .. }) => {
+                        exit_code = Some(code);
+                        break;
+                    }
+                    Ok(TerminalEvent::Data(_)) => continue,
+                    Err(_) => break,
                 }
-                Ok(TerminalEvent::Data(_)) => continue,
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
             }
+            if exit_code.is_some() {
+                break;
+            }
+            if last_exit_sent.elapsed() >= std::time::Duration::from_secs(3) {
+                let _ = service.write(&info.id, "exit\r");
+                last_exit_sent = std::time::Instant::now();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(exit_code.is_some(), "terminal did not emit exit event");
         assert!(!service.has_terminals_under_path(&root_text));

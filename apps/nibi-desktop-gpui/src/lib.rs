@@ -98,3 +98,4 @@ mod workspace;
 pub mod workspace_tabs;
 mod worktree;
 mod worktree_service;
+pub mod ws_client;
