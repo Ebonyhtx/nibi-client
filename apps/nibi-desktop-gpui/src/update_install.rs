@@ -446,17 +446,48 @@ fn escape_desktop_exec_arg(raw: &str) -> Result<String, String> {
     Ok(escaped)
 }
 
+/// 切分 `XDG_DATA_DIRS` 列表。
+///
+/// 原因：旧实现直接 `dirs.split(':')`，在 Windows 上会把 `C:\Users\...` 或 `C:/Users/...`
+/// 中的盘符冒号误判为分隔符并拆断路径，导致 `system_desktop_entry_exists` 无法命中系统条目。
+/// 依据：按 `:` 切分时若当前段去前导空白后仅为一个 ASCII 字母，且冒号后紧跟 `\` 或 `/`
+/// （Windows 绝对盘符路径），则保留该冒号不拆断；同时兼容 POSIX 多段与 Windows 多段路径。
+fn split_xdg_data_dirs(dirs: &str) -> Vec<&str> {
+    let bytes = dirs.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if byte != b':' {
+            continue;
+        }
+        // `:`、`\`、`/` 及 ASCII 字母均为单字节 UTF-8，按字节索引切片始终落在字符边界上。
+        let prefix = dirs[start..idx].trim_start();
+        let is_windows_drive = prefix.len() == 1
+            && prefix.as_bytes()[0].is_ascii_alphabetic()
+            && matches!(bytes.get(idx + 1), Some(b'\\' | b'/'));
+        if is_windows_drive {
+            continue;
+        }
+        let segment = dirs[start..idx].trim();
+        if !segment.is_empty() {
+            parts.push(segment);
+        }
+        start = idx + 1;
+    }
+    let tail = dirs[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
 pub fn system_desktop_entry_exists(xdg_data_dirs: Option<&str>) -> bool {
     let dirs = xdg_data_dirs
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("/usr/local/share:/usr/share");
-    for dir in dirs.split(':') {
-        let trimmed = dir.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let candidate = Path::new(trimmed).join("applications").join("nibi.desktop");
+    for dir in split_xdg_data_dirs(dirs) {
+        let candidate = Path::new(dir).join("applications").join("nibi.desktop");
         if let Ok(meta) = fs::metadata(&candidate)
             && meta.is_file()
         {
@@ -950,5 +981,31 @@ mod tests {
         );
         assert!(!written.contains("/tmp/evil"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_xdg_data_dirs_handles_posix_and_windows_drive_paths() {
+        assert_eq!(
+            split_xdg_data_dirs("/usr/local/share:/usr/share"),
+            vec!["/usr/local/share", "/usr/share"]
+        );
+        assert_eq!(
+            split_xdg_data_dirs(r"C:\Users\runner\AppData\Local\Temp\sys-share"),
+            vec![r"C:\Users\runner\AppData\Local\Temp\sys-share"]
+        );
+        assert_eq!(split_xdg_data_dirs(r"C:\a:D:\b"), vec![r"C:\a", r"D:\b"]);
+        assert_eq!(split_xdg_data_dirs("C:/a:D:/b"), vec!["C:/a", "D:/b"]);
+        assert_eq!(split_xdg_data_dirs(r"c:\a:d:/b"), vec![r"c:\a", "d:/b"]);
+        assert_eq!(
+            split_xdg_data_dirs(r" : /usr/local/share :  : C:\a : D:/b : "),
+            vec!["/usr/local/share", r"C:\a", "D:/b"]
+        );
+        assert_eq!(split_xdg_data_dirs("  :  : "), Vec::<&str>::new());
+        assert_eq!(split_xdg_data_dirs("a:b"), vec!["a", "b"]);
+        assert_eq!(split_xdg_data_dirs("C:"), vec!["C"]);
+        assert_eq!(
+            split_xdg_data_dirs(r"C:\数据\share:D:/路径/share"),
+            vec![r"C:\数据\share", "D:/路径/share"]
+        );
     }
 }
