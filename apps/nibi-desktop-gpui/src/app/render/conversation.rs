@@ -204,6 +204,22 @@ impl NibiDesktopApp {
                             ),
                     ),
             )
+            .when_some(
+                {
+                    let locale = self.locale;
+                    (!self
+                        .bots_cloud
+                        .read(cx)
+                        .recommended_scenes(locale)
+                        .is_empty())
+                    .then(|| {
+                        self.bots_cloud.update(cx, |ui, ui_cx| {
+                            ui.render_recommended_scenes_strip(palette, locale, ui_cx)
+                        })
+                    })
+                },
+                |this, strip| this.child(strip),
+            )
             .when(!recent_sessions.is_empty(), |this| {
                 let mut list = v_flex().gap_1();
                 for (index, title) in recent_sessions {

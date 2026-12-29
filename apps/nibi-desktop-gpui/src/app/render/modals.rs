@@ -268,6 +268,9 @@ impl NibiDesktopApp {
         if let Some(ov) = self.render_force_update_overlay(palette, cx) {
             overlays.push(ov);
         }
+        if self.relay_v2.has_blocking_overlay() {
+            overlays.push(self.render_relay_pairing_dialog(palette, cx));
+        }
         overlays
     }
 

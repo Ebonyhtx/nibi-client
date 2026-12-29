@@ -587,15 +587,20 @@ impl ReverseRouter {
                     }
                 }
             }
-            METHOD_TOPIC_READ => ReverseResponse::error(
-                id.clone(),
-                INTERNAL_ERROR_CODE,
-                "Topic resource read failed: topic resources are unavailable in this host",
-            ),
+            METHOD_TOPIC_READ => {
+                if let Err(err) = crate::bots::parse_topic_resource_read_request(params) {
+                    return invalid(err.message);
+                }
+                ReverseResponse::error(
+                    id.clone(),
+                    INTERNAL_ERROR_CODE,
+                    "Topic resource read failed: topic resources are unavailable in this host",
+                )
+            }
             METHOD_TOPIC_CANCEL => result(json!({"cancelled": false})),
             METHOD_CHANNEL_REPLY => {
-                if let Err(message) = validate_channel_reply_params(params) {
-                    return invalid(message);
+                if let Err(err) = crate::bots::parse_channel_reply_request(params) {
+                    return invalid(err.message);
                 }
                 ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, "Channel reply unavailable")
             }
@@ -847,19 +852,6 @@ fn validate_empty_automation_params(params: &Value, label: &str) -> Result<(), S
         .ok_or_else(|| format!("{label} params must be an object"))?;
     if let Some(key) = object.keys().next() {
         return Err(format!("{label} params has unknown field {key}"));
-    }
-    Ok(())
-}
-
-fn validate_channel_reply_params(params: &Value) -> Result<(), String> {
-    if !params.is_object() {
-        return Err("params must be an object".to_owned());
-    }
-    for key in ["taskId", "inputId", "toolCallId"] {
-        require_non_empty_string(params, key)?;
-    }
-    if !params.get("parts").is_some_and(Value::is_array) {
-        return Err("parts must be an array".to_owned());
     }
     Ok(())
 }

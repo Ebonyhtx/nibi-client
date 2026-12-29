@@ -3,6 +3,7 @@
 mod account;
 mod app_control;
 pub(in crate::app) mod automations;
+mod bots;
 mod browser;
 mod changes;
 mod composer;
@@ -20,6 +21,8 @@ mod onboarding_identity;
 mod panels;
 mod preinstalled_tools;
 mod project_sync;
+mod relay;
+mod remote;
 mod resource_manager;
 mod resources;
 mod session;

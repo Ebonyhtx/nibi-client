@@ -584,6 +584,16 @@ pub struct NibiDesktopApp {
     pub(super) feedback_center: crate::app::feedback_view::FeedbackUi,
     // ── W2-11 自动更新与强制升级 ──────────────────────────────────────────
     pub(super) updater_ui: crate::app::update_view::UpdaterUi,
+    // ── W3 远程工作区 / Relay V2 / Bot 与云场景 / 多工作区协调 / 启动遥测 ─
+    pub(super) remote_ui: crate::app::remote_view::RemoteWorkspaceUi,
+    pub(super) relay_v2: crate::app::relay_view::RelayV2Ui,
+    pub(super) bots_cloud: Entity<crate::app::bots_view::BotsCloudUi>,
+    #[expect(
+        dead_code,
+        reason = "W3-06 多工作区标签协调注册表：已在启动时登记主工作区，待标签 UI 接入退出栅栏与未读聚合"
+    )]
+    pub(super) workspace_tabs: crate::workspace_tabs::WorkspaceTabRegistry,
+    pub(super) startup_timeline: crate::perf_telemetry::StartupTimeline,
     pub(super) self_weak: WeakEntity<Self>,
     pub(super) _subscriptions: Vec<Subscription>,
 }
@@ -1202,6 +1212,45 @@ impl NibiDesktopApp {
         );
         let resolved_theme = appearance.theme.resolve(system_dark);
         let updater_ui = crate::app::update_view::UpdaterUi::new(&settings_snapshot, cx);
+        let mut startup_timeline = crate::perf_telemetry::StartupTimeline::new();
+        startup_timeline.mark_now(crate::perf_telemetry::StartupStage::Launch);
+        let remote_ui = crate::app::remote_view::RemoteWorkspaceUi::new(window, cx);
+        let relay_v2 = crate::app::relay_view::RelayV2Ui::new();
+        let self_weak_for_scenes = self_weak.clone();
+        let bots_cloud = cx.new(|cx| {
+            let mut ui = crate::app::bots_view::BotsCloudUi::new(window, cx);
+            ui.on_select_scene = Some(std::rc::Rc::new(
+                move |prompt, navigate_automations, window, app_cx| {
+                    if let Some(entity) = self_weak_for_scenes.upgrade() {
+                        entity.update(app_cx, |this, cx| {
+                            if navigate_automations {
+                                if !this.automations_view_open {
+                                    this.toggle_automations_view(cx);
+                                }
+                                return;
+                            }
+                            if !this.draft_mode && this.selected_session.is_none() {
+                                this.start_new_session(cx);
+                            }
+                            let len = prompt.len();
+                            this.composer.update(cx, |state, cx| {
+                                state.set_value(&prompt, window, cx);
+                                state.set_selected_range(len..len, cx);
+                            });
+                            let handle = this.composer.read(cx).focus_handle(cx);
+                            handle.focus(window, cx);
+                            cx.notify();
+                        });
+                    }
+                },
+            ));
+            ui
+        });
+        bots_cloud.update(cx, |ui, ui_cx| ui.load_initial(ui_cx));
+        let bots_cloud_subscription = cx.observe(&bots_cloud, |_, _, cx| cx.notify());
+        let mut workspace_tabs = crate::workspace_tabs::WorkspaceTabRegistry::new();
+        let initial_ws_path = workspace.to_string_lossy().into_owned();
+        let _ = workspace_tabs.upsert_tab(None, &initial_ws_path, Some("main"));
         let mut app = Self {
             workspace,
             workspaces,
@@ -1771,6 +1820,11 @@ impl NibiDesktopApp {
             trajectory_viewer,
             feedback_center,
             updater_ui,
+            remote_ui,
+            relay_v2,
+            bots_cloud,
+            workspace_tabs,
+            startup_timeline,
             self_weak,
             _subscriptions: vec![
                 subscription,
@@ -1791,6 +1845,7 @@ impl NibiDesktopApp {
                 feedback_contact_subscription,
                 feedback_comment_subscription,
                 trajectory_search_subscription,
+                bots_cloud_subscription,
             ],
         };
         app.ensure_countdown_timer(cx);
@@ -1811,6 +1866,8 @@ impl NibiDesktopApp {
         app.initialize_native_shell(window, cx);
         app.initialize_updater(cx);
         app.handle_launch_request(pending_launch, cx);
+        app.startup_timeline
+            .mark_now(crate::perf_telemetry::StartupStage::ShellInit);
         app
     }
 }

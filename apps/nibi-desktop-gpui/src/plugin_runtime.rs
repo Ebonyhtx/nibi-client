@@ -1053,11 +1053,31 @@ impl PluginRuntimeHost {
                         format!("failed to spawn {} extension host: {error}", tier.as_str()),
                     );
                     for spec in &group_specs {
+                        let manifest = load_plugin_manifest_for_fallback(spec);
+                        let selection =
+                            crate::plugin_host_rust::select_host_backend(false, &manifest);
+                        let (state, detail) = match selection {
+                            crate::plugin_host_rust::HostBackendSelection::RustNative {
+                                execution,
+                                ..
+                            } => (
+                                "rust-fallback".to_owned(),
+                                Some(format!(
+                                    "Node 不可用（{error}），可切换纯 Rust 宿主后端：{execution:?}"
+                                )),
+                            ),
+                            crate::plugin_host_rust::HostBackendSelection::UnsupportedLegacyJs {
+                                code,
+                                message,
+                                ..
+                            } => ("failed".to_owned(), Some(format!("{code}: {message}"))),
+                            _ => ("failed".to_owned(), Some(error.clone())),
+                        };
                         host.statuses.push(RuntimePluginStatus {
                             plugin_id: spec.id.clone(),
                             tier: tier.as_str().to_owned(),
-                            state: "failed".to_owned(),
-                            detail: Some(error.clone()),
+                            state,
+                            detail,
                         });
                     }
                 }
@@ -1132,6 +1152,26 @@ impl Drop for PluginRuntimeHost {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn load_plugin_manifest_for_fallback(spec: &RuntimePluginSpec) -> Value {
+    for rel in [".nibi-plugin/plugin.json", "plugin.json", "package.json"] {
+        let candidate = spec.root_path.join(rel);
+        let Ok(meta) = fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if !meta.file_type().is_file() || meta.len() > 256 * 1024 {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&candidate)
+            && let Ok(parsed) = serde_json::from_str::<Value>(&text)
+        {
+            return parsed;
+        }
+    }
+    json!({
+        "entry": spec.entry.file_name().and_then(|name| name.to_str()).unwrap_or_default(),
+    })
 }
 
 fn push_log(logs: &Arc<Mutex<VecDeque<RuntimeLogEntry>>>, level: &str, message: String) {

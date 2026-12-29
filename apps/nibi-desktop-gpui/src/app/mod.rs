@@ -2,6 +2,7 @@
 
 mod actions;
 mod automations_view;
+mod bots_view;
 mod browser_view;
 mod cua_view;
 pub(crate) use browser_view::{
@@ -12,6 +13,8 @@ mod feedback_view;
 mod import_view;
 mod menus;
 mod preinstalled_tools_view;
+mod relay_view;
+mod remote_view;
 mod render;
 mod resource_manager_view;
 mod settings_view;

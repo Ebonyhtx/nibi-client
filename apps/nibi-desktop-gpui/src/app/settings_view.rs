@@ -385,11 +385,20 @@ impl NibiDesktopApp {
             | SettingsSection::Subagents => self.render_extension_manager(palette, cx),
             SettingsSection::Browser => self.render_settings_browser(palette, cx),
             SettingsSection::ComputerUse => self.render_settings_computer_use(palette, cx),
-            SettingsSection::RemoteDevices => self.render_settings_placeholder(
-                palette,
-                "settings.placeholder.remoteDevices",
-                None,
-            ),
+            SettingsSection::RemoteDevices => {
+                let locale = self.locale;
+                let bots_panel = self.bots_cloud.update(cx, |ui, ui_cx| {
+                    ui.render_bots_cloud_panel(palette, locale, ui_cx)
+                });
+                v_flex()
+                    .gap_4()
+                    .w_full()
+                    .min_w_0()
+                    .child(self.render_remote_devices_section(palette, cx))
+                    .child(self.render_relay_settings_section(palette, cx))
+                    .child(bots_panel)
+                    .into_any_element()
+            }
             SettingsSection::Usage => self.render_settings_placeholder(
                 palette,
                 "settings.placeholder.usage",

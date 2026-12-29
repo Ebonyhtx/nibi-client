@@ -39,6 +39,11 @@ impl NibiDesktopApp {
             cx.notify();
             return;
         }
+        if self.relay_v2.has_blocking_overlay() {
+            self.close_relay_dialog(cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.close_topmost_modal_drawer() {
             cx.stop_propagation();
             cx.notify();

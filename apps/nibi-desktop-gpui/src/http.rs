@@ -89,23 +89,45 @@ impl HttpResponse {
 
 pub trait HttpTransport: Send + Sync {
     fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, String>;
+
+    /// 执行禁止自动跟随 3xx 重定向的请求（防 SSRF / https->http 降级与鉴权头泄漏）。
+    ///
+    /// 默认回退至 `execute` 以保持既有内存 mock 传输实现向后兼容；生产 [`CurlTransport`]
+    /// 会显式移除 `--location`。
+    fn execute_no_redirect(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.execute(request)
+    }
 }
 
 /// 生产传输：调用系统 `curl`。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CurlTransport;
 
-impl HttpTransport for CurlTransport {
-    fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+impl CurlTransport {
+    fn execute_with_redirect(
+        &self,
+        request: &HttpRequest,
+        follow_redirects: bool,
+    ) -> Result<HttpResponse, String> {
         if !request.url.starts_with("http://") && !request.url.starts_with("https://") {
             return Err("仅允许 http/https 请求地址".to_owned());
         }
         // 资源管理器网络捕获：只记录方法/脱敏 URL/时间，未开启捕获时为零成本。
         crate::resource_monitor::record_http_request(&request.method, &request.url);
         let temp = temp_work_dir()?;
-        let result = execute_curl(request, &temp);
+        let result = execute_curl(request, &temp, follow_redirects);
         let _ = fs::remove_dir_all(&temp);
         result
+    }
+}
+
+impl HttpTransport for CurlTransport {
+    fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.execute_with_redirect(request, true)
+    }
+
+    fn execute_no_redirect(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.execute_with_redirect(request, false)
     }
 }
 
@@ -123,33 +145,57 @@ fn temp_work_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn execute_curl(request: &HttpRequest, temp: &Path) -> Result<HttpResponse, String> {
+fn build_curl_base_args(
+    request: &HttpRequest,
+    body_path: &Path,
+    headers_path: &Path,
+    follow_redirects: bool,
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "--config".into(),
+        "-".into(),
+        "--silent".into(),
+        "--show-error".into(),
+    ];
+    if follow_redirects {
+        args.push("--location".into());
+    }
+    args.extend([
+        "--max-time".into(),
+        request.timeout_secs.max(1).to_string().into(),
+        "--connect-timeout".into(),
+        "15".into(),
+        "--request".into(),
+        request.method.clone().into(),
+        "--url".into(),
+        request.url.clone().into(),
+        "--output".into(),
+        body_path.as_os_str().to_os_string(),
+        "--dump-header".into(),
+        headers_path.as_os_str().to_os_string(),
+        "--write-out".into(),
+        "%{http_code}".into(),
+    ]);
+    args
+}
+
+fn execute_curl(
+    request: &HttpRequest,
+    temp: &Path,
+    follow_redirects: bool,
+) -> Result<HttpResponse, String> {
     let settings = crate::settings::load_settings();
     let body_path = temp.join("body.out");
     let headers_path = temp.join("headers.out");
     let mut command = Command::new("curl");
     crate::platform::hide_console(&mut command);
     crate::network::apply_child_network_env(&mut command);
-    command
-        .arg("--config")
-        .arg("-")
-        .arg("--silent")
-        .arg("--show-error")
-        .arg("--location")
-        .arg("--max-time")
-        .arg(request.timeout_secs.max(1).to_string())
-        .arg("--connect-timeout")
-        .arg("15")
-        .arg("--request")
-        .arg(&request.method)
-        .arg("--url")
-        .arg(&request.url)
-        .arg("--output")
-        .arg(&body_path)
-        .arg("--dump-header")
-        .arg(&headers_path)
-        .arg("--write-out")
-        .arg("%{http_code}");
+    command.args(build_curl_base_args(
+        request,
+        &body_path,
+        &headers_path,
+        follow_redirects,
+    ));
     if let Some(ca) = settings
         .http_proxy_ca_cert_path
         .as_deref()
@@ -288,5 +334,16 @@ mod tests {
         let request = HttpRequest::get("file:///tmp/x");
         let error = CurlTransport.execute(&request).unwrap_err();
         assert!(error.contains("http/https"));
+    }
+
+    #[test]
+    fn curl_args_include_or_omit_location_flag() {
+        let request = HttpRequest::get("https://example.com/healthz");
+        let body = Path::new("/tmp/body.out");
+        let headers = Path::new("/tmp/headers.out");
+        let with_redirect = build_curl_base_args(&request, body, headers, true);
+        let without_redirect = build_curl_base_args(&request, body, headers, false);
+        assert!(with_redirect.iter().any(|arg| arg == "--location"));
+        assert!(!without_redirect.iter().any(|arg| arg == "--location"));
     }
 }

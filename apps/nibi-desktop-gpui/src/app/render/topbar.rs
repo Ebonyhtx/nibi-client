@@ -1038,6 +1038,16 @@ impl NibiDesktopApp {
                             this.open_feedback_center(cx);
                         }),
                     ),
+                )
+                .child(
+                    Self::menu_row_button(
+                        "workbench-relay-pairing",
+                        self.tr("settings.relay.title"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workbench_menu_open = false;
+                        this.open_relay_dialog(cx);
+                    })),
                 );
             if state.kernel_failed {
                 body = body.child(Self::menu_divider(palette)).child(

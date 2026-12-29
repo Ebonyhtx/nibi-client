@@ -233,6 +233,7 @@ impl NibiDesktopApp {
             || self.external_import_open
             || self.about_open
             || self.updater_ui.has_blocking_overlay()
+            || self.relay_v2.has_blocking_overlay()
             || self.preinstalled_tools_open
             || self.resource_manager.open
             || self.trajectory_viewer.open
