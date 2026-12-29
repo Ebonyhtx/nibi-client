@@ -42,8 +42,8 @@ affected 使用 Vitest 官方选择，只运行选中的根 UT；选中整个套
 ## 桌面端与 GPUI 原生壳
 
 - 旧 Electron/React 壳保持稳定，不再堆新功能；新桌面功能只落地 `apps/nibi-desktop-gpui/`（GPUI + gpui-kit 原生壳，`feat/gpui-desktop` 分支）。
-- GPUI 原生壳已于 2026-12-28 完成 W0、W1-01～W1-12、W2-01～W2-12、Folio Desk 渐进式披露大改版（`src/app/render/*` 八模块拆分）与 Phase 3 零 Node Rust 化核心实现（W3-01～W3-08a/b/c）；实时守护循环、真机窗口人工点验、外部 Bot/Relay/CDN 在线联调、macOS 安装包延期及 Windows 代码签名购买等剩余边界见 `apps/nibi-desktop-gpui/README.md` 与 `docs/desktop/gpui-desktop-migration-plan.md`。
-- 桌面本地内核唯一且只走 Rust `nibi-rs`（缺失时 fail-closed），且已内置纯 Rust `RustWorkflowEngine`（W3-08a）与 `nibi-rs serve` 零 Node 网关/Folio Desk Web UI（W3-02/W3-08c），GPUI 侧提供 `RustPluginHost` 零 Node 插件能力沙箱（W3-08b）；`nibi.cjs` 仅保留给显式 `NIBI_DWF_ENGINE_CMD` 遗留 JS/TS 工作流兼容、旧插件宿主、`node_repl` 与既有远端 Node Source Server。CUA 实现在 `packages/computer-use/`。
+- GPUI 原生壳已于 2026-12-28 完成 W0、W1-01～W1-12、W2-01～W2-12、Folio Desk 渐进式披露大改版（`src/app/render/*` 八模块拆分）、Phase 3 零 Node Rust 化（W3-01～W3-08a/b/c）与 Plan A 数据面闭环（Wave 5A–5C：`reqwest`/`rustls` 纯 Rust HTTP/流式下载与 RFC 6455 `ws_client.rs`、零 `Command::new("curl")`、`RustWorkflowEngine` 默认化、`PluginRuntimeHost` 直连 `RustPluginHost`、`nibi-rs serve` `kernel_bridge` 与 `--daemon` `CrashBudget` 监督父子进程、远程传输实时切换、Relay V2 `RelayWsPump` 与 `relay_kernel_slot` 动态重绑定、Bot `ReverseRouter`/`AutomationScheduler` 终态投递、多工作区标签条/`QuitBarrier`/`global_unread_badge`、10 语种 920 键收口与 Windows ConPTY 测试同步）。剩余边界：遗留 `packages/*` 与 `apps/nibi-cli`（Phase 4 退役前保留作回滚/对拍基线）、`node_repl` 与 `@nibi/cua` 辅助运行时、WebView2 DOM 注入 JS、`nibi-rs serve` 内嵌 HTML/CSS/JS Web UI（刻意零 Node、非 WASM）、真实物理窗口人工点验、外部 Bot/Relay/CDN 在线联调、macOS 安装包延期及 Windows 代码签名购买，详见 `apps/nibi-desktop-gpui/README.md` 与 `docs/desktop/gpui-desktop-migration-plan.md`。
+- 桌面本地内核唯一且只走 Rust `nibi-rs`（缺失时 fail-closed），默认使用内置纯 Rust `RustWorkflowEngine`（W3-08a；仅显式设置 `NIBI_DWF_ENGINE_CMD` 或 `NIBI_DWF_LEGACY_NODE_SIDECAR` 时启用遗留 JS/TS 工作流 sidecar），并提供 `nibi-rs serve` 零 Node 网关/Folio Desk Web UI（W3-02/W3-08c，Wave 5B 接入实时 `kernel_bridge` 与 `--daemon` 监督）及直连 `RustPluginHost` 的插件能力沙箱（W3-08b）。`nibi.cjs` 仅保留给显式遗留兼容、`node_repl` 与既有远端 Node Source Server；CUA 实现在 `packages/computer-use/`。
 
 ## 实现与验证
 
