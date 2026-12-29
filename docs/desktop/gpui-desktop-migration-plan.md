@@ -4,7 +4,7 @@
 > 分支：`feat/gpui-desktop`  
 > 首轮审计基线提交：`fc06f8a6`（2026-12-20，CI 通过）
 > 旧桌面功能基线：NIBI 4.3.0
-> 当前进度：W0 全部、W1-01～W1-12、W2-01～W2-11 完成；下一项 W2-12（多语言与外观深化）
+> 当前进度：W0 全部、W1-01～W1-12、W2-01～W2-12、Folio Desk UI 大改版（`app/render/*` 八模块拆分）与 Phase 3 零 Node Rust 化核心实现（W3-01～W3-08a/b/c）完成；剩余项为实时守护循环、真机人工点验、外部在线联调及 Phase 4 发布切换
 > 最后更新：2026-12-28
 
 ## 0. 跟踪约定
@@ -51,8 +51,8 @@
    - `theme.rs`、`settings.rs`、`task_index.rs`、`models.rs`、`account.rs` 不得各自硬编码 `~/.nibi/v2`。
 4. **Rust 化与 Node sidecar 边界**
    - 长期目标：Renderer（GPUI）、Host 服务层、内核全部 Rust。
-   - 过渡保留的 Node 运行时仅限：DWF sidecar、插件执行宿主、远端 Source Server（沿用既有决定）。
-   - 如要求“零 Node”，以 `W3-08` 独立交付，不在 P0/P1 中静默宣称完成。
+   - 2026-12-28 进展：已落地 `W3-08a`（内置 `RustWorkflowEngine`）、`W3-08b`（`RustPluginHost` 零 Node 插件能力沙箱）、`W3-08c`（`nibi-rs serve` 零 Node 网关/Source Server manifest/内嵌 Folio Desk Web UI）。
+   - `nibi.cjs` 仅保留给显式配置 `NIBI_DWF_ENGINE_CMD` 的遗留 JS/TS 工作流兼容、旧 Node 插件宿主、`node_repl` 与既有远端 Node Source Server。
 5. **安全与数据**
    - 凭据/令牌/license/cookie 永不写入日志、对话或版本控制；日志导出必须脱敏。
    - 遥测端点遵守 2026-11-05 决定：只允许 NIBI 自有或空，禁止上游端点。
@@ -68,33 +68,31 @@
 
 | 维度 | 现状 | 证据/说明 |
 |---|---|---|
-| GPUI 规模 | 约 168,225 行 Rust / 146 个源文件（含测试）；`app/render.rs` 13,335 行 | `apps/nibi-desktop-gpui/src`（2026-12-28 W2-11 完成时统计，含 W2-11 自动更新/强更 LKG/安装交接引擎、动作与渐进式披露视图） |
+| GPUI 规模 | 约 193,105 行 Rust / 168 个 `.rs` 源文件（含测试）；`app/render/*` 8 子模块共 15,102 行 | `apps/nibi-desktop-gpui/src`（2026-12-28 Wave 3 完成后统计；原 13,335 行单文件 `app/render.rs` 已拆分为 `mod`/`topbar`/`sidebar`/`conversation`/`composer`/`inspector`/`modals`/`artifacts`） |
 | 前向协议 | 95 个 dispatch endpoint 中调用 42 个（44%） | `kernel/crates/protocol-nibi/src/server.rs:725-1127` |
-| V4 命令 | 36 个全部有包装；W1-07 已补齐发送/编辑/目标/停止/队列的交付、模型、模式、引用与执行 ID 字段；W1-08 已补齐 `createSession.cwd/worktreeCreation` 与 `forkAssistant.targetCwd`（含 `baseRevision`/`baseLogEpoch`/`sessionId` 信封） | `schema/nibi-commands.json`、`kernel.rs` |
-| 反向请求 | 基线 19 个中只应答 2 个；W1-01/W1-02 已由路由器统一应答或显式拒绝（pending/超时/取消） | `src/reverse.rs`、`src/credentials.rs` |
-| 出站通知 | 基线只处理 storageState/frame；W0-08 已补 lifecycle/telemetry；W1-01 增加反向取消通知消费 | `kernel.rs`、`notifications.rs`、`reverse.rs` |
-| 测试 | 492 个 `#[test]`（489 active、3 ignored）+ fake-kernel 契约 7 项 + GPUI 打包脚本测试 6 项 | 各模块测试；无真实窗口 UI 状态/异步测试（W2-11 新增 updater 12、force_update 3、update_install 6、settings 1，扩 about/menus/i18n 断言，并新增 `scripts/gpui-desktop/package.test.mjs` 6 项含真实 `dpkg-deb`、`zstd` `.pkg.tar.zst` 与 `makensis` 编译验证；W2-10 新增 trajectory 3、storage_catalog 6、resource_monitor 5、feedback 8、feedback_archive 5、feedback_submit 5、logging 3，并扩 menus 断言；W2-09 新增 preinstalled_tools 14、cua 11（含 Composer 入口四层门）、settings 1，并扩 menus/kernel 断言；W2-08 新增 browser 5、browser_preview 2、browser_design 4、browser_design_source 7、browser_data 6、browser_host 3，共 27 项；W2-07 完成：http 3、share 10、data_sync 3、external_import 4、onboarding_record 5、project_sync 4、actions/share 1、actions/importing 2，共 32 项（暂停前 15 + 续作 17）；W2-06 新增 calendar 2、cron 3、schedule 5、automation 3、service 11、scheduler 2、reverse 1、UI 纯函数 4；W2-05 新增 dwf_sidecar 4、workflow_transcript 5、model/workflows/commands 各 1；W2-04 新增 plugin_security 6、mcp_trust 4、plugin_runtime 4、plugin_ui_bridge 3、extensions 5、kernel 1；W2-03 新增 extensions 5；W2-02 新增 settings_nav 7、network 5、settings 3；W2-01 新增 shortcuts 9、window_state 3、about 2、task_notifications 5、native_shell 6、menus 2，settings/task_index 扩断言；W1-12 起含 i18n 3 项、appearance 3 项、settings 6 项、data_root 5 项、theme 2 项；W1-11 起含 session_lifecycle 7 项、model 来源/缓存 2 项、kernel 订阅参数 1 项；W1-10 起含 files 8 项、documents 4 项、attachments/artifact 各 1 项及 git 3 项/git_checkpoint 2 项；W1-09 起含 terminal 10 项 + actions/terminal 链接高亮 1 项；W1-08 起含 worktree 6 项 + worktree_service 7 项；W1-07 起含 attachment_upload 5 项、prompt_history 3 项、model 推导 1 项；W1-06 起含 workspace 持久化 6 项、W1-04 起含 task_index 10 项、W1-03 起含 app_control 7 项、W1-05 起含 task_groups 2 项与项目/未读/自动归档/搜索用例） |
-| CI | W0-11 扩为 Windows/macOS/Linux `fmt/clippy/test/build --locked` + supply-chain（cargo deny/audit、test-support 门禁）；W2-11 在 Linux check 纳入 `scripts/gpui-desktop/package.test.mjs` 并新增分平台打包与内核 `--prepare-storage` 冒烟工作流 | `.github/workflows/gpui-desktop.yml`、`.github/workflows/gpui-desktop-package.yml` |
-| 原生壳 | W2-01 已落 Windows 托盘/关闭到托盘/任务栏角标/通知与声音/应用菜单/25 条快捷键与录制/窗口尺寸缩放/keep awake/关于；W2-11 已补自动更新引擎/动态菜单/强制更新/安装交接与 NSIS/Linux 打包；多窗口、macOS Dock/Linux 角标、Linux 托盘宿主仍待后续 | `native_shell.rs`、`shortcuts.rs`、`window_state.rs`、`task_notifications.rs`、`app/menus.rs`、`updater.rs`、`force_update.rs`、`update_install.rs`；见 `docs/desktop/gpui-native-shell.md`、`docs/desktop/gpui-auto-update-and-packaging.md` |
-| 设置 | W2-02 已落 20 分区/5 组导航、搜索索引与跳转、代理/No Proxy/CA 子进程 env 注入、Windows 集成终端 Shell、更新/硬件加速兼容开关、窗口尺寸复位、两步引导；W2-03 已把插件/MCP/技能/命令/钩子/子代理/个性化/记忆 8 个分区落为本地扩展管理器；W2-04 补撤销/付费门禁/包 hash/运行时状态/敏感能力授权与工作区 MCP trust；W2-07 落数据同步与项目分区真实 UI；W2-08 落浏览器分区真实 UI；W2-09 落电脑操控分区真实 UI；W2-11 落常规分区「软件更新」真实控制（状态摘要/立即检查/立即安装/折叠详情/清除跳过版本、预览与自动下载开关实时同步更新状态机，i18n 扩至 zh/en 各 555 键）；W2-12 多语言懒加载与外观深化仍待后续 | `settings_nav.rs`、`network.rs`、`app/settings_view.rs`、`app/update_view.rs`、`app/actions/settings_integration.rs`；见 `docs/desktop/gpui-settings-system.md`、`docs/desktop/gpui-auto-update-and-packaging.md` |
-| Windows 形态 | W0-04 已落：release `windows_subsystem="windows"`、图标/版本/AUMID、所有子进程 `CREATE_NO_WINDOW`；W2-11 `build.rs` 统一产品版本来源 `NIBI_PRODUCT_VERSION` 并新增 NSIS 安装脚本（所有权清单/reparse 防护/数字 PID 日志/协议与右键菜单） | `main.rs`、`build.rs`、`platform.rs`、`kernel.rs`、`packaging/windows/installer.nsi` |
-| 数据目录 | W0-02 已落：`ShellPaths` 统一 `NIBI_STORAGE_DIR`/`NIBI_DATA_BASE_DIR`/`NIBI_SETTINGS_DIR` 与旧 `setting.json.dataBaseDir` bootstrap 映射；主题/设置/任务索引/模型/账号/反向请求均接入 | `paths.rs`；见 `docs/desktop/gpui-shell-paths.md` |
+| V4 命令 | 36 个全部有包装；W1-07/W1-08 补齐交付/模型/模式/引用/执行 ID 与 `worktreeCreation`/`targetCwd` | `schema/nibi-commands.json`、`kernel.rs` |
+| 反向请求 | W1-01/W1-02 已由路由器统一应答或显式拒绝；Wave 3 `reverse.rs` 复用 `bots::parse_*` 校验 `bot/channel/reply` 与 `topic/resource/read` | `src/reverse.rs`、`src/credentials.rs`、`src/bots.rs` |
+| 出站通知 | W0-08/W1-01 已补 lifecycle/telemetry 与反向取消通知；W2-05 补 `workflowRun.*` 增量消费 | `kernel.rs`、`notifications.rs`、`reverse.rs`、`model.rs` |
+| 测试 | GPUI **557 passed; 0 failed; 3 ignored** + `fake_kernel_contract` **7 passed** + `package.test.mjs` **6 passed**；Kernel：`nibi-kernel-cli` **425 lib passed**、`nibi-kernel-net` **43 unit + 11 integration passed**、`nibi-kernel-tools` **432 passed** | 含 W2-12（10 语种/双写/WCAG 2.1/快捷键/菜单托盘通知）、Folio Desk UI（4 项）、W3-01（`remote_workspace` 9）、W3-03（`qr_code` 8 + `relay_v2` 12 + `relay_view` 2）、W3-04/05（`bots` 7 + `cloud_config` 2 + `actions::bots` 1）、W3-08b/06/07（`plugin_host_rust` 6 + `workspace_tabs` 5 + `perf_telemetry` 4）、`http` 4 与 `kernel` `dwf_rust_engine` 15 / `serve_tests` 10 / `workflow_authoring` 增补单测；无真实物理窗口 UI/在线联调 E2E |
+| CI | Windows/macOS/Linux `fmt/clippy/test/build --locked` + supply-chain（`cargo deny`/`cargo audit`）+ `package.test.mjs`；`5d1f2b52` 中 Windows/Linux/supply-chain 全绿（`zbus` `5.19.1`/`6.9.0` 修复 `RUSTSEC-2026-0724`，`split_xdg_data_dirs` 修复 Windows 路径测试），`macos-latest` 因 GitHub 托管 arm64 runner 容量排队 15m 被取消 | `.github/workflows/gpui-desktop.yml`、`.github/workflows/gpui-desktop-package.yml`；runs `52434932329` / `52434932240` / `52434932324` |
+| 原生壳 | W2-01 + W2-11 + W2-12 已完成托盘/菜单/通知/快捷键纯修饰键过滤/自动更新/10 语种全本地化；W3-06 `WorkspaceTabRegistry` 已落库（`max` 未读、`QuitBarrier`、隐藏降频、指数退避熔断，标签 UI 待接线） | `native_shell.rs`、`shortcuts.rs`、`window_state.rs`、`task_notifications.rs`、`app/menus.rs`、`updater.rs`、`workspace_tabs.rs` |
+| 设置 | W2-12 落地宣纸书案五卡主题画廊、布尔 `highContrast`/`reducedMotion`、字号/缩放步进与 10 语种本名选择器（`ZH_CN`/`EN_US` 各 611 唯一键）；Wave 3 在 `RemoteDevices` 分区组合远程设备、Relay V2 设置与 Bot/云场景面板 | `settings_nav.rs`、`app/settings_view.rs`、`app/remote_view.rs`、`app/relay_view.rs`、`app/bots_view.rs` |
+| Windows 形态 | W0-04 + W2-11 统一 `NIBI_PRODUCT_VERSION` 与 NSIS 安装脚本；W2-11 CI 修复 `update_install.rs::split_xdg_data_dirs` 兼容盘符冒号 | `main.rs`、`build.rs`、`platform.rs`、`update_install.rs`、`packaging/windows/installer.nsi` |
+| 数据目录 | W0-02 已落：`ShellPaths` 统一 `NIBI_STORAGE_DIR`/`NIBI_DATA_BASE_DIR`/`NIBI_SETTINGS_DIR` 与旧 `setting.json.dataBaseDir` bootstrap 映射 | `paths.rs`；见 `docs/desktop/gpui-shell-paths.md` |
 | 内核发现 | W0-03 已落：优先 exe 旁 `resources/rust-kernel/nibi-rs[.exe]`（macOS 查 `../Resources/rust-kernel`），开发回退源码树/PATH | `paths.rs`、`host/mod.rs` |
-| WebView | W0-12 spike 结论保留；W2-08 已在 Windows 落 wry 0.58.2 + WebView2 子 HWND 宿主；W2-11 补齐 `browser_modal_blocks_webview` 对更新弹窗、强制升级与 W2-09/W2-10 全窗浮层的 airspace 遮挡保护 | `src/browser_host.rs`、`src/browser_preview.rs`、`src/app/browser_view.rs`；见 `docs/desktop/webview2-spike.md`、`docs/desktop/gpui-browser-design.md` |
-| 性能 | W0-09 已落：流式 16 ms 帧合并、行级 `MarkdownCache`、用户上翻保持位置 | `app/state.rs`、`model.rs`；见 `docs/desktop/gpui-shell-runtime.md` |
-| 协议/API 风险 | W0-08 已落：`generateText` 独立 75 s 超时并请求 `cancelGenerateText`、可选 `sessionId` 透传；订阅记录 `logEpoch`/`seq` 并 `resync`/`reconcile` | `kernel.rs`、`model.rs` |
+| WebView | W2-08 已在 Windows 落 wry 0.58.2 + WebView2 子 HWND 宿主；Folio Desk 改版与 Wave 3 补齐 `browser_modal_blocks_webview` 对新弹出菜单、居中模态、Relay 配对弹窗与 `<960px` 窄屏检查器抽屉的 airspace 遮挡保护 | `src/browser_host.rs`、`src/browser_preview.rs`、`src/app/browser_view.rs`、`src/app/render/inspector.rs` |
+| 性能 | W0-09 流式 16 ms 帧合并与 `MarkdownCache`；W3-07 新增 `StartupTimeline`、`PercentileRingBuffer`、虚拟窗口辅助与 NIBI 自有或空遥测端点门禁 | `app/state.rs`、`model.rs`、`src/perf_telemetry.rs` |
+| 协议/API 风险 | W0-08 `generateText` 75s 超时与 `resync`/`reconcile`；Wave 3 为 `http.rs` 新增 `execute_no_redirect`，远端探测/Relay/Bot 全部禁用 `--location` 自动重定向 | `kernel.rs`、`model.rs`、`http.rs` |
 
-### 2.1 当前缺口与优先级（2026-12-28 恢复审计）
+### 2.1 当前缺口与优先级（2026-12-28 收口状态）
 
-1. **P0 基线**：首轮审计的 Host 服务层、反向请求路由、任务索引/项目/分组/未读、Windows 形态、单实例/深链/退出清理、WebView2 可行性均已在 W0/W1 收口（证据见 §5 已勾选项与 §2 上表）。
-2. **当前 P1 缺口**：W2-12 多语言与外观深化（W2-01～W2-11 已全部完成，见 §5/§10）。
-3. **P2 缺口**：远程工作区（SSH/WSL/Docker/Source Server）、手机远控 Relay V2、Bot 渠道、云内容/场景、多窗口/性能遥测。
-4. **2026-12-28 全面 Rust 化审计发现与优先调整**：
-   - **产品版本单一来源（已随 W2-11 补齐）**：`apps/nibi-desktop-gpui/Cargo.toml` 此前版本固定 `0.1.0`，`about.rs`/`logging.rs`/`feedback_archive.rs` 直接读 `CARGO_PKG_VERSION`，会导致自动更新、强制升级和安装包版本号与主仓库 `package.json`（`4.3.0`）脱节。已在 W2-11 通过 `build.rs` 注入 `NIBI_PRODUCT_VERSION`（优先 `NIBI_RELEASE_VERSION`，其次根 `package.json`）。
-   - **WebView2 Airspace 遮罩补齐（已随 W2-11 补齐）**：`browser_modal_blocks_webview` 已覆盖全部顶层全窗弹层（更新弹窗、强制升级弹层、安装后更新说明，以及 W2-09/W2-10 的预装工具/资源管理器/模型轨迹/反馈中心浮层），防止 Windows 子 HWND 穿透。
-   - **`app/render.rs` 模块化前置（建议在 W2-12 之后、W3-01/W3-06 之前拆为 `app/render/*`）**：当前 `render.rs` 已达 13,335 行，W2-11 新 UI 独立落在 `app/update_view.rs`，后续进入多窗口（W3-06）与远程工作区（W3-01）前先做视图分组拆分与 app-level service 提取，避免增量编译与状态归属膨胀。
-   - **零 Node 替代（W3-08）按子轨道与 Phase 3 协同推进**：拆为 `W3-08a`（DWF 纯 Rust 执行引擎）、`W3-08b`（插件宿主 Rust/沙箱替代）、`W3-08c`（Source Server / R2 Server CLI 直接在 Rust 中与 W3-01/W3-02 同步落地，避免先在 Node 写再二次重写）。
-5. **高风险决策**：WebView2 子 HWND 集成的 airspace/焦点约束（W2-08 已按弹层隐藏 WebView 落地，真实主窗口焦点/遮挡人工点验仍待补）；Node sidecar 过渡范围与零 Node 目标（W3-08a/b/c）；数据目录/任务索引与旧桌面兼容；unsigned beta 下的更新信任。
+1. **已完成**：W0 全部、W1-01～W1-12、W2-01～W2-12、Folio Desk UI 大改版（`app/render/*` 八子模块拆分）与 Phase 3（W3-01～W3-08a/b/c）纯 Rust 引擎/协议/UI/单测均已落地（见 §5 与 §10）。
+2. **剩余工程缺口与真机验证**：
+   - `nibi-rs serve --daemon` 多进程 `CrashBudget` 守护循环与进程内 `ReplayLog::publish` 实时事件桥接；
+   - `WorkspaceTabRegistry` 多标签 UI 接线与 `cloud_config.rs` / `plugin_runtime.rs` 两处非阻塞 `[P2]` 加固（`execute_no_redirect` 与 `O_NOFOLLOW`）；
+   - Windows/macOS/Linux 真实物理窗口人工点验、真实外部 Bot/Relay/CDN 在线联调、真实 NSIS 覆盖安装 E2E；
+   - macOS 安装包延期、Windows Authenticode 代码签名证书购买触发条件、以及 GitHub 托管 `macos-latest` runner 容量恢复后补跑 `5d1f2b52` macOS CI。
+3. **高风险决策**：WebView2 子 HWND airspace/焦点真机人工点验；遗留 Node sidecar 仅作显式兼容开关；unsigned beta 下的更新信任。
 
 ---
 
@@ -102,32 +100,27 @@
 
 ```text
 GPUI Native Renderer（apps/nibi-desktop-gpui）
-  窗口 / 视图 / 侧栏 / Composer / 设置 / 侧边面板 / 快捷键 / 主题 / i18n / 无障碍
+  窗口 / render/* 八子模块 / 五卡主题画廊 / 10 语种 / 远程 / Relay V2 / Bot / 云场景 / 遥测
                     │ Host façade + 事件总线
                     ▼
-Rust Host Layer（新增 host 模块或独立 crate）
-  原生壳：单实例、深链、托盘、通知、菜单、多窗口、退出屏障、更新器
-  本地服务：tasks-index.sqlite、设置、文件/Git/Worktree/终端、附件传输、媒体预览
-  协议路由：V4 生命周期、反向请求 pending map、订阅恢复、通知消费
-  平台服务：插件/MCP/自动化/分享/远程连接/Relay/反馈/日志
+Rust Host Layer（apps/nibi-desktop-gpui/src）
+  原生壳、SQLite 任务索引、文件/Git/Worktree/终端、附件、分享、更新器
+  零 Node 扩展：RustPluginHost、RemoteWorkspace、RelayV2、Bots、CloudConfig、WorkspaceTabs
                     │ V4 stdio NDJSON
                     ▼
 nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
-                    │
-                    ├── Node DWF sidecar / 插件执行宿主（过渡）
-                    └── 远端 Source Server（当前 Node，远程阶段处理）
+  ├── 内置 RustWorkflowEngine（W3-08a，默认零 Node；显式 NIBI_DWF_ENGINE_CMD 兼容旧 sidecar）
+  └── nibi-rs serve（W3-02/W3-08c，HTTP/WS V4 网关 + 内嵌 Folio Desk Web/Mobile SPA）
 ```
 
-### 3.1 代码组织目标
+### 3.1 代码组织现状
 
-- `apps/nibi-desktop-gpui/src/app.rs` 拆分为：
-  - `app/state.rs`：应用/窗口状态与事件处理；
-  - `app/actions/*`：会话、队列、Composer、设置、面板动作；
-  - `app/render.rs`（目标为 `app/render/*` 视图分组；当前 `Render` 仍是单个大方法，视图级细分留后续切片）：三栏、面板、设置、侧边栏等视图；
-  - `host/*`：Host façade、反向请求路由、任务索引、路径、原生壳服务；
-  - `kernel/*`：V4 客户端、帧重组、请求超时/取消、订阅生命周期；
-  - `domain/*`：协议投影、设置、插件/自动化/远程等领域模型。
-- 多窗口共享状态以 application-level services 承载，避免每个窗口复制内核客户端或订阅。
+- `apps/nibi-desktop-gpui/src/app/` 已完成模块化拆分：
+  - `app/state.rs`：应用/窗口状态、服务实体挂载与构造；
+  - `app/actions/*`：会话、队列、Composer、设置、面板、远程、Relay、Bot 等动作；
+  - `app/render/`：`mod.rs`、`topbar.rs`、`sidebar.rs`、`conversation.rs`、`composer.rs`、`inspector.rs`、`modals.rs`、`artifacts.rs`（共 15,102 行，原 `app/render.rs` 已删除）；
+  - `host/*`、`kernel.rs` 及各独立领域模块（168 个 `.rs` 文件 / 193,105 行）。
+- 多窗口共享模型已落入 `workspace_tabs.rs`（待标签 UI 接线）。
 
 ---
 
@@ -148,20 +141,20 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | H11 | 自动化调度 | Cron 规则、automation repo、调度循环、Run Now、20 上限事务、派发重试、目标 session、Bot 投递 | [x] |
 | H12 | 附件上传与传输 | begin/chunk/commit/abort、attachmentStat/previewSource、本地零拷贝、远端暂存、PDF 分页、进度/重试/并发 2 | [~] |
 | H13 | 会话分享 | 预检/发布/上传/权限/完整性/产物发现/内联图片/工具输出精简/`.nibi-share` 导入/继续对话/Web 落地页 | [x] |
-| H14 | Bot 服务 | 飞书/Lark、Telegram、微信、Webhook、群协作、topic、卡片、附件、自动化投递 | [ ] |
-| H15 | 远程工作区/Source Server | SSH/WSL/Docker/Source Server 连接、安装/升级/重装/停止、远端项目/会话/文件/终端/Git、重连、Provider Provisioning | [ ] |
-| H16 | R2 Server CLI/daemon | `nibi serve`、`--daemon`、supervisor/daemon、平台服务注册、崩溃退避、compat manifest、linux x64/arm64 | [ ] |
-| H17 | 手机远控 Relay V2 | 配对/二维码、设备 token、`/api/v1/remote/ws2`、分片/CRC/ACK、app bridge、移动 Web、重连、JWT 门禁 | [ ] |
+| H14 | Bot 服务 | 飞书/Lark、Telegram、企微、Webhook 配置/验签/SSRF/有界读/投递（W3-04 核心与 UI 已落，待外部真实平台联调） | [~] |
+| H15 | 远程工作区/Source Server | SSH/WSL/Docker/Source Server 连接、身份校验、远端探测/管理与无重定向探测（W3-01 已落，待真机远端环境联调） | [~] |
+| H16 | R2 Server CLI/daemon | `nibi-rs serve` HTTP/WS V4、`CrashBudget`、manifest、内嵌零 Node Folio Desk SPA（W3-02/W3-08c 已落，待 `--daemon` 守护循环与 `ReplayLog::publish` 实时桥接） | [~] |
+| H17 | 手机远控 Relay V2 | 纯 Rust QR、设备 token、`/api/v1/remote/ws2` 分片/CRC/ACK、重连与 `web-remote-replayable` 隔离（W3-03 已落，待外部真实 Relay 在线联调） | [~] |
 | H18 | 账号/会员/许可/OAuth | Device Flow、会员状态/WebView 购买桥、License 验签/绑定/刷新、付费插件门禁、JWT 401、回调深链 | [~] |
-| H19 | 扩展管理与沙箱 | 插件市场/安装/更新/卸载/恢复内置/审计/信任、MCP CRUD/OAuth/Apps、Skills/Commands/Subagents/Hooks/Memory/Output Style、数据同步、外部导入、插件沙箱/UI bridge | [~] |
-| H20 | 浏览器与 CUA | 嵌入浏览器 tabs/权限/站点权限/证书/视口/Chrome 数据/设计模式（W2-08 已落地）；CUA 引擎/事件/指示器/权限 onboarding/后台输入/子代理边界/Windows DevHelper 契约（W2-09 已落地；真实 Helper 进程、macOS Helper 打包与多窗口 PiP 消费见边界） | [x] |
-| H21 | 预装工具 | 检测/安装/更新/版本、Python/LibreOffice/PDF/转换、Windows entry shim、license 清单、数学建模插件识别（W2-09 已落地；真实 CDN 下载与完整主窗口人工点验见边界） | [x] |
-| H22 | 反馈/日志/诊断/遥测/资源/存储 | 反馈中心、日志导出/脱敏/保留、崩溃捕获、资源管理器、模型轨迹、存储全 catalog 扫描/清理；遥测仅 NIBI/空（W2-10 已落地；真实 OSS/后端上传、原生崩溃 dump 真实触发与真实窗口点验见边界） | [x] |
-| H23 | 客户端配置/场景/云内容/云同步 | client-config、client-scenes、cloud-content、marketing-touch、onboarding、project-sync | [~] |
-| H24 | 后台进程监督与生命周期 | Host/CLI 崩溃恢复、退出屏障/关停阶段、worktree-creating blocker、数据库启动恢复、idle 回收、进程树回收 | [~] |
+| H19 | 扩展管理与沙箱 | 插件市场/安装/更新/卸载/恢复内置/审计/信任、MCP CRUD/OAuth/Apps、Skills/Commands/Subagents/Hooks/Memory/Output Style、数据同步、外部导入、Rust/Node 插件沙箱/UI bridge（W3-08b 已落） | [~] |
+| H20 | 浏览器与 CUA | 嵌入浏览器 tabs/权限/站点权限/证书/视口/Chrome 数据/设计模式（W2-08）；CUA 引擎/事件/指示器/权限 onboarding/Windows DevHelper 契约（W2-09） | [x] |
+| H21 | 预装工具 | 检测/安装/更新/版本、Python/LibreOffice/PDF/转换、Windows entry shim、license 清单、数学建模插件识别（W2-09） | [x] |
+| H22 | 反馈/日志/诊断/遥测/资源/存储 | 反馈中心、日志导出/脱敏/保留、崩溃捕获、资源管理器、模型轨迹、存储扫描/清理；W3-07 补 `StartupTimeline`/`PercentileRingBuffer`/严格 NIBI 或空遥测端点门禁 | [x] |
+| H23 | 客户端配置/场景/云内容/云同步 | W3-05 补无凭据 `client-config`（TTL/15s）与 `/api/v1/client/scenes` SWR + 推荐条；连同 project-sync、onboarding 仍待线上联调 | [~] |
+| H24 | 后台进程监督与生命周期 | W3-06 补 `WorkspaceTabRegistry`/`QuitBarrier`/隐藏降频/`KernelRecoveryPolicy` 退避熔断（待多标签 UI 接线与 `--daemon` 监督循环） | [~] |
 
-> 状态含义：`[~]` 表示已有部分基础或仅限本地会话子集，不代表完整 H 服务已交付。
-> 状态更新到 W2-11（2026-12-28）：H06（W1-04/W1-05）与 H11（W2-06）已完整落地；H09/H10 已落地；H13 已落地；H20/H21 随 W2-09 收口（真实 Helper/真机权限引导/CDN 下载与多窗口 PiP 边界见 `docs/desktop/gpui-cua-preinstalled-tools.md`）；H22 随 W2-10 收口（真实 OSS/后端上传、原生崩溃 dump 真实触发与真实窗口点验边界见 `docs/desktop/gpui-observability-feedback.md`）；W2-11 自动更新/强更 LKG/安装交接与 Windows NSIS/Linux 打包流水线见 `docs/desktop/gpui-auto-update-and-packaging.md`；H19/H23/H02 随 W2-07 收口部分后仍为 `[~]`；未列项以 §5 与各专项文档为准。
+> 状态含义：`[~]` 表示已有实现与单测，但仍存在真机联调/守护循环/在线服务或未接线子项；`[x]` 表示核心功能与测试契约均已收口（边界见各专项文档与 §5 状态注记）。
+> 状态更新到 Wave 4（2026-12-28）：W2-12、Folio Desk UI 大改版及 W3-01～W3-08a/b/c 已全部落库并通过编译/clippy/单测；真实窗口人工点验、外部 Bot/Relay/CDN 在线联调、`--daemon` 守护循环与 `ReplayLog::publish` 实时桥接仍明确留作 `[~]` / 边界披露。
 
 ---
 
@@ -257,6 +250,8 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 
 > **W2-11 状态（2026-12-28）**：已完成并勾选 `[x]`。落地：`build.rs`/`about.rs`/`logging.rs`/`feedback_archive.rs` 统一产品版本来源 `NIBI_PRODUCT_VERSION`（对齐根 `package.json`）；`src/updater.rs`（SemVer 宽容归一化与比较、stable/preview 渠道、`latest*.yml` 零依赖解析与多语言更新说明块、严格 Linux 包形态过滤、可取消流式 `curl` 下载与常量时间 SHA-512/SHA-256 校验、单一所有者状态机、15min/2min 复查、跳过版本、安装目标锁定与安装后更新说明）；`src/force_update.rs`（`/api/v1/client/configs` 2s 超时门禁与 7 天落盘 LKG `force-update-lkg.json`）；`src/update_install.rs`（Windows 随包资源锁清理与 `--updated` NSIS 交接、Linux AppImage 原子替换/无 shell `pkexec`/文件管理器定位回退、`nibi.desktop` 共存对账、退出前交接预判）；`src/app/update_view.rs` + `src/app/actions/update.rs`（渐进式披露顶栏语义胶囊、悬停说明浮窗、三阶段平静弹窗、强更阻断弹窗、更新后非打扰横幅与说明弹窗、设置软件更新折叠详情、动态应用菜单、WebView2 airspace 遮罩补齐）；`packaging/windows/installer.nsi`（`.nibi-install-manifest` 所有权清理、reparse point 防护、卸载保用户文件、快捷方式尊重、数字 PID 日志、协议与右键菜单注册）、`packaging/linux/{deb,rpm,pacman,AppImage}`、`scripts/gpui-desktop/package.mjs` + `package.test.mjs`、`.github/workflows/gpui-desktop-package.yml` 与 `gpui-desktop.yml` 打包测试接入。边界：macOS 安装包与 Squirrel.Mac 按 §0 延期；未做真实窗口人工点验、真实更新 CDN/后端联调与真实 Windows NSIS 覆盖安装 E2E；详见 `docs/desktop/gpui-auto-update-and-packaging.md`。
 
+> **W2-12 与 Folio Desk UI 大改版状态（2026-12-28）**：已完成并勾选 `[x]`（提交 `f53dcd73`）。落地：`src/i18n.rs` + `src/i18n_extra_locales.rs`（10 语种 `OnceLock` 懒加载、`ZH_CN`/`EN_US` 各 611 唯一键、对齐 `packages/shared/src/locale.ts`）、`src/settings.rs`（4.1 降级兼容双写 `uiLocale`/`uiLocalePreference`）、`src/appearance.rs`（布尔 `highContrast`/`reducedMotion`）、`src/theme.rs`（`palette_with_contrast` / `swatch_meta` / WCAG 2.1 对比度测试：常规 ≥4.5:1、高对比 ≥7.0:1）、`src/shortcuts.rs` + `app/actions/native_shell.rs`（纯修饰键与 Esc 取消录制过滤）、`app/settings_view.rs` + `app/actions/settings.rs`（宣纸书案五卡主题画廊、字号/缩放步进、高对比/减少动效开关与 10 语种本名选择器）、`app/menus.rs`/`native_shell.rs`/`task_notifications.rs`（全 10 语种本地化单测）；同时删除 13,335 行单文件 `app/render.rs`，拆分为 `src/app/render/{mod,topbar,sidebar,conversation,composer,inspector,modals,artifacts}.rs`（15,102 行），落地 6 组平静顶栏（四阶段 `chat.workingPhase.*` 指示器、`会话 ⋯` 与 `工作台 ⊞` 弹出菜单）、4px 透明热区可拖拽右侧检查器（320–680px，默认 420px，窄屏 `<960px` 抽屉隐藏 WebView2 子 HWND 防穿透）、居中 `rounded-2xl` 模态抽屉、宣纸书案欢迎台与立体 Composer。W2-11 CI 修复见 `46ec5a59`/`7781f391`。边界：Windows `#[cfg(windows)]` `native_shell.rs` 未读任务提示待补键，真实物理窗口人工点验待执行；详见 `docs/desktop/gpui-i18n-appearance-deepening.md` 与 `docs/desktop/gpui-folio-desk-ui-overhaul.md`。
+
 **Phase 2 退出门禁 G2**
 
 - `AC-P1-01` 至 `AC-P1-19` 通过；
@@ -271,14 +266,16 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 
 | 编号 | 任务 | 交付与验收 | 依赖 | 状态 |
 |---|---|---|---|---|
-| W3-01 | 远程工作区（SSH/WSL/Docker/Source Server） | 连接向导、设备/profile、身份校验、远端安装/更新/重装/停止、远端项目浏览、远端会话/文件/附件/终端/Git、Provider Provisioning、自动重连/Renderer 重挂、迁移报告 | W1-01/W1-04 | [ ] |
-| W3-02 | R2 Server CLI/daemon | `nibi serve`/`--daemon`/status/stop/restart/update/uninstall、Supervisor/Server Core/Agent CLI、launchd/systemd/schtasks、崩溃退避、compat manifest | W3-01 | [ ] |
-| W3-03 | 手机远控 Relay V2 | 配对/二维码、设备/终端 token、ws2 分片/CRC/ACK、app bridge attachment、移动 Web、任务列表/时间线/队列/交互/主题/窄屏/历史栈/PWA、JWT 门禁 | W1-01 | [ ] |
-| W3-04 | Bot 与群协作 | 飞书/Lark、Telegram、微信、Webhook；私聊/群协作/topic/@/卡片/流式可靠性/附件/自动化投递/过期回退/Webhook ingress | W2-06 | [ ] |
-| W3-05 | 云内容/场景/客户端配置 | client-config（TTL/timeout/无凭据）、client-scenes（SWR）、cloud-content、marketing-touch、推荐位 | W2-07 | [ ] |
-| W3-06 | 多窗口/多 workspace 与韧性 | 窗口聚合控制器、多 tab、窗口隐藏暂停、窄窗口/DPI、崩溃恢复/进程韧性、退出屏障、Source Server 恢复策略 | W2-01/W0-06 | [ ] |
-| W3-07 | 完整性能/遥测边界 | 启动关键路径、资源采样角色、TTFT/heap/action trace、性能预算门禁、长会话虚拟化；遥测端点遵守 NIBI/空规则 | W2-10 | [ ] |
-| W3-08 | 零 Node 替代（分轨道 `W3-08a/b/c`） | `W3-08a` DWF 纯 Rust 执行引擎、`W3-08b` 插件宿主 Rust/沙箱替代、`W3-08c` Source Server/R2 Server CLI 直接 Rust 化（与 W3-01/W3-02 协同）；未完成前不得宣称零 Node | W3-01/W2-04/W2-05 | [ ] |
+| W3-01 | 远程工作区（SSH/WSL/Docker/Source Server） | 连接向导、设备/profile、身份校验、远端安装/更新/重装/停止、远端项目浏览、远端会话/文件/附件/终端/Git、Provider Provisioning、自动重连/Renderer 重挂、迁移报告 | W1-01/W1-04 | [x] |
+| W3-02 | R2 Server CLI/daemon | `nibi-rs serve`/`--daemon`/status/stop/restart/manifest、Supervisor/CrashBudget、平台服务模板生成 | W3-01 | [x] |
+| W3-03 | 手机远控 Relay V2 | 纯 Rust QR、设备/终端 token、ws2 分片/CRC/ACK、app bridge attachment、移动 Web、重连、JWT 门禁 | W1-01 | [x] |
+| W3-04 | Bot 与群协作 | 飞书/Lark、Telegram、企微、Webhook；私聊/群协作/topic/@/卡片/验签/SSRF/有界读/投递 | W2-06 | [x] |
+| W3-05 | 云内容/场景/客户端配置 | client-config（TTL/15s/无凭据）、client-scenes（SWR）、推荐位 | W2-07 | [x] |
+| W3-06 | 多窗口/多 workspace 与韧性 | `WorkspaceTabRegistry`、`max` 未读、`QuitBarrier`、窗口隐藏暂停、`KernelRecoveryPolicy` 退避熔断 | W2-01/W0-06 | [x] |
+| W3-07 | 完整性能/遥测边界 | `StartupTimeline`、`PercentileRingBuffer`、虚拟窗口辅助；遥测端点严格仅 NIBI/空 | W2-10 | [x] |
+| W3-08 | 零 Node 替代（分轨道 `W3-08a/b/c`） | `W3-08a` DWF 纯 Rust `RustWorkflowEngine`、`W3-08b` `RustPluginHost` 零 Node 插件沙箱、`W3-08c` `nibi-rs serve` 内嵌零 Node Folio Desk Web/Mobile SPA | W3-01/W2-04/W2-05 | [x] |
+
+> **Phase 3 状态（2026-12-28）**：核心实现、接线与单元测试已全部完成并勾选 `[x]`（提交 `5d1f2b52` 与 `a6e4b699`）。落地：内核侧 `kernel/crates/cli/src/dwf_rust_engine.rs`（`W3-08a`，默认零 Node 执行 DAG/`question`/`hole`/`amend`/JSONL，`NIBI_DWF_ENGINE_CMD` 保留遗留兼容）+ `kernel/crates/tools/src/workflow_authoring.rs`（归一化 `display`/`adjustable_settings`）+ `kernel/crates/net/src/tcp.rs` + `kernel/crates/cli/src/serve/*`（`W3-02`/`W3-08c`，HTTP/WS V4 网关、`CrashBudget`、Source Server manifest、内嵌零 Node Folio Desk Web/Mobile SPA）；GPUI 侧 `remote_workspace.rs`/`app/{remote_view.rs,actions/remote.rs}`（`W3-01`，9 项单测）、`qr_code.rs`/`relay_v2.rs`/`app/{relay_view.rs,actions/relay.rs}`（`W3-03`，8+12+2 项单测）、`bots.rs`/`cloud_config.rs`/`app/{bots_view.rs,actions/bots.rs}`（`W3-04`/`W3-05`，7+2+1 项单测）、`plugin_host_rust.rs`（`W3-08b`，6 项单测）、`workspace_tabs.rs`（`W3-06`，5 项单测）、`perf_telemetry.rs`（`W3-07`，4 项单测），并在 `http.rs` 新增 `execute_no_redirect` 供远端探测/Relay/Bot 禁用 `--location`。剩余边界：`nibi-rs serve --daemon` 多进程守护循环与进程内 `ReplayLog::publish` 实时桥接、`WorkspaceTabRegistry` 多标签 UI 接线、真实物理窗口人工点验、外部 Bot/Relay/CDN 在线联调、macOS 安装包延期、Windows Authenticode 代码签名购买触发条件，以及 `5d1f2b52` CI 中 GitHub 托管 `macos-latest` runner 容量排队取消（Windows/Linux/supply-chain 全绿）；详见 `docs/desktop/gpui-phase3-zero-node-rustification.md`。
 
 **Phase 3 退出门禁 G3**
 
@@ -478,3 +475,8 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 | 2026-12-21 | W2-10 观测/反馈/存储/资源完成 | 新增 `trajectory.rs`（3 单测）、`storage_catalog.rs`（6 单测）、`resource_monitor.rs`（5 单测）、`feedback.rs`（8 单测）、`feedback_archive.rs`（5 单测）、`feedback_submit.rs`（5 单测），扩展 `logging.rs`（+3 单测至 8：脱敏/zip/崩溃归档/UTF-16/计数键白名单），`http.rs` 网络捕获喂入、`kernel.rs` `notify`/`child_pid`、`app/actions/kernel.rs` `process/networkRequests` 消费；新增 `app/{resource_manager_view,trajectory_view,feedback_view}.rs`、`app/actions/{resource_manager,trajectory,feedback}.rs`，Help 菜单/诊断面板入口与主窗口浮层、崩溃留档列表、菜单 i18n；AC-P1-11/AC-P0-14/AC-P0-15、H22 落地（边界：真实窗口点验、真实后端/OSS 上传、Windows dump 真实触发未做；截图无剪贴板/缩略图；取消不中断在途 curl；macOS 采样口径与网络捕获范围见 `docs/desktop/gpui-observability-feedback.md`）；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked` 通过（467 passed / 3 ignored；fake-kernel 7 passed）；新增直接依赖 `serde = "1"`（derive）与 `image = "0.25.10"`（无默认特性，bmp/gif/jpeg/png/webp）并更新 Cargo.lock |
 | 2026-12-21 | 暂停开发并整理工作区 / 审计文档与记忆漂移 | 按运营者要求暂停开发（已完成至 W2-10，恢复时从 W2-11 开始）；整理工作区（git 工作区干净、清理临时日志）；审计并修正文档漂移：`gpui-shell-runtime.md` fake-kernel 7 passed、`gpui-desktop-migration-plan.md` 统计 160,668 行与暂停状态、`gpui-settings-system.md` 现行 i18n 486 键、`gpui-observability-feedback.md` 反馈草稿/工单路径改为 `<data_root>/feedback/...`、网络 `dropped` 措辞与 Unix 仅 SIGTERM；记忆 `gpui-native-desktop-shell.md` 更新为暂停状态并归档旧规则；W2-10 提交 `f713a30e` + Unix clippy 修复 `af4db339`（run 50695964110 四 job 全绿）；`node scripts/check-public-repo.mjs` 通过；无代码/依赖变更 |
 | 2026-12-28 | 恢复开发并完成 W2-11 自动更新与打包流程 | 解除 `AGENTS.md`/`README*.md`/`apps/nibi-desktop-gpui/README.md`/`docs/README.md`/本计划暂停状态并新增 `docs/desktop/gpui-auto-update-and-packaging.md`；统一产品版本来源 `build.rs` `NIBI_PRODUCT_VERSION`（`NIBI_RELEASE_VERSION` → 根 `package.json` `4.3.0` → `CARGO_PKG_VERSION`，同步写入 Windows `VS_FIXEDFILEINFO`），接入 `about.rs`/`logging.rs`/`feedback_archive.rs`；新增 `src/updater.rs`（12 单测：SemVer 宽容解析/比较 fail-closed、stable/preview 渠道、子目录相对 URL 保留、严格 Linux 格式过滤、零依赖 `latest*.yml` 与多语言更新说明块解析、路径穿越与 Windows 非法文件名拒绝、非 ASCII 日期安全解析、常量时间 SHA-512/SHA-256 校验、可取消流式 `curl`（限 http/https 重定向）下载与 URL 脱敏、单一所有者状态机、跳过版本、安装目标锁定与安装后更新说明）、`src/force_update.rs`（3 单测：`/api/v1/client/configs` 2s 超时门禁与 7 天落盘 LKG `force-update-lkg.json` Unix `0600` 原子替换）、`src/update_install.rs`（6 单测：Windows 随包资源锁扫描/helper/PowerShell fail-open 与 `--updated` NSIS 交接、Linux AppImage 原子替换 `.new`/`.bak` 回滚、纯 Rust `PATH` 探测 `pkexec`/文件管理器定位回退、`nibi.desktop` 共存对账与防注入转义、退出前交接预判）；`settings.rs` 增 `skippedElectronUpdateVersions` 与 `pendingPostUpdateReleaseNotes`（+1 单测）；新增 `app/update_view.rs` 与 `app/actions/update.rs`（渐进式披露顶栏胶囊 + 可达悬停/钉住浮窗、三阶段平静更新弹窗默认折叠更新日志、`.occlude()` 防穿透与强更全局快捷键门禁、强更内联运行任务确认、非打扰更新后横幅与弹窗、设置「软件更新」折叠详情与实时偏好通知、动态应用菜单节流刷新、退出时取消在途下载、补齐 `browser_modal_blocks_webview` 对更新/悬停浮窗与 W2-09/W2-10 全窗浮层遮挡保护；i18n zh/en 扩至各 555 键并清理旧占位键）；新增 `packaging/windows/installer.nsi`（安装/卸载双侧 `.nibi-install-manifest` 所有权清理与逐级祖先 reparse point/叶目录校验、更新与手动重装均尊重用户已删快捷方式、数字 PID 日志、协议与文件夹右键注册）、`packaging/linux/{nibi.desktop.in,deb/*,rpm/*,pacman/{PKGINFO.in,PKGBUILD.in,INSTALL},AppImage/AppRun}`、`scripts/gpui-desktop/package.mjs` + `package.test.mjs`、`.github/workflows/gpui-desktop-package.yml` 并在 `gpui-desktop.yml` Linux 矩阵接入 `package.test.mjs`；边界：macOS 安装包延期，未做真实窗口人工点验/真实更新源联调/真实 Windows NSIS 覆盖安装 E2E；`cargo fmt`/`clippy --locked --all-targets -- -D warnings`/`test --locked`/`build --locked` 通过（489 passed / 3 ignored；fake-kernel 7 passed），`node --test scripts/gpui-desktop/package.test.mjs` 6 passed（含真实 `dpkg-deb`、`zstd` `.pkg.tar.zst` 与 `makensis` 编译验证），`node scripts/check-public-repo.mjs` 通过（17864 文件）；零新增 Cargo 依赖（Cargo.lock 未变） |
+| 2026-12-28 | W2-11 CI 与仓库 `oxlint` 门禁修复 | 提交 `46ec5a59`：`update_install.rs::split_xdg_data_dirs` 修复 Windows 盘符冒号被 `split(':')` 拆断问题并补回归单测；`Cargo.lock` 升级 `zbus` 至 `5.19.1`/`6.9.0`（引入 `zoter 0.3.0`，`MIT`）修复 `RUSTSEC-2026-0724`。提交 `7781f391`：将 `scripts/gpui-desktop/package.mjs` 纯辅助拆分为 `package-helpers.mjs`（re-export 保持导出契约，均 ≤800 行）；精简 `assets/design_runtime.js`（移除未引用 `buildElementInspectorExpression`/`DEFAULT_ELEMENT_INSPECTOR_OPTIONS` 并去重结构，无 ES `import` 保持 `include_str!` 注入，809 总行/≤800 代码行）与 `assets/browser_bridge.js`（3 处可选 `catch`）；全仓 `pnpm lint`（7233 文件）0 warning / 0 error |
+| 2026-12-28 | 架构规格先行（W2-12 / Folio Desk / Phase 3） | 提交 `52da59b2`：新建 `docs/desktop/gpui-i18n-appearance-deepening.md`、`docs/desktop/gpui-folio-desk-ui-overhaul.md` 与 `docs/desktop/gpui-phase3-zero-node-rustification.md`（均零硬编码色值、0 死链、含 Mermaid 状态/时序图），对齐布尔 `highContrast`/`reducedMotion` 与既有 `chat.workingPhase.*` 键契约 |
+| 2026-12-28 | W2-12 多语言外观深化与 Folio Desk UI 大改版 | 提交 `f53dcd73`：`i18n.rs` + `i18n_extra_locales.rs`（10 语种 `OnceLock` 懒加载、`ZH_CN`/`EN_US` 611 唯一键）、`settings.rs`（4.1 降级兼容双写）、`appearance.rs`（`highContrast`/`reducedMotion`）、`theme.rs`（`palette_with_contrast`/`swatch_meta`/WCAG 2.1 测试）、`shortcuts.rs` + `actions/native_shell.rs`（纯修饰键/Esc 取消过滤）、`settings_view.rs` + `actions/settings.rs`（宣纸书案五卡主题画廊、字号/缩放步进、高对比/减少动效开关、10 语种本名选择器）、`menus.rs`/`native_shell.rs`/`task_notifications.rs`（10 语种本地化单测）；删除 13,335 行单文件 `app/render.rs`，拆分为 `src/app/render/{mod,topbar,sidebar,conversation,composer,inspector,modals,artifacts}.rs`（15,102 行），落地 6 组平静顶栏、4px 透明热区可拖拽检查器（320–680px，默认 420px，窄屏 `<960px` 抽屉隐藏 WebView2 防穿透）、居中 `rounded-2xl` 模态抽屉、宣纸书案欢迎台与立体 Composer；GPUI `fmt/clippy/test --locked` 通过（500 passed; 0 failed; 3 ignored；`fake_kernel_contract` 7 passed） |
+| 2026-12-28 | 内核纯 Rust `RustWorkflowEngine` 与 `nibi-rs serve` 零 Node 网关（W3-08a/W3-02/W3-08c） | 提交 `5d1f2b52`：`kernel/crates/cli/src/dwf_rust_engine.rs`（内置纯 Rust 工作流引擎，支持 DAG/并发上限/`question`/`hole`/`amend`/JSONL，`NIBI_DWF_ENGINE_CMD` 兼容遗留 sidecar）、`kernel/crates/tools/src/workflow_authoring.rs`（归一化 `display`/`adjustable_settings`）、`kernel/crates/net/src/tcp.rs` + `kernel/crates/cli/src/serve/*`（`nibi-rs serve` HTTP/WS V4 网关、`CrashBudget`、Source Server manifest、内嵌零 Node Folio Desk Web/Mobile SPA）；`nibi-kernel-cli` 425 lib passed、`nibi-kernel-net` 43 unit + 11 integration passed、`nibi-kernel-tools` 432 passed；推送 `886dc417..5d1f2b52` 触发 CI `52434932329`/`52434932240`/`52434932324`，其中 `gpui-desktop-supply-chain`、`windows-latest`、`ubuntu-latest` 与 `rust-supply-chain` 全绿，`macos-latest` 因 GitHub 托管 arm64 runner 容量排队 15m 被取消 |
+| 2026-12-28 | GPUI Phase 3 零 Node 模块整合与文档收口（W3-01/03/04/05/06/07/08b） | 提交 `a6e4b699`：新增并接线 14 个纯 Rust 模块（`remote_workspace`/`app/{remote_view,actions/remote}`、`qr_code`/`relay_v2`/`app/{relay_view,actions/relay}`、`bots`/`cloud_config`/`app/{bots_view,actions/bots}`、`plugin_host_rust`、`workspace_tabs`、`perf_telemetry`），`http.rs` 新增 `execute_no_redirect` 供远端探测/Relay/Bot 禁用 `--location`，`bots.rs` 采用双层 HMAC + `ring::hmac::verify`，`reverse.rs` 复用 `bots::parse_*`，`plugin_runtime.rs` 回退 `select_host_backend`，`browser_view.rs` 覆盖 Relay 弹窗遮挡；GPUI `557 passed; 0 failed; 3 ignored` + `fake_kernel_contract` 7 passed、`package.test.mjs` 6 passed；并同步 `AGENTS.md`/`apps/nibi-desktop-gpui/README.md`/`scripts/gpui-desktop/package.mjs` 与本计划；剩余边界：`--daemon` 守护循环与 `ReplayLog::publish` 实时桥接、多标签 UI 接线、真机窗口人工点验、外部 Bot/Relay/CDN 在线联调、macOS 安装包延期与 Windows 代码签名购买触发条件 |

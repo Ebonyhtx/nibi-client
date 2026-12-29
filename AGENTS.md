@@ -42,8 +42,8 @@ affected 使用 Vitest 官方选择，只运行选中的根 UT；选中整个套
 ## 桌面端与 GPUI 原生壳
 
 - 旧 Electron/React 壳保持稳定，不再堆新功能；新桌面功能只落地 `apps/nibi-desktop-gpui/`（GPUI + gpui-kit 原生壳，`feat/gpui-desktop` 分支）。
-- GPUI 原生壳已于 2026-12-28 恢复开发：已完成 W0～W2-11（自动更新与打包流程），下一项 W2-12（多语言与外观深化）；后续推进与架构审计记录见 `apps/nibi-desktop-gpui/README.md` 与 `docs/desktop/gpui-desktop-migration-plan.md`。
-- 桌面本地内核唯一且只走 Rust `nibi-rs`（缺失时 fail-closed）；`nibi.cjs` 仅供 DWF sidecar、插件宿主、node_repl 与远端 Source Server。CUA 实现在 `packages/computer-use/`。
+- GPUI 原生壳已于 2026-12-28 完成 W0、W1-01～W1-12、W2-01～W2-12、Folio Desk 渐进式披露大改版（`src/app/render/*` 八模块拆分）与 Phase 3 零 Node Rust 化核心实现（W3-01～W3-08a/b/c）；实时守护循环、真机窗口人工点验、外部 Bot/Relay/CDN 在线联调、macOS 安装包延期及 Windows 代码签名购买等剩余边界见 `apps/nibi-desktop-gpui/README.md` 与 `docs/desktop/gpui-desktop-migration-plan.md`。
+- 桌面本地内核唯一且只走 Rust `nibi-rs`（缺失时 fail-closed），且已内置纯 Rust `RustWorkflowEngine`（W3-08a）与 `nibi-rs serve` 零 Node 网关/Folio Desk Web UI（W3-02/W3-08c），GPUI 侧提供 `RustPluginHost` 零 Node 插件能力沙箱（W3-08b）；`nibi.cjs` 仅保留给显式 `NIBI_DWF_ENGINE_CMD` 遗留 JS/TS 工作流兼容、旧插件宿主、`node_repl` 与既有远端 Node Source Server。CUA 实现在 `packages/computer-use/`。
 
 ## 实现与验证
 

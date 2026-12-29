@@ -3,8 +3,8 @@
  * NIBI Desktop (GPUI) 暂存、安装包构建与更新清单生成脚本（W2-11）。
  *
  * 零第三方依赖（仅使用 Node 内置模块），覆盖：
- * 1. 暂存 `nibi-desktop-gpui[.exe]`、`resources/rust-kernel/nibi-rs[.exe]`、`LICENSE`、
- *    `THIRD-PARTY-NOTICES.txt` 与可选 DWF `resources/nibi/nibi.cjs`；
+ * 1. 暂存 `nibi-desktop-gpui[.exe]`、`resources/rust-kernel/nibi-rs[.exe]`（已内置纯 Rust `RustWorkflowEngine` 与 `nibi-rs serve` 零 Node 网关/Folio Desk Web UI）、`LICENSE`、
+ *    `THIRD-PARTY-NOTICES.txt` 与可选遗留 JS/TS DWF 兼容包 `resources/nibi/nibi.cjs`（仅在显式配置 `NIBI_DWF_ENGINE_CMD` 或外部工具链时需要）；
  * 2. Windows 写入 `.nibi-install-manifest`（相对反斜杠 CRLF 路径，不含自身）并调用 `makensis`（可用时）
  *    生成 NSIS 安装包，支持可选 `NIBI_WINDOWS_SIGN_SCRIPT` 签名钩子（默认 unsigned beta）；
  * 3. Linux 按目标格式（`deb` / `pacman` / `appimage` / `rpm`）写入 `resources/package-type` 标记、
@@ -56,10 +56,10 @@ export {
 /**
  * 暂存 GPUI 发行目录：
  * - `<stageDir>/nibi-desktop-gpui[.exe]`
- * - `<stageDir>/resources/rust-kernel/nibi-rs[.exe]`
+ * - `<stageDir>/resources/rust-kernel/nibi-rs[.exe]`（内置纯 Rust 工作流引擎与 `nibi-rs serve` 零 Node 网关）
  * - `<stageDir>/resources/rust-kernel/LICENSE`
  * - `<stageDir>/resources/rust-kernel/THIRD-PARTY-NOTICES.txt`
- * - 可选 `<stageDir>/resources/nibi/nibi.cjs`
+ * - 可选 `<stageDir>/resources/nibi/nibi.cjs`（仅用于遗留 JS/TS 工作流兼容或外部工具）
  */
 export function stageGpuiBundle({
   repoRoot = DEFAULT_REPO_ROOT,
