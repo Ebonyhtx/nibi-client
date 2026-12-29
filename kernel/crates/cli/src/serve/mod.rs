@@ -51,6 +51,16 @@ pub(crate) fn try_run(
     cwd: &Path,
     current_exe: Option<&Path>,
 ) -> Option<ExitCode> {
+    try_run_code(raw_args, env, cwd, current_exe).map(ExitCode::from)
+}
+
+/// 同 [`try_run`]，但返回原始 `u8` 退出码，便于同步单测断言而不依赖 `ExitCode` 比较实现。
+pub(crate) fn try_run_code(
+    raw_args: &[String],
+    env: &EnvSnapshot,
+    cwd: &Path,
+    current_exe: Option<&Path>,
+) -> Option<u8> {
     if raw_args.first().map(String::as_str) != Some("serve") {
         return None;
     }
@@ -58,7 +68,7 @@ pub(crate) fn try_run(
         Ok(parsed) => parsed,
         Err(error) => {
             eprint_line(&format!("nibi serve: {error:#}"));
-            return Some(ExitCode::FAILURE);
+            return Some(1);
         }
     };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -68,19 +78,22 @@ pub(crate) fn try_run(
         Ok(runtime) => runtime,
         Err(error) => {
             eprint_line(&format!("nibi serve: cannot start tokio runtime: {error}"));
-            return Some(ExitCode::FAILURE);
+            return Some(1);
         }
     };
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new(Arc::new(FixedOffset::utc())));
-    let stop = crate::signals::Stop::listen();
-    let result = runtime.block_on(run_cli_command(parsed, env, current_exe, clock, stop.token));
-    Some(match result {
-        Ok(code) => ExitCode::from(code),
-        Err(error) => {
-            eprint_line(&format!("nibi serve: {error:#}"));
-            ExitCode::FAILURE
-        }
-    })
+    // 缺陷修复：`Stop::listen()` 内部调用 `tokio::signal::*` 与 `TaskScope::spawner().spawn(...)`，
+    // 必须在活跃的 Tokio 运行时上下文内执行；原先在 `runtime.block_on` 外调用会导致所有真实
+    // `nibi-rs serve` CLI 调用直接 panic（exit 101）。移入 `async` 块并保持 `stop` 存活至
+    // `run_cli_command(...).await` 结束，避免 `_scope: TaskScope` 提前释放中止信号监听。
+    let result = runtime.block_on(async {
+        let stop = crate::signals::Stop::listen();
+        run_cli_command(parsed, env, current_exe, clock, stop.token).await
+    });
+    Some(result.unwrap_or_else(|error| {
+        eprint_line(&format!("nibi serve: {error:#}"));
+        1
+    }))
 }
 
 async fn run_cli_command(

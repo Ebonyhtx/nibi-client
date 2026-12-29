@@ -1268,3 +1268,13 @@ fn web_assets_crc32_utf8_verification_and_payload_slice_parity() {
     let dup_key = r#"{"payload":1,"payload":{"a":"宣纸"}}"#;
     assert_eq!(extract_raw_payload_json(dup_key), Some(r#"{"a":"宣纸"}"#));
 }
+
+#[test]
+fn try_run_manifest_succeeds_without_ambient_tokio_runtime() {
+    // 回归校验：必须使用同步 `#[test]`（无外层 Tokio 运行时），验证 `try_run_code`
+    // 在 `runtime.block_on` 内部调用 `Stop::listen()` 而不会在真实 CLI 入口 panic。
+    let env = EnvSnapshot::default();
+    let cwd = std::path::Path::new("/tmp/nibi-serve-try-run");
+    let raw_args = ["serve".to_owned(), "manifest".to_owned()];
+    assert_eq!(super::try_run_code(&raw_args, &env, cwd, None), Some(0));
+}
