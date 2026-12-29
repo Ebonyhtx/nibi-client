@@ -25,11 +25,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "cua_native_broker.rs"]
+pub mod native_broker;
+
 pub const PLUGIN_ID: &str = "computer-use@nibi-official";
 pub const PRODUCT_HELPER_ENV: &str = "NIBI_CUA_PRODUCT_HELPER";
 pub const DEV_MODE_ENV: &str = "NIBI_CUA_DEV_MODE";
 pub const BROKER_SOCKET_ENV: &str = "NIBI_CUA_PERMISSION_BROKER_SOCKET";
 pub const PLUGIN_AUTHORITY_ENV: &str = "NIBI_CUA_PLUGIN_AUTHORITY";
+pub const NATIVE_RUST_BROKER_ENV: &str = "NIBI_CUA_NATIVE_RUST_BROKER";
 pub const WIN_HELPER_RECIPE_ENV: &str = "NIBI_CUA_WIN_HELPER_RECIPE";
 pub const BROKER_UNAVAILABLE_ENV: &str = "NIBI_CUA_PERMISSION_BROKER_UNAVAILABLE";
 pub const BROKER_REFRESH_MARKER_ENV: &str = "NIBI_CUA_PERMISSION_BROKER_REFRESH_MARKER";
@@ -98,6 +102,7 @@ const READ_ONLY_METHODS: &[&str] = &[
 const CUA_KERNEL_ENV_KEYS: &[&str] = &[
     "NIBI_CUA_PERMISSION_BROKER_SOCKET",
     "NIBI_CUA_PLUGIN_AUTHORITY",
+    "NIBI_CUA_NATIVE_RUST_BROKER",
     "NIBI_CUA_PERMISSION_BROKER_REFRESH_MARKER",
     "NIBI_CUA_PERMISSION_BROKER_UNAVAILABLE",
     "NIBI_CUA_WIN_HELPER_RECIPE",
@@ -2933,6 +2938,8 @@ pub struct CuaKernelEnv {
 pub fn compute_cua_kernel_env(input: &CuaKernelEnvInput<'_>) -> CuaKernelEnv {
     let mut vars = Vec::new();
     let mut warnings = Vec::new();
+    let dev_root = lookup_env(input.env, DEV_ROOT_ENV);
+    let legacy_helper_requested = input.electron_version.is_some() || dev_root.is_some();
     let node_path = resolve_node_exec_path(input.env, input.current_exe);
     if let Some(node) = node_path.as_ref() {
         vars.push((HOST_NODE_REPL_ENV.to_owned(), "1".to_owned()));
@@ -2943,7 +2950,7 @@ pub fn compute_cua_kernel_env(input: &CuaKernelEnvInput<'_>) -> CuaKernelEnv {
         if input.browser_broker {
             vars.push((HOST_BROWSER_BROKER_ENV.to_owned(), "1".to_owned()));
         }
-    } else if input.cua_enabled {
+    } else if input.cua_enabled && legacy_helper_requested {
         warnings.push("找不到 Node 可执行文件，node_repl 执行面不会装配（CUA 不可用）".to_owned());
     }
     if input.cua_enabled && matches!(input.platform, "darwin" | "win32") {
@@ -2958,32 +2965,38 @@ pub fn compute_cua_kernel_env(input: &CuaKernelEnvInput<'_>) -> CuaKernelEnv {
         let mut credentials_ok = true;
         let mut extra = Vec::new();
         if input.platform == "win32" {
-            let dev_root = lookup_env(input.env, DEV_ROOT_ENV);
-            let runtime = resolve_windows_cua_runtime(
-                input.platform,
-                dev_root,
-                input.resources_path,
-                input.arch,
-                input.electron_version,
-                &input.current_exe.to_string_lossy(),
-            );
-            match runtime {
-                Ok(runtime) => {
-                    let recipe = windows_helper_recipe(&runtime, Some(input.host_pid));
-                    extra.push((
-                        WIN_HELPER_RECIPE_ENV.to_owned(),
-                        recipe.to_json().to_string(),
-                    ));
+            if legacy_helper_requested {
+                let runtime = resolve_windows_cua_runtime(
+                    input.platform,
+                    dev_root,
+                    input.resources_path,
+                    input.arch,
+                    input.electron_version,
+                    &input.current_exe.to_string_lossy(),
+                );
+                match runtime {
+                    Ok(runtime) => {
+                        let recipe = windows_helper_recipe(&runtime, Some(input.host_pid));
+                        extra.push((
+                            WIN_HELPER_RECIPE_ENV.to_owned(),
+                            recipe.to_json().to_string(),
+                        ));
+                    }
+                    Err(error) => {
+                        credentials_ok = false;
+                        warnings.push(format!(
+                            "Windows CUA runtime 不可用（{}）: {}",
+                            error.reason.as_str(),
+                            error.message
+                        ));
+                    }
                 }
-                Err(error) => {
-                    credentials_ok = false;
-                    warnings.push(format!(
-                        "Windows CUA runtime 不可用（{}）: {}",
-                        error.reason.as_str(),
-                        error.message
-                    ));
-                }
+            } else {
+                // Pure-Rust GPUI runtime without Electron Helper: provision native Rust broker mode.
+                extra.push((NATIVE_RUST_BROKER_ENV.to_owned(), "1".to_owned()));
             }
+        } else if input.electron_version.is_none() {
+            extra.push((NATIVE_RUST_BROKER_ENV.to_owned(), "1".to_owned()));
         }
         if credentials_ok {
             match random_authority() {
@@ -3980,6 +3993,128 @@ mod tests {
         assert!(!kernel_env.warnings.is_empty());
         let _ = fs::remove_dir_all(root);
     }
+    #[test]
+    fn pure_rust_kernel_env_provisions_native_broker_without_electron_or_node() {
+        let root = temp_root("pure-rust-cua");
+        let fake_exe = root.join("nibi-desktop-gpui.exe");
+        fs::write(&fake_exe, b"exe").expect("exe");
+        let resources = root.join("resources");
+        fs::create_dir_all(&resources).expect("resources");
+        let storage = root.join("data").join(".nibi");
+        fs::create_dir_all(&storage).expect("storage");
+
+        // Zero Node, zero Electron Helper, packaged resources dir present on Windows.
+        let win_input = CuaKernelEnvInput {
+            env: &[],
+            platform: "win32",
+            arch: "x64",
+            storage_root: &storage,
+            current_exe: &fake_exe,
+            resources_path: Some(&resources),
+            electron_version: None,
+            cua_enabled: true,
+            browser_broker: false,
+            host_pid: 4242,
+        };
+        let win_env = compute_cua_kernel_env(&win_input);
+        let win_map: BTreeMap<_, _> = win_env.vars.iter().cloned().collect();
+        assert_eq!(
+            win_map.get(NATIVE_RUST_BROKER_ENV).map(String::as_str),
+            Some("1")
+        );
+        assert!(
+            win_map
+                .get(BROKER_SOCKET_ENV)
+                .expect("win32 socket")
+                .starts_with(r"\\.\pipe\nibi-cua-helper-")
+        );
+        let win_authority = win_map.get(PLUGIN_AUTHORITY_ENV).expect("win32 authority");
+        assert_eq!(win_authority.len(), 32);
+        assert!(native_broker::verify_plugin_authority(
+            win_authority,
+            Some(win_authority)
+        ));
+        assert!(!win_map.contains_key(BROKER_UNAVAILABLE_ENV));
+        assert!(!win_map.contains_key(WIN_HELPER_RECIPE_ENV));
+        assert!(!win_map.contains_key(HOST_NODE_REPL_ENV));
+        assert!(
+            win_env.warnings.is_empty(),
+            "pure-Rust GPUI mode must not warn: {:?}",
+            win_env.warnings
+        );
+
+        // macOS pure-Rust GPUI mode also provisions native broker without Electron/Node.
+        let mac_input = CuaKernelEnvInput {
+            env: &[],
+            platform: "darwin",
+            arch: "arm64",
+            storage_root: &storage,
+            current_exe: &fake_exe,
+            resources_path: Some(&resources),
+            electron_version: None,
+            cua_enabled: true,
+            browser_broker: false,
+            host_pid: 4242,
+        };
+        let mac_env = compute_cua_kernel_env(&mac_input);
+        let mac_map: BTreeMap<_, _> = mac_env.vars.iter().cloned().collect();
+        assert_eq!(
+            mac_map.get(NATIVE_RUST_BROKER_ENV).map(String::as_str),
+            Some("1")
+        );
+        assert!(
+            mac_map
+                .get(BROKER_SOCKET_ENV)
+                .expect("darwin socket")
+                .ends_with(".sock")
+        );
+        assert_eq!(
+            mac_map
+                .get(PLUGIN_AUTHORITY_ENV)
+                .expect("darwin authority")
+                .len(),
+            32
+        );
+        assert!(!mac_map.contains_key(BROKER_UNAVAILABLE_ENV));
+        assert!(mac_env.warnings.is_empty());
+
+        // Legacy Electron mode (electron_version = Some) without helper still fails closed.
+        let legacy_missing = CuaKernelEnvInput {
+            env: &[],
+            platform: "win32",
+            arch: "x64",
+            storage_root: &storage,
+            current_exe: &fake_exe,
+            resources_path: Some(&resources),
+            electron_version: Some("39.0.0"),
+            cua_enabled: true,
+            browser_broker: false,
+            host_pid: 4242,
+        };
+        let legacy_env = compute_cua_kernel_env(&legacy_missing);
+        let legacy_map: BTreeMap<_, _> = legacy_env.vars.iter().cloned().collect();
+        assert!(legacy_map.contains_key(BROKER_UNAVAILABLE_ENV));
+        assert!(!legacy_map.contains_key(NATIVE_RUST_BROKER_ENV));
+        assert!(!legacy_env.warnings.is_empty());
+
+        // `merge_kernel_env` scrubs stale inherited NIBI_CUA_NATIVE_RUST_BROKER.
+        let empty = CuaKernelEnv {
+            vars: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let merged = merge_kernel_env(
+            vec![
+                (NATIVE_RUST_BROKER_ENV.to_owned(), "1".to_owned()),
+                ("KEEP_OTHER".to_owned(), "ok".to_owned()),
+            ],
+            &empty,
+        );
+        assert!(!merged.iter().any(|(key, _)| key == NATIVE_RUST_BROKER_ENV));
+        assert!(merged.iter().any(|(key, _)| key == "KEEP_OTHER"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[test]
     fn composer_entry_visibility_requires_all_four_gates() {
         assert!(composer_entry_visible_for(
