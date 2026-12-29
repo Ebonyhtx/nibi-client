@@ -13,7 +13,6 @@
  *    `size` 的 `latest.yml`（Linux 同时兼容 `latest-linux.yml`）及 `SHA256SUMS.txt`。
  */
 
-import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -23,233 +22,36 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_REPO_ROOT,
+  WINDOWS_INSTALL_MANIFEST_NAME,
+  computeDirectorySizeBytes,
+  computeFileHashes,
+  copyDirRecursive,
+  extractChangelogReleaseNotes,
+  generateWindowsInstallManifest,
+  hasCommand,
+  renderTemplate,
+  renderUpdateManifestYaml,
+  resolveProductIdentity,
+  resolveProductVersion,
+} from "./package-helpers.mjs";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_REPO_ROOT = resolve(__dirname, "../..");
-export const WINDOWS_INSTALL_MANIFEST_NAME = ".nibi-install-manifest";
-
-export function resolveProductVersion(repoRoot = DEFAULT_REPO_ROOT, env = process.env) {
-  const explicit = env.NIBI_RELEASE_VERSION?.trim();
-  if (explicit) return explicit;
-  const pkgPath = join(repoRoot, "package.json");
-  const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-  if (typeof pkg.version === "string" && pkg.version.trim()) {
-    return pkg.version.trim();
-  }
-  throw new Error(`Unable to resolve product version from ${pkgPath}`);
-}
-
-export function resolveProductIdentity(env = process.env) {
-  const preview = env.NIBI_PREVIEW_IDENTITY?.trim() === "1";
-  const isTest = (env.NIBI_ENV?.trim().toLowerCase() ?? "production") === "test";
-  const flavor = preview || isTest ? "preview" : "production";
-  if (flavor === "preview") {
-    return {
-      flavor,
-      productName: "NIBI Preview",
-      packageName: "nibi-preview",
-      aumid: "dev.nibi.app.gpui.preview",
-      artifactEnvSuffix: isTest ? "_TEST" : "",
-    };
-  }
-  return {
-    flavor,
-    productName: "NIBI",
-    packageName: "nibi",
-    aumid: "dev.nibi.app.gpui",
-    artifactEnvSuffix: "",
-  };
-}
-
-/**
- * 从根目录 CHANGELOG.md 提取指定版本的发布日期与 Markdown 说明。
- */
-export function extractChangelogReleaseNotes(changelogText, version) {
-  const normalized = changelogText.replace(/\r\n/gu, "\n");
-  const lines = normalized.split("\n");
-  const headerRe = /^## \[([^\]]+)\]\s*-\s*(\d{4}-\d{2}-\d{2})\s*$/u;
-  let capturing = false;
-  let releaseDate = null;
-  const body = [];
-
-  for (const line of lines) {
-    const match = headerRe.exec(line);
-    if (match) {
-      if (capturing) break;
-      if (match[1].trim() === version.trim()) {
-        capturing = true;
-        releaseDate = `${match[2]}T00:00:00.000Z`;
-      }
-      continue;
-    }
-    if (capturing) {
-      body.push(line);
-    }
-  }
-
-  const markdown = body.join("\n").trim();
-  if (!capturing || !markdown) {
-    return null;
-  }
-  return {
-    version,
-    releaseDate,
-    markdown,
-  };
-}
-
-/**
- * 为 Windows 暂存目录生成所有权清单 `.nibi-install-manifest`（相对反斜杠、排序、CRLF、不含自身）。
- */
-export function generateWindowsInstallManifest(stageDir) {
-  const files = [];
-  const walk = (dir, relPrefix = "") => {
-    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
-    for (const entry of entries) {
-      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-      if (rel.toLowerCase() === WINDOWS_INSTALL_MANIFEST_NAME) continue;
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full, rel);
-      } else if (entry.isFile() || entry.isSymbolicLink()) {
-        files.push(rel.replaceAll("/", "\\"));
-      }
-    }
-  };
-  walk(stageDir);
-  files.sort();
-  const content = `${files.join("\r\n")}\r\n`;
-  writeFileSync(join(stageDir, WINDOWS_INSTALL_MANIFEST_NAME), content, "utf8");
-  return files;
-}
-
-export function computeFileHashes(filePath) {
-  const data = readFileSync(filePath);
-  const sha512Base64 = createHash("sha512").update(data).digest("base64");
-  const sha256Hex = createHash("sha256").update(data).digest("hex");
-  return {
-    sha512Base64,
-    sha256Hex,
-    size: data.length,
-  };
-}
-
-function indentYamlBlock(text, spaces) {
-  const prefix = " ".repeat(spaces);
-  return text
-    .replace(/\r\n/gu, "\n")
-    .split("\n")
-    .map((line) => (line.length > 0 ? `${prefix}${line}` : ""))
-    .join("\n");
-}
-
-function yamlQuoted(text) {
-  return JSON.stringify(String(text));
-}
-
-/**
- * 生成与 `apps/nibi-desktop-gpui/src/updater.rs` 及 electron-builder 同构的 `latest.yml`。
- */
-export function renderUpdateManifestYaml({
-  version,
-  files,
-  releaseDate,
-  releaseName,
-  releaseNotesZh,
-  releaseNotesEn,
-}) {
-  if (!Array.isArray(files) || files.length === 0) {
-    throw new Error("renderUpdateManifestYaml requires at least one file");
-  }
-  const primary = files[0];
-  const lines = [`version: ${version}`, "files:"];
-  for (const f of files) {
-    lines.push(`  - url: ${f.url}`);
-    lines.push(`    sha512: ${f.sha512}`);
-    lines.push(`    size: ${f.size}`);
-  }
-  lines.push(`path: ${primary.url}`);
-  lines.push(`sha512: ${primary.sha512}`);
-  lines.push(`releaseDate: ${yamlQuoted(releaseDate ?? new Date().toISOString())}`);
-  if (releaseName) {
-    lines.push(`releaseName: ${yamlQuoted(releaseName)}`);
-  }
-  const defaultNotes = releaseNotesZh || releaseNotesEn;
-  if (defaultNotes) {
-    lines.push("releaseNotes: |-");
-    lines.push(indentYamlBlock(defaultNotes, 2));
-  }
-  if (releaseNotesZh || releaseNotesEn) {
-    lines.push("releaseNotesByLocale:");
-    if (releaseNotesZh) {
-      lines.push("  zh-CN:");
-      lines.push(`    title: ${yamlQuoted(`NIBI v${version}`)}`);
-      lines.push("    markdown: |-");
-      lines.push(indentYamlBlock(releaseNotesZh, 6));
-    }
-    if (releaseNotesEn) {
-      lines.push("  en-US:");
-      lines.push(`    title: ${yamlQuoted(`NIBI v${version}`)}`);
-      lines.push("    markdown: |-");
-      lines.push(indentYamlBlock(releaseNotesEn, 6));
-    }
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-function renderTemplate(templatePath, replacements) {
-  let text = readFileSync(templatePath, "utf8");
-  for (const [key, value] of Object.entries(replacements)) {
-    text = text.replaceAll(`{{${key}}}`, String(value));
-  }
-  return text;
-}
-
-function hasCommand(cmd) {
-  const probe = spawnSync(process.platform === "win32" ? "where" : "which", [cmd], {
-    stdio: "ignore",
-  });
-  return probe.status === 0;
-}
-
-function copyDirRecursive(src, dst) {
-  mkdirSync(dst, { recursive: true });
-  for (const entry of readdirSync(src, { withFileTypes: true })) {
-    const s = join(src, entry.name);
-    const d = join(dst, entry.name);
-    if (entry.isDirectory()) {
-      copyDirRecursive(s, d);
-    } else if (entry.isSymbolicLink()) {
-      const target = readFileSync(s);
-      writeFileSync(d, target);
-    } else {
-      copyFileSync(s, d);
-      const mode = statSync(s).mode;
-      chmodSync(d, mode);
-    }
-  }
-}
-
-function computeDirectorySizeBytes(dir) {
-  let total = 0;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      total += computeDirectorySizeBytes(full);
-    } else if (entry.isFile()) {
-      total += statSync(full).size;
-    }
-  }
-  return total;
-}
+export {
+  DEFAULT_REPO_ROOT,
+  WINDOWS_INSTALL_MANIFEST_NAME,
+  computeFileHashes,
+  extractChangelogReleaseNotes,
+  generateWindowsInstallManifest,
+  renderUpdateManifestYaml,
+  resolveProductIdentity,
+  resolveProductVersion,
+};
 
 /**
  * 暂存 GPUI 发行目录：
@@ -481,16 +283,7 @@ export function buildLinuxPacman({
       )
     : spawnSync(
         "tar",
-        [
-          "--zstd",
-          "--owner=0",
-          "--group=0",
-          "-cf",
-          outFile,
-          "-C",
-          workDir,
-          ...archiveMembers,
-        ],
+        ["--zstd", "--owner=0", "--group=0", "-cf", outFile, "-C", workDir, ...archiveMembers],
         { encoding: "utf8" },
       );
   rmSync(workDir, { recursive: true, force: true });
@@ -600,7 +393,11 @@ export function buildLinuxRpm({
   if (res.status !== 0) {
     throw new Error(`rpmbuild failed: ${res.stderr || res.stdout}`);
   }
-  const rpmArchDir = join(rpmRoot, "RPMS", arch === "aarch64" || arch === "arm64" ? "aarch64" : "x86_64");
+  const rpmArchDir = join(
+    rpmRoot,
+    "RPMS",
+    arch === "aarch64" || arch === "arm64" ? "aarch64" : "x86_64",
+  );
   const built = existsSync(rpmArchDir)
     ? readdirSync(rpmArchDir).find((name) => name.endsWith(".rpm"))
     : null;
@@ -719,9 +516,7 @@ export function writeReleaseManifestsAndChecksums({
     const fileName = artifactPath.split(/[/\\]/u).pop();
     const { sha512Base64, sha256Hex, size } = computeFileHashes(artifactPath);
     checksumLines.push(`${sha256Hex}  ${fileName}`);
-    const url = cdnBaseUrl
-      ? `${cdnBaseUrl.replace(/\/+$/u, "")}/${fileName}`
-      : fileName;
+    const url = cdnBaseUrl ? `${cdnBaseUrl.replace(/\/+$/u, "")}/${fileName}` : fileName;
     manifestFiles.push({ url, sha512: sha512Base64, size });
   }
 
@@ -758,7 +553,8 @@ export function writeReleaseManifestsAndChecksums({
 
 function parseCliArgs(argv) {
   const opts = {
-    os: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux",
+    os:
+      process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux",
     arch: process.arch === "arm64" ? "arm64" : "x64",
     formats: null,
     stageOnly: false,
@@ -778,7 +574,10 @@ function parseCliArgs(argv) {
       opts.arch = next;
       i += 1;
     } else if (arg === "--formats" && next) {
-      opts.formats = next.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      opts.formats = next
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
       i += 1;
     } else if (arg === "--output-dir" && next) {
       opts.outputDir = resolve(next);
@@ -820,8 +619,7 @@ async function main() {
       `nibi-desktop-gpui${exeExt}`,
     );
   const kernelPath =
-    opts.kernelPath ??
-    join(DEFAULT_REPO_ROOT, "kernel", "target", "release", `nibi-rs${exeExt}`);
+    opts.kernelPath ?? join(DEFAULT_REPO_ROOT, "kernel", "target", "release", `nibi-rs${exeExt}`);
   const dwfBundlePath =
     opts.dwfBundlePath ??
     join(DEFAULT_REPO_ROOT, "apps", "nibi-cli", "packages", "cli", "dist", "nibi.cjs");
@@ -900,7 +698,9 @@ async function main() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
-    console.error(`[gpui-package] ERROR: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(
+      `[gpui-package] ERROR: ${error instanceof Error ? error.message : String(error)}`,
+    );
     process.exit(1);
   });
 }

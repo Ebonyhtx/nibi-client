@@ -23,7 +23,7 @@
       var encodedRoot = parts[1];
       var segments = parts.slice(2);
       return Boolean(encodedRoot) && segments.length > 0;
-    } catch (_error) {
+    } catch {
       return false;
     }
   }
@@ -34,7 +34,7 @@
       window.ipc.postMessage(
         JSON.stringify({ __nibiBridge: 1, channel: channel, payload: payload }),
       );
-    } catch (_error) {
+    } catch {
       // 宿主不可用时不吞掉页面行为。
     }
   }
@@ -62,7 +62,7 @@
       var bytes;
       try {
         bytes = new TextEncoder().encode(JSON.stringify(data.events)).byteLength;
-      } catch (_error) {
+      } catch {
         return;
       }
       if (bytes > MAX_DESIGN_MESSAGE_BYTES) return;
