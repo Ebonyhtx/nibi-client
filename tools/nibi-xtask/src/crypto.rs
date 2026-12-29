@@ -549,36 +549,60 @@ pub fn gzip_stored(data: &[u8]) -> Vec<u8> {
     out
 }
 
+fn has_gzip_magic(path: &Path) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 2];
+    file.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b]
+}
+
 /// Compress bytes into a `.gz` file using `gzip -n -c` when available,
 /// PowerShell `.NET GZipStream` on Windows, or pure-Rust RFC 1952 stored-block GZIP as fallback.
 pub fn write_gzip_file(raw_bytes: &[u8], out_path: &Path) -> Result<(), String> {
-    if let Some(parent) = out_path.parent() {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
     }
 
-    // 1. Prefer deterministic `gzip -n -c` (always present on Linux/macOS CI).
-    if let Ok(mut child) = Command::new("gzip")
-        .args(["-n", "-c"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        let write_res: io::Result<()> = (|| {
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin.write_all(raw_bytes)?;
-            }
-            Ok(())
-        })();
-        if write_res.is_ok()
-            && let Ok(output) = child.wait_with_output()
-            && output.status.success()
-            && output.stdout.starts_with(&[0x1f, 0x8b])
+    // 1. Prefer deterministic `gzip -n -c` streaming directly to a temp file
+    //    (never pipe stdout while writing megabytes to stdin, avoiding OS pipe-buffer deadlocks).
+    let tmp_gz = out_path.with_extension("gz.tmp");
+    if let Ok(tmp_file) = File::create(&tmp_gz) {
+        let mut succeeded = false;
+        if let Ok(mut child) = Command::new("gzip")
+            .args(["-n", "-c"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(tmp_file))
+            .stderr(Stdio::null())
+            .spawn()
         {
-            return fs::write(out_path, &output.stdout)
-                .map_err(|e| format!("failed to write {}: {e}", out_path.display()));
+            let write_res: io::Result<()> = (|| {
+                if let Some(mut stdin) = child.stdin.take() {
+                    stdin.write_all(raw_bytes)?;
+                }
+                Ok(())
+            })();
+            if write_res.is_ok()
+                && let Ok(status) = child.wait()
+                && status.success()
+                && has_gzip_magic(&tmp_gz)
+            {
+                let _ = fs::remove_file(out_path);
+                if fs::rename(&tmp_gz, out_path).is_ok() {
+                    succeeded = true;
+                }
+            } else {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
+        if succeeded {
+            return Ok(());
+        }
+        let _ = fs::remove_file(&tmp_gz);
     }
 
     // 2. On Windows, compress via built-in .NET GZipStream for compact archives.
@@ -688,5 +712,29 @@ mod tests {
         let gz = gzip_stored(b"hello pure rust gzip");
         assert_eq!(&gz[..3], &[0x1f, 0x8b, 0x08]);
         assert!(gz.len() >= 18 + 20);
+    }
+
+    #[test]
+    fn write_gzip_file_handles_large_payload_without_pipe_deadlock() {
+        // 300 KiB pseudo-random payload guarantees compressed output exceeds 64 KiB OS pipe buffers.
+        let mut state: u64 = 0x1234_5678_9abc_def0;
+        let payload: Vec<u8> = (0..307_200)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                (state >> 56) as u8
+            })
+            .collect();
+        let out_path = std::env::temp_dir().join(format!(
+            "nibi-xtask-gzip-large-{}.tar.gz",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&out_path);
+        write_gzip_file(&payload, &out_path).expect("write_gzip_file should not deadlock");
+        assert!(has_gzip_magic(&out_path));
+        let meta = fs::metadata(&out_path).expect("stat gzip output");
+        assert!(meta.len() > 262_144);
+        let _ = fs::remove_file(&out_path);
     }
 }
