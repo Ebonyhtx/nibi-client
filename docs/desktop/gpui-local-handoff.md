@@ -11,14 +11,20 @@
   - `W0`、`W1-01`～`W1-12`、`W2-01`～`W2-12`（10 语种、五卡主题画廊、高对比度/减少动效）；
   - Folio Desk 渐进式披露大改版（`src/app/render/*` 八子模块拆分）；
   - Phase 3 零 Node Rust 化（`W3-01`～`W3-08a/b/c`）与 Plan A Wave 5A–5C 数据面闭环（`reqwest`/`rustls` 纯 Rust HTTP 与流式下载、RFC 6455 `ws_client.rs`、零 `Command::new("curl")`、`RustWorkflowEngine` 默认化、`PluginRuntimeHost` 直连 `RustPluginHost`、`nibi-rs serve` 实时 `kernel_bridge` 与 `--daemon` 监督、`RelayWsPump` 动态重绑定、多工作区标签条、`QuitBarrier`、`global_unread_badge`、10 语种 920 键收口）；
-  - Wave 6A 同步收口：内核 clippy 告警清零与 `web_assets.rs` UTF-8 IEEE 802.3 CRC32 校验、任务栏角标切至 `global_unread_badge` 最大值权威、跨 `Host`/`ReverseRouter`/`AutomationScheduler` 共享 live `Arc<BotReverseBridge>`，以及 Phase 4 `W4-01`/`W4-02`/`W4-04`/`W4-05` 发布合规门禁（CycloneDX 1.5 SBOM、统一 `THIRD-PARTY-NOTICES.txt` + 顶层 `LICENSE`、Windows 两段式签验钩子、三层发布说明与哈希一致性校验）。
-- **Plan A 保留基线**：遗留 `packages/*` 与 `apps/nibi-cli` 在 `W4-07`（默认切换与旧壳退役）完成前保留作回滚与对拍基线。
-- **诚实待办（云环境/CI 未验证）**：
-  - 真实物理窗口 GUI 人工点验（主题、DPI、字体、IME、拖放、WebView2 airspace）；
-  - 真实外部服务在线联调（Bot 渠道卡片、Relay V2 公网配对、SSH/WSL/Source Server、更新 CDN）；
-  - Windows NSIS 覆盖安装/升级/卸载真机 E2E（`W4-03`）；
+  - Phase 4 合规、自包含零 Node 化与云端全栈 CI 验收闭环（2026-12-29）：
+    - 内核 clippy 告警清零与 `web_assets.rs` UTF-8 IEEE 802.3 CRC32 校验、任务栏角标切至 `global_unread_badge` 最大值权威、跨 `Host`/`ReverseRouter`/`AutomationScheduler` 共享 live `Arc<BotReverseBridge>`；
+    - 自包含 GPUI 资源与零 `curl`/零 Node 打包：GPUI 图标迁入 `apps/nibi-desktop-gpui/assets/icon.{ico,png}`，Linux `deb`/`rpm`/`pacman` 彻底移除 `curl` 依赖，`compliance.mjs` 增加 fail-closed 零 Node 暂存检查（拒绝 `node`/`node.exe`/`*.cjs`），并同步 CycloneDX 1.5 SBOM、顶层与内核统一 `LICENSE`/`THIRD-PARTY-NOTICES.txt`、Windows 两段式签验钩子与三层发布说明/哈希一致性门禁；
+    - 纯 Rust `nibi-rs serve` Source Server 独立发布打包器（`scripts/gpui-desktop/package-source-server.mjs`，POSIX `0755` USTAR `.tar.gz` + `rust-source-server-release.json` + `--smoke`）；
+    - 纯 Rust 原生 CUA Broker（`src/cua_native_broker.rs` / `cua::native_broker`：常量时间 `pluginAuthority` 验权、回环 TCP NDJSON 服务端、Win32 GDI 截屏 + 无头合成 PNG 回退、默认 `allow_live_os_input: false` 安全守卫与 `NIBI_CUA_NATIVE_RUST_BROKER=1` 纯 Rust 装配）；
+    - 100% 活跃 V4 前向协议封装（`src/kernel.rs` 补齐全部 11 个前向 RPC 方法）、`H01` Window Host 服务门面（`src/host/mod.rs`）与 `H05` AppControl 幂等 `retryOf`/TTL/容量预检与零泄漏在途取消收口（`src/app_control.rs`）；
+    - 云端 CI 自动化全栈验收：`apps/nibi-desktop-gpui/tests/real_kernel_e2e.rs` 覆盖下方 §3 非安装包全部 7 个 QA 域（含真实 `nibi-rs app-server` 与真实 `nibi-rs serve` Source Server，`NIBI_REQUIRE_REAL_KERNEL=1` 强制门禁），`scripts/gpui-desktop/verify-installer-e2e.mjs` 落地 `W4-03` Windows NSIS 与 Linux `deb`/`rpm`/`pacman`/`dpkg` 安装/覆盖升级/卸载自动化验收；`docs/desktop/gpui-phase4-default-switchover.md` 确立 `W4-06` 并行灰度回滚与 `W4-07` 默认切流及旧壳退役门禁。
+- **Plan A 保留基线**：遗留 `packages/*` 与 `apps/nibi-cli` 在 `W4-07`（默认切换与旧壳退役）全部门禁签核完成前保留作回滚与对拍基线。
+- **诚实待办（无头云端 CI 无法替代的物理窗口与外部联调项）**：
+  - 真实物理窗口 GUI 人工点验（主题观感、跨 DPI 渲染、字体、CJK IME 候选窗、OS 拖放、WebView2 airspace 视觉穿透）；
+  - 真实外部第三方服务在线联调（真实飞书/Telegram/企微测试群、公网 Relay V2 手机扫码、真实外部 SSH/WSL/Source Server 主机、真实生产更新 CDN）；
+  - 真机交互式 NSIS 安装向导与在线更新重启安装手验（`W4-03` 静默安装/升级/卸载与 Linux `dpkg` E2E 已在云端 CI 自动化验证）；
   - macOS 安装包与 Squirrel.Mac（按迁移计划 §0 延期）；
-  - Windows EV/OV 代码签名证书购买与正式双段签（`W4-04` 证书侧，当前默认 unsigned beta）。
+  - Windows EV/OV 代码签名证书购买与正式双段签（`W4-04` 证书侧，当前默认 unsigned beta）及 `W4-06` 灰度放量 / `W4-07` 默认切流执行。
 
 ## 2. 本地拉取、构建、运行与打包命令
 
@@ -91,7 +97,7 @@ node scripts/gpui-desktop/compliance.mjs --verify-dist --os linux --arch x64 --d
 | 5    | 手机扫码 Relay V2 配对                  | 在「远程设备」开启配对二维码，用手机端扫码连接；验证实时流/弱网断线重连/`web-remote-replayable` 回放不串线且不干扰桌面 `desktop-continuous`；切换工作区后旧流不回放旧内核事件          | [ ]  |
 | 6    | SSH / WSL / Source Server 远程工作区    | 连接真实 SSH/WSL 或 `nibi-rs serve --daemon` 主机；验证远程目录浏览、新建/续传会话、附件/文件/终端/Git 与断线重连；确认身份按 `workspaceIdentity` 隔离不与本地同路径合并               | [ ]  |
 | 7    | Bot 渠道卡片与定时投递                  | 在飞书/Lark、Telegram、企微或 Webhook 真实测试群配置并发送指令与测试卡片；配置带 `botDeliveryTarget` 的自动化任务，验证终态触发 `bot/channel/reply` 投递且日志无明文密钥               | [ ]  |
-| 8    | NSIS 安装 / 升级 / 卸载（`W4-03`）      | Windows 安装 `*-setup.exe`，确认含顶层 `LICENSE` 与 `THIRD-PARTY-NOTICES.txt`；删除桌面快捷方式后执行覆盖升级确认不偷偷重建；卸载后确认用户文件与 `~/.nibi` 保留、清单声明文件干净删除 | [ ]  |
+| 8    | NSIS 安装 / 升级 / 卸载（`W4-03`）      | 云端 CI 已由 `scripts/gpui-desktop/verify-installer-e2e.mjs` 自动化覆盖静默安装/尊重快捷方式升级/同步卸载与用户文件保留；真机补充点验交互式向导界面、SmartScreen 提示与真实更新 CDN 触发 `--updated` 自动重启 | [ ]  |
 
 ## 4. 新开本地对话的首条提示词（复制即用）
 
