@@ -59,6 +59,7 @@
 ```
 
 轮询节律：
+
 - 无可见更新目标（`Idle`）：每 15 分钟复查。
 - 已有可见更新（`UpdateAvailable` / `UpdateDownloaded`）：每 2 分钟复查，且后台复查不把当前可见入口覆写为 `Checking`。
 - 下载中（`DownloadProgress`）：暂停轮询，避免并发下载。
@@ -104,8 +105,8 @@
 
 ### 4.4 流式下载、立即取消与完整性校验
 
-- 下载写入 `<config_dir>/updates/pending/<safe-version>/<filename>.part`，通过独立 `curl` 子进程执行（继承 `network::apply_child_network_env` 代理/No Proxy/自定义 CA），后台轮询 `.part` 增长回报真实 `transferredBytes / totalBytes` 进度。
-- 取消令牌（`Arc<AtomicBool>`）触发时立即终止 `curl` 子进程并清理 `.part`，状态回退到 `UpdateAvailable` 并保留同一份 manifest 与 release notes，不等同于跳过版本。
+- 下载写入 `<config_dir>/updates/pending/<safe-version>/<filename>.part`，通过纯 Rust `reqwest`/`rustls` 流式传输执行（继承 `network` 代理/No Proxy/自定义 CA 配置，零 `Command::new("curl")`），后台按流式块回报真实 `transferredBytes / totalBytes` 进度。
+- 取消令牌（`Arc<AtomicBool>`）触发时立即中止流式读取并清理 `.part`，状态回退到 `UpdateAvailable` 并保留同一份 manifest 与 release notes，不等同于跳过版本。
 - 下载完成后逐块计算 SHA-512（支持 base64 与 hex 编码；无 sha512 但有 `sha2` 时校验 SHA-256），全部校验通过后才原子重命名为最终缓存文件并发布 `UpdateDownloaded`；校验失败删除临时文件、回退 `UpdateAvailable` 并给出明确错误。
 
 ## 5. 强制升级与 LKG（`src/force_update.rs`）
@@ -145,17 +146,17 @@
 5. **安装后更新说明横幅**：当 `pendingPostUpdateReleaseNotes.version == current_version` 时以轻量非打断横幅提示「已更新至 vX.Y.Z」，可展开查看完整更新日志或确认关闭（写入 ack 不重复出现）。
 6. **Airspace 兼容**：`browser_modal_blocks_webview` 纳入更新弹窗、悬停更新说明浮层、强制升级弹层、安装后说明弹层及 W2-09/W2-10 全窗浮层，避免 Windows WebView2 穿透遮挡。
 
-## 8. 打包配置与流水线
+## 8. 打包配置、合规门禁与流水线
 
 - **Windows NSIS**：[`apps/nibi-desktop-gpui/packaging/windows/installer.nsi`](../../apps/nibi-desktop-gpui/packaging/windows/installer.nsi)
-  - 打包 `nibi-desktop-gpui.exe`、`resources/rust-kernel/nibi-rs.exe`、`LICENSE`、`THIRD-PARTY-NOTICES.txt`、可选 `resources/nibi/nibi.cjs` 与 `.nibi-install-manifest`。
+  - 打包 `nibi-desktop-gpui.exe`、顶层 `LICENSE` / 统一 `THIRD-PARTY-NOTICES.txt`、`resources/rust-kernel/nibi-rs.exe`、`resources/rust-kernel/{LICENSE,THIRD-PARTY-NOTICES.txt}`、可选 `resources/nibi/nibi.cjs` 与 `.nibi-install-manifest`。
   - 实现安装/卸载双侧 ownership cleanup（仅删清单声明文件，逐级校验 `$INSTDIR` 及全部祖先目录 reparse point 并拒绝目录叶节点，卸载绝不使用 `RMDir /r`）、升级及手动覆盖安装均尊重用户已删快捷方式（不偷偷重建，仅原位刷新已存在快捷方式）、注册表记录 `AppUserModelId`（与运行时 `App::set_app_identity` 一致）+ `SHChangeNotify`、`nibi://` 协议与目录右键注册、数字 PID 阶段日志（不写 `$CMDLINE`）、完成页直接启动 `$INSTDIR\nibi-desktop-gpui.exe`。
 - **Linux**：[`apps/nibi-desktop-gpui/packaging/linux/`](../../apps/nibi-desktop-gpui/packaging/linux/)
   - `nibi.desktop.in`（含 `MimeType=x-scheme-handler/nibi;` 与 `Comment=NIBI Desktop App`）、`deb/`、`rpm/`、`pacman/`（含 `.INSTALL` 触发 `update-desktop-database` 与 `root:root` 归档属主）、`AppImage/AppRun`；写入 `resources/package-type` 标记文件以支持客户端精确格式匹配。
-- **打包脚本**：[`scripts/gpui-desktop/package.mjs`](../../scripts/gpui-desktop/package.mjs)（带单测 `package.test.mjs`）
-  - 统一暂存发布目录、生成 `.nibi-install-manifest`、从 `CHANGELOG.md`（及可选 `CHANGELOG.en.md`）提取发布说明并生成 `latest.yml`（含 `releaseNotesByLocale`、`sha512` base64、`size`）与 `SHA256SUMS.txt`，自动解析 `makensis`（含 Windows 默认 NSIS 目录与 `/D` 参数），按环境可用工具构建 `.deb` / `.pkg.tar.zst` / `AppDir` / `.rpm` / NSIS。
+- **打包与合规脚本**：[`scripts/gpui-desktop/package.mjs`](../../scripts/gpui-desktop/package.mjs) 与 [`scripts/gpui-desktop/compliance.mjs`](../../scripts/gpui-desktop/compliance.mjs)（单测 `package.test.mjs` / `compliance.test.mjs`，零新增 npm 依赖）
+  - 统一暂存发布目录（含顶层 `LICENSE` 与统一 `THIRD-PARTY-NOTICES.txt`）、生成 `.nibi-install-manifest`、执行 Windows 两段式 Authenticode 签验钩子（`NIBI_WINDOWS_SIGN_SCRIPT` / `NIBI_WINDOWS_SIGN_VERIFY_SCRIPT`：`nibi-desktop-gpui.exe` + `nibi-rs.exe` pre-NSIS，`*-setup.exe` post-NSIS）、生成确定性 CycloneDX 1.5 SBOM `gpui-desktop-sbom.cdx.json`（仅入 `SHA256SUMS.txt`，不入 `latest.yml` `files[]`）、从 `CHANGELOG.md`（及可选 `CHANGELOG.en.md`）提取发布说明并生成 `latest.yml` / `latest-linux.yml` 与 `SHA256SUMS.txt`，最后执行 `verifyGpuiReleaseCompliance` 三层同源与哈希门禁。详见 [`gpui-phase4-release-compliance.md`](./gpui-phase4-release-compliance.md)。
 - **CI 工作流**：[`.github/workflows/gpui-desktop-package.yml`](../../.github/workflows/gpui-desktop-package.yml)
-  - 所有 action 钉到完整 commit SHA；在 `windows-latest`（先确保 NSIS 入 `PATH`）与 `ubuntu-latest` 构建 `nibi-rs` + `nibi-desktop-gpui`、打包、校验产物与 manifest、执行 `smoke-prepare-storage.mjs` 并上传产物。
+  - 所有 action 钉到完整 40 位 commit SHA；在 `windows-latest`（先确保 NSIS 入 `PATH`）与 `ubuntu-latest` 构建 `nibi-rs` + `nibi-desktop-gpui`、打包、执行 `compliance.mjs --verify-dist` 与 `smoke-prepare-storage.mjs` 并上传安装包、更新清单、`SHA256SUMS.txt` 与 `gpui-desktop-sbom.cdx.json`。
 
 ## 9. 验收标准
 
@@ -164,5 +165,5 @@
   - `force_update.rs`：client config 解析、`code != 0` 拒绝、响应大小/超时保护、semver 简写比较、LKG 原子读写（Unix `0600`）/7 天过期/损坏容错/网络失败降级与成功刷新。
   - `update_install.rs`：Windows 锁进程匹配与自身排除、Linux AppImage 原子替换与失败回滚、deb/rpm/pacman 命令行构造（无 shell 注入）、Linux AppImage `.desktop` 共存/归属清理及参数与路径防注入转义。
   - `menus.rs` / `i18n.rs` / `settings.rs`：动态菜单状态文案、中英键完整与占位符一致、`skippedElectronUpdateVersions` 与 `pendingPostUpdateReleaseNotes` 原子读写并保留未知字段。
-  - `scripts/gpui-desktop/package.test.mjs`：暂存布局、`.nibi-install-manifest` 生成、`resolveMakensisPath`、真实 `makensis` 编译 NSIS、Linux `.deb` 与 `.pkg.tar.zst`（含 `.PKGINFO`/`.INSTALL`/`root:root`）真实构建 smoke、`latest.yml` 中英 release notes 与 sha512/size 校验。
-- 门禁：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --locked`、`node scripts/check-public-repo.mjs` 与独立子智能体 review 至 ACCEPT。
+  - `scripts/gpui-desktop/{package,compliance}.test.mjs`：顶层与内核许可暂存布局、`.nibi-install-manifest` 生成（含顶层许可、无自引用）、Windows 两段式签验钩子顺序与 fail-closed、确定性 CycloneDX 1.5 SBOM、`THIRD-PARTY-NOTICES.txt` 合成、三层发布说明同源与篡改拦截、`resolveMakensisPath`、真实 `makensis` 编译 NSIS、Linux `.deb` 与 `.pkg.tar.zst`（含 `.PKGINFO`/`.INSTALL`/`root:root`）真实构建 smoke、`latest.yml` 中英 release notes 与 sha512/size 校验。
+- 门禁：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --locked`、`pnpm lint`、`pnpm check:release-notes`、`pnpm test:release-tooling`、`node scripts/check-public-repo.mjs` 与独立审查至 ACCEPT。
