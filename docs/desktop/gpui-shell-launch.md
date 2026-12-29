@@ -34,15 +34,15 @@
 
 工作区校验（`is_valid_local_workspace_directory`）：非空、无 NUL、拒绝 UNC/网络路径（`\\`/`//`，在文件系统探测之前）、绝对路径、目录存在。深链/`--open-workspace` 直接切换到校验通过的目录；原生目录选择、首次启动引导与最近项目持久化见 `docs/desktop/gpui-workspace.md`（W1-06）。
 
-## 3. 安装器注册占位（尚未随 GPUI 打包实现）
+## 3. 安装器注册项（W2-11 已落地 Windows NSIS 与 Linux）
 
-GPUI 安装器/打包（W2-11）尚未实现；以下是需要写入的注册项占位，全部与 Electron 现行行为对齐：
+GPUI 打包与安装器注册项（W2-11）已落地于 `apps/nibi-desktop-gpui/packaging/` 与 `src/update_install.rs`，与 Electron 现行行为对齐：
 
-- **Windows 协议**：`HKCU\Software\Classes\nibi`（默认值 `URL:nibi Protocol`、`URL Protocol` 空值、`shell\open\command` 为 `"<nibi-desktop-gpui.exe>" --open-url "%1"`）。Electron 由运行时 `app.setAsDefaultProtocolClient` 写入，卸载器 `customUnInstall` 手工删除 `HKCU\Software\Classes\nibi`。
-- **Windows 文件夹右键**：`HKCU\Software\Classes\Directory\shell\NIBI.OpenInNIBI` 与 `Drive\shell\NIBI.OpenInNIBI`，`command` 为 `"<exe>" --open-workspace "%1"`；`MUIVerb`/`Icon` 本地化。Electron 在运行时注册，无卸载清理；GPUI 尚未实现运行时注册。
-- **macOS**：`Info.plist` 的 `CFBundleURLTypes` 声明 `nibi` scheme；Finder Quick Action `Open in NIBI` 调用 `nibi://workspace/open?path=<encoded>`。
-- **Linux**：`nibi.desktop` 含 `MimeType=x-scheme-handler/nibi;` 与 `Exec=<exe> %U`，并运行 `update-desktop-database` / `xdg-mime default`。
-- **文件关联**：Electron 4.3.0 没有 `fileAssociations`、`OpenWithProgids` 或按扩展名的注册键；GPUI 同样不注册文件关联，只解析显式 `--open-workspace` 与上述深链。
+- **Windows 协议**：`apps/nibi-desktop-gpui/packaging/windows/installer.nsi` 在安装时写入 `HKCU\Software\Classes\nibi`（默认值 `URL:nibi Protocol`、`URL Protocol` 空值、`shell\open\command` 为 `"$INSTDIR\nibi-desktop-gpui.exe" --open-url "%1"`），并在 `Uninstall` 段清理。
+- **Windows 文件夹右键**：`installer.nsi` 在安装时写入 `HKCU\Software\Classes\Directory\shell\NIBI.OpenInNIBI` 与 `Drive\shell\NIBI.OpenInNIBI`（`command` 为 `"$INSTDIR\nibi-desktop-gpui.exe" --open-workspace "%1"`，含图标），并在 `Uninstall` 段清理。
+- **macOS**：`Info.plist` 的 `CFBundleURLTypes` 与 Finder Quick Action 随 macOS 安装包策略延期（见 `docs/desktop/gpui-desktop-migration-plan.md` §0）。
+- **Linux**：`apps/nibi-desktop-gpui/packaging/linux/nibi.desktop.in` 含 `MimeType=x-scheme-handler/nibi;` 与 `Exec={{EXEC_PATH}} %U`，deb/rpm/pacman 打包模板安装到 `/usr/share/applications/` 并执行 `update-desktop-database`；AppImage 启动时经 `src/update_install.rs::reconcile_linux_desktop_entry` 维护用户级 `~/.local/share/applications/nibi.desktop` 并与系统安装共存对账。
+- **文件关联**：与 Electron 4.3.0 一致，不注册按扩展名的文件关联，只解析显式 `--open-workspace` 与上述深链。
 
 ## 4. 验证
 

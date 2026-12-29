@@ -83,7 +83,7 @@ pnpm dev:desktop
 NIBI_DATA_BASE_DIR="$HOME/.nibi-dev" pnpm dev:desktop
 ```
 
-GPUI 原生壳（2026-12-21 起暂停开发；CI 覆盖 Windows / macOS / Linux，已完成至 W2-10，恢复从 W2-11 开始）：
+GPUI 原生壳（开发中；CI 覆盖 Windows / macOS / Linux，已完成至 W2-11，下一项 W2-12）：
 
 ```bash
 cd kernel

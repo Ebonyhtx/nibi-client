@@ -364,6 +364,7 @@ impl NibiDesktopApp {
                 if let Some(tray) = self.tray.as_mut() {
                     tray.set_locale(self.locale);
                 }
+                self.sync_updater_markdown_views(cx);
                 self.refresh_application_menus(cx);
             }
             Err(error) => {

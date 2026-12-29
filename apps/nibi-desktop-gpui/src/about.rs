@@ -1,7 +1,7 @@
 //! 「关于 NIBI」快照与版权年份纯逻辑（W2-01）。
 //!
 //! 原生壳用应用内模态展示版本、版权与构建信息；文案走 i18n 目录。
-//! 版本号来自 Cargo 包版本，构建提交/时间来自可选构建环境，缺失统一显示 `unknown`。
+//! 版本号来自 `build.rs` 注入的单一产品版本 `NIBI_PRODUCT_VERSION`，构建提交/时间来自可选构建环境，缺失统一显示 `unknown`。
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -45,10 +45,18 @@ pub fn current_year() -> u32 {
     )
 }
 
+/// 编译期注入的统一产品版本（优先 `NIBI_RELEASE_VERSION` / 根 `package.json`，回退 crate 版本）。
+pub fn product_version() -> &'static str {
+    match option_env!("NIBI_PRODUCT_VERSION") {
+        Some(version) if !version.trim().is_empty() => version,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
+}
+
 impl AboutInfo {
     pub fn current() -> Self {
         Self {
-            version: normalize_build_value(Some(env!("CARGO_PKG_VERSION"))),
+            version: normalize_build_value(Some(product_version())),
             commit: normalize_build_value(option_env!("NIBI_BUILD_COMMIT")),
             build_time: normalize_build_value(option_env!("NIBI_BUILD_TIME")),
             environment: normalize_build_value(option_env!("NIBI_ENV")),
@@ -84,7 +92,7 @@ mod tests {
         assert_eq!(normalize_build_value(Some("   ")), "unknown");
         assert_eq!(normalize_build_value(Some(" abc123 ")), "abc123");
         let info = AboutInfo::current();
-        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(info.version, product_version());
         assert!(!info.commit.is_empty());
         assert!(info.copyright_year >= 2026);
     }

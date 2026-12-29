@@ -342,11 +342,14 @@ impl NibiDesktopApp {
     pub(in crate::app) fn refresh_application_menus(&mut self, cx: &mut Context<Self>) {
         let locale = self.locale;
         let zoom_level = self.zoom_level;
-        let production = crate::native_shell::is_production_flavor();
+        let production = crate::native_shell::is_production_flavor()
+            || self.updater_ui.runtime_config.dev_enabled;
+        let (update_label, update_enabled) = self.updater_ui.machine.menu_item_state(locale);
+        let update_item = Some((update_label.as_str(), update_enabled));
         let native_menus =
-            crate::app::menus::build_application_menus(locale, zoom_level, production);
+            crate::app::menus::build_application_menus(locale, zoom_level, production, update_item);
         let owned_menus: Vec<gpui_kit::OwnedMenu> =
-            crate::app::menus::build_application_menus(locale, zoom_level, production)
+            crate::app::menus::build_application_menus(locale, zoom_level, production, update_item)
                 .into_iter()
                 .map(gpui_kit::Menu::owned)
                 .collect();
@@ -508,6 +511,16 @@ impl NibiDesktopApp {
         command: ShortcutCommand,
         cx: &mut Context<Self>,
     ) {
+        // 原因：仅在 CloseActiveContext 拦截时，OpenSettings/NewTask/ToggleTerminal 等全局快捷键仍可穿透强制升级门禁。
+        // 修复：强制升级激活期间仅放行缩放快捷键（无障碍可读性），屏蔽其余全部命令。
+        if self.updater_ui.force_update.is_some()
+            && !matches!(
+                command,
+                ShortcutCommand::ZoomIn | ShortcutCommand::ZoomOut | ShortcutCommand::ResetZoom
+            )
+        {
+            return;
+        }
         match command {
             ShortcutCommand::OpenCommandCenter => {
                 self.native_shell_notice("shortcuts.unavailable", cx);
@@ -577,7 +590,14 @@ impl NibiDesktopApp {
             ShortcutCommand::NewTask => self.start_new_session(cx),
             ShortcutCommand::OpenWorkspace => self.pick_workspace_directory(cx),
             ShortcutCommand::CloseActiveContext => {
-                if self.about_open {
+                if self.updater_ui.post_update_notes_open {
+                    self.updater_ui.post_update_notes_open = false;
+                    cx.notify();
+                } else if self.updater_ui.dialog_open {
+                    self.close_update_dialog(cx);
+                } else if self.updater_ui.is_hover_notes_visible() {
+                    self.close_update_hover_notes(cx);
+                } else if self.about_open {
                     self.about_open = false;
                     cx.notify();
                 } else if self.settings_menu_open {
@@ -988,13 +1008,7 @@ impl NibiDesktopApp {
     }
 
     pub(in crate::app) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        let version = self.about_info.version.clone();
-        self.status_notice = Some(i18n_format(
-            self.locale,
-            "settings.check_updates_pending",
-            &[("version", version.as_str())],
-        ));
-        cx.notify();
+        self.check_for_updates_from_ui(cx);
     }
 
     fn toggle_fullscreen_action(&mut self, cx: &mut Context<Self>) {

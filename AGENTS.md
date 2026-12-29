@@ -42,7 +42,7 @@ affected 使用 Vitest 官方选择，只运行选中的根 UT；选中整个套
 ## 桌面端与 GPUI 原生壳
 
 - 旧 Electron/React 壳保持稳定，不再堆新功能；新桌面功能只落地 `apps/nibi-desktop-gpui/`（GPUI + gpui-kit 原生壳，`feat/gpui-desktop` 分支）。
-- GPUI 原生壳当前处于暂停状态（2026-12-21 按运营者要求）：已完成 W0～W2-10，恢复时下一项 W2-11（自动更新与打包流程）；未经明确要求不要恢复或修改其代码。规则见 `apps/nibi-desktop-gpui/README.md` 与 `docs/desktop/gpui-desktop-migration-plan.md`。
+- GPUI 原生壳已于 2026-12-28 恢复开发：已完成 W0～W2-11（自动更新与打包流程），下一项 W2-12（多语言与外观深化）；后续推进与架构审计记录见 `apps/nibi-desktop-gpui/README.md` 与 `docs/desktop/gpui-desktop-migration-plan.md`。
 - 桌面本地内核唯一且只走 Rust `nibi-rs`（缺失时 fail-closed）；`nibi.cjs` 仅供 DWF sidecar、插件宿主、node_repl 与远端 Source Server。CUA 实现在 `packages/computer-use/`。
 
 ## 实现与验证

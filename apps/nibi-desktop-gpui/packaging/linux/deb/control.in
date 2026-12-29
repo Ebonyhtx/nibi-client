@@ -1,0 +1,9 @@
+Package: {{PACKAGE_NAME}}
+Version: {{VERSION}}
+Section: devel
+Priority: optional
+Architecture: {{DEB_ARCH}}
+Maintainer: NIBI <contact@nibistudio.top>
+Depends: libc6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libfontconfig1, xdg-utils, curl
+Description: NIBI Desktop (GPUI native client)
+ NIBI is a desktop-first AI development workspace built with GPUI and the Rust nibi-rs kernel.

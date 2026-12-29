@@ -1,0 +1,21 @@
+# Maintainer: NIBI <contact@nibistudio.top>
+# Reference Arch Linux PKGBUILD for NIBI Desktop (GPUI native client).
+pkgname={{PACKAGE_NAME}}
+pkgver={{PACMAN_VERSION}}
+pkgrel=1
+pkgdesc="NIBI Desktop (GPUI native client)"
+arch=('x86_64' 'aarch64')
+url="https://nibistudio.cn"
+license=('Apache-2.0')
+depends=('libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'xdg-utils' 'curl')
+options=('!strip')
+
+package() {
+  install -dm755 "$pkgdir/opt/$pkgname"
+  cp -a "$srcdir/stage/." "$pkgdir/opt/$pkgname/"
+  printf "pacman\n" > "$pkgdir/opt/$pkgname/resources/package-type"
+  install -dm755 "$pkgdir/usr/bin"
+  ln -s "/opt/$pkgname/nibi-desktop-gpui" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "$srcdir/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+  install -Dm644 "$srcdir/$pkgname.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/$pkgname.png"
+}

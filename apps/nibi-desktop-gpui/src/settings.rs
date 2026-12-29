@@ -94,6 +94,8 @@ pub struct NativeSettings {
     pub nibi_interaction_behavior: String,
     pub receive_preview_updates: bool,
     pub auto_download_and_install_updates: bool,
+    pub skipped_electron_update_versions: BTreeMap<crate::updater::ReleaseChannel, String>,
+    pub pending_post_update_release_notes: Option<crate::updater::PostUpdateReleaseNotes>,
     pub data_base_dir: Option<String>,
     pub last_settings_section: Option<String>,
     pub onboarding_occupation: Option<String>,
@@ -144,6 +146,8 @@ impl Default for NativeSettings {
             nibi_interaction_behavior: "queue".to_owned(),
             receive_preview_updates: false,
             auto_download_and_install_updates: false,
+            skipped_electron_update_versions: BTreeMap::new(),
+            pending_post_update_release_notes: None,
             data_base_dir: None,
             last_settings_section: None,
             onboarding_occupation: None,
@@ -253,6 +257,12 @@ impl NativeSettings {
                 "autoDownloadAndInstallUpdates",
                 false,
             ),
+            skipped_electron_update_versions: parse_skipped_update_versions(
+                value.get("skippedElectronUpdateVersions"),
+            ),
+            pending_post_update_release_notes: value
+                .get("pendingPostUpdateReleaseNotes")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
             data_base_dir: optional_trimmed(value, "dataBaseDir"),
             last_settings_section: optional_trimmed(value, "lastSettingsSection"),
             onboarding_occupation: optional_trimmed(value, "onboardingOccupation"),
@@ -514,6 +524,89 @@ pub fn update_integrated_terminal_shell(
         "integratedTerminalShell",
         selection.map(IntegratedTerminalShellSelection::to_json),
     )
+}
+
+fn parse_skipped_update_versions(
+    value: Option<&Value>,
+) -> BTreeMap<crate::updater::ReleaseChannel, String> {
+    let mut out = BTreeMap::new();
+    let Some(map) = value.and_then(Value::as_object) else {
+        return out;
+    };
+    for (key, version_val) in map {
+        let channel = match key.as_str() {
+            "stable" => crate::updater::ReleaseChannel::Stable,
+            "preview" => crate::updater::ReleaseChannel::Preview,
+            _ => continue,
+        };
+        if let Some(version) = version_val
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.insert(channel, version.to_owned());
+        }
+    }
+    out
+}
+
+pub fn update_skipped_update_version(
+    channel: crate::updater::ReleaseChannel,
+    version: Option<&str>,
+) -> Result<(), String> {
+    let path = config_path().ok_or_else(|| "找不到用户目录".to_owned())?;
+    update_skipped_update_version_at(&path, channel, version)
+}
+
+pub fn update_skipped_update_version_at(
+    path: &Path,
+    channel: crate::updater::ReleaseChannel,
+    version: Option<&str>,
+) -> Result<(), String> {
+    let normalized = version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    update_if_changed_at(path, |root| {
+        let before = root.clone();
+        let mut entry = root
+            .get("skippedElectronUpdateVersions")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        match &normalized {
+            Some(ver) => {
+                entry.insert(channel.as_str().to_owned(), json!(ver));
+            }
+            None => {
+                entry.remove(channel.as_str());
+            }
+        }
+        apply_field(
+            root,
+            "skippedElectronUpdateVersions",
+            if entry.is_empty() {
+                None
+            } else {
+                Some(Value::Object(entry))
+            },
+        );
+        *root != before
+    })
+    .map(|_| ())
+}
+
+pub fn update_pending_post_update_release_notes(
+    payload: Option<&crate::updater::PostUpdateReleaseNotes>,
+) -> Result<(), String> {
+    let value = match payload {
+        Some(notes) => Some(
+            serde_json::to_value(notes)
+                .map_err(|error| format!("序列化安装后更新说明失败：{error}"))?,
+        ),
+        None => None,
+    };
+    update_field("pendingPostUpdateReleaseNotes", value)
 }
 
 /// Windows 集成终端 Shell 选项探测；非 Windows 返回空列表。
@@ -1161,6 +1254,56 @@ mod tests {
         assert!(parsed.get("integratedTerminalShell").is_none());
         assert!(parsed.get("lastSettingsSection").is_none());
         assert_eq!(parsed["keep"], true);
+        let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    #[test]
+    fn update_persistence_fields_round_trip_and_preserve_unknown_keys() {
+        let path = temp_settings_path("updater-persist");
+        write_value(&path, &json!({"keep": "yes"})).expect("seed");
+        update_skipped_update_version_at(
+            &path,
+            crate::updater::ReleaseChannel::Stable,
+            Some("4.3.1"),
+        )
+        .expect("write stable skip");
+        update_skipped_update_version_at(
+            &path,
+            crate::updater::ReleaseChannel::Preview,
+            Some("4.4.0-beta.1"),
+        )
+        .expect("write preview skip");
+        let raw: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        let settings = NativeSettings::from_value(&raw);
+        assert_eq!(
+            settings
+                .skipped_electron_update_versions
+                .get(&crate::updater::ReleaseChannel::Stable)
+                .map(String::as_str),
+            Some("4.3.1")
+        );
+        assert_eq!(
+            settings
+                .skipped_electron_update_versions
+                .get(&crate::updater::ReleaseChannel::Preview)
+                .map(String::as_str),
+            Some("4.4.0-beta.1")
+        );
+        update_skipped_update_version_at(&path, crate::updater::ReleaseChannel::Stable, None)
+            .expect("clear stable skip");
+        let after: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(after["keep"], "yes");
+        assert!(
+            after["skippedElectronUpdateVersions"]
+                .get("stable")
+                .is_none()
+        );
+        assert_eq!(
+            after["skippedElectronUpdateVersions"]["preview"],
+            "4.4.0-beta.1"
+        );
         let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

@@ -637,7 +637,7 @@ fn manual_export_about(now_ms: i64, copied: usize, skipped: usize) -> String {
     let arch = std::env::consts::ARCH;
     format!(
         "NIBI Desktop (GPUI) log export\nVersion: {}\nCommit: {}\nBuild Time: {}\nEnvironment: {}\nRuntime: GPUI native\nExported At: {}\nOS Type: {platform}\nOS Platform: {platform}\nOS Arch: {arch}\nFiles: {copied}\nSkipped Unreadable: {skipped}\nTimestamp ms: {now_ms}\n",
-        env!("CARGO_PKG_VERSION"),
+        crate::about::product_version(),
         option_env!("NIBI_BUILD_COMMIT").unwrap_or("unknown"),
         option_env!("NIBI_BUILD_TIME").unwrap_or("unknown"),
         option_env!("NIBI_ENV").unwrap_or("unknown"),

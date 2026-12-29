@@ -31,6 +31,7 @@ pub(in crate::app) mod tasks;
 mod terminal;
 mod trajectory;
 mod turns;
+mod update;
 mod workflows;
 mod workspace;
 mod worktree;

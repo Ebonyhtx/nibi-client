@@ -777,7 +777,7 @@ fn about_text(now_ms: i64, included: usize, truncated: usize, skipped: &SkippedS
         serde_json::to_string(&skipped.by_reason).unwrap_or_else(|_| "{}".to_owned());
     format!(
         "NIBI diagnostic logs\ntimestamp: {timestamp}\nappVersion: {}\ncommit: {}\nnode: NIBI Rust kernel\nos: {} ({})\nincludedLogFiles: {included}\ntruncatedLogFiles: {truncated}\nskippedLogFiles: {skipped_total}\nskippedLogFilesByReason: {skipped_json}\nScope: diagnostic text logs modified today (oversized logs retain complete tail records), bounded CLI memory evidence and a non-sensitive CLI config projection; credentials redacted, model I/O payloads removed.\n",
-        env!("CARGO_PKG_VERSION"),
+        crate::about::product_version(),
         option_env!("NIBI_BUILD_COMMIT").unwrap_or("unknown"),
         std::env::consts::OS,
         std::env::consts::ARCH,

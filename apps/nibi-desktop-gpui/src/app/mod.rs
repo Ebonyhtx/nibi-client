@@ -18,6 +18,7 @@ mod settings_view;
 mod share_view;
 mod state;
 mod trajectory_view;
+mod update_view;
 
 pub use state::NibiDesktopApp;
 

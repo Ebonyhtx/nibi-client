@@ -575,6 +575,8 @@ pub struct NibiDesktopApp {
     pub(super) resource_manager: crate::app::resource_manager_view::ResourceManagerUi,
     pub(super) trajectory_viewer: crate::app::trajectory_view::TrajectoryViewerUi,
     pub(super) feedback_center: crate::app::feedback_view::FeedbackUi,
+    // ── W2-11 自动更新与强制升级 ──────────────────────────────────────────
+    pub(super) updater_ui: crate::app::update_view::UpdaterUi,
     pub(super) self_weak: WeakEntity<Self>,
     pub(super) _subscriptions: Vec<Subscription>,
 }
@@ -1192,6 +1194,7 @@ impl NibiDesktopApp {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
         let resolved_theme = appearance.theme.resolve(system_dark);
+        let updater_ui = crate::app::update_view::UpdaterUi::new(&settings_snapshot, cx);
         let mut app = Self {
             workspace,
             workspaces,
@@ -1753,6 +1756,7 @@ impl NibiDesktopApp {
             resource_manager: crate::app::resource_manager_view::ResourceManagerUi::default(),
             trajectory_viewer,
             feedback_center,
+            updater_ui,
             self_weak,
             _subscriptions: vec![
                 subscription,
@@ -1791,6 +1795,7 @@ impl NibiDesktopApp {
         app.spawn_worktree_reaper(cx);
         app.install_worktree_quit_guard(window, cx);
         app.initialize_native_shell(window, cx);
+        app.initialize_updater(cx);
         app.handle_launch_request(pending_launch, cx);
         app
     }

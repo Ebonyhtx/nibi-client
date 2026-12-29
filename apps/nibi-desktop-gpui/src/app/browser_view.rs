@@ -232,6 +232,11 @@ impl NibiDesktopApp {
             || self.share_panel_open
             || self.external_import_open
             || self.about_open
+            || self.updater_ui.has_blocking_overlay()
+            || self.preinstalled_tools_open
+            || self.resource_manager.open
+            || self.trajectory_viewer.open
+            || self.feedback_center.open
             || self.worktree_panel_open
             || self.worktree_quit_confirm
             || self.worktree_active_creation.is_some()

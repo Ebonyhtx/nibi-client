@@ -1601,6 +1601,7 @@ impl NibiDesktopApp {
     /// 退出前同步清理：停掉登录子进程，清空连接状态，再关闭内核 stdin 并等待其退出。
     /// 不在此路径发新的 RPC（内核马上关闭，避免阻塞超过 GPUI 的退出预算）。
     pub(in crate::app) fn shutdown_for_quit(&mut self) {
+        self.cancel_active_update_download_for_quit();
         self.shutdown_native_shell();
         self.terminal_service.dispose_all();
         self.terminal_tabs.clear();

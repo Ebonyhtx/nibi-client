@@ -10219,6 +10219,12 @@ impl Render for NibiDesktopApp {
             .feedback_center
             .open
             .then(|| self.render_feedback_overlay(palette, cx));
+        let update_topbar_entry = self.render_update_topbar_entry(palette, cx);
+        let post_update_banner = self.render_post_update_banner(palette, cx);
+        let update_hover_popover = self.render_update_hover_popover(palette, cx);
+        let update_dialog_overlay = self.render_update_dialog_overlay(palette, cx);
+        let post_update_notes_overlay = self.render_post_update_notes_overlay(palette, cx);
+        let force_update_overlay = self.render_force_update_overlay(palette, cx);
         let cua_indicator_overlay = self.render_cua_indicator_overlay(palette, window, cx);
 
         h_flex()
@@ -10693,6 +10699,7 @@ impl Render for NibiDesktopApp {
                                         })),
                                 )
                             })
+                            .when_some(update_topbar_entry, |this, pill| this.child(pill))
                             .child(
                                 Button::new("theme-toggle")
                                     .ghost()
@@ -10729,6 +10736,7 @@ impl Render for NibiDesktopApp {
                                     ),
                             ),
                     )
+                    .when_some(post_update_banner, |this, banner| this.child(banner))
                     .when(rename_mode, |this| {
                         this.child(
                             h_flex()
@@ -11672,6 +11680,12 @@ impl Render for NibiDesktopApp {
             .when_some(resource_manager_overlay, |this, overlay| this.child(overlay))
             .when_some(trajectory_overlay, |this, overlay| this.child(overlay))
             .when_some(feedback_overlay, |this, overlay| this.child(overlay))
+            .when_some(update_hover_popover, |this, overlay| this.child(overlay))
+            .when_some(update_dialog_overlay, |this, overlay| this.child(overlay))
+            .when_some(post_update_notes_overlay, |this, overlay| {
+                this.child(overlay)
+            })
+            .when_some(force_update_overlay, |this, overlay| this.child(overlay))
     }
 }
 

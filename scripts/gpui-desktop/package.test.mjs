@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  DEFAULT_REPO_ROOT,
+  WINDOWS_INSTALL_MANIFEST_NAME,
+  buildLinuxAppImage,
+  buildLinuxDeb,
+  buildLinuxPacman,
+  buildLinuxRpm,
+  buildWindowsNsis,
+  computeFileHashes,
+  extractChangelogReleaseNotes,
+  generateWindowsInstallManifest,
+  renderUpdateManifestYaml,
+  resolveMakensisPath,
+  resolveProductIdentity,
+  resolveProductVersion,
+  stageGpuiBundle,
+  writeReleaseManifestsAndChecksums,
+} from "./package.mjs";
+
+test("resolveProductVersion prefers NIBI_RELEASE_VERSION then root package.json", () => {
+  assert.equal(
+    resolveProductVersion(DEFAULT_REPO_ROOT, { NIBI_RELEASE_VERSION: "9.8.7" }),
+    "9.8.7",
+  );
+  const fromPkg = resolveProductVersion(DEFAULT_REPO_ROOT, {});
+  assert.match(fromPkg, /^\d+\.\d+\.\d+/u);
+});
+
+test("resolveProductIdentity separates production and preview flavors", () => {
+  const prod = resolveProductIdentity({ NIBI_ENV: "production" });
+  assert.equal(prod.flavor, "production");
+  assert.equal(prod.packageName, "nibi");
+  assert.equal(prod.aumid, "dev.nibi.app.gpui");
+
+  const preview = resolveProductIdentity({
+    NIBI_ENV: "production",
+    NIBI_PREVIEW_IDENTITY: "1",
+  });
+  assert.equal(preview.flavor, "preview");
+  assert.equal(preview.packageName, "nibi-preview");
+  assert.equal(preview.artifactEnvSuffix, "");
+
+  const testEnv = resolveProductIdentity({ NIBI_ENV: "test" });
+  assert.equal(testEnv.flavor, "preview");
+  assert.equal(testEnv.artifactEnvSuffix, "_TEST");
+});
+
+test("resolveMakensisPath honors explicit MAKENSIS environment override", () => {
+  const work = mkdtempSync(join(tmpdir(), "nibi-makensis-resolve-"));
+  try {
+    const fakeBin = join(work, "makensis.exe");
+    writeFileSync(fakeBin, "stub");
+    assert.equal(resolveMakensisPath({ MAKENSIS: fakeBin }, "win32"), fakeBin);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("extractChangelogReleaseNotes extracts version section from CHANGELOG.md", () => {
+  const sample = `# 更新日志
+
+## [4.3.0] - 2026-12-19
+
+一句话概述。
+
+### 新功能
+
+- 新能力 A
+
+## [4.2.0] - 2026-12-10
+
+旧版本说明。
+`;
+  const extracted = extractChangelogReleaseNotes(sample, "4.3.0");
+  assert.ok(extracted);
+  assert.equal(extracted.releaseDate, "2026-12-19T00:00:00.000Z");
+  assert.match(extracted.markdown, /新能力 A/u);
+  assert.doesNotMatch(extracted.markdown, /旧版本说明/u);
+  assert.equal(extractChangelogReleaseNotes(sample, "9.9.9"), null);
+});
+
+test("stageGpuiBundle stages Windows ownership manifest and notices without self-entry", () => {
+  const work = mkdtempSync(join(tmpdir(), "nibi-gpui-win-stage-"));
+  try {
+    const fakeApp = join(work, "nibi-desktop-gpui.exe");
+    const fakeKernel = join(work, "nibi-rs.exe");
+    const stageDir = join(work, "stage-win");
+    writeFileSync(fakeApp, "fake-gpui-win-exe");
+    writeFileSync(fakeKernel, "fake-rust-kernel-exe");
+
+    stageGpuiBundle({
+      repoRoot: DEFAULT_REPO_ROOT,
+      os: "windows",
+      binaryPath: fakeApp,
+      kernelPath: fakeKernel,
+      stageDir,
+    });
+
+    const manifestPath = join(stageDir, WINDOWS_INSTALL_MANIFEST_NAME);
+    assert.ok(existsSync(manifestPath));
+    const lines = readFileSync(manifestPath, "utf8").split("\r\n").filter(Boolean);
+    assert.ok(lines.includes("nibi-desktop-gpui.exe"));
+    assert.ok(lines.includes("resources\\rust-kernel\\nibi-rs.exe"));
+    assert.ok(lines.includes("resources\\rust-kernel\\LICENSE"));
+    assert.ok(lines.includes("resources\\rust-kernel\\THIRD-PARTY-NOTICES.txt"));
+    assert.ok(!lines.includes(WINDOWS_INSTALL_MANIFEST_NAME));
+
+    // 再次生成仍是幂等的且不把清单自身写入
+    const second = generateWindowsInstallManifest(stageDir);
+    assert.deepEqual(second, lines);
+
+    // 若环境存在 makensis，真实编译 installer.nsi 验证脚本语法与打包产物
+    const nsisRes = buildWindowsNsis({
+      repoRoot: DEFAULT_REPO_ROOT,
+      stageDir,
+      outputDir: work,
+      version: "4.3.0",
+      arch: "x64",
+      identity: resolveProductIdentity({ NIBI_ENV: "production" }),
+      env: {},
+    });
+    if (!nsisRes.skipped) {
+      assert.ok(existsSync(nsisRes.artifactPath));
+      const hashes = computeFileHashes(nsisRes.artifactPath);
+      assert.ok(hashes.size > 0);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("Linux staging, real .deb/.pkg.tar.zst builds (when tools present), AppDir, RPM spec, and latest.yml manifest", () => {
+  const work = mkdtempSync(join(tmpdir(), "nibi-gpui-linux-pkg-"));
+  try {
+    const fakeApp = join(work, "nibi-desktop-gpui");
+    const fakeKernel = join(work, "nibi-rs");
+    const stageDir = join(work, "stage-linux");
+    const outputDir = join(work, "dist");
+    writeFileSync(fakeApp, "#!/bin/sh\necho nibi-gpui\n");
+    writeFileSync(fakeKernel, "#!/bin/sh\necho nibi-rs\n");
+
+    stageGpuiBundle({
+      repoRoot: DEFAULT_REPO_ROOT,
+      os: "linux",
+      binaryPath: fakeApp,
+      kernelPath: fakeKernel,
+      stageDir,
+    });
+
+    const identity = resolveProductIdentity({ NIBI_ENV: "production" });
+    const appImageRes = buildLinuxAppImage({
+      repoRoot: DEFAULT_REPO_ROOT,
+      stageDir,
+      outputDir,
+      version: "4.3.0",
+      arch: "x64",
+      identity,
+    });
+    assert.ok(existsSync(join(appImageRes.appDir, "AppRun")));
+    assert.equal(
+      readFileSync(
+        join(appImageRes.appDir, "usr", "bin", "resources", "package-type"),
+        "utf8",
+      ).trim(),
+      "appimage",
+    );
+
+    const rpmRes = buildLinuxRpm({
+      repoRoot: DEFAULT_REPO_ROOT,
+      stageDir,
+      outputDir,
+      version: "4.3.0",
+      arch: "x64",
+      identity,
+    });
+    if (rpmRes.skipped) {
+      assert.ok(existsSync(rpmRes.specFile));
+      const specText = readFileSync(rpmRes.specFile, "utf8");
+      assert.match(specText, /Name:\s+nibi/u);
+      assert.match(specText, /resources\/package-type/u);
+      assert.match(specText, /%global debug_package %\{nil\}/u);
+    }
+
+    const artifacts = [];
+    const debRes = buildLinuxDeb({
+      repoRoot: DEFAULT_REPO_ROOT,
+      stageDir,
+      outputDir,
+      version: "4.3.0",
+      arch: "x64",
+      identity,
+    });
+    if (!debRes.skipped) {
+      assert.ok(existsSync(debRes.artifactPath));
+      artifacts.push(debRes.artifactPath);
+      const contents = spawnSync("dpkg-deb", ["--contents", debRes.artifactPath], {
+        encoding: "utf8",
+      });
+      assert.equal(contents.status, 0);
+      assert.match(contents.stdout, /\/opt\/nibi\/nibi-desktop-gpui/u);
+      assert.match(contents.stdout, /\/opt\/nibi\/resources\/rust-kernel\/nibi-rs/u);
+      assert.match(contents.stdout, /\/opt\/nibi\/resources\/package-type/u);
+      assert.match(contents.stdout, /\/usr\/share\/applications\/nibi\.desktop/u);
+    }
+
+    const pacmanRes = buildLinuxPacman({
+      repoRoot: DEFAULT_REPO_ROOT,
+      stageDir,
+      outputDir,
+      version: "4.3.0",
+      arch: "x64",
+      identity,
+    });
+    if (!pacmanRes.skipped) {
+      assert.ok(existsSync(pacmanRes.artifactPath));
+      artifacts.push(pacmanRes.artifactPath);
+      const list = spawnSync("tar", ["--zstd", "-tvf", pacmanRes.artifactPath], {
+        encoding: "utf8",
+      });
+      assert.equal(list.status, 0);
+      assert.match(list.stdout, /\.PKGINFO/u);
+      assert.match(list.stdout, /\.INSTALL/u);
+      assert.match(list.stdout, /opt\/nibi\/nibi-desktop-gpui/u);
+      assert.match(list.stdout, /opt\/nibi\/resources\/package-type/u);
+      assert.match(list.stdout, /root\/root/u);
+    }
+
+    if (artifacts.length === 0) {
+      // 无本机打包工具环境也验证 manifest 生成
+      const dummy = join(outputDir, "NIBI-4.3.0-linux-x64.AppImage");
+      writeFileSync(dummy, "dummy-appimage-bytes");
+      artifacts.push(dummy);
+    }
+
+    const { sumsPath, manifestPath, manifestFiles } = writeReleaseManifestsAndChecksums({
+      repoRoot: DEFAULT_REPO_ROOT,
+      outputDir,
+      version: "4.3.0",
+      os: "linux",
+      artifactPaths: artifacts,
+      cdnBaseUrl: "https://cdn.example.invalid/releases/4.3.0/linux-x64",
+    });
+    assert.ok(existsSync(sumsPath));
+    assert.ok(manifestPath && existsSync(manifestPath));
+    assert.ok(existsSync(join(outputDir, "latest-linux.yml")));
+    assert.equal(manifestFiles.length, artifacts.length);
+
+    const yaml = readFileSync(manifestPath, "utf8");
+    assert.match(yaml, /^version: 4\.3\.0$/mu);
+    assert.match(yaml, /sha512: [A-Za-z0-9+/=]+/u);
+    assert.match(yaml, /releaseNotesByLocale:/u);
+    assert.match(yaml, /zh-CN:/u);
+    const { sha512Base64, size } = computeFileHashes(artifacts[0]);
+    assert.equal(manifestFiles[0].sha512, sha512Base64);
+    assert.equal(manifestFiles[0].size, size);
+
+    const rendered = renderUpdateManifestYaml({
+      version: "4.4.0",
+      files: manifestFiles,
+      releaseDate: "2026-12-28T00:00:00.000Z",
+      releaseName: "NIBI v4.4.0",
+      releaseNotesZh: "## 新功能\n- 原生更新",
+      releaseNotesEn: "## Features\n- Native updater",
+    });
+    assert.match(rendered, /en-US:/u);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

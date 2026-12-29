@@ -1,0 +1,164 @@
+name: gpui-desktop-package
+
+# GPUI 原生桌面壳分平台打包与产物门禁（W2-11）。
+# 覆盖 Windows（NSIS unsigned beta，预留签名钩子）与 Linux（deb / pacman / rpm / AppImage）。
+# macOS 安装包按既有策略延期（见 docs/desktop/gpui-desktop-migration-plan.md）。
+# 所有 action 必须钉到完整 commit SHA（public-repo-policy 要求）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      nibi_env:
+        description: "Target backend environment (production or test)"
+        required: false
+        default: "production"
+      preview_identity:
+        description: "Build preview flavor identity (0 or 1)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-desktop-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-linux:
+    name: gpui-package (linux-x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.95.0"
+      - name: Resolve product version
+        shell: bash
+        run: echo "NIBI_RELEASE_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+      - name: Build Rust kernel (nibi-rs)
+        working-directory: kernel
+        run: cargo build --locked --release -p nibi-kernel-cli --bin nibi-rs
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - name: Install Linux desktop build and packaging tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev pkg-config \
+            dpkg-dev libarchive-tools zstd rpm
+      - name: Build GPUI desktop binary (release)
+        working-directory: apps/nibi-desktop-gpui
+        env:
+          NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
+          NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
+        run: cargo build --locked --release
+      - name: Stage and package Linux artifacts (deb, rpm, pacman, AppDir)
+        env:
+          NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
+          NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
+        run: node scripts/gpui-desktop/package.mjs --os linux --arch x64
+      - name: Smoke packaged kernel storage handshake and manifest integrity
+        shell: bash
+        run: |
+          DIST="apps/nibi-desktop-gpui/dist"
+          STAGE="$DIST/stage-linux-x64"
+          test -x "$STAGE/nibi-desktop-gpui"
+          test -x "$STAGE/resources/rust-kernel/nibi-rs"
+          test -s "$STAGE/resources/rust-kernel/LICENSE"
+          test -s "$STAGE/resources/rust-kernel/THIRD-PARTY-NOTICES.txt"
+          test -s "$DIST/latest.yml"
+          test -s "$DIST/SHA256SUMS.txt"
+          node scripts/desktop-package/smoke-prepare-storage.mjs "$STAGE/resources/rust-kernel/nibi-rs"
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4
+        with:
+          name: gpui-desktop-linux-x64
+          path: |
+            apps/nibi-desktop-gpui/dist/*.deb
+            apps/nibi-desktop-gpui/dist/*.rpm
+            apps/nibi-desktop-gpui/dist/*.pkg.tar.zst
+            apps/nibi-desktop-gpui/dist/*.AppImage
+            apps/nibi-desktop-gpui/dist/latest*.yml
+            apps/nibi-desktop-gpui/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  package-windows:
+    name: gpui-package (windows-x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.95.0"
+      - name: Resolve product version
+        shell: pwsh
+        run: |
+          $v = node -p "require('./package.json').version"
+          "NIBI_RELEASE_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build Rust kernel (nibi-rs.exe)
+        working-directory: kernel
+        run: cargo build --locked --release -p nibi-kernel-cli --bin nibi-rs
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - name: Build GPUI desktop binary (release)
+        working-directory: apps/nibi-desktop-gpui
+        env:
+          NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
+          NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
+        run: cargo build --locked --release
+      - name: Ensure NSIS (makensis) is on PATH
+        shell: pwsh
+        run: |
+          $nsisDir = @(
+            "C:\Program Files (x86)\NSIS",
+            "C:\Program Files\NSIS"
+          ) | Where-Object { Test-Path (Join-Path $_ "makensis.exe") } | Select-Object -First 1
+          if ($nsisDir) {
+            $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+            $env:PATH = "$nsisDir;$env:PATH"
+          }
+          $bin = Get-Command makensis -ErrorAction SilentlyContinue
+          if (-not $bin) {
+            throw "makensis.exe not found on runner PATH or standard NSIS install directories"
+          }
+          & $bin.Source /VERSION
+      - name: Stage and build Windows NSIS installer (unsigned beta)
+        env:
+          NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
+          NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
+        run: node scripts/gpui-desktop/package.mjs --os windows --arch x64
+      - name: Smoke staged kernel, ownership manifest, and update manifest
+        shell: pwsh
+        run: |
+          $dist = "apps/nibi-desktop-gpui/dist"
+          $stage = "$dist/stage-windows-x64"
+          if (-not (Test-Path "$stage/nibi-desktop-gpui.exe")) { throw "missing gpui exe" }
+          if (-not (Test-Path "$stage/.nibi-install-manifest")) { throw "missing ownership manifest" }
+          if (-not (Test-Path "$stage/resources/rust-kernel/nibi-rs.exe")) { throw "missing kernel exe" }
+          if (-not (Test-Path "$dist/latest.yml")) { throw "missing latest.yml" }
+          if (-not (Test-Path "$dist/SHA256SUMS.txt")) { throw "missing SHA256SUMS.txt" }
+          node scripts/desktop-package/smoke-prepare-storage.mjs "$stage/resources/rust-kernel/nibi-rs.exe"
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4
+        with:
+          name: gpui-desktop-windows-x64
+          path: |
+            apps/nibi-desktop-gpui/dist/*-setup.exe
+            apps/nibi-desktop-gpui/dist/latest.yml
+            apps/nibi-desktop-gpui/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

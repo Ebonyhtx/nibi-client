@@ -1038,52 +1038,7 @@ impl NibiDesktopApp {
                     |this, cx| this.toggle_hardware_acceleration(cx),
                 ),
             ),
-            self.settings_row(
-                &palette,
-                "general.updates",
-                self.tr("settings.receivePreviewUpdates").to_owned(),
-                Some(
-                    self.tr("settings.receivePreviewUpdatesDescription")
-                        .to_owned(),
-                ),
-                self.toggle_button(
-                    "setting-receive-preview-updates".to_owned(),
-                    format!(
-                        "{}: {}",
-                        self.tr("settings.receivePreviewUpdates"),
-                        on_off(self.settings.receive_preview_updates)
-                    ),
-                    false,
-                    cx,
-                    |this, cx| this.toggle_receive_preview_updates(cx),
-                ),
-            ),
-            self.settings_row(
-                &palette,
-                "general.autoDownloadUpdates",
-                self.tr("settings.autoDownloadAndInstallUpdates").to_owned(),
-                Some(
-                    self.tr("settings.autoDownloadAndInstallUpdatesDescription")
-                        .to_owned(),
-                ),
-                self.toggle_button(
-                    "setting-auto-download-updates".to_owned(),
-                    format!(
-                        "{}: {}",
-                        self.tr("settings.autoDownloadAndInstallUpdates"),
-                        on_off(self.settings.auto_download_and_install_updates)
-                    ),
-                    false,
-                    cx,
-                    |this, cx| this.toggle_auto_download_updates(cx),
-                ),
-            ),
-            div()
-                .px_1()
-                .text_size(ui_px(10.))
-                .text_color(rgb(palette.ink_subtle))
-                .child(self.tr("settings.placeholder.pending_updater"))
-                .into_any_element(),
+            self.render_settings_updates_card(palette, cx),
             self.settings_row(
                 &palette,
                 "general.onboarding",

@@ -226,6 +226,10 @@ impl NibiDesktopApp {
             |settings, next, _| settings.receive_preview_updates = next,
             cx,
         );
+        let updated = self.settings.receive_preview_updates;
+        if updated != current {
+            self.notify_updater_preview_channel_changed(updated, cx);
+        }
     }
 
     pub(in crate::app) fn toggle_auto_download_updates(&mut self, cx: &mut Context<Self>) {
@@ -236,6 +240,10 @@ impl NibiDesktopApp {
             |settings, next, _| settings.auto_download_and_install_updates = next,
             cx,
         );
+        let updated = self.settings.auto_download_and_install_updates;
+        if updated != current {
+            self.notify_updater_auto_download_changed(updated, cx);
+        }
     }
 
     pub(in crate::app) fn toggle_hardware_acceleration(&mut self, cx: &mut Context<Self>) {

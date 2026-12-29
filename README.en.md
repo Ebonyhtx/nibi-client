@@ -83,7 +83,7 @@ To isolate application data (supported by both the Electron desktop shell and th
 NIBI_DATA_BASE_DIR="$HOME/.nibi-dev" pnpm dev:desktop
 ```
 
-GPUI native shell (development paused since 2026-12-21; CI covers Windows / macOS / Linux; completed through W2-10, resumes at W2-11):
+GPUI native shell (in active development; CI covers Windows / macOS / Linux; completed through W2-11, next W2-12):
 
 ```bash
 cd kernel

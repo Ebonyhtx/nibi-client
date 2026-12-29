@@ -17,10 +17,10 @@
 
 ## 桌面端
 
-- [GPUI 原生壳（feat/gpui-desktop）](../apps/nibi-desktop-gpui/README.md)：当前暂停开发（2026-12-21），已完成 W0～W2-10，恢复时从 W2-11 开始
-- [GPUI 桌面端迁移实施计划](desktop/gpui-desktop-migration-plan.md)：协议覆盖缺口、Host 服务清单、Phase 0–4 与验收矩阵；顶部记录当前暂停状态
+- [GPUI 原生壳（feat/gpui-desktop）](../apps/nibi-desktop-gpui/README.md)：开发中（2026-12-28 恢复），已完成 W0～W2-11（自动更新与打包流程），下一项 W2-12（多语言与外观深化）
+- [GPUI 桌面端迁移实施计划](desktop/gpui-desktop-migration-plan.md)：协议覆盖缺口、Host 服务清单、Phase 0–4 与验收矩阵（含 2026-12-28 全面 Rust 化审计建议）
 - [GPUI 原生壳统一路径解析](desktop/gpui-shell-paths.md)：`ShellPaths`、`NIBI_*` 环境变量与旧 `dataBaseDir` bootstrap 映射
-- [GPUI 原生壳启动、单实例与深链](desktop/gpui-shell-launch.md)：命名互斥量/IPC 转交、`nibi://` 路由、`--open-workspace` 解析与安装器注册占位
+- [GPUI 原生壳启动、单实例与深链](desktop/gpui-shell-launch.md)：命名互斥量/IPC 转交、`nibi://` 路由、`--open-workspace` 解析与 Windows/Linux 安装器注册项
 - [GPUI 原生壳退出清理、日志与流式渲染](desktop/gpui-shell-runtime.md)：`on_app_quit`/Job Object、内核 stderr 日志/脱敏/panic 钩子/导出、Markdown 行缓存与滚动保持、fake-kernel 契约测试
 - [GPUI 反向请求与 Provider runtime headers](desktop/gpui-reverse-requests.md)：反向请求路由器、pending/超时/取消、凭据只读解密与各协议方法最小应答
 - [GPUI 原生壳 AppControl 协议](desktop/gpui-app-control.md)：7 个 `appControl/*` 方法严格校验、幂等回执、取消/超时桥接与会话归档/置顶/打开
@@ -43,6 +43,7 @@
 - [GPUI 原生壳嵌入浏览器与设计模式（W2-08）](desktop/gpui-browser-design.md)：嵌入浏览器、设计模式与 WebView2 约束
 - [GPUI 原生壳电脑操控与预装工具（W2-09）](desktop/gpui-cua-preinstalled-tools.md)：预装工具引擎/浮层、CUA 指示/设置/权限 onboarding 与内核接线
 - [GPUI 原生壳观测、反馈、存储与资源管理（W2-10）](desktop/gpui-observability-feedback.md)：模型轨迹、诊断/崩溃留档/日志导出、资源管理器、存储 catalog 扫描与清理、反馈中心与日志脱敏
+- [GPUI 原生壳自动更新与打包流程（W2-11）](desktop/gpui-auto-update-and-packaging.md)：产品版本对齐、服务端 manifest/YAML/Linux 严格格式过滤、自动更新状态机、强更 LKG、Windows/Linux 安装交接、更新 UI 与 NSIS/Linux 打包流水线
 - [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
 - [开发运行（Electron）](desktop/dev-runtime.md)
 - [可配置数据目录（Electron）](desktop/configurable-data-directory.md)

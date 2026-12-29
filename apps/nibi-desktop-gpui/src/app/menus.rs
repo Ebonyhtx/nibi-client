@@ -13,13 +13,11 @@ use crate::window_state::{ZOOM_MAX_LEVEL, ZOOM_MIN_LEVEL, clamp_zoom_level};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Menu, MenuItem, OsAction, SystemMenuType};
 
-fn build_app_menu(locale: Locale, production: bool) -> Menu {
+fn build_app_menu(locale: Locale, production: bool, update_item: Option<(&str, bool)>) -> Menu {
     let mut items = vec![MenuItem::action(t(locale, "menu.about"), ShowAbout)];
     if production {
-        items.push(MenuItem::action(
-            t(locale, "menu.check_for_updates"),
-            CheckForUpdates,
-        ));
+        let (label, enabled) = update_item.unwrap_or((t(locale, "menu.check_for_updates"), true));
+        items.push(MenuItem::action(label.to_owned(), CheckForUpdates).disabled(!enabled));
     }
     items.push(MenuItem::separator());
     items.push(MenuItem::os_submenu(
@@ -35,10 +33,11 @@ pub(in crate::app) fn build_application_menus(
     locale: Locale,
     zoom_level: i32,
     production: bool,
+    update_item: Option<(&str, bool)>,
 ) -> Vec<Menu> {
     let mut menus = Vec::new();
     if cfg!(target_os = "macos") {
-        menus.push(build_app_menu(locale, production));
+        menus.push(build_app_menu(locale, production, update_item));
     }
     menus.push(Menu::new(t(locale, "menu.file")).items(vec![
         MenuItem::action(t(locale, "menu.new_task"), NewTask),
@@ -74,10 +73,9 @@ pub(in crate::app) fn build_application_menus(
     if !cfg!(target_os = "macos") {
         help_items.push(MenuItem::action(t(locale, "menu.about"), ShowAbout));
         if production {
-            help_items.push(MenuItem::action(
-                t(locale, "menu.check_for_updates"),
-                CheckForUpdates,
-            ));
+            let (label, enabled) =
+                update_item.unwrap_or((t(locale, "menu.check_for_updates"), true));
+            help_items.push(MenuItem::action(label.to_owned(), CheckForUpdates).disabled(!enabled));
         }
         help_items.push(MenuItem::separator());
     }
@@ -111,7 +109,7 @@ mod tests {
 
     #[test]
     fn builds_expected_menus_and_zoom_states() {
-        let menus = build_application_menus(Locale::EnUs, ZOOM_MAX_LEVEL, true);
+        let menus = build_application_menus(Locale::EnUs, ZOOM_MAX_LEVEL, true, None);
         let names: Vec<String> = menus.iter().map(|menu| menu.name.to_string()).collect();
         if cfg!(target_os = "macos") {
             assert_eq!(
@@ -170,7 +168,7 @@ mod tests {
 
     #[test]
     fn preview_flavor_hides_update_entries() {
-        let menus = build_application_menus(Locale::ZhCn, 0, false);
+        let menus = build_application_menus(Locale::ZhCn, 0, false, None);
         let help = menus
             .iter()
             .find(|menu| menu.name.as_ref() == "帮助")
@@ -196,5 +194,25 @@ mod tests {
                 .collect();
             assert!(!app_labels.iter().any(|label| label == "检查更新"));
         }
+    }
+
+    #[test]
+    fn dynamic_update_label_and_disabled_state_are_reflected() {
+        let menus =
+            build_application_menus(Locale::ZhCn, 0, true, Some(("正在下载更新 (42%)", false)));
+        let target_menu = if cfg!(target_os = "macos") {
+            menus.first().expect("app menu")
+        } else {
+            menus
+                .iter()
+                .find(|menu| menu.name.as_ref() == "帮助")
+                .expect("help")
+        };
+        let found = target_menu.items.iter().find(|item| match item {
+            MenuItem::Action { name, .. } => name.as_ref() == "正在下载更新 (42%)",
+            _ => false,
+        });
+        let item = found.expect("dynamic update menu item present");
+        assert!(item.is_disabled());
     }
 }

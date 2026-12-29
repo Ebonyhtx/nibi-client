@@ -1,0 +1,41 @@
+%global debug_package %{nil}
+%define _build_id_links none
+
+Name:           {{PACKAGE_NAME}}
+Version:        {{RPM_VERSION}}
+Release:        1%{?dist}
+Summary:        NIBI Desktop (GPUI native client)
+License:        Apache-2.0
+URL:            https://nibistudio.cn
+Requires:       libxcb, libxkbcommon, libxkbcommon-x11, wayland-libs-client, vulkan-loader, fontconfig, xdg-utils, curl
+AutoReqProv:    no
+
+%description
+NIBI is a desktop-first AI development workspace built with GPUI and the Rust nibi-rs kernel.
+
+%install
+mkdir -p "%{buildroot}/opt/{{PACKAGE_NAME}}"
+mkdir -p "%{buildroot}/usr/bin"
+mkdir -p "%{buildroot}/usr/share/applications"
+mkdir -p "%{buildroot}/usr/share/icons/hicolor/512x512/apps"
+cp -a "{{STAGE_DIR}}/." "%{buildroot}/opt/{{PACKAGE_NAME}}/"
+printf "rpm\n" > "%{buildroot}/opt/{{PACKAGE_NAME}}/resources/package-type"
+ln -s "/opt/{{PACKAGE_NAME}}/nibi-desktop-gpui" "%{buildroot}/usr/bin/{{PACKAGE_NAME}}"
+cp "{{DESKTOP_FILE}}" "%{buildroot}/usr/share/applications/{{PACKAGE_NAME}}.desktop"
+cp "{{ICON_FILE}}" "%{buildroot}/usr/share/icons/hicolor/512x512/apps/{{PACKAGE_NAME}}.png"
+
+%files
+/opt/{{PACKAGE_NAME}}
+/usr/bin/{{PACKAGE_NAME}}
+/usr/share/applications/{{PACKAGE_NAME}}.desktop
+/usr/share/icons/hicolor/512x512/apps/{{PACKAGE_NAME}}.png
+
+%post
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+
+%postun
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
