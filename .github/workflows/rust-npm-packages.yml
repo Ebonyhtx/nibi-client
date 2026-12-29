@@ -34,6 +34,7 @@ on:
     paths:
       - "kernel/**"
       - "scripts/rust-cli/npm/**"
+      - "VERSION"
       - ".github/workflows/rust-npm-packages.yml"
     tags:
       - "v*"
@@ -41,6 +42,7 @@ on:
     paths:
       - "kernel/**"
       - "scripts/rust-cli/npm/**"
+      - "VERSION"
       - ".github/workflows/rust-npm-packages.yml"
   workflow_dispatch:
     inputs:
@@ -49,7 +51,7 @@ on:
         type: boolean
         default: false
       version:
-        description: "Version to pack (default: the root package.json version)"
+        description: "Version to pack (default: the root VERSION file)"
         type: string
         default: ""
       dist_tag:
@@ -95,7 +97,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             package-id: win32-x64-msvc
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
         run: |
@@ -126,11 +128,11 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Setup Node
-        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
 
-      # 版本只有一处：`inputs.version` 或根 package.json。它同时喂给内核（NIBI_RELEASE_VERSION，
+      # 版本只有一处：`inputs.version` 或根 VERSION 文件。它同时喂给内核（NIBI_RELEASE_VERSION，
       # 编译期写进 `nibi --version`）与 npm 包（package.json / build.json），三处必须逐字相同：
       # 内核按自身版本向注册表精确取执行器，版本不同源时精确请求恒 404、每次远端部署都要多退 latest。
       - name: Resolve release version
@@ -139,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ inputs.version }}"
-          [ -n "$VERSION" ] || VERSION="$(node -p "require('./package.json').version")"
+          [ -n "$VERSION" ] || VERSION="$(tr -d '[:space:]' < VERSION)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "NIBI_RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
 
@@ -301,9 +303,9 @@ jobs:
           - os: windows-latest
             package-id: win32-x64-msvc
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
 
@@ -369,20 +371,20 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
 
-      # 与平台包同一个版本来源：`inputs.version` 或根 package.json。
+      # 与平台包同一个版本来源：`inputs.version` 或根 VERSION 文件。
       - name: Resolve release version
         id: version
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${{ inputs.version }}"
-          [ -n "$VERSION" ] || VERSION="$(node -p "require('./package.json').version")"
+          [ -n "$VERSION" ] || VERSION="$(tr -d '[:space:]' < VERSION)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Packer self-test

@@ -1,20 +1,26 @@
 name: source-server-release
 
-# 远端 Source Server 的发布产物：当前只发两个 Linux 平台包（`nibi-server-<target>.tar.gz`）与
-# `source-server-release.json`。macOS 桌面/远端发行暂缓，恢复时把 darwin target 加回并切回
-# `pnpm prepare:remote-assets`。产物由 `pnpm prepare:remote-assets:linux` 在**一台 POSIX 主机**上
-# 顺序组装（下载目标平台的 Node、node-pty/koffi/native-search、Agent bundle），不是 Rust 交叉编译。
-#
-# 为什么只能跑在 Linux/macOS：staging 里 `spawn("pnpm")`，Windows 没有 `pnpm.exe`（ENOENT）；
-# 且 Windows 的 tar 写不出 POSIX 执行位，远端解压后直接执行 `bin/nibi` 会 Permission denied。
+# 纯 Rust 远端 Source Server 多架构发布产物（`nibi-rs serve`，零 Node 运行时）：
+# 产出 Linux 双架构包（`nibi-server-linux-x64.tar.gz`、`nibi-server-linux-arm64.tar.gz`）
+# 与统一描述符 `source-server-release.json`。
 #
 # 产物不在这里发 CDN：由运营者按私有发布流程上传到内容 CDN；公开仓不记录服务器路径、
-# 发布工具或对象存储凭据。流程：Run workflow → 下载 artifact → 私有发布工具先 dry-run 再发布。
-# 见 docs/release-process.md。
-#
+# 发布工具或对象存储凭据。见 docs/release-process.md。
 # 所有 action 必须钉到完整 commit SHA（public-repo-policy 要求）。
 
 on:
+  push:
+    paths:
+      - "kernel/**"
+      - "tools/nibi-xtask/**"
+      - "VERSION"
+      - ".github/workflows/source-server-release.yml"
+  pull_request:
+    paths:
+      - "kernel/**"
+      - "tools/nibi-xtask/**"
+      - "VERSION"
+      - ".github/workflows/source-server-release.yml"
   workflow_dispatch:
 
 permissions:
@@ -25,38 +31,86 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  stage:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  build:
+    name: source-server (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1
-        with:
-          node-version: "24.22.1"
-
-      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
-        with:
-          version: 10.33.2
-
-      - name: Install dependencies
-        run: bash scripts/pnpm-install-ci.sh
-
-      - name: Stage the two Linux source-server archives
-        env:
-          NIBI_ENV: production
-        run: pnpm prepare:remote-assets:linux
-
-      # descriptor 是唯一的发布合同：版本必须等于产品版本，当前两个 Linux target 齐全，sha256 / size 与
-      # 磁盘一致；执行位是远端能直接 `bin/nibi` 的前提（Windows 构建就是在这里坏的）。
-      - name: Verify the descriptor and the archives
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve product version
+        shell: bash
         run: |
           set -euo pipefail
-          VERSION="$(node -p "require('./package.json').version")"
-          DIR="packages/desktop/mock-cdn/releases/$VERSION"
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          test -n "$VERSION"
+          echo "NIBI_RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.95.0"
+      - name: Build Rust kernel (nibi-rs)
+        working-directory: kernel
+        run: cargo build --locked --release -p nibi-kernel-cli --bin nibi-rs
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - name: Package pure-Rust Source Server and smoke manifest
+        shell: bash
+        run: |
+          cargo run --locked --release --manifest-path tools/nibi-xtask/Cargo.toml -- \
+            package-server \
+            --target "${{ matrix.target }}" \
+            --kernel kernel/target/release/nibi-rs \
+            --out dist-server \
+            --smoke
+      - name: Upload target archive
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4
+        with:
+          name: source-server-${{ matrix.target }}
+          path: dist-server/nibi-server-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  assemble:
+    name: source-server-assemble
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: source-server-linux-x64
+          path: dist-server
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: source-server-linux-arm64
+          path: dist-server
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - name: Assemble unified source-server-release.json
+        run: |
+          cargo run --locked --manifest-path tools/nibi-xtask/Cargo.toml -- \
+            assemble-server-descriptor --dir dist-server
+      - name: Verify the descriptor and the archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          DIR="dist-server"
           test -f "$DIR/source-server-release.json"
           jq -e --arg version "$VERSION" '
             .schemaVersion == 1
+            and .engine == "nibi-rs"
+            and .zeroNode == true
             and .version == $version
             and ([.archives[].target] | sort) == ["linux-arm64","linux-x64"]
             and all(.archives[]; .version == $version)
@@ -66,16 +120,15 @@ jobs:
             file="$DIR/nibi-server-$target.tar.gz"
             expected="$(jq -r --arg target "$target" '.archives[] | select(.target == $target) | .sizeBytes' "$DIR/source-server-release.json")"
             test "$(stat -c%s "$file")" = "$expected"
-            permissions="$(tar -tvzf "$file" | awk '$NF ~ /(^|\/)bin\/nibi$/ || $NF ~ /(^|\/)runtime\/node$/ {print $1}')"
+            permissions="$(tar -tvzf "$file" | awk '$NF ~ /(^|\/)bin\/nibi$/ || $NF ~ /(^|\/)bin\/nibi-rs$/ {print $1}')"
             test "$(printf '%s\n' "$permissions" | grep -c '^-rwx')" = "2"
           done
-
       - name: Upload the release files
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4
         with:
           name: source-server-release
           path: |
-            packages/desktop/mock-cdn/releases/*/source-server-release.json
-            packages/desktop/mock-cdn/releases/*/nibi-server-*.tar.gz
+            dist-server/source-server-release.json
+            dist-server/nibi-server-*.tar.gz
           if-no-files-found: error
           retention-days: 14

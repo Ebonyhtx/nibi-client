@@ -3,7 +3,7 @@ name: release-status
 # 每周把「当前版本 / 上一发布标签 / 哪些产物还没发」更新到同一个 issue。
 # 只读：不会发布 npm、上传 CDN、打标签或写台账。发布仍由人工按 docs/release-process.md 执行。
 #
-# 这里刻意只跑 `node scripts/release/status.mjs`，不安装依赖：状态脚本只用 Node 内置模块。
+# 纯 Rust 实现（`tools/nibi-xtask` `release-status`），零 Node 依赖。
 # `dev` 是集成分支，发布前的最新改动都在这里；用 fetch-depth: 0 才能读到发布标签。
 
 on:
@@ -31,14 +31,16 @@ jobs:
           ref: dev
           fetch-depth: 0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          node-version: "24.22.1"
+          toolchain: "1.100.0"
 
       - name: Render release status
+        shell: bash
         run: |
-          node scripts/release/status.mjs --markdown > "$RUNNER_TEMP/release-status.md"
-          node scripts/release/status.mjs --json > "$RUNNER_TEMP/release-status.json"
+          set -euo pipefail
+          cargo run --locked --manifest-path tools/nibi-xtask/Cargo.toml -- release-status --markdown > "$RUNNER_TEMP/release-status.md"
+          cargo run --locked --manifest-path tools/nibi-xtask/Cargo.toml -- release-status --json > "$RUNNER_TEMP/release-status.json"
 
       - name: Create, update, or close the weekly release issue
         shell: bash
@@ -46,7 +48,7 @@ jobs:
           set -euo pipefail
           gh label create release-status --color FBCA04 --description "NIBI 自动发布状态" >/dev/null 2>&1 || true
           ISSUE="$(gh issue list --label release-status --state all --limit 1 --json number,state --jq '.[0].number // empty')"
-          NEEDS_ATTENTION="$(node -e 'const s=require(process.argv[1]);process.stdout.write(s.ok?"0":"1")' "$RUNNER_TEMP/release-status.json")"
+          NEEDS_ATTENTION="$(jq -r 'if .ok then "0" else "1" end' "$RUNNER_TEMP/release-status.json")"
           if [ "$NEEDS_ATTENTION" = "1" ]; then
             if [ -n "$ISSUE" ]; then
               gh issue reopen "$ISSUE" >/dev/null 2>&1 || true

@@ -1,7 +1,7 @@
 name: gpui-desktop-package
 
-# GPUI 原生桌面壳分平台打包与产物门禁（W2-11）。
-# 覆盖 Windows（NSIS unsigned beta，预留签名钩子）与 Linux（deb / pacman / rpm / AppImage）。
+# GPUI 原生桌面壳 100% 纯 Rust 分平台打包、合规与安装包 E2E 门禁（零 Node / 零 Electron）。
+# 覆盖 Windows（NSIS unsigned beta，预留签名钩子）与 Linux（AppImage / deb / rpm / pacman）。
 # macOS 安装包按既有策略延期（见 docs/desktop/gpui-desktop-migration-plan.md）。
 # 所有 action 必须钉到完整 commit SHA（public-repo-policy 要求）。
 
@@ -10,14 +10,16 @@ on:
     paths:
       - "apps/nibi-desktop-gpui/**"
       - "kernel/**"
-      - "scripts/gpui-desktop/**"
+      - "tools/nibi-xtask/**"
+      - "VERSION"
       - ".github/workflows/gpui-desktop-package.yml"
       - "!**/*.md"
   pull_request:
     paths:
       - "apps/nibi-desktop-gpui/**"
       - "kernel/**"
-      - "scripts/gpui-desktop/**"
+      - "tools/nibi-xtask/**"
+      - "VERSION"
       - ".github/workflows/gpui-desktop-package.yml"
       - "!**/*.md"
   workflow_dispatch:
@@ -45,15 +47,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.22.1"
+      - name: Resolve product version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          test -n "$VERSION"
+          echo "NIBI_RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.95.0"
-      - name: Resolve product version
-        shell: bash
-        run: echo "NIBI_RELEASE_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
       - name: Build Rust kernel (nibi-rs)
         working-directory: kernel
         run: cargo build --locked --release -p nibi-kernel-cli --bin nibi-rs
@@ -68,20 +71,24 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
             libwayland-dev libvulkan-dev libfontconfig1-dev pkg-config \
             dpkg-dev libarchive-tools zstd rpm xdg-utils
+      - name: Build pure-Rust packaging tool (nibi-xtask)
+        run: cargo build --locked --release --manifest-path tools/nibi-xtask/Cargo.toml
       - name: Build GPUI desktop binary (release)
         working-directory: apps/nibi-desktop-gpui
         env:
           NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
           NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
         run: cargo build --locked --release
-      - name: Stage and package Linux artifacts (deb, rpm, pacman, AppDir)
+      - name: Stage and package Linux artifacts (AppImage, deb, rpm, pacman)
+        shell: bash
         env:
           NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
           NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
-        run: node scripts/gpui-desktop/package.mjs --os linux --arch x64
-      - name: Smoke packaged kernel storage handshake and release compliance
+        run: ./tools/nibi-xtask/target/release/nibi-xtask package-desktop --os linux --arch x64
+      - name: Smoke packaged kernel storage handshake, AppImage, and release compliance
         shell: bash
         run: |
+          set -euo pipefail
           DIST="apps/nibi-desktop-gpui/dist"
           STAGE="$DIST/stage-linux-x64"
           test -x "$STAGE/nibi-desktop-gpui"
@@ -93,12 +100,19 @@ jobs:
           test -s "$DIST/gpui-desktop-sbom.cdx.json"
           test -s "$DIST/latest.yml"
           test -s "$DIST/SHA256SUMS.txt"
-          node scripts/gpui-desktop/compliance.mjs --verify-dist --os linux --arch x64 --dist "$DIST" --stage "$STAGE"
-          node scripts/desktop-package/smoke-prepare-storage.mjs "$STAGE/resources/rust-kernel/nibi-rs"
+          APPIMAGE_COUNT=0
+          for img in "$DIST"/*.AppImage; do
+            test -x "$img"
+            APPIMAGE_COUNT=$((APPIMAGE_COUNT + 1))
+          done
+          test "$APPIMAGE_COUNT" -ge 1
+          ./tools/nibi-xtask/target/release/nibi-xtask verify-compliance \
+            --os linux --arch x64 --dist "$DIST" --stage "$STAGE" --smoke-kernel
       - name: Run GPUI real-kernel E2E tests against staged nibi-rs
         working-directory: apps/nibi-desktop-gpui
         shell: bash
         run: |
+          set -euo pipefail
           KERNEL_BIN="$(realpath dist/stage-linux-x64/resources/rust-kernel/nibi-rs)"
           test -x "$KERNEL_BIN"
           NIBI_REAL_KERNEL_BIN="$KERNEL_BIN" NIBI_REQUIRE_REAL_KERNEL=1 \
@@ -106,16 +120,15 @@ jobs:
       - name: Package pure-Rust Source Server (nibi-rs serve) and smoke manifest
         shell: bash
         run: |
-          node scripts/gpui-desktop/package-source-server.mjs \
-            --os linux \
-            --arch x64 \
+          ./tools/nibi-xtask/target/release/nibi-xtask package-server \
+            --target linux-x64 \
             --kernel apps/nibi-desktop-gpui/dist/stage-linux-x64/resources/rust-kernel/nibi-rs \
             --out apps/nibi-desktop-gpui/dist \
             --smoke
-      - name: Verify Linux packages and dpkg install/upgrade/remove E2E (W4-03)
+      - name: Verify Linux packages, AppImage, and dpkg install/upgrade/remove E2E (W4-03)
         shell: bash
         run: |
-          node scripts/gpui-desktop/verify-installer-e2e.mjs \
+          ./tools/nibi-xtask/target/release/nibi-xtask verify-installer-e2e \
             --os linux \
             --dist apps/nibi-desktop-gpui/dist \
             --dpkg-e2e
@@ -124,11 +137,12 @@ jobs:
         with:
           name: gpui-desktop-linux-x64
           path: |
+            apps/nibi-desktop-gpui/dist/*.AppImage
             apps/nibi-desktop-gpui/dist/*.deb
             apps/nibi-desktop-gpui/dist/*.rpm
             apps/nibi-desktop-gpui/dist/*.pkg.tar.zst
-            apps/nibi-desktop-gpui/dist/nibi-rs-server-*
-            apps/nibi-desktop-gpui/dist/rust-source-server-release.json
+            apps/nibi-desktop-gpui/dist/nibi-server-*.tar.gz
+            apps/nibi-desktop-gpui/dist/source-server-release.json
             apps/nibi-desktop-gpui/dist/latest*.yml
             apps/nibi-desktop-gpui/dist/gpui-desktop-sbom.cdx.json
             apps/nibi-desktop-gpui/dist/SHA256SUMS.txt
@@ -141,16 +155,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.22.1"
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: "1.95.0"
       - name: Resolve product version
         shell: pwsh
         run: |
-          $v = node -p "require('./package.json').version"
+          $v = (Get-Content VERSION -Raw).Trim()
+          if (-not $v) { throw "VERSION file is empty" }
           "NIBI_RELEASE_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Ensure NSIS (makensis) is installed and on PATH
         shell: pwsh
@@ -185,12 +194,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "makensis /VERSION failed with exit code $LASTEXITCODE"
           }
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.95.0"
       - name: Build Rust kernel (nibi-rs.exe)
         working-directory: kernel
         run: cargo build --locked --release -p nibi-kernel-cli --bin nibi-rs
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.0"
+      - name: Build pure-Rust packaging tool (nibi-xtask)
+        run: cargo build --locked --release --manifest-path tools/nibi-xtask/Cargo.toml
       - name: Build GPUI desktop binary (release)
         working-directory: apps/nibi-desktop-gpui
         env:
@@ -198,10 +212,13 @@ jobs:
           NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
         run: cargo build --locked --release
       - name: Stage and build Windows NSIS installer (unsigned beta)
+        shell: pwsh
         env:
           NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
           NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
-        run: node scripts/gpui-desktop/package.mjs --os windows --arch x64
+        run: |
+          .\tools\nibi-xtask\target\release\nibi-xtask.exe package-desktop --os windows --arch x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke staged kernel, ownership manifest, and release compliance
         shell: pwsh
         run: |
@@ -215,9 +232,8 @@ jobs:
           if (-not (Test-Path "$dist/gpui-desktop-sbom.cdx.json")) { throw "missing SBOM" }
           if (-not (Test-Path "$dist/latest.yml")) { throw "missing latest.yml" }
           if (-not (Test-Path "$dist/SHA256SUMS.txt")) { throw "missing SHA256SUMS.txt" }
-          node scripts/gpui-desktop/compliance.mjs --verify-dist --os windows --arch x64 --dist "$dist" --stage "$stage"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/desktop-package/smoke-prepare-storage.mjs "$stage/resources/rust-kernel/nibi-rs.exe"
+          .\tools\nibi-xtask\target\release\nibi-xtask.exe verify-compliance `
+            --os windows --arch x64 --dist "$dist" --stage "$stage" --smoke-kernel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run GPUI real-kernel E2E tests against staged nibi-rs.exe
         working-directory: apps/nibi-desktop-gpui
@@ -232,9 +248,8 @@ jobs:
       - name: Package pure-Rust Source Server (nibi-rs serve) and smoke manifest
         shell: pwsh
         run: |
-          node scripts/gpui-desktop/package-source-server.mjs `
-            --os windows `
-            --arch x64 `
+          .\tools\nibi-xtask\target\release\nibi-xtask.exe package-server `
+            --target windows-x64 `
             --kernel apps/nibi-desktop-gpui/dist/stage-windows-x64/resources/rust-kernel/nibi-rs.exe `
             --out apps/nibi-desktop-gpui/dist `
             --smoke
@@ -245,7 +260,7 @@ jobs:
           NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
           NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
         run: |
-          node scripts/gpui-desktop/verify-installer-e2e.mjs `
+          .\tools\nibi-xtask\target\release\nibi-xtask.exe verify-installer-e2e `
             --os windows `
             --dist apps/nibi-desktop-gpui/dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -255,8 +270,8 @@ jobs:
           name: gpui-desktop-windows-x64
           path: |
             apps/nibi-desktop-gpui/dist/*-setup.exe
-            apps/nibi-desktop-gpui/dist/nibi-rs-server-*
-            apps/nibi-desktop-gpui/dist/rust-source-server-release.json
+            apps/nibi-desktop-gpui/dist/nibi-server-*.tar.gz
+            apps/nibi-desktop-gpui/dist/source-server-release.json
             apps/nibi-desktop-gpui/dist/latest.yml
             apps/nibi-desktop-gpui/dist/gpui-desktop-sbom.cdx.json
             apps/nibi-desktop-gpui/dist/SHA256SUMS.txt

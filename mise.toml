@@ -1,41 +1,37 @@
 [tools]
-node = "24.22.1"
-pnpm = "10.33.2"
+rust = "1.100.0"
 
-[env]
-COREPACK_ENABLE_PROJECT_SPEC = "0"
-ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+[tasks.check]
+description = "Run format, clippy, and unit tests for GPUI desktop and nibi-xtask."
+run = """
+cargo fmt --manifest-path tools/nibi-xtask/Cargo.toml --check
+cargo clippy --locked --manifest-path tools/nibi-xtask/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path tools/nibi-xtask/Cargo.toml
+cargo fmt --manifest-path apps/nibi-desktop-gpui/Cargo.toml --check
+cargo clippy --locked --manifest-path apps/nibi-desktop-gpui/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path apps/nibi-desktop-gpui/Cargo.toml
+"""
 
-[tasks.install]
-description = "Install root workspace dependencies with the pinned pnpm."
-run = "mise exec -- node scripts/mise-run.mjs pnpm install"
+[tasks.policy]
+description = "Run the pure-Rust public repository policy gate."
+run = "cargo run --locked --manifest-path tools/nibi-xtask/Cargo.toml -- check-policy"
 
-[tasks.bootstrap]
-description = "Run the repository bootstrap script after installing dependencies."
-depends = ["install"]
-run = "mise exec -- node scripts/mise-run.mjs pnpm bootstrap"
+[tasks.kernel-build]
+description = "Build the Rust kernel (nibi-rs) release binary."
+dir = "kernel"
+run = "cargo build --locked --release -p nibi-kernel-cli --bin nibi-rs"
 
-[tasks.dev]
-description = "Start the desktop app in an isolated local test environment."
+[tasks.desktop-dev]
+description = "Run the pure-Rust GPUI desktop app in an isolated local home."
+dir = "apps/nibi-desktop-gpui"
 env = { NIBI_DATA_BASE_DIR = "{{env.HOME}}/.nibi-dev-home" }
-run = "mise exec -- node scripts/mise-run.mjs pnpm dev:desktop:test"
+run = "cargo run --locked"
 
-[tasks.dev-desktop-prod]
-description = "Start the desktop app against the production environment."
-run = "mise exec -- node scripts/mise-run.mjs pnpm dev:desktop:prod"
+[tasks.desktop-build]
+description = "Build the GPUI desktop release binary."
+dir = "apps/nibi-desktop-gpui"
+run = "cargo build --locked --release"
 
-[tasks.dev-web]
-description = "Start the server and web client dev servers."
-run = "mise exec -- node scripts/mise-run.mjs pnpm dev:web"
-
-[tasks.dev-remote]
-description = "Start the web remote-control development stack."
-run = "mise exec -- node scripts/mise-run.mjs pnpm dev:web-remote-control"
-
-[tasks.typecheck]
-description = "Run the root TypeScript project references check."
-run = "mise exec -- node scripts/mise-run.mjs pnpm typecheck"
-
-[tasks.lint]
-description = "Run the root linter."
-run = "mise exec -- node scripts/mise-run.mjs pnpm lint"
+[tasks.release-status]
+description = "Render current release status using nibi-xtask."
+run = "cargo run --locked --manifest-path tools/nibi-xtask/Cargo.toml -- release-status --markdown"
