@@ -1090,7 +1090,12 @@ impl NibiDesktopApp {
             }
         };
         let automation_scheduler = automation_service.as_ref().map(|service| {
-            crate::automation_scheduler::AutomationScheduler::start(service.clone())
+            let scheduler =
+                crate::automation_scheduler::AutomationScheduler::start(service.clone());
+            // 与 Host::spawn_kernel 的 ReverseRouter 共享同一 BotReverseBridge，
+            // 确保自动化派发前注册的回复目标对 bot/channel/reply 反向 RPC 实时可见。
+            scheduler.set_bot_bridge(Some(host.bot_bridge().clone()));
+            scheduler
         });
         let worktree_kernel_slot = crate::worktree_service::KernelSlot::new();
         let (worktree_event_tx, worktree_event_rx) = smol::channel::unbounded();

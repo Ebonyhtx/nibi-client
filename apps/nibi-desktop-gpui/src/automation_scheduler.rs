@@ -55,6 +55,7 @@ struct SchedulerInner {
     http_transport: Arc<dyn HttpTransport>,
     bot_config_dir: PathBuf,
     bot_credential_resolver: BotCredentialResolver,
+    bot_bridge: Mutex<Option<Arc<crate::bots::BotReverseBridge>>>,
 }
 
 impl SchedulerInner {
@@ -68,6 +69,13 @@ impl SchedulerInner {
 
     fn kernel(&self) -> Option<Arc<KernelClient>> {
         self.kernel_slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn bot_bridge(&self) -> Option<Arc<crate::bots::BotReverseBridge>> {
+        self.bot_bridge
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -231,7 +239,13 @@ impl SchedulerInner {
                 trigger: "schedule".to_owned(),
             },
         );
-        let result = dispatch_automation_run(&self.service, kernel, &automation, &run);
+        let result = dispatch_automation_run(
+            &self.service,
+            kernel,
+            &automation,
+            &run,
+            self.bot_bridge().as_deref(),
+        );
         if self.is_disposing() {
             self.remove_in_flight(&run_id);
             return;
@@ -351,8 +365,13 @@ impl SchedulerInner {
                 trigger: "manual".to_owned(),
             },
         );
-        let result =
-            dispatch_automation_run(&self.service, kernel, &claimed.automation, &claimed.run);
+        let result = dispatch_automation_run(
+            &self.service,
+            kernel,
+            &claimed.automation,
+            &claimed.run,
+            self.bot_bridge().as_deref(),
+        );
         if self.is_disposing() {
             self.remove_in_flight(&run_id);
             return;
@@ -484,6 +503,23 @@ impl AutomationScheduler {
         bot_config_dir: PathBuf,
         bot_credential_resolver: BotCredentialResolver,
     ) -> Arc<Self> {
+        Self::start_with_bot_delivery_and_bridge(
+            service,
+            http_transport,
+            bot_config_dir,
+            bot_credential_resolver,
+            None,
+        )
+    }
+
+    /// 显式注入 HTTP 传输、Bot 配置目录、凭据解析器及共享 `BotReverseBridge`。
+    pub fn start_with_bot_delivery_and_bridge(
+        service: Arc<AutomationService>,
+        http_transport: Arc<dyn HttpTransport>,
+        bot_config_dir: PathBuf,
+        bot_credential_resolver: BotCredentialResolver,
+        bot_bridge: Option<Arc<crate::bots::BotReverseBridge>>,
+    ) -> Arc<Self> {
         let inner = Arc::new(SchedulerInner {
             service,
             kernel_slot: Mutex::new(None),
@@ -492,6 +528,7 @@ impl AutomationScheduler {
             http_transport,
             bot_config_dir,
             bot_credential_resolver,
+            bot_bridge: Mutex::new(bot_bridge),
         });
         let thread_inner = inner.clone();
         let handle = thread::Builder::new()
@@ -502,6 +539,15 @@ impl AutomationScheduler {
             inner,
             thread: Mutex::new(handle),
         })
+    }
+
+    /// 绑定与 `Host::spawn_kernel` 的 `ReverseRouter` 共享的实时 `BotReverseBridge`。
+    pub fn set_bot_bridge(&self, bot_bridge: Option<Arc<crate::bots::BotReverseBridge>>) {
+        *self
+            .inner
+            .bot_bridge
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = bot_bridge;
     }
 
     /// 供会话终态回调通知 `botDeliveryTarget`；投递失败仅记录脱敏告警，不影响 SQLite 终态。
@@ -597,6 +643,7 @@ impl AutomationScheduler {
             &kernel,
             &claimed.automation,
             &claimed.run,
+            self.inner.bot_bridge().as_deref(),
         );
         if self.inner.is_disposing() {
             self.inner.remove_in_flight(&run_id);
@@ -772,11 +819,42 @@ fn resolve_dispatch_selection(
     }
 }
 
+fn register_bot_reply_target_guarded(
+    bot_bridge: &crate::bots::BotReverseBridge,
+    automation_id: &str,
+    session_id: &str,
+    target_val: &Value,
+) {
+    let target = match crate::bots::parse_bot_delivery_target(target_val) {
+        Ok(target) => target,
+        Err(error) => {
+            crate::logging::warn(
+                "automation",
+                &format!(
+                    "解析 Bot 回复目标失败 automation={automation_id} session={session_id}：{}",
+                    crate::logging::redact_log_text(&error.message)
+                ),
+            );
+            return;
+        }
+    };
+    if let Err(error) = bot_bridge.register_reply_target(session_id, None, target) {
+        crate::logging::warn(
+            "automation",
+            &format!(
+                "注册 Bot 回复目标失败 automation={automation_id} session={session_id}：{}",
+                crate::logging::redact_log_text(&error.message)
+            ),
+        );
+    }
+}
+
 fn dispatch_automation_run(
     service: &AutomationService,
     kernel: &KernelClient,
     automation: &AutomationRecord,
     run: &AutomationRun,
+    bot_bridge: Option<&crate::bots::BotReverseBridge>,
 ) -> Result<String, String> {
     if automation.workspace_path.trim().is_empty() {
         return Err("Automation 缺少工作区路径".to_owned());
@@ -800,6 +878,16 @@ fn dispatch_automation_run(
     } else {
         kernel.create_empty_session(workspace, &automation.additional_directories)?
     };
+    // 必须在 kernel.send_text 之前注册回复目标（键为 task_id == session_id），
+    // 否则内核回合早期发起 bot/channel/reply 反向 RPC 会因找不到绑定而 fail-closed。
+    if let (Some(bridge), Some(target_val)) = (bot_bridge, bot_delivery_target.as_ref()) {
+        register_bot_reply_target_guarded(
+            bridge,
+            &automation.automation_id,
+            &session_id,
+            target_val,
+        );
+    }
     let mode = automation.mode.as_deref();
     let plan_enabled = match mode {
         Some("plan") => Some(true),
@@ -1182,6 +1270,256 @@ done
         assert_eq!(fresh_auto.dispatch_status, "dispatched");
 
         fail_scheduler.dispose();
+        kernel.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn register_bot_reply_target_invalid_payload_does_not_bind() {
+        let dir = temp_dir("invalid-target");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transport = Arc::new(NoRedirectMockTransport {
+            requests: requests.clone(),
+            response: Ok(crate::http::HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: br#"{"code":0,"data":{"message_id":"om_unused"}}"#.to_vec(),
+            }),
+        });
+        let bridge = Arc::new(crate::bots::BotReverseBridge::new(
+            dir.clone(),
+            transport,
+            test_resolver(),
+            Arc::new(crate::bots::TopicResourceStore::default()),
+        ));
+
+        register_bot_reply_target_guarded(
+            &bridge,
+            "auto-invalid",
+            "s-invalid",
+            &json!({
+                "provider": "feishu",
+                "botId": "fs-auto",
+                "token": "sk-fake-secret-999"
+            }),
+        );
+        let req = crate::bots::ChannelReplyRequest {
+            task_id: "s-invalid".to_owned(),
+            input_id: "in-invalid".to_owned(),
+            authorization_id: None,
+            tool_call_id: "tc-invalid".to_owned(),
+            parts: vec![crate::bots::ChannelReplyPart::Text("hi".to_owned())],
+        };
+        let err = bridge
+            .handle_channel_reply(&req)
+            .expect_err("invalid target must not register");
+        assert_eq!(err.kind, crate::bots::BotErrorKind::InvalidConfig);
+        assert!(!err.message.contains("sk-fake-secret-999"));
+        assert!(requests.lock().unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_bot_bridge_registers_before_send_text_and_delivers_channel_reply() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = temp_dir("shared-bridge");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        write_feishu_webhook_channel(&dir);
+        let replies_log = dir.join("reverse-replies.jsonl");
+
+        // fake kernel 在收到 sendText 后立即反向调用 bot/channel/reply 并等待响应，
+        // 从而严格验证 register_reply_target 已在 kernel.send_text 发出前完成。
+        let fake_kernel = dir.join("fake-kernel-reverse.sh");
+        let script = format!(
+            r#"#!/bin/sh
+REPLIES_LOG='{}'
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+  if [ -z "$id" ]; then
+    continue
+  fi
+  case "$line" in
+    *'"type":"sendText"'*|*'"type": "sendText"'*)
+      sid=$(printf '%s\n' "$line" | sed -n 's/.*"sessionId":[[:space:]]*"\([^"]*\)".*/\1/p')
+      rev_id=$((9000 + id))
+      printf '{{"id":%s,"method":"bot/channel/reply","params":{{"taskId":"%s","inputId":"in-rev-%s","toolCallId":"tc-rev-%s","parts":[{{"type":"text","text":"shared-bridge-reply-%s"}}]}}}}\n' "$rev_id" "$sid" "$id" "$id" "$sid"
+      IFS= read -r reply_line
+      printf '%s\n' "$reply_line" >> "$REPLIES_LOG"
+      printf '{{"id":%s,"result":{{"status":"accepted","result":{{"sessionId":"%s"}}}}}}\n' "$id" "$sid"
+      ;;
+    *'"session/lifecycle/ensureReady"'*)
+      printf '{{"id":%s,"result":{{"completed":true}}}}\n' "$id"
+      ;;
+    *)
+      printf '{{"id":%s,"result":{{"status":"accepted","result":{{"sessionId":"s-auto-shared"}}}}}}\n' "$id"
+      ;;
+  esac
+done
+"#,
+            replies_log.display()
+        );
+        std::fs::write(&fake_kernel, script).expect("write fake kernel");
+        std::fs::set_permissions(&fake_kernel, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake kernel");
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transport = Arc::new(NoRedirectMockTransport {
+            requests: requests.clone(),
+            response: Ok(crate::http::HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: br#"{"code":0,"data":{"message_id":"om_shared_1"}}"#.to_vec(),
+            }),
+        });
+        let bridge = Arc::new(crate::bots::BotReverseBridge::new(
+            dir.clone(),
+            transport.clone(),
+            test_resolver(),
+            Arc::new(crate::bots::TopicResourceStore::default()),
+        ));
+        let router = Arc::new(crate::reverse::ReverseRouter::new().with_bot_bridge(bridge.clone()));
+        let kernel = KernelClient::spawn_with_binary_and_router(&fake_kernel, &dir, router)
+            .expect("spawn fake kernel with shared router");
+        let service = Arc::new(
+            AutomationService::open(&dir.join("tasks-index.sqlite")).expect("open sqlite"),
+        );
+
+        let sched_auto = service
+            .create(crate::automation::AutomationCreateParams {
+                title: "Shared Scheduled".to_owned(),
+                cron_expr: "0 9 * * *".to_owned(),
+                relative_delay_minutes: Some(60),
+                prompt: "触发定时回复".to_owned(),
+                model_selection: Some(json!({
+                    "providerId": "nibi-agent",
+                    "modelId": "GLM-5.4",
+                    "options": {"reasoningLevel": "high"}
+                })),
+                workspace_path: dir.to_string_lossy().into_owned(),
+                bot_delivery_target: Some(json!({
+                    "provider": "feishu",
+                    "botId": "fs-auto",
+                    "providerUserId": "oc_shared",
+                    "chatType": "group",
+                    "threadId": "om_thread_shared"
+                })),
+                ..Default::default()
+            })
+            .expect("create scheduled automation");
+        let manual_auto = service
+            .create(crate::automation::AutomationCreateParams {
+                title: "Shared Manual".to_owned(),
+                cron_expr: "0 9 * * *".to_owned(),
+                relative_delay_minutes: Some(180),
+                prompt: "触发手动回复".to_owned(),
+                model_selection: Some(json!({
+                    "providerId": "nibi-agent",
+                    "modelId": "GLM-5.4",
+                    "options": {"reasoningLevel": "high"}
+                })),
+                target_task_id: Some("s-manual-shared".to_owned()),
+                workspace_path: dir.to_string_lossy().into_owned(),
+                bot_delivery_target: Some(json!({
+                    "provider": "feishu",
+                    "botId": "fs-auto",
+                    "providerUserId": "ou_shared_manual",
+                    "chatType": "private"
+                })),
+                ..Default::default()
+            })
+            .expect("create manual automation");
+        service
+            .upsert_run_claimed(
+                "run-manual-shared",
+                &manual_auto.automation_id,
+                &manual_auto.workspace_key,
+                None,
+                "manual",
+                None,
+            )
+            .expect("queue manual run");
+
+        // 不启动后台 run_loop，确保 tick_once 与 fake kernel 的 stdin/stdout 严格串行无竞态
+        let inner = Arc::new(SchedulerInner {
+            service: service.clone(),
+            kernel_slot: Mutex::new(Some(kernel.clone())),
+            control: (Mutex::new(ControlState::default()), Condvar::new()),
+            in_flight: Mutex::new(HashMap::new()),
+            http_transport: transport.clone(),
+            bot_config_dir: dir.clone(),
+            bot_credential_resolver: test_resolver(),
+            bot_bridge: Mutex::new(None),
+        });
+        let scheduler = AutomationScheduler {
+            inner,
+            thread: Mutex::new(None),
+        };
+        scheduler.set_bot_bridge(Some(bridge.clone()));
+        assert!(Arc::ptr_eq(
+            &scheduler.inner.bot_bridge().expect("bridge wired"),
+            &bridge
+        ));
+
+        let wired_scheduler = AutomationScheduler::start_with_bot_delivery_and_bridge(
+            service.clone(),
+            transport,
+            dir.clone(),
+            test_resolver(),
+            Some(bridge.clone()),
+        );
+        assert!(Arc::ptr_eq(
+            &wired_scheduler.inner.bot_bridge().expect("bridge injected"),
+            &bridge
+        ));
+        wired_scheduler.dispose();
+
+        let due_at = sched_auto.next_run_at.expect("next_run_at") + 1_000;
+        scheduler.tick_once(due_at).expect("tick scheduled+manual");
+
+        let raw_replies = std::fs::read_to_string(&replies_log).expect("read reverse replies");
+        let reply_lines: Vec<Value> = raw_replies
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("parse reverse reply json"))
+            .collect();
+        assert_eq!(reply_lines.len(), 2, "expected scheduled + manual replies");
+        for line in &reply_lines {
+            let serialized = line.to_string();
+            assert!(!serialized.contains("AUTO_URL_SECRET"));
+            assert!(!serialized.contains("AUTO_SIGN_SECRET"));
+            assert_eq!(line["result"]["delivered"], true);
+            assert_eq!(line["result"]["channelId"], "fs-auto");
+            assert_eq!(line["result"]["providerMessageId"], "om_shared_1");
+            assert_eq!(line["result"]["linkProfile"], crate::bots::BOT_LINK_PROFILE);
+        }
+
+        // 每个派发触发 1 次 bot/channel/reply + 1 次派发后通知卡片，共 4 次 execute_no_redirect
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 4);
+        let bodies: Vec<String> = captured
+            .iter()
+            .map(|req| String::from_utf8_lossy(req.body.as_deref().unwrap_or(&[])).into_owned())
+            .collect();
+        assert!(
+            bodies
+                .iter()
+                .any(|b| b.contains("shared-bridge-reply-s-auto-shared"))
+        );
+        assert!(
+            bodies
+                .iter()
+                .any(|b| b.contains("shared-bridge-reply-s-manual-shared"))
+        );
+        for body in &bodies {
+            assert!(!body.contains("AUTO_URL_SECRET"));
+            assert!(!body.contains("AUTO_SIGN_SECRET"));
+        }
+        drop(captured);
+
+        scheduler.dispose();
         kernel.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }

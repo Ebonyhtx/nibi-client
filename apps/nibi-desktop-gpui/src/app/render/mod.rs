@@ -102,8 +102,15 @@ impl Render for NibiDesktopApp {
         set_ui_and_code_font_scale(ui_scale, code_scale);
         window.set_rem_size(px(16.0 * ui_scale));
 
+        // 多工作区或远程标签严格以 global_unread_badge 的 max-dedup 聚合值为权威，
+        // 仅在单本地标签启动尚未收到首次会话同步时回退取 local unread_count 的最大值避免角标闪烁归零。
         let unread_count = if self.settings.task_notification_enabled {
-            self.task_index.unread_count()
+            compute_taskbar_unread_badge(
+                self.workspace_tabs.projection().global_unread_badge,
+                self.task_index.unread_count(),
+                self.active_remote_profile.is_some(),
+                self.workspace_tabs.tab_count(),
+            )
         } else {
             0
         };
@@ -613,5 +620,39 @@ impl Render for NibiDesktopApp {
             .when_some(active_modal_drawer, |this, modal| this.child(modal))
             // 系统级与独立浮层视图（onboarding/worktree/about/share/import/tools/manager/trajectory/feedback/update/cua）
             .children(system_overlays)
+    }
+}
+
+fn compute_taskbar_unread_badge(
+    global_unread_badge: usize,
+    local_unread_count: usize,
+    has_remote_profile: bool,
+    tab_count: usize,
+) -> usize {
+    if !has_remote_profile && tab_count <= 1 {
+        global_unread_badge.max(local_unread_count)
+    } else {
+        global_unread_badge
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_taskbar_unread_badge;
+
+    #[test]
+    fn taskbar_unread_badge_falls_back_only_for_single_local_tab() {
+        // 单本地标签且无远端档案：保留启动期未同步前 local unread_count 回退
+        assert_eq!(compute_taskbar_unread_badge(0, 3, false, 0), 3);
+        assert_eq!(compute_taskbar_unread_badge(0, 3, false, 1), 3);
+        assert_eq!(compute_taskbar_unread_badge(5, 3, false, 1), 5);
+
+        // 多工作区标签：严格服从 global_unread_badge（max-dedup 权威）
+        assert_eq!(compute_taskbar_unread_badge(2, 9, false, 2), 2);
+        assert_eq!(compute_taskbar_unread_badge(0, 4, false, 3), 0);
+
+        // 远程标签：即便单标签也严格服从 global_unread_badge
+        assert_eq!(compute_taskbar_unread_badge(1, 7, true, 1), 1);
+        assert_eq!(compute_taskbar_unread_badge(0, 7, true, 1), 0);
     }
 }

@@ -41,6 +41,7 @@ pub struct Host {
     events: EventBus<HostEvent>,
     app_control: Option<Arc<dyn AppControlDispatcher>>,
     automation: Option<Arc<crate::automation::AutomationService>>,
+    bot_bridge: Arc<crate::bots::BotReverseBridge>,
 }
 
 impl Host {
@@ -57,6 +58,7 @@ impl Host {
             events: EventBus::new(),
             app_control: None,
             automation: None,
+            bot_bridge: Arc::new(crate::bots::BotReverseBridge::with_defaults()),
         }
     }
 
@@ -72,6 +74,17 @@ impl Host {
 
     pub fn automation_service(&self) -> Option<&Arc<crate::automation::AutomationService>> {
         self.automation.as_ref()
+    }
+
+    /// 返回窗口级共享的 Bot 反向桥接器，供调度器与 `ReverseRouter` 共享回复目标注册表。
+    pub fn bot_bridge(&self) -> &Arc<crate::bots::BotReverseBridge> {
+        &self.bot_bridge
+    }
+
+    /// 替换窗口级共享的 Bot 反向桥接器（用于宿主自定义装配或测试 mock）。
+    #[allow(dead_code, reason = "Host 门面装配器：供自定义宿主装配与测试注入 mock")]
+    pub fn set_bot_bridge(&mut self, bridge: Arc<crate::bots::BotReverseBridge>) {
+        self.bot_bridge = bridge;
     }
 
     /// 设置当前窗口绑定的远程工作区档案（`None` 表示本地工作区）。
@@ -117,7 +130,8 @@ impl Host {
             crate::reverse::ReverseRouter::with_app_control_and_automation(
                 self.app_control.clone(),
                 self.automation.clone(),
-            ),
+            )
+            .with_bot_bridge(self.bot_bridge.clone()),
         );
         let client = if let Some(profile) = self.remote_profile.clone() {
             match profile.kind {
@@ -248,5 +262,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn host_shares_and_replaces_bot_bridge() {
+        let mut host = Host::with_paths(None, PathBuf::from("/ws/bot"));
+        let original = host.bot_bridge().clone();
+        let cloned = host.clone();
+        assert!(Arc::ptr_eq(&original, cloned.bot_bridge()));
+
+        let custom = Arc::new(crate::bots::BotReverseBridge::with_defaults());
+        host.set_bot_bridge(custom.clone());
+        assert!(Arc::ptr_eq(host.bot_bridge(), &custom));
+        assert!(!Arc::ptr_eq(host.bot_bridge(), &original));
     }
 }
