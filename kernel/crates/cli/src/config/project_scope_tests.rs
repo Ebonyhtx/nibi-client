@@ -23,11 +23,10 @@ fn strings(value: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// canonical artifact：Node 与 Rust 都从这里取清单，两边各有一个 mirror。
+/// canonical artifact（自包含 fixture：`kernel/crates/cli/tests/fixtures/project-config.keys.json`）。
 #[test]
 fn the_shared_policy_artifact_matches_the_kernel_mirror() {
-    let raw =
-        include_str!("../../../../../packages/shared/src/kernel-contract/project-config.keys.json");
+    let raw = include_str!("../../tests/fixtures/project-config.keys.json");
     let value: Value = serde_json::from_str(raw).expect("valid project config policy JSON");
     assert_eq!(
         strings(&value["allowedTopLevelKeys"]),

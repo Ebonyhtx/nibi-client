@@ -6,9 +6,8 @@
 //! 开关、skills/commands、日志、UI 等键全部剔除；以后新增的键缺省不向项目开放。投影发生在把项目
 //! 文件构造为配置层的边界，之后的合并、hooks/MCP 信任与插件解析都只看到白名单内的声明。
 //!
-//! 清单的 canonical 版本是 `packages/shared/src/kernel-contract/project-config.keys.json`（Node 与
-//! Rust 共用）；本文件的 [`PROJECT_CONFIG_POLICY`] 是 Rust mirror，一致性由测试用 `include_str!`
-//! 核对。
+//! 清单的 canonical 版本保存在 `kernel/crates/cli/tests/fixtures/project-config.keys.json`；
+//! 本文件的 [`PROJECT_CONFIG_POLICY`] 是 Rust mirror，一致性由测试用 `include_str!` 核对。
 
 use nibi_kernel_api::env_files::PathStyle;
 use serde_json::{Map, Value};
@@ -23,7 +22,7 @@ pub(crate) struct ProjectConfigPolicy {
     pub(crate) ignored_plugin: &'static [&'static str],
 }
 
-/// 与 `packages/shared/src/kernel-contract/project-config.keys.json` 同步；测试会核对。
+/// 与 `kernel/crates/cli/tests/fixtures/project-config.keys.json` 同步；测试会核对。
 pub(crate) const PROJECT_CONFIG_POLICY: ProjectConfigPolicy = ProjectConfigPolicy {
     allowed_top_level: &["hooks", "mcp", "plugins"],
     ignored_top_level: &[
