@@ -15,4 +15,3 @@ depend = wayland
 depend = vulkan-icd-loader
 depend = fontconfig
 depend = xdg-utils
-depend = curl

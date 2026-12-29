@@ -7,7 +7,7 @@ Release:        1%{?dist}
 Summary:        NIBI Desktop (GPUI native client)
 License:        Apache-2.0
 URL:            https://nibistudio.cn
-Requires:       libxcb, libxkbcommon, libxkbcommon-x11, wayland-libs-client, vulkan-loader, fontconfig, xdg-utils, curl
+Requires:       libxcb, libxkbcommon, libxkbcommon-x11, wayland-libs-client, vulkan-loader, fontconfig, xdg-utils
 AutoReqProv:    no
 
 %description

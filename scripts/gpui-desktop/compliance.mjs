@@ -4,7 +4,7 @@
  * 零外部 npm 依赖：仅使用 Node 内置模块、`./package-helpers.mjs` 与 `../release/release-notes-core.mjs`。
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeReleaseBody, validateChangelog } from "../release/release-notes-core.mjs";
@@ -284,6 +284,41 @@ function resolveManifestFileName(rawUrl) {
   return basename(rawUrl);
 }
 
+const FORBIDDEN_NODE_BASENAMES = new Set(["node", "node.exe"]);
+
+/** 扫描暂存目录中禁止出现的遗留 Node / CJS 产物（零 Node 门禁）。 */
+export function findForbiddenNodeArtifacts(stageDir) {
+  if (!stageDir || !existsSync(stageDir)) return [];
+  const found = [];
+  const walk = (dir, relPrefix = "") => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      compareLex(a.name, b.name),
+    );
+    for (const entry of entries) {
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, rel);
+      } else {
+        const lower = entry.name.toLowerCase();
+        if (FORBIDDEN_NODE_BASENAMES.has(lower) || lower.endsWith(".cjs")) {
+          found.push(rel);
+        }
+      }
+    }
+  };
+  walk(stageDir);
+  return found;
+}
+
+function checkZeroNodeStaging(stageDir, violations) {
+  for (const rel of findForbiddenNodeArtifacts(stageDir)) {
+    violations.push(
+      `Stage directory contains forbidden Node/CJS artifact (zero-Node gate): ${rel}`,
+    );
+  }
+}
+
 function checkStagedNotices(stageDir, isWin, violations) {
   const required = [
     "LICENSE",
@@ -438,6 +473,7 @@ export function verifyGpuiReleaseCompliance({
   version,
   requireArtifacts = true,
   requireVersionMatch = true,
+  allowLegacyNodeBundle = false,
 } = {}) {
   const isWin = os === "windows" || os === "win32";
   const pkgVersion = resolveProductVersion(repoRoot, {});
@@ -459,7 +495,12 @@ export function verifyGpuiReleaseCompliance({
       violations.push(`CHANGELOG.md missing release notes section for ${targetVersion}`);
     else expectedNotes = extracted.markdown;
   }
-  if (stageDir) checkStagedNotices(stageDir, isWin, violations);
+  if (stageDir) {
+    checkStagedNotices(stageDir, isWin, violations);
+    if (!allowLegacyNodeBundle) {
+      checkZeroNodeStaging(stageDir, violations);
+    }
+  }
   if (distDir) {
     checkSbomAndChecksums(distDir, targetVersion, requireArtifacts, violations);
     checkManifestParity(distDir, os, targetVersion, expectedNotes, requireArtifacts, violations);
@@ -477,6 +518,7 @@ function parseCliArgs(argv) {
     stageDir: null,
     version: null,
     requireArtifacts: true,
+    allowLegacyNodeBundle: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -485,6 +527,8 @@ function parseCliArgs(argv) {
       opts.verifyDist = true;
     } else if (arg === "--no-require-artifacts") {
       opts.requireArtifacts = false;
+    } else if (arg === "--allow-legacy-node-bundle") {
+      opts.allowLegacyNodeBundle = true;
     } else if (arg === "--os" && next) {
       opts.os = next;
       i += 1;
@@ -521,6 +565,7 @@ function main() {
     os: opts.os,
     version: opts.version ?? undefined,
     requireArtifacts: opts.requireArtifacts,
+    allowLegacyNodeBundle: opts.allowLegacyNodeBundle,
   });
   if (!result.ok) {
     console.error(`[gpui-compliance] FAILED (v${result.version}):`);

@@ -17,6 +17,7 @@ import {
   SBOM_FILENAME,
   SHA256SUMS_FILENAME,
   buildGpuiThirdPartyNotices,
+  findForbiddenNodeArtifacts,
   generateGpuiCycloneDxSbom,
   parseCargoLockPackages,
   parseUpdateManifestYaml,
@@ -338,6 +339,49 @@ test("verifyGpuiReleaseCompliance passes valid Linux/Windows fixtures and catche
       badTamper.violations.some((v) => /must not list gpui-desktop-sbom\.cdx\.json/u.test(v)),
     );
     assert.ok(badTamper.violations.some((v) => /sha512 mismatch/u.test(v)));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("verifyGpuiReleaseCompliance enforces zero-Node staging gate unless allowLegacyNodeBundle is true", () => {
+  const work = mkdtempSync(join(tmpdir(), "nibi-compliance-zero-node-"));
+  try {
+    const { repo, expectedNotes } = createValidRepoFixture(work, "4.3.0");
+    const linux = populateValidDist({ repo, work, os: "linux", version: "4.3.0", expectedNotes });
+
+    mkdirSync(join(linux.stageDir, "resources", "nibi"), { recursive: true });
+    writeFileSync(join(linux.stageDir, "resources", "nibi", "nibi.cjs"), "module.exports = {};\n");
+    writeFileSync(join(linux.stageDir, "node"), "fake-node-bin\n");
+    writeFileSync(join(linux.stageDir, "resources", "node.exe"), "fake-node-exe\n");
+
+    assert.deepEqual(findForbiddenNodeArtifacts(linux.stageDir), [
+      "node",
+      "resources/nibi/nibi.cjs",
+      "resources/node.exe",
+    ]);
+
+    const blocked = verifyGpuiReleaseCompliance({
+      repoRoot: repo,
+      stageDir: linux.stageDir,
+      distDir: linux.distDir,
+      os: "linux",
+      version: "4.3.0",
+    });
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.violations.some((v) => /zero-Node gate.*node$/u.test(v)));
+    assert.ok(blocked.violations.some((v) => /zero-Node gate.*resources\/nibi\/nibi\.cjs/u.test(v)));
+    assert.ok(blocked.violations.some((v) => /zero-Node gate.*resources\/node\.exe/u.test(v)));
+
+    const allowed = verifyGpuiReleaseCompliance({
+      repoRoot: repo,
+      stageDir: linux.stageDir,
+      distDir: linux.distDir,
+      os: "linux",
+      version: "4.3.0",
+      allowLegacyNodeBundle: true,
+    });
+    assert.equal(allowed.ok, true, allowed.violations.join("; "));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

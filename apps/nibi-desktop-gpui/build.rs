@@ -93,7 +93,7 @@ fn main() {
             Some((major << 48) | (minor << 32) | (patch << 16) | release)
         }
 
-        let icon = manifest_dir.join("../../packages/desktop/build/icon.ico");
+        let icon = manifest_dir.join("assets/icon.ico");
         println!("cargo:rerun-if-changed={}", icon.display());
 
         let mut resource = winresource::WindowsResource::new();

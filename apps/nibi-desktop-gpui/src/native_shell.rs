@@ -435,8 +435,7 @@ mod windows_impl {
     const TRAY_ICON_ID: u32 = 1;
     const TRAY_CALLBACK_MESSAGE: u32 = WM_APP + 1;
     const TRAY_CLASS_NAME: &str = "NibiDesktopGpuiTrayWindow";
-    pub(super) const TRAY_ICON_ICO: &[u8] =
-        include_bytes!("../../../packages/desktop/build/icon.ico");
+    pub(super) const TRAY_ICON_ICO: &[u8] = include_bytes!("../assets/icon.ico");
 
     fn wide_null(value: &str) -> Vec<u16> {
         value.encode_utf16().chain(std::iter::once(0)).collect()

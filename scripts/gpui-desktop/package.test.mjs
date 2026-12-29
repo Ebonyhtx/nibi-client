@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -18,6 +18,7 @@ import {
   generateGpuiCycloneDxSbom,
   generateWindowsInstallManifest,
   renderUpdateManifestYaml,
+  resolveGpuiIconPath,
   resolveMakensisPath,
   resolveProductIdentity,
   resolveProductVersion,
@@ -52,6 +53,36 @@ test("resolveProductIdentity separates production and preview flavors", () => {
   const testEnv = resolveProductIdentity({ NIBI_ENV: "test" });
   assert.equal(testEnv.flavor, "preview");
   assert.equal(testEnv.artifactEnvSuffix, "_TEST");
+});
+
+test("resolveGpuiIconPath prefers GPUI self-contained assets and Linux templates exclude curl", () => {
+  const pngPath = resolveGpuiIconPath(DEFAULT_REPO_ROOT, "png");
+  const icoPath = resolveGpuiIconPath(DEFAULT_REPO_ROOT, "ico");
+  assert.ok(existsSync(pngPath));
+  assert.ok(existsSync(icoPath));
+  assert.match(pngPath.replaceAll("\\", "/"), /apps\/nibi-desktop-gpui\/assets\/icon\.png$/u);
+  assert.match(icoPath.replaceAll("\\", "/"), /apps\/nibi-desktop-gpui\/assets\/icon\.ico$/u);
+
+  const work = mkdtempSync(join(tmpdir(), "nibi-icon-fallback-"));
+  try {
+    mkdirSync(join(work, "packages", "desktop", "build"), { recursive: true });
+    writeFileSync(join(work, "packages", "desktop", "build", "icon.png"), "fallback-png");
+    const fallback = resolveGpuiIconPath(work, "png");
+    assert.match(fallback.replaceAll("\\", "/"), /packages\/desktop\/build\/icon\.png$/u);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+
+  const templateFiles = [
+    ["apps", "nibi-desktop-gpui", "packaging", "linux", "deb", "control.in"],
+    ["apps", "nibi-desktop-gpui", "packaging", "linux", "rpm", "nibi-desktop-gpui.spec.in"],
+    ["apps", "nibi-desktop-gpui", "packaging", "linux", "pacman", "PKGINFO.in"],
+    ["apps", "nibi-desktop-gpui", "packaging", "linux", "pacman", "PKGBUILD.in"],
+  ];
+  for (const rel of templateFiles) {
+    const content = readFileSync(join(DEFAULT_REPO_ROOT, ...rel), "utf8");
+    assert.doesNotMatch(content, /\bcurl\b/iu, `${rel.join("/")} must not depend on curl`);
+  }
 });
 
 test("resolveMakensisPath honors explicit MAKENSIS environment override", () => {
@@ -305,6 +336,7 @@ test("Linux staging, real .deb/.pkg.tar.zst builds (when tools present), AppDir,
       assert.match(specText, /Name:\s+nibi/u);
       assert.match(specText, /resources\/package-type/u);
       assert.match(specText, /%global debug_package %\{nil\}/u);
+      assert.doesNotMatch(specText, /\bcurl\b/iu);
     }
 
     const artifacts = [];
@@ -319,6 +351,11 @@ test("Linux staging, real .deb/.pkg.tar.zst builds (when tools present), AppDir,
     if (!debRes.skipped) {
       assert.ok(existsSync(debRes.artifactPath));
       artifacts.push(debRes.artifactPath);
+      const depends = spawnSync("dpkg-deb", ["-f", debRes.artifactPath, "Depends"], {
+        encoding: "utf8",
+      });
+      assert.equal(depends.status, 0);
+      assert.doesNotMatch(depends.stdout, /\bcurl\b/iu);
       const contents = spawnSync("dpkg-deb", ["--contents", debRes.artifactPath], {
         encoding: "utf8",
       });
@@ -351,6 +388,11 @@ test("Linux staging, real .deb/.pkg.tar.zst builds (when tools present), AppDir,
       assert.match(list.stdout, /opt\/nibi\/nibi-desktop-gpui/u);
       assert.match(list.stdout, /opt\/nibi\/resources\/package-type/u);
       assert.match(list.stdout, /root\/root/u);
+      const pkginfo = spawnSync("tar", ["--zstd", "-xOf", pacmanRes.artifactPath, ".PKGINFO"], {
+        encoding: "utf8",
+      });
+      assert.equal(pkginfo.status, 0);
+      assert.doesNotMatch(pkginfo.stdout, /depend\s*=\s*curl/iu);
     }
 
     if (artifacts.length === 0) {

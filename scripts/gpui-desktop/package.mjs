@@ -63,6 +63,14 @@ export {
   verifyGpuiReleaseCompliance,
 };
 
+export function resolveGpuiIconPath(repoRoot = DEFAULT_REPO_ROOT, ext = "png") {
+  const gpuiIcon = join(repoRoot, "apps", "nibi-desktop-gpui", "assets", `icon.${ext}`);
+  if (existsSync(gpuiIcon)) {
+    return gpuiIcon;
+  }
+  return join(repoRoot, "packages", "desktop", "build", `icon.${ext}`);
+}
+
 /**
  * 暂存 GPUI 发行目录（含顶层与随包内核 LICENSE / THIRD-PARTY-NOTICES.txt 及可选 nibi.cjs）。
  */
@@ -187,7 +195,7 @@ export function buildLinuxDeb({
     }),
     "utf8",
   );
-  const iconSrc = join(repoRoot, "packages", "desktop", "build", "icon.png");
+  const iconSrc = resolveGpuiIconPath(repoRoot, "png");
   if (existsSync(iconSrc)) {
     copyFileSync(iconSrc, join(iconsDir, `${identity.packageName}.png`));
   }
@@ -245,7 +253,7 @@ export function buildLinuxPacman({
     }),
     "utf8",
   );
-  const iconSrc = join(repoRoot, "packages", "desktop", "build", "icon.png");
+  const iconSrc = resolveGpuiIconPath(repoRoot, "png");
   if (existsSync(iconSrc)) {
     copyFileSync(iconSrc, join(iconsDir, `${identity.packageName}.png`));
   }
@@ -337,7 +345,7 @@ export function buildLinuxAppImage({
     }),
     "utf8",
   );
-  const iconSrc = join(repoRoot, "packages", "desktop", "build", "icon.png");
+  const iconSrc = resolveGpuiIconPath(repoRoot, "png");
   if (existsSync(iconSrc)) {
     copyFileSync(iconSrc, join(appDir, `${identity.packageName}.png`));
   }
@@ -383,7 +391,7 @@ export function buildLinuxRpm({
     }),
     "utf8",
   );
-  const iconSrc = join(repoRoot, "packages", "desktop", "build", "icon.png");
+  const iconSrc = resolveGpuiIconPath(repoRoot, "png");
   const iconFile = join(rpmRoot, "SOURCES", `${identity.packageName}.png`);
   if (existsSync(iconSrc)) {
     copyFileSync(iconSrc, iconFile);
@@ -470,7 +478,7 @@ export function buildWindowsNsis({
     "windows",
     "installer.nsi",
   );
-  const iconPath = join(repoRoot, "packages", "desktop", "build", "icon.ico");
+  const iconPath = resolveGpuiIconPath(repoRoot, "ico");
   const outFile = join(
     outputDir,
     `${identity.productName.replaceAll(" ", "-")}-${version}-windows-${arch}${identity.artifactEnvSuffix}-setup.exe`,
@@ -480,9 +488,11 @@ export function buildWindowsNsis({
   const signScript = env.NIBI_WINDOWS_SIGN_SCRIPT?.trim();
   const verifyScript = env.NIBI_WINDOWS_SIGN_VERIFY_SCRIPT?.trim();
   const runHook = (script, label, target) => {
-    const res = spawnSync(script, [target], { encoding: "utf8", env });
+    const res = /\.(?:m?js)$/iu.test(script)
+      ? spawnSync(process.execPath, [script, target], { encoding: "utf8", env })
+      : spawnSync(script, [target], { encoding: "utf8", env });
     if (res.status !== 0) {
-      throw new Error(`${label} failed: ${res.stderr || res.stdout}`);
+      throw new Error(`${label} failed: ${res.stderr || res.stdout || res.error?.message || "unknown error"}`);
     }
   };
   const signAndVerify = (label, target) => {
@@ -509,8 +519,12 @@ export function buildWindowsNsis({
   if (existsSync(iconPath)) args.push(`${def}NIBI_ICON_PATH=${iconPath}`);
   args.push(nsiPath);
 
-  const res = spawnSync(makensisBin, args, { encoding: "utf8" });
-  if (res.status !== 0) throw new Error(`makensis failed: ${res.stderr || res.stdout}`);
+  const res = /\.(?:m?js)$/iu.test(makensisBin)
+    ? spawnSync(process.execPath, [makensisBin, ...args], { encoding: "utf8" })
+    : spawnSync(makensisBin, args, { encoding: "utf8" });
+  if (res.status !== 0) {
+    throw new Error(`makensis failed: ${res.stderr || res.stdout || res.error?.message || "unknown error"}`);
+  }
   signAndVerify("Windows installer", outFile);
   return { skipped: false, artifactPath: outFile };
 }
@@ -644,9 +658,10 @@ async function main() {
     );
   const kernelPath =
     opts.kernelPath ?? join(DEFAULT_REPO_ROOT, "kernel", "target", "release", `nibi-rs${exeExt}`);
-  const dwfBundlePath =
-    opts.dwfBundlePath ??
-    join(DEFAULT_REPO_ROOT, "apps", "nibi-cli", "packages", "cli", "dist", "nibi.cjs");
+  const dwfBundlePath = opts.dwfBundlePath;
+  if (dwfBundlePath && !existsSync(dwfBundlePath)) {
+    throw new Error(`Explicit legacy DWF bundle not found: ${dwfBundlePath}`);
+  }
 
   mkdirSync(opts.outputDir, { recursive: true });
   const stageDir = join(opts.outputDir, `stage-${opts.os}-${opts.arch}`);
@@ -656,7 +671,7 @@ async function main() {
     version,
     binaryPath,
     kernelPath,
-    dwfBundlePath: existsSync(dwfBundlePath) ? dwfBundlePath : null,
+    dwfBundlePath: dwfBundlePath ?? null,
     stageDir,
   });
   console.log(`[gpui-package] staged v${version} (${identity.flavor}) -> ${stageDir}`);
@@ -731,6 +746,7 @@ async function main() {
     os: opts.os,
     version,
     requireArtifacts: artifacts.length > 0,
+    allowLegacyNodeBundle: Boolean(dwfBundlePath),
   });
   if (!compliance.ok) {
     throw new Error(`Compliance gate failed:\n- ${compliance.violations.join("\n- ")}`);
