@@ -1,26 +1,71 @@
-//! 原生壳最小 i18n 基础（W1-12）：zh-CN / en-US 消息目录、占位符替换与键检查。
+//! 原生壳多语言目录（W1-12 / W2-12）：10 语种（`zh-CN` / `en-US` 主目录 + 8 个扩展语种懒加载）、
+//! 占位符替换与目录一致性校验。
 //!
-//! 旧 Node 桌面的 8000+ 键文案表不在这里复制；本模块先覆盖原生壳已接入的壳层、
-//! 设置与无障碍关键路径，其他文案随后续切片迁入目录。缺失键回退英文，再回退键名。
+//! 未翻译的长尾键回退 `en-US`，再回退键名本身。
 
 #[cfg(test)]
-#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "i18n_extra_locales.rs"]
+mod extra_locales;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Locale {
     ZhCn,
     EnUs,
+    JaJp,
+    KoKr,
+    EsEs,
+    PtBr,
+    RuRu,
+    IdId,
+    HiIn,
+    TrTr,
 }
 
 impl Locale {
-    #[cfg(test)]
-    pub const ALL: [Locale; 2] = [Locale::ZhCn, Locale::EnUs];
+    pub const ALL: [Locale; 10] = [
+        Locale::ZhCn,
+        Locale::EnUs,
+        Locale::JaJp,
+        Locale::KoKr,
+        Locale::EsEs,
+        Locale::PtBr,
+        Locale::RuRu,
+        Locale::IdId,
+        Locale::HiIn,
+        Locale::TrTr,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::ZhCn => "zh-CN",
             Self::EnUs => "en-US",
+            Self::JaJp => "ja-JP",
+            Self::KoKr => "ko-KR",
+            Self::EsEs => "es-ES",
+            Self::PtBr => "pt-BR",
+            Self::RuRu => "ru-RU",
+            Self::IdId => "id-ID",
+            Self::HiIn => "hi-IN",
+            Self::TrTr => "tr-TR",
+        }
+    }
+
+    /// 各语言本名（与 `packages/shared/src/locale.ts` 的 `LOCALE_NATIVE_NAMES` 一致），
+    /// 任何界面语言下均显示本名。
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::ZhCn => "中文简体",
+            Self::EnUs => "English",
+            Self::JaJp => "日本語",
+            Self::KoKr => "한국어",
+            Self::EsEs => "Español",
+            Self::PtBr => "Português (Brasil)",
+            Self::RuRu => "Русский",
+            Self::IdId => "Bahasa Indonesia",
+            Self::HiIn => "हिन्दी",
+            Self::TrTr => "Türkçe",
         }
     }
 
@@ -28,15 +73,34 @@ impl Locale {
         match value.trim() {
             "zh-CN" | "zh" | "zh_CN" => Some(Self::ZhCn),
             "en-US" | "en" | "en_US" => Some(Self::EnUs),
+            "ja-JP" | "ja" | "ja_JP" => Some(Self::JaJp),
+            "ko-KR" | "ko" | "ko_KR" => Some(Self::KoKr),
+            "es-ES" | "es" | "es_ES" => Some(Self::EsEs),
+            "pt-BR" | "pt_BR" => Some(Self::PtBr),
+            "ru-RU" | "ru" | "ru_RU" => Some(Self::RuRu),
+            "id-ID" | "id" | "id_ID" | "in-ID" | "in_ID" => Some(Self::IdId),
+            "hi-IN" | "hi" | "hi_IN" => Some(Self::HiIn),
+            "tr-TR" | "tr" | "tr_TR" => Some(Self::TrTr),
             _ => None,
         }
     }
 
-    fn table(self) -> &'static [(&'static str, &'static str)] {
+    fn lookup_direct(self, key: &str) -> Option<&'static str> {
         match self {
-            Self::ZhCn => ZH_CN,
-            Self::EnUs => EN_US,
+            Self::ZhCn => lookup(ZH_CN, key),
+            Self::EnUs => lookup(EN_US, key),
+            other => extra_locales::lookup(other, key),
         }
+    }
+}
+
+/// 仅支持中英两套内容的场景（下载页链接、仅接收 zh/en 的服务端契约等）：
+/// 中文返回 `ZhCn`，其余语种统一回退 `EnUs`。
+pub fn to_zh_or_en_locale(locale: Locale) -> Locale {
+    if locale == Locale::ZhCn {
+        Locale::ZhCn
+    } else {
+        Locale::EnUs
     }
 }
 
@@ -46,24 +110,81 @@ pub enum LocalePreference {
     System,
     ZhCn,
     EnUs,
+    JaJp,
+    KoKr,
+    EsEs,
+    PtBr,
+    RuRu,
+    IdId,
+    HiIn,
+    TrTr,
 }
 
 impl LocalePreference {
+    pub const ALL: [LocalePreference; 11] = [
+        LocalePreference::System,
+        LocalePreference::ZhCn,
+        LocalePreference::EnUs,
+        LocalePreference::JaJp,
+        LocalePreference::KoKr,
+        LocalePreference::EsEs,
+        LocalePreference::PtBr,
+        LocalePreference::RuRu,
+        LocalePreference::IdId,
+        LocalePreference::HiIn,
+        LocalePreference::TrTr,
+    ];
+
     pub fn key(self) -> &'static str {
         match self {
             Self::System => "system",
-            Self::ZhCn => "zh-CN",
-            Self::EnUs => "en-US",
+            other => other.to_locale().map(Locale::key).unwrap_or("system"),
+        }
+    }
+
+    pub fn to_locale(self) -> Option<Locale> {
+        match self {
+            Self::System => None,
+            Self::ZhCn => Some(Locale::ZhCn),
+            Self::EnUs => Some(Locale::EnUs),
+            Self::JaJp => Some(Locale::JaJp),
+            Self::KoKr => Some(Locale::KoKr),
+            Self::EsEs => Some(Locale::EsEs),
+            Self::PtBr => Some(Locale::PtBr),
+            Self::RuRu => Some(Locale::RuRu),
+            Self::IdId => Some(Locale::IdId),
+            Self::HiIn => Some(Locale::HiIn),
+            Self::TrTr => Some(Locale::TrTr),
+        }
+    }
+
+    pub fn from_locale(locale: Locale) -> Self {
+        match locale {
+            Locale::ZhCn => Self::ZhCn,
+            Locale::EnUs => Self::EnUs,
+            Locale::JaJp => Self::JaJp,
+            Locale::KoKr => Self::KoKr,
+            Locale::EsEs => Self::EsEs,
+            Locale::PtBr => Self::PtBr,
+            Locale::RuRu => Self::RuRu,
+            Locale::IdId => Self::IdId,
+            Locale::HiIn => Self::HiIn,
+            Locale::TrTr => Self::TrTr,
         }
     }
 
     pub fn from_key(value: &str) -> Option<Self> {
         match value.trim() {
             "system" => Some(Self::System),
-            other => Locale::from_key(other).map(|locale| match locale {
-                Locale::ZhCn => Self::ZhCn,
-                Locale::EnUs => Self::EnUs,
-            }),
+            other => Locale::from_key(other).map(Self::from_locale),
+        }
+    }
+
+    /// 语言选择 UI 展示标签：`System` 按当前界面语言翻译，具体语种始终显示本名。
+    pub fn native_label(self, ui_locale: Locale) -> &'static str {
+        match self.to_locale() {
+            None => t(ui_locale, "settings.locale.system"),
+            Some(target) => target.native_name(),
         }
     }
 
@@ -71,38 +192,63 @@ impl LocalePreference {
         match self {
             Self::System => Self::ZhCn,
             Self::ZhCn => Self::EnUs,
-            Self::EnUs => Self::System,
+            Self::EnUs => Self::JaJp,
+            Self::JaJp => Self::KoKr,
+            Self::KoKr => Self::EsEs,
+            Self::EsEs => Self::PtBr,
+            Self::PtBr => Self::RuRu,
+            Self::RuRu => Self::IdId,
+            Self::IdId => Self::HiIn,
+            Self::HiIn => Self::TrTr,
+            Self::TrTr => Self::System,
         }
     }
 
     pub fn resolve(self, system_locale: Locale) -> Locale {
-        match self {
-            Self::System => system_locale,
-            Self::ZhCn => Locale::ZhCn,
-            Self::EnUs => Locale::EnUs,
-        }
+        self.to_locale().unwrap_or(system_locale)
     }
 
+    /// 写入旧版 `setting.json.localePreference` 时的降级值（与 `locale.ts` 一致）：
+    /// `system` / `zh-CN` / `en-US` 照写，其余语言降级为 `en-US`。
     pub fn legacy_key(self) -> &'static str {
         match self {
             Self::System => "system",
-            Self::ZhCn => "zh-CN",
-            Self::EnUs => "en-US",
+            other => other
+                .to_locale()
+                .map(|locale| to_zh_or_en_locale(locale).key())
+                .unwrap_or("system"),
         }
     }
 }
 
-/// 旧桌面与其他语言先统一回退英文；zh 前缀映射中文。
+/// 将系统语言标签映射为受支持的 10 语种之一（与 `packages/shared/src/locale.ts` 完全对齐）。
 pub fn resolve_locale_from_language_tag(tag: Option<&str>) -> Locale {
     let lower = tag
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase()
         .replace('_', "-");
-    if lower.split('-').next() == Some("zh") {
-        Locale::ZhCn
-    } else {
-        Locale::EnUs
+    let mut subtags = lower.split('-').filter(|part| !part.is_empty());
+    let primary = subtags.next().unwrap_or_default();
+    match primary {
+        "zh" => Locale::ZhCn,
+        "ja" => Locale::JaJp,
+        "ko" => Locale::KoKr,
+        "es" => Locale::EsEs,
+        "pt" => {
+            // 地区子标签为两位字母（跳过 Latn 等四位书写系统子标签）。
+            let region = subtags
+                .find(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_lowercase()));
+            match region {
+                None | Some("br") => Locale::PtBr,
+                _ => Locale::EnUs,
+            }
+        }
+        "ru" => Locale::RuRu,
+        "id" | "in" => Locale::IdId,
+        "hi" => Locale::HiIn,
+        "tr" => Locale::TrTr,
+        _ => Locale::EnUs,
     }
 }
 
@@ -139,7 +285,8 @@ fn system_locale_tag() -> Option<String> {
 }
 
 pub fn t(locale: Locale, key: &'static str) -> &'static str {
-    lookup(locale.table(), key)
+    locale
+        .lookup_direct(key)
         .or_else(|| lookup(EN_US, key))
         .unwrap_or(key)
 }
@@ -155,10 +302,11 @@ pub fn format(locale: Locale, key: &'static str, args: &[(&str, &str)]) -> Strin
 
 #[cfg(test)]
 pub fn has_key(locale: Locale, key: &str) -> bool {
-    lookup(locale.table(), key).is_some()
+    locale.lookup_direct(key).is_some()
 }
 
-/// 键检查：重复键、zh/en 键集合差异与占位符集合差异都算失败。
+/// 键检查：zh/en 无重复键、键集合一致、占位符一致；8 个扩展语种无重复键、
+/// 所有已提供键存在于 `en-US` 且占位符与 `en-US` 一致。
 #[cfg(test)]
 pub fn validate_catalogs() -> Vec<String> {
     let mut issues = Vec::new();
@@ -189,6 +337,30 @@ pub fn validate_catalogs() -> Vec<String> {
             if zh_placeholders != en_placeholders {
                 issues.push(format!(
                     "{key}: placeholder mismatch zh={zh_placeholders:?} en={en_placeholders:?}"
+                ));
+            }
+        }
+    }
+    for (locale, table) in extra_locales::EXTRA_TABLES {
+        let mut seen = BTreeSet::new();
+        for (key, text) in table {
+            if !seen.insert(*key) {
+                issues.push(format!("{}: duplicate key {key}", locale.key()));
+                continue;
+            }
+            let Some(en_text) = en.get(key) else {
+                issues.push(format!(
+                    "{}: unknown key {key} (not in en-US)",
+                    locale.key()
+                ));
+                continue;
+            };
+            let local_placeholders = placeholders(text);
+            let en_placeholders = placeholders(en_text);
+            if local_placeholders != en_placeholders {
+                issues.push(format!(
+                    "{}: {key} placeholder mismatch local={local_placeholders:?} en={en_placeholders:?}",
+                    locale.key()
                 ));
             }
         }
@@ -344,11 +516,11 @@ pub const ZH_CN: &[(&str, &str)] = &[
     ("settings.task_auto_archive_days", "自动归档保留：{days} 天"),
     ("settings.terminal_font", "终端字体"),
     ("settings.terminal_font_save", "保存字体"),
-    ("settings.theme.dark", "墨夜深"),
+    ("settings.theme.dark", "暖墨暗"),
     ("settings.theme.label", "界面主题：{value}"),
     ("settings.theme.light", "宣纸浅"),
-    ("settings.theme.mist", "雾色"),
-    ("settings.theme.obsidian", "曜石"),
+    ("settings.theme.mist", "石膏灰"),
+    ("settings.theme.obsidian", "冷曜石"),
     ("settings.theme.system", "跟随系统"),
     ("settings.title", "设置"),
     ("settings.tool_search", "工具搜索：{value}"),
@@ -711,7 +883,7 @@ pub const ZH_CN: &[(&str, &str)] = &[
     ("settings.themeMode", "界面主题"),
     (
         "settings.themeModeDescription",
-        "宣纸浅、雾色、墨夜深、曜石或跟随系统",
+        "宣纸浅、石膏灰、暖墨暗、冷曜石或跟随系统",
     ),
     ("settings.uiFontSize", "界面字号"),
     ("settings.uiFontSizeDescription", "12–20 px，默认 14 px"),
@@ -1155,6 +1327,86 @@ pub const ZH_CN: &[(&str, &str)] = &[
     ("update.post.banner", "已更新至 NIBI v{version}"),
     ("update.post.view_notes", "查看更新日志"),
     ("update.post.dismiss", "知道了"),
+    // 顶栏与分组菜单
+    ("topbar.session_menu", "会话操作"),
+    ("topbar.workbench_menu", "工作台"),
+    ("topbar.share", "分享"),
+    ("topbar.inspector.files", "文件"),
+    ("topbar.inspector.git", "Git"),
+    ("topbar.inspector.changes", "变更"),
+    ("topbar.inspector.browser", "浏览器"),
+    ("topbar.inspector.terminal", "终端"),
+    ("topbar.group.turn", "轮次"),
+    ("topbar.group.branch_context", "分支与上下文"),
+    ("topbar.group.session_manage", "会话管理"),
+    // 四阶段工作指示器
+    ("chat.workingPhase.starting", "灵羽起笔"),
+    ("chat.workingPhase.thinking", "深度思索中"),
+    ("chat.workingPhase.tooling", "正在调阅工具"),
+    ("chat.workingPhase.generating", "落笔编织中"),
+    // 草稿欢迎台
+    ("welcome.greeting", "今天想完成什么？"),
+    (
+        "welcome.subtitle",
+        "选择一个起步方式，或直接在下方输入框描述任务。",
+    ),
+    ("welcome.card.code", "编写代码"),
+    ("welcome.card.worktree", "Worktree 隔离"),
+    ("welcome.card.workflow", "动态工作流"),
+    ("welcome.card.automation", "自动化任务"),
+    ("welcome.recent_sessions", "最近会话"),
+    // 外观画廊与无障碍
+    (
+        "settings.theme.system.desc",
+        "随操作系统外观自动切换宣纸浅与暖墨暗",
+    ),
+    (
+        "settings.theme.light.desc",
+        "暖宣纸底面、海军蓝墨与陶土橙强调色",
+    ),
+    (
+        "settings.theme.mist.desc",
+        "冷雾石膏底面、墨青文字与石青强调色",
+    ),
+    ("settings.theme.dark.desc", "中性炭黑纸面与奶油金强调色"),
+    (
+        "settings.theme.obsidian.desc",
+        "曜石蓝黑底面、冷白文字与海沫青强调色",
+    ),
+    ("settings.high_contrast", "高对比度"),
+    (
+        "settings.high_contrast_desc",
+        "增强文字、边框与焦点环对比度（达到 WCAG AAA 档）",
+    ),
+    ("settings.reduced_motion", "减少动效"),
+    ("settings.reduced_motion_desc", "减弱界面动画与过渡效果"),
+    ("settings.font_decrease", "减小字号"),
+    ("settings.font_increase", "增大字号"),
+    // Composer
+    ("composer.plus_menu", "更多操作"),
+    ("composer.attach", "添加附件"),
+    ("composer.paste", "粘贴"),
+    ("composer.extra_dir", "附加目录"),
+    ("composer.enhance", "提示词优化"),
+    ("composer.enhance_stop", "停止优化"),
+    ("composer.model", "模型"),
+    ("composer.thinking", "思考深度"),
+    ("composer.followup", "继续追问"),
+    ("composer.send", "发送"),
+    ("composer.sending", "发送中…"),
+    ("composer.stop", "停止"),
+    ("composer.stopping", "停止中…"),
+    ("composer.save_edit", "保存编辑"),
+    ("composer.save_queue", "更新队列"),
+    ("composer.cancel_edit", "取消编辑"),
+    ("composer.hint_default", "Enter 发送 · Shift+Enter 换行"),
+    ("composer.hint_edit", "正在编辑消息，保存后重新发送"),
+    ("composer.hint_queue", "正在编辑排队中的消息"),
+    ("composer.hint_attachments_pending", "正在处理附件…"),
+    // 扩展 / 远程 / Relay / Bot
+    ("settings.remote.title", "远程工作区"),
+    ("settings.relay.title", "手机远控 Relay"),
+    ("settings.bots.title", "Bot 与群协作"),
 ];
 
 pub const EN_US: &[(&str, &str)] = &[
@@ -2259,6 +2511,98 @@ pub const EN_US: &[(&str, &str)] = &[
     ("update.post.banner", "Updated to NIBI v{version}"),
     ("update.post.view_notes", "View release notes"),
     ("update.post.dismiss", "Got it"),
+    // Top bar & grouped menus
+    ("topbar.session_menu", "Session actions"),
+    ("topbar.workbench_menu", "Workbench"),
+    ("topbar.share", "Share"),
+    ("topbar.inspector.files", "Files"),
+    ("topbar.inspector.git", "Git"),
+    ("topbar.inspector.changes", "Changes"),
+    ("topbar.inspector.browser", "Browser"),
+    ("topbar.inspector.terminal", "Terminal"),
+    ("topbar.group.turn", "Turn"),
+    ("topbar.group.branch_context", "Branch & context"),
+    ("topbar.group.session_manage", "Session management"),
+    // Four-phase working indicator
+    ("chat.workingPhase.starting", "Starting"),
+    ("chat.workingPhase.thinking", "Thinking"),
+    ("chat.workingPhase.tooling", "Running tools"),
+    ("chat.workingPhase.generating", "Drafting"),
+    // Draft welcome desk
+    ("welcome.greeting", "What would you like to build today?"),
+    (
+        "welcome.subtitle",
+        "Pick a starting mode or describe your task directly below.",
+    ),
+    ("welcome.card.code", "Write code"),
+    ("welcome.card.worktree", "Worktree isolation"),
+    ("welcome.card.workflow", "Dynamic workflow"),
+    ("welcome.card.automation", "Automation"),
+    ("welcome.recent_sessions", "Recent sessions"),
+    // Appearance gallery & accessibility
+    (
+        "settings.theme.system.desc",
+        "Follow OS appearance between Paper Light and Warm Ink",
+    ),
+    (
+        "settings.theme.light.desc",
+        "Warm paper, navy ink, and terracotta accent",
+    ),
+    (
+        "settings.theme.mist.desc",
+        "Cool gypsum surface, teal ink, and slate-teal accent",
+    ),
+    (
+        "settings.theme.dark.desc",
+        "Neutral charcoal surface with cream gold accent",
+    ),
+    (
+        "settings.theme.obsidian.desc",
+        "Deep obsidian blue, cool white ink, and seafoam accent",
+    ),
+    ("settings.high_contrast", "High contrast"),
+    (
+        "settings.high_contrast_desc",
+        "Increase text, border, and focus ring contrast (WCAG AAA tier)",
+    ),
+    ("settings.reduced_motion", "Reduce motion"),
+    (
+        "settings.reduced_motion_desc",
+        "Minimize interface animations and transitions",
+    ),
+    ("settings.font_decrease", "Decrease font size"),
+    ("settings.font_increase", "Increase font size"),
+    // Composer
+    ("composer.plus_menu", "More actions"),
+    ("composer.attach", "Attach files"),
+    ("composer.paste", "Paste"),
+    ("composer.extra_dir", "Add directory"),
+    ("composer.enhance", "Enhance prompt"),
+    ("composer.enhance_stop", "Stop enhancing"),
+    ("composer.model", "Model"),
+    ("composer.thinking", "Thinking depth"),
+    ("composer.followup", "Follow up"),
+    ("composer.send", "Send"),
+    ("composer.sending", "Sending…"),
+    ("composer.stop", "Stop"),
+    ("composer.stopping", "Stopping…"),
+    ("composer.save_edit", "Save edit"),
+    ("composer.save_queue", "Update queue"),
+    ("composer.cancel_edit", "Cancel edit"),
+    (
+        "composer.hint_default",
+        "Enter to send · Shift+Enter for newline",
+    ),
+    ("composer.hint_edit", "Editing message; save to resend"),
+    ("composer.hint_queue", "Editing queued message"),
+    (
+        "composer.hint_attachments_pending",
+        "Processing attachments…",
+    ),
+    // Extensions / remote / relay / bots
+    ("settings.remote.title", "Remote workspaces"),
+    ("settings.relay.title", "Mobile relay"),
+    ("settings.bots.title", "Bots & group collaboration"),
 ];
 
 #[cfg(test)]
@@ -2274,14 +2618,22 @@ mod tests {
     fn translates_with_fallback_and_placeholders() {
         assert_eq!(t(Locale::ZhCn, "settings.title"), "设置");
         assert_eq!(t(Locale::EnUs, "settings.title"), "Settings");
+        assert_eq!(t(Locale::JaJp, "settings.title"), "設定");
+        assert_eq!(t(Locale::KoKr, "topbar.share"), "공유");
+        // 未翻译的长尾键回退至 EN_US，再回退键名本身。
+        assert_eq!(
+            t(Locale::JaJp, "settings.data_base_dir.save"),
+            t(Locale::EnUs, "settings.data_base_dir.save")
+        );
         assert_eq!(t(Locale::ZhCn, "missing.key"), "missing.key");
+        assert_eq!(t(Locale::TrTr, "missing.key"), "missing.key");
         assert_eq!(
             format(Locale::EnUs, "settings.ui_font_size", &[("size", "16")]),
             "UI font size: 16 px"
         );
         assert_eq!(
-            format(Locale::ZhCn, "topbar.theme_tooltip", &[("theme", "雾色")]),
-            "切换主题：雾色"
+            format(Locale::ZhCn, "topbar.theme_tooltip", &[("theme", "石膏灰")]),
+            "切换主题：石膏灰"
         );
         assert_eq!(
             format(Locale::EnUs, "settings.ui_font_size", &[]),
@@ -2289,42 +2641,90 @@ mod tests {
         );
         for locale in Locale::ALL {
             assert!(has_key(locale, "settings.title"));
+            assert!(has_key(locale, "chat.workingPhase.thinking"));
+            assert!(has_key(locale, "composer.send"));
+            assert!(has_key(locale, "welcome.greeting"));
             assert!(!has_key(locale, "missing.key"));
+            assert!(extra_locales::is_initialized(locale));
         }
     }
 
     #[test]
+    fn native_names_and_zh_or_en_fallback_match_contract() {
+        assert_eq!(Locale::ALL.len(), 10);
+        assert_eq!(LocalePreference::ALL.len(), 11);
+        assert_eq!(Locale::ZhCn.native_name(), "中文简体");
+        assert_eq!(Locale::EnUs.native_name(), "English");
+        assert_eq!(Locale::JaJp.native_name(), "日本語");
+        assert_eq!(Locale::KoKr.native_name(), "한국어");
+        assert_eq!(Locale::EsEs.native_name(), "Español");
+        assert_eq!(Locale::PtBr.native_name(), "Português (Brasil)");
+        assert_eq!(Locale::RuRu.native_name(), "Русский");
+        assert_eq!(Locale::IdId.native_name(), "Bahasa Indonesia");
+        assert_eq!(Locale::HiIn.native_name(), "हिन्दी");
+        assert_eq!(Locale::TrTr.native_name(), "Türkçe");
+        assert_eq!(to_zh_or_en_locale(Locale::ZhCn), Locale::ZhCn);
+        for locale in Locale::ALL {
+            assert_eq!(Locale::from_key(locale.key()), Some(locale));
+            if locale != Locale::ZhCn {
+                assert_eq!(to_zh_or_en_locale(locale), Locale::EnUs);
+            }
+        }
+        assert_eq!(
+            LocalePreference::System.native_label(Locale::JaJp),
+            "システムデフォルト"
+        );
+        assert_eq!(LocalePreference::JaJp.native_label(Locale::ZhCn), "日本語");
+        assert_eq!(LocalePreference::JaJp.legacy_key(), "en-US");
+        assert_eq!(LocalePreference::ZhCn.legacy_key(), "zh-CN");
+        assert_eq!(LocalePreference::System.legacy_key(), "system");
+    }
+
+    #[test]
     fn locale_preferences_cycle_and_resolve() {
+        for pref in LocalePreference::ALL {
+            assert_eq!(LocalePreference::from_key(pref.key()), Some(pref));
+        }
         assert_eq!(
-            LocalePreference::from_key("system"),
-            Some(LocalePreference::System)
+            LocalePreference::from_key("ja-JP"),
+            Some(LocalePreference::JaJp)
         );
-        assert_eq!(
-            LocalePreference::from_key("zh-CN"),
-            Some(LocalePreference::ZhCn)
-        );
-        assert_eq!(
-            LocalePreference::from_key("en-US"),
-            Some(LocalePreference::EnUs)
-        );
-        assert_eq!(LocalePreference::from_key("ja-JP"), None);
-        assert_eq!(LocalePreference::System.next(), LocalePreference::ZhCn);
-        assert_eq!(LocalePreference::ZhCn.next(), LocalePreference::EnUs);
-        assert_eq!(LocalePreference::EnUs.next(), LocalePreference::System);
-        assert_eq!(LocalePreference::System.resolve(Locale::EnUs), Locale::EnUs);
+        assert_eq!(LocalePreference::from_key("pt-PT"), None);
+        let mut cursor = LocalePreference::System;
+        let mut visited = Vec::new();
+        for _ in 0..LocalePreference::ALL.len() {
+            visited.push(cursor);
+            cursor = cursor.next();
+        }
+        assert_eq!(cursor, LocalePreference::System);
+        assert_eq!(visited.as_slice(), LocalePreference::ALL.as_slice());
+        assert_eq!(LocalePreference::System.resolve(Locale::KoKr), Locale::KoKr);
         assert_eq!(LocalePreference::ZhCn.resolve(Locale::EnUs), Locale::ZhCn);
-        assert_eq!(
-            resolve_locale_from_language_tag(Some("zh_CN")),
-            Locale::ZhCn
-        );
-        assert_eq!(
-            resolve_locale_from_language_tag(Some("zh-Hant-TW")),
-            Locale::ZhCn
-        );
-        assert_eq!(
-            resolve_locale_from_language_tag(Some("en-GB")),
-            Locale::EnUs
-        );
-        assert_eq!(resolve_locale_from_language_tag(None), Locale::EnUs);
+
+        for (tag, expected) in [
+            (Some("zh_CN"), Locale::ZhCn),
+            (Some("zh-Hant-TW"), Locale::ZhCn),
+            (Some("en-GB"), Locale::EnUs),
+            (Some("ja-JP"), Locale::JaJp),
+            (Some("ko_KR"), Locale::KoKr),
+            (Some("es-MX"), Locale::EsEs),
+            (Some("pt"), Locale::PtBr),
+            (Some("pt-BR"), Locale::PtBr),
+            (Some("pt-Latn-BR"), Locale::PtBr),
+            (Some("pt-PT"), Locale::EnUs),
+            (Some("ru-RU"), Locale::RuRu),
+            (Some("id-ID"), Locale::IdId),
+            (Some("in-ID"), Locale::IdId),
+            (Some("hi-IN"), Locale::HiIn),
+            (Some("tr-TR"), Locale::TrTr),
+            (Some("fr-FR"), Locale::EnUs),
+            (None, Locale::EnUs),
+        ] {
+            assert_eq!(
+                resolve_locale_from_language_tag(tag),
+                expected,
+                "tag={tag:?}"
+            );
+        }
     }
 }

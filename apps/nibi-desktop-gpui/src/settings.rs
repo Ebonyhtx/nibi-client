@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use crate::i18n::{Locale, LocalePreference, system_locale};
+use crate::i18n::{Locale, LocalePreference, system_locale, to_zh_or_en_locale};
 
 const MAX_SETTINGS_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -405,46 +405,38 @@ fn parse_window_size(value: Option<&Value>) -> Option<WindowSizeSettings> {
 }
 
 /// 兼容旧字段 `locale`/`localePreference` 与新的 `uiLocale`/`uiLocalePreference`：
-/// 新字段仅在旧字段缺失或与降级值一致时采信；旧文件只有 `locale` 时视为显式语言偏好。
+/// 与 `packages/shared/src/locale.ts` 对齐——新字段仅在旧字段缺失或降级值等于旧字段时采信，
+/// 旧字段自身为新语言值（内部测试版本写入）时照常识别，下次写盘由 `update_locale` 迁移。
 fn parse_locale_fields(value: &Value) -> (Locale, LocalePreference) {
-    let legacy_locale = value["locale"].as_str().filter(|candidate| {
-        Locale::from_key(candidate).is_some() && matches!(*candidate, "zh-CN" | "en-US")
-    });
-    let ui_locale = value["uiLocale"]
-        .as_str()
-        .filter(|candidate| Locale::from_key(candidate).is_some());
-    let locale = match (ui_locale, legacy_locale) {
-        (Some(ui), Some(legacy)) if ui == legacy => Locale::from_key(ui).unwrap_or(Locale::ZhCn),
-        (Some(_), Some(legacy)) => Locale::from_key(legacy).unwrap_or(Locale::ZhCn),
-        (Some(ui), None) => Locale::from_key(ui).unwrap_or(Locale::ZhCn),
-        (None, Some(legacy)) => Locale::from_key(legacy).unwrap_or(Locale::ZhCn),
-        (None, None) => Locale::ZhCn,
+    let raw_legacy_locale = value.get("locale").filter(|candidate| !candidate.is_null());
+    let legacy_locale = raw_legacy_locale
+        .and_then(Value::as_str)
+        .and_then(Locale::from_key);
+    let ui_locale = value["uiLocale"].as_str().and_then(Locale::from_key);
+    let locale = match (ui_locale, raw_legacy_locale, legacy_locale) {
+        (Some(ui), None, _) => ui,
+        (Some(ui), Some(_), Some(legacy)) if to_zh_or_en_locale(ui) == legacy => ui,
+        (_, _, Some(legacy)) => legacy,
+        _ => Locale::ZhCn,
     };
 
-    let legacy_pref = value["localePreference"]
-        .as_str()
-        .filter(|candidate| LocalePreference::from_key(candidate).is_some());
+    let raw_legacy_pref = value
+        .get("localePreference")
+        .filter(|candidate| !candidate.is_null());
+    let legacy_pref = raw_legacy_pref
+        .and_then(Value::as_str)
+        .and_then(LocalePreference::from_key);
     let ui_pref = value["uiLocalePreference"]
         .as_str()
-        .filter(|candidate| LocalePreference::from_key(candidate).is_some());
-    let preference = match (ui_pref, legacy_pref) {
-        (Some(ui), Some(legacy)) if ui == legacy => {
-            LocalePreference::from_key(ui).unwrap_or(LocalePreference::System)
-        }
-        (Some(_), Some(legacy)) => {
-            LocalePreference::from_key(legacy).unwrap_or(LocalePreference::System)
-        }
-        (Some(ui), None) => LocalePreference::from_key(ui).unwrap_or(LocalePreference::System),
-        (None, Some(legacy)) => {
-            LocalePreference::from_key(legacy).unwrap_or(LocalePreference::System)
-        }
-        (None, None) => {
+        .and_then(LocalePreference::from_key);
+    let preference = match (ui_pref, raw_legacy_pref, legacy_pref) {
+        (Some(ui), None, _) => ui,
+        (Some(ui), Some(_), Some(legacy)) if ui.legacy_key() == legacy.key() => ui,
+        (_, _, Some(legacy)) => legacy,
+        _ => {
             // 旧 setting.json 只有 locale 时保留为显式偏好，避免升级后误切到 system。
-            if value.get("locale").is_some() {
-                match locale {
-                    Locale::ZhCn => LocalePreference::ZhCn,
-                    Locale::EnUs => LocalePreference::EnUs,
-                }
+            if raw_legacy_locale.is_some() {
+                LocalePreference::from_locale(locale)
             } else {
                 LocalePreference::System
             }
@@ -489,14 +481,28 @@ pub fn update_fields(fields: &[(&str, Option<Value>)]) -> Result<bool, String> {
     })
 }
 
-/// 写回界面语言：同时保留旧字段与真实字段，兼容旧版本读取。
+/// 写回界面语言：旧字段只写 `zh-CN`/`en-US`/`system` 防止旧版 4.1 校验失败重置整份配置，
+/// 真实语种与偏好写入 `uiLocale`/`uiLocalePreference`。
 pub fn update_locale(preference: LocalePreference, resolved: Locale) -> Result<bool, String> {
-    update_fields(&[
-        ("locale", Some(json!(resolved.key()))),
-        ("localePreference", Some(json!(preference.legacy_key()))),
-        ("uiLocale", Some(json!(resolved.key()))),
-        ("uiLocalePreference", Some(json!(preference.key()))),
-    ])
+    let path = config_path().ok_or_else(|| "找不到用户目录".to_owned())?;
+    update_locale_at(&path, preference, resolved)
+}
+
+fn update_locale_at(
+    path: &Path,
+    preference: LocalePreference,
+    resolved: Locale,
+) -> Result<bool, String> {
+    let legacy_locale = to_zh_or_en_locale(resolved).key();
+    let legacy_pref = preference.legacy_key();
+    update_if_changed_at(path, |root| {
+        let before = root.clone();
+        apply_field(root, "locale", Some(json!(legacy_locale)));
+        apply_field(root, "localePreference", Some(json!(legacy_pref)));
+        apply_field(root, "uiLocale", Some(json!(resolved.key())));
+        apply_field(root, "uiLocalePreference", Some(json!(preference.key())));
+        *root != before
+    })
 }
 
 pub fn update_terminal_font_family(font_family: Option<&str>) -> Result<bool, String> {
@@ -1024,6 +1030,42 @@ mod tests {
         }));
         assert_eq!(new_pref.locale_preference, LocalePreference::System);
 
+        // 降级兼容双写：ja-JP 降级值等于旧字段 en-US，因此采信真实语种 ja-JP。
+        let ja_dual = NativeSettings::from_value(&json!({
+            "locale": "en-US",
+            "localePreference": "en-US",
+            "uiLocale": "ja-JP",
+            "uiLocalePreference": "ja-JP"
+        }));
+        assert_eq!(ja_dual.locale, Locale::JaJp);
+        assert_eq!(ja_dual.locale_preference, LocalePreference::JaJp);
+
+        // 跟随系统解析出 pt-BR 时，旧字段为 en-US / system，新字段正常采信。
+        let system_pt = NativeSettings::from_value(&json!({
+            "locale": "en-US",
+            "localePreference": "system",
+            "uiLocale": "pt-BR",
+            "uiLocalePreference": "system"
+        }));
+        assert_eq!(system_pt.locale, Locale::PtBr);
+        assert_eq!(system_pt.locale_preference, LocalePreference::System);
+
+        // 旧字段缺失时直接采信新字段。
+        let ui_only = NativeSettings::from_value(&json!({
+            "uiLocale": "ko-KR",
+            "uiLocalePreference": "ko-KR"
+        }));
+        assert_eq!(ui_only.locale, Locale::KoKr);
+        assert_eq!(ui_only.locale_preference, LocalePreference::KoKr);
+
+        // 旧字段自身为新语言值（内部测试版写入）时照常识别。
+        let legacy_new_value = NativeSettings::from_value(&json!({
+            "locale": "ru-RU",
+            "localePreference": "ru-RU"
+        }));
+        assert_eq!(legacy_new_value.locale, Locale::RuRu);
+        assert_eq!(legacy_new_value.locale_preference, LocalePreference::RuRu);
+
         // 旧写入者改了旧字段，新字段降级后不一致：以旧字段为准。
         let legacy_wins = NativeSettings::from_value(&json!({
             "locale": "en-US",
@@ -1031,6 +1073,18 @@ mod tests {
         }));
         assert_eq!(legacy_wins.locale, Locale::EnUs);
         assert_eq!(legacy_wins.locale_preference, LocalePreference::EnUs);
+
+        let legacy_zh_wins_over_ja = NativeSettings::from_value(&json!({
+            "locale": "zh-CN",
+            "localePreference": "zh-CN",
+            "uiLocale": "ja-JP",
+            "uiLocalePreference": "ja-JP"
+        }));
+        assert_eq!(legacy_zh_wins_over_ja.locale, Locale::ZhCn);
+        assert_eq!(
+            legacy_zh_wins_over_ja.locale_preference,
+            LocalePreference::ZhCn
+        );
 
         assert_eq!(
             NativeSettings::from_value(&json!({})).locale_preference,
@@ -1102,19 +1156,38 @@ mod tests {
     fn locale_update_writes_both_legacy_and_ui_fields() {
         let path = temp_settings_path("locale");
         write_value(&path, &json!({"locale": "zh-CN", "keep": 1})).expect("seed");
-        update_if_changed_at(&path, |root| {
-            apply_field(root, "locale", Some(json!("en-US")));
-            apply_field(root, "localePreference", Some(json!("en-US")));
-            apply_field(root, "uiLocale", Some(json!("en-US")));
-            apply_field(root, "uiLocalePreference", Some(json!("en-US")));
-            true
-        })
-        .expect("update locale");
-        let parsed = NativeSettings::from_value(
-            &serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json"),
-        );
-        assert_eq!(parsed.locale, Locale::EnUs);
-        assert_eq!(parsed.locale_preference, LocalePreference::EnUs);
+        update_locale_at(&path, LocalePreference::JaJp, Locale::JaJp).expect("update ja-JP");
+        let raw: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(raw["locale"], "en-US");
+        assert_eq!(raw["localePreference"], "en-US");
+        assert_eq!(raw["uiLocale"], "ja-JP");
+        assert_eq!(raw["uiLocalePreference"], "ja-JP");
+        assert_eq!(raw["keep"], 1);
+        let parsed = NativeSettings::from_value(&raw);
+        assert_eq!(parsed.locale, Locale::JaJp);
+        assert_eq!(parsed.locale_preference, LocalePreference::JaJp);
+
+        // system 偏好下解析为 tr-TR：旧字段写 en-US / system，新字段保留 tr-TR / system。
+        update_locale_at(&path, LocalePreference::System, Locale::TrTr).expect("update system");
+        let raw_sys: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(raw_sys["locale"], "en-US");
+        assert_eq!(raw_sys["localePreference"], "system");
+        assert_eq!(raw_sys["uiLocale"], "tr-TR");
+        assert_eq!(raw_sys["uiLocalePreference"], "system");
+        let parsed_sys = NativeSettings::from_value(&raw_sys);
+        assert_eq!(parsed_sys.locale, Locale::TrTr);
+        assert_eq!(parsed_sys.locale_preference, LocalePreference::System);
+
+        // zh-CN 原样双写。
+        update_locale_at(&path, LocalePreference::ZhCn, Locale::ZhCn).expect("update zh-CN");
+        let raw_zh: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(raw_zh["locale"], "zh-CN");
+        assert_eq!(raw_zh["localePreference"], "zh-CN");
+        assert_eq!(raw_zh["uiLocale"], "zh-CN");
+        assert_eq!(raw_zh["uiLocalePreference"], "zh-CN");
         let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     }
 

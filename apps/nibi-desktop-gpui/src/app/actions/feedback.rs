@@ -632,10 +632,9 @@ impl NibiDesktopApp {
             return;
         };
         let model_context = self.feedback_model_context();
-        let locale = match self.locale {
-            crate::i18n::Locale::ZhCn => "zh-CN",
-            crate::i18n::Locale::EnUs => "en-US",
-        };
+        // feedback.rs::build_feedback_ticket_input 仅接受 zh-CN/en-US（其余会落到 zh-CN），
+        // 因此按 locale.ts 契约先用 to_zh_or_en_locale 映射，避免非中文语种被误标为中文工单。
+        let locale = crate::i18n::to_zh_or_en_locale(self.locale).key();
         let ticket_input = build_feedback_ticket_input(
             draft.title.as_deref(),
             &description,

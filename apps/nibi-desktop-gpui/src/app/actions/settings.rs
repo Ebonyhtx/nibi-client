@@ -300,10 +300,16 @@ impl NibiDesktopApp {
         }
     }
 
-    pub(in crate::app) fn cycle_theme_preference(&mut self, cx: &mut Context<Self>) {
-        let next = self.appearance.next_theme();
+    fn save_appearance_update(
+        &mut self,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&mut crate::appearance::AppearanceSettings),
+    ) {
         let mut updated = self.appearance.clone();
-        updated.theme = next;
+        update(&mut updated);
+        if updated == self.appearance {
+            return;
+        }
         match theme::save_appearance(&updated) {
             Ok(()) => {
                 self.appearance = updated;
@@ -318,52 +324,77 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
-    pub(in crate::app) fn cycle_ui_font_size(&mut self, cx: &mut Context<Self>) {
-        let next = self.appearance.next_ui_font_size();
-        let mut updated = self.appearance.clone();
-        updated.ui_font_size_px = next;
-        match theme::save_appearance(&updated) {
-            Ok(()) => {
-                self.appearance = updated;
-                self.status_notice = None;
-            }
-            Err(error) => {
-                self.status_notice =
-                    Some(self.trf("settings.save_theme_failed", &[("error", &error)]));
-            }
-        }
-        cx.notify();
+    pub(in crate::app) fn set_theme_preference(
+        &mut self,
+        pref: theme::ThemePreference,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_appearance_update(cx, |appearance| {
+            appearance.theme = pref;
+        });
     }
 
-    pub(in crate::app) fn cycle_code_font_size(&mut self, cx: &mut Context<Self>) {
-        let next = self.appearance.next_code_font_size();
-        let mut updated = self.appearance.clone();
-        updated.code_font_size_px = next;
-        match theme::save_appearance(&updated) {
-            Ok(()) => {
-                self.appearance = updated;
-                self.status_notice = None;
-            }
-            Err(error) => {
-                self.status_notice =
-                    Some(self.trf("settings.save_theme_failed", &[("error", &error)]));
-            }
-        }
-        cx.notify();
+    pub(in crate::app) fn cycle_theme_preference(&mut self, cx: &mut Context<Self>) {
+        self.set_theme_preference(self.appearance.next_theme(), cx);
     }
 
-    pub(in crate::app) fn cycle_locale_preference(&mut self, cx: &mut Context<Self>) {
-        let next = self.settings.locale_preference.next();
-        let resolved = next.resolve(crate::i18n::system_locale());
-        match settings::update_locale(next, resolved) {
+    pub(in crate::app) fn step_ui_font_size(&mut self, delta: i16, cx: &mut Context<Self>) {
+        self.save_appearance_update(cx, |appearance| {
+            let next = (i32::from(appearance.ui_font_size_px) + i32::from(delta)).clamp(
+                i32::from(crate::appearance::MIN_UI_FONT_SIZE_PX),
+                i32::from(crate::appearance::MAX_UI_FONT_SIZE_PX),
+            );
+            appearance.ui_font_size_px = next as u16;
+        });
+    }
+
+    pub(in crate::app) fn step_code_font_size(&mut self, delta: i16, cx: &mut Context<Self>) {
+        self.save_appearance_update(cx, |appearance| {
+            let next = (i32::from(appearance.code_font_size_px) + i32::from(delta)).clamp(
+                i32::from(crate::appearance::MIN_CODE_FONT_SIZE_PX),
+                i32::from(crate::appearance::MAX_CODE_FONT_SIZE_PX),
+            );
+            appearance.code_font_size_px = next as u16;
+        });
+    }
+
+    pub(in crate::app) fn toggle_high_contrast(&mut self, cx: &mut Context<Self>) {
+        self.save_appearance_update(cx, |appearance| {
+            appearance.high_contrast = !appearance.high_contrast;
+        });
+    }
+
+    pub(in crate::app) fn toggle_reduced_motion(&mut self, cx: &mut Context<Self>) {
+        self.save_appearance_update(cx, |appearance| {
+            appearance.reduced_motion = !appearance.reduced_motion;
+        });
+    }
+
+    pub(in crate::app) fn sync_tray_menu(&mut self) {
+        if let Some(tray) = self.tray.as_mut() {
+            tray.set_locale(self.locale);
+        }
+    }
+
+    pub(in crate::app) fn set_locale_preference(
+        &mut self,
+        pref: crate::i18n::LocalePreference,
+        cx: &mut Context<Self>,
+    ) {
+        let resolved = pref.resolve(crate::i18n::system_locale());
+        if self.settings.locale_preference == pref
+            && self.settings.locale == resolved
+            && self.locale == resolved
+        {
+            return;
+        }
+        match settings::update_locale(pref, resolved) {
             Ok(_) => {
-                self.settings.locale_preference = next;
+                self.settings.locale_preference = pref;
                 self.settings.locale = resolved;
                 self.locale = resolved;
                 self.status_notice = None;
-                if let Some(tray) = self.tray.as_mut() {
-                    tray.set_locale(self.locale);
-                }
+                self.sync_tray_menu();
                 self.sync_updater_markdown_views(cx);
                 self.refresh_application_menus(cx);
             }
@@ -554,9 +585,7 @@ impl NibiDesktopApp {
             self.settings_highlight = None;
             self.terminal_shell_options = settings::list_integrated_terminal_shell_options();
             self.data_base_dir_pending = None;
-            if let Some(tray) = self.tray.as_mut() {
-                tray.set_locale(self.locale);
-            }
+            self.sync_tray_menu();
             self.refresh_application_menus(cx);
             if self.settings_section == crate::settings_nav::SettingsSection::ComputerUse {
                 self.refresh_extensions(window, cx);

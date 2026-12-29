@@ -6,17 +6,15 @@ use crate::share::AccessMode;
 use gpui_kit::component::StyledExt as _;
 
 fn access_mode_label(mode: AccessMode, locale: crate::i18n::Locale) -> &'static str {
-    match (mode, locale) {
+    match (mode, crate::i18n::to_zh_or_en_locale(locale)) {
         (AccessMode::Private, crate::i18n::Locale::ZhCn) => "仅自己（登录后查看与导入）",
-        (AccessMode::Private, crate::i18n::Locale::EnUs) => "Private (signed-in only)",
+        (AccessMode::Private, _) => "Private (signed-in only)",
         (AccessMode::PublicReadonly, crate::i18n::Locale::ZhCn) => "公开只读（匿名可看，不可导入）",
-        (AccessMode::PublicReadonly, crate::i18n::Locale::EnUs) => "Public read-only (view only)",
+        (AccessMode::PublicReadonly, _) => "Public read-only (view only)",
         (AccessMode::PublicImportable, crate::i18n::Locale::ZhCn) => {
             "公开可导入（匿名可看，可在 NIBI 继续）"
         }
-        (AccessMode::PublicImportable, crate::i18n::Locale::EnUs) => {
-            "Public importable (continue in NIBI)"
-        }
+        (AccessMode::PublicImportable, _) => "Public importable (continue in NIBI)",
     }
 }
 

@@ -1160,4 +1160,38 @@ mod tests {
         let picked = windows_impl::parse_ico_best_image(&synthetic).expect("ico");
         assert_eq!(picked, &[3, 4, 5]);
     }
+
+    #[test]
+    fn tray_menu_localizes_across_all_ten_locales() {
+        for locale in Locale::ALL {
+            for production in [false, true] {
+                let entries = tray_menu_entries(locale, production);
+                assert!(!entries.is_empty());
+                for entry in entries {
+                    if let TrayMenuEntry::Item { label, .. } = entry {
+                        assert!(!label.trim().is_empty(), "{locale:?} empty tray label");
+                        assert!(
+                            !label.starts_with("tray.") && !label.starts_with("menu."),
+                            "{locale:?} leaked tray key {label}"
+                        );
+                    }
+                }
+            }
+        }
+        let ja = tray_menu_entries(Locale::JaJp, true);
+        assert!(ja.iter().any(|entry| matches!(
+            entry,
+            TrayMenuEntry::Item {
+                label,
+                command: TrayCommand::Open
+            } if label == "NIBI を開く"
+        )));
+        assert!(ja.iter().any(|entry| matches!(
+            entry,
+            TrayMenuEntry::Item {
+                label,
+                command: TrayCommand::Quit
+            } if label == "終了"
+        )));
+    }
 }

@@ -242,7 +242,26 @@ impl NibiDesktopApp {
             || self.worktree_active_creation.is_some()
             || self.delete_confirm
             || self.delete_archived_confirm
+            || self.deletion_loading
+            || self.deletion_preview.is_some()
+            || self.deletion_error.is_some()
             || self.settings_menu_open
+            || self.session_actions_menu_open
+            || self.workbench_menu_open
+            || self.composer_plus_menu_open
+            || self.provider_panel_open
+            || self.usage_panel_open
+            || self.debug_panel_open
+            || self.plans_panel_open
+            || self.resource_panel_open
+            || self.context_panel_open
+            || self.account_panel_open
+            || self.subagent_panel_open
+            || self.attachment_panel_open
+            || self.storage_panel_open
+            || self.artifact_panel_open
+            || self.workflow_panel_open
+            || self.projects_panel_open
             || self.model_menu_open
             || self.workspace_menu_open
             || self.worktree_ref_menu_open
@@ -265,7 +284,14 @@ impl NibiDesktopApp {
     pub(in crate::app) fn sync_browser_host_layout(&mut self, window: &Window) {
         let (geometry, layout) = self.browser_webview_viewport_layout(window);
         let rect = geometry.webview_rect(&layout);
-        let should_show = self.browser_webview_should_show();
+        // 窄屏（< 960px）检查器以全屏遮罩抽屉覆盖主区，需一并隐藏子 HWND 防止 airspace 穿透。
+        let narrow_inspector_open = crate::app::render::is_narrow_inspector_drawer_open(
+            f32::from(window.viewport_size().width),
+            self.file_panel_open,
+            self.git_panel_open,
+            self.changes_panel_open,
+        );
+        let should_show = self.browser_webview_should_show() && !narrow_inspector_open;
         let active_id = self.browser_active_tab_id.clone();
         let host = &mut self.browser_host;
         for tab in &self.browser_tabs {

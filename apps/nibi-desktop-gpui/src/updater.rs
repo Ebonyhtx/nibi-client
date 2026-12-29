@@ -550,9 +550,9 @@ pub fn format_release_date_utc(raw: Option<&str>, locale: Locale) -> Option<Stri
     let Some((year, month, day)) = parse_iso8601_utc_date(trimmed) else {
         return Some(trimmed.to_owned());
     };
-    match locale {
+    match crate::i18n::to_zh_or_en_locale(locale) {
         Locale::ZhCn => Some(format!("{year}年{month}月{day}日")),
-        Locale::EnUs => {
+        _ => {
             let month_name = match month {
                 1 => "January",
                 2 => "February",

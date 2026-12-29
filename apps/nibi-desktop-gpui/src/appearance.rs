@@ -23,6 +23,8 @@ pub struct AppearanceSettings {
     pub theme: ThemePreference,
     pub ui_font_size_px: u16,
     pub code_font_size_px: u16,
+    pub high_contrast: bool,
+    pub reduced_motion: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -31,6 +33,8 @@ impl Default for AppearanceSettings {
             theme: ThemePreference::Light,
             ui_font_size_px: DEFAULT_UI_FONT_SIZE_PX,
             code_font_size_px: DEFAULT_CODE_FONT_SIZE_PX,
+            high_contrast: false,
+            reduced_motion: false,
         }
     }
 }
@@ -57,6 +61,8 @@ impl AppearanceSettings {
                 MAX_CODE_FONT_SIZE_PX,
                 DEFAULT_CODE_FONT_SIZE_PX,
             ),
+            high_contrast: value["highContrast"].as_bool().unwrap_or(false),
+            reduced_motion: value["reducedMotion"].as_bool().unwrap_or(false),
         }
     }
 
@@ -64,6 +70,7 @@ impl AppearanceSettings {
         f32::from(self.ui_font_size_px) / f32::from(DEFAULT_UI_FONT_SIZE_PX)
     }
 
+    #[cfg(test)]
     pub fn next_ui_font_size(&self) -> u16 {
         match self.ui_font_size_px {
             12 => 13,
@@ -76,6 +83,7 @@ impl AppearanceSettings {
         }
     }
 
+    #[cfg(test)]
     pub fn next_code_font_size(&self) -> u16 {
         match self.code_font_size_px {
             12 => 13,
@@ -145,6 +153,8 @@ fn apply_appearance(root: &mut Value, settings: &AppearanceSettings) {
     root["theme"] = json!(settings.theme.key());
     root["uiFontSizePx"] = json!(settings.ui_font_size_px);
     root["codeFontSizePx"] = json!(settings.code_font_size_px);
+    root["highContrast"] = json!(settings.high_contrast);
+    root["reducedMotion"] = json!(settings.reduced_motion);
     if let Some(map) = root.as_object_mut() {
         // 旧外观文件把代码字号放在 codePreview 对象里；保持两份同步，避免旧读取方漂移。
         let code_preview = map
@@ -183,15 +193,21 @@ mod tests {
         assert_eq!(defaults.theme, ThemePreference::Light);
         assert_eq!(defaults.ui_font_size_px, 14);
         assert_eq!(defaults.code_font_size_px, 12);
+        assert!(!defaults.high_contrast);
+        assert!(!defaults.reduced_motion);
 
         let system = AppearanceSettings::from_value(&json!({
             "theme": "system",
             "uiFontSizePx": 99,
-            "codePreview": {"fontSizePx": 1}
+            "codePreview": {"fontSizePx": 1},
+            "highContrast": true,
+            "reducedMotion": true
         }));
         assert_eq!(system.theme, ThemePreference::System);
         assert_eq!(system.ui_font_size_px, 20);
         assert_eq!(system.code_font_size_px, 12);
+        assert!(system.high_contrast);
+        assert!(system.reduced_motion);
 
         let legacy = AppearanceSettings::from_value(&json!({
             "theme": "nibi-obsidian",
@@ -243,6 +259,8 @@ mod tests {
             theme: ThemePreference::System,
             ui_font_size_px: 18,
             code_font_size_px: 15,
+            high_contrast: true,
+            reduced_motion: true,
         };
         save_appearance_to(&path, &settings).expect("save");
         let loaded = load_appearance_from(&path);
@@ -253,6 +271,8 @@ mod tests {
         assert_eq!(raw["codePreview"]["showLineNumbers"], false);
         assert_eq!(raw["codePreview"]["fontSizePx"], 15);
         assert_eq!(raw["theme"], "system");
+        assert_eq!(raw["highContrast"], true);
+        assert_eq!(raw["reducedMotion"], true);
         let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     }
 }

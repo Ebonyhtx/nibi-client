@@ -9,15 +9,146 @@ use crate::i18n::{format as i18n_format, t};
 use crate::settings_nav::{
     self, SettingsPlatform, SettingsSearchEntry, SettingsSection, SettingsSectionGroup,
 };
+use gpui_kit::base::{Radio, RadioGroup, Switch};
 use gpui_kit::component::StyledExt as _;
+
+const THEME_GALLERY_PREFERENCES: [theme::ThemePreference; 5] = [
+    theme::ThemePreference::System,
+    theme::ThemePreference::Light,
+    theme::ThemePreference::Mist,
+    theme::ThemePreference::Dark,
+    theme::ThemePreference::Obsidian,
+];
+
+fn theme_desc_key(pref: theme::ThemePreference) -> &'static str {
+    match pref {
+        theme::ThemePreference::System => "settings.theme.system.desc",
+        theme::ThemePreference::Light => "settings.theme.light.desc",
+        theme::ThemePreference::Mist => "settings.theme.mist.desc",
+        theme::ThemePreference::Dark => "settings.theme.dark.desc",
+        theme::ThemePreference::Obsidian => "settings.theme.obsidian.desc",
+    }
+}
+
+fn render_swatch_half(surface: theme::ThemeSwatchSurface, compact: bool) -> AnyElement {
+    h_flex()
+        .flex_1()
+        .h_full()
+        .min_w_0()
+        .bg(rgb(surface.paper))
+        .child(
+            v_flex()
+                .w(px(if compact { 16. } else { 24. }))
+                .h_full()
+                .flex_shrink_0()
+                .bg(rgb(surface.sidebar))
+                .p_1()
+                .gap_1()
+                .child(
+                    div()
+                        .h(px(3.))
+                        .w_full()
+                        .rounded(px(2.))
+                        .bg(rgb(surface.ink))
+                        .opacity(0.45),
+                )
+                .child(
+                    div()
+                        .h(px(3.))
+                        .w(px(if compact { 8. } else { 12. }))
+                        .rounded(px(2.))
+                        .bg(rgb(surface.ink))
+                        .opacity(0.28),
+                ),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .p_1()
+                .gap_1()
+                .justify_between()
+                .child(
+                    v_flex()
+                        .p_1()
+                        .gap_1()
+                        .rounded(px(4.))
+                        .bg(rgb(surface.card))
+                        .child(
+                            div()
+                                .h(px(3.))
+                                .w_full()
+                                .rounded(px(2.))
+                                .bg(rgb(surface.ink))
+                                .opacity(0.75),
+                        )
+                        .child(
+                            div()
+                                .h(px(3.))
+                                .w(px(if compact { 12. } else { 20. }))
+                                .rounded(px(2.))
+                                .bg(rgb(surface.ink))
+                                .opacity(0.35),
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(5.))
+                        .w(px(if compact { 14. } else { 22. }))
+                        .rounded(px(3.))
+                        .bg(rgb(surface.accent)),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_theme_swatch_preview(
+    pref: theme::ThemePreference,
+    palette: &theme::Palette,
+) -> AnyElement {
+    let meta = pref.swatch_meta();
+    let light = theme::ThemeSwatchSurface {
+        paper: meta.paper,
+        sidebar: meta.sidebar,
+        card: meta.card,
+        accent: meta.accent,
+        ink: meta.ink,
+    };
+    let mut frame = h_flex()
+        .w_full()
+        .h(px(48.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .overflow_hidden();
+    if let Some(dark) = meta.split_dark {
+        frame = frame
+            .child(render_swatch_half(light, true))
+            .child(
+                div()
+                    .w(px(1.))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rgb(palette.border_strong)),
+            )
+            .child(render_swatch_half(dark, true));
+    } else {
+        frame = frame.child(render_swatch_half(light, false));
+    }
+    frame.into_any_element()
+}
 
 impl NibiDesktopApp {
     pub(in crate::app) fn render_settings_panel(
         &self,
-        palette: theme::Palette,
+        _palette: theme::Palette,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let palette = self
+            .theme
+            .palette_with_contrast(self.appearance.high_contrast);
         let locale = self.locale;
         let query = self.settings_search_input.read(cx).value();
         let searching = !query.trim().is_empty();
@@ -563,7 +694,7 @@ impl NibiDesktopApp {
                     "embeddedBrowserSitePermissions",
                     self.tr("settings.browser.site_permissions").to_owned(),
                     Some(format!(
-                        "{}：{}",
+                        "{} · {}",
                         self.tr("settings.browser.site_permissions_count"),
                         permission_count
                     )),
@@ -600,6 +731,132 @@ impl NibiDesktopApp {
             .into_any_element()
     }
 
+    fn render_locale_selector(&self, palette: &theme::Palette) -> AnyElement {
+        let locale = self.locale;
+        let highlighted = self.settings_highlight.as_deref() == Some("general.locale");
+        let current_label = i18n_format(
+            locale,
+            "settings.locale_label",
+            &[(
+                "value",
+                self.settings.locale_preference.native_label(locale),
+            )],
+        );
+        let mut group = RadioGroup::new("setting-locale-gallery")
+            .axis(Axis::Horizontal)
+            .aria_label(self.tr("settings.locale"))
+            .flex()
+            .flex_wrap()
+            .gap_1();
+        for (index, pref) in crate::i18n::LocalePreference::ALL.into_iter().enumerate() {
+            let selected = self.settings.locale_preference == pref;
+            let native_label = pref.native_label(locale);
+            let weak = self.self_weak.clone();
+            let card = Radio::new(format!("setting-locale-{}", pref.key()))
+                .checked(selected)
+                .set_position(index + 1, crate::i18n::LocalePreference::ALL.len())
+                .accessibility_label(native_label)
+                .cursor_pointer()
+                .px_2()
+                .py_1()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(if selected {
+                    palette.primary
+                } else {
+                    palette.border
+                }))
+                .bg(rgb(if selected {
+                    palette.selected
+                } else {
+                    palette.card
+                }))
+                .on_change(move |next, _, _, cx| {
+                    if next && let Some(entity) = weak.upgrade() {
+                        entity.update(cx, |this, cx| {
+                            this.set_locale_preference(pref, cx);
+                        });
+                    }
+                })
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .when(selected, |row| {
+                            row.child(
+                                div()
+                                    .font_bold()
+                                    .text_size(ui_px(11.))
+                                    .text_color(rgb(palette.primary))
+                                    .child("✓"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_size(ui_px(12.))
+                                .text_color(rgb(palette.ink))
+                                .child(native_label),
+                        ),
+                );
+            group = group.child(card);
+        }
+        v_flex()
+            .id("settings-row-general.locale")
+            .gap_2()
+            .p_2()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(if highlighted {
+                palette.brand
+            } else {
+                palette.border
+            }))
+            .bg(rgb(if highlighted {
+                palette.accent
+            } else {
+                palette.paper
+            }))
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(ui_px(12.))
+                                    .text_color(rgb(palette.ink))
+                                    .child(self.tr("settings.locale")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(ui_px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(self.tr("settings.localeDescription")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.surface))
+                            .text_size(ui_px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(current_label),
+                    ),
+            )
+            .child(group)
+            .into_any_element()
+    }
+
     fn render_settings_general(
         &self,
         palette: theme::Palette,
@@ -607,32 +864,7 @@ impl NibiDesktopApp {
     ) -> AnyElement {
         let locale = self.locale;
         let on_off = |enabled: bool| self.on_off(enabled);
-        let locale_pref_key = match self.settings.locale_preference {
-            crate::i18n::LocalePreference::System => "settings.locale.system",
-            crate::i18n::LocalePreference::ZhCn => "settings.locale.zh-CN",
-            crate::i18n::LocalePreference::EnUs => "settings.locale.en-US",
-        };
-        let locale_label = i18n_format(
-            locale,
-            "settings.locale_label",
-            &[("value", t(locale, locale_pref_key))],
-        );
-        let workspace_rows = vec![
-            self.settings_row(
-                &palette,
-                "general.locale",
-                self.tr("settings.locale").to_owned(),
-                Some(self.tr("settings.localeDescription").to_owned()),
-                Button::new("setting-locale-preference")
-                    .secondary()
-                    .compact()
-                    .label(locale_label)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cycle_locale_preference(cx);
-                    }))
-                    .into_any_element(),
-            ),
-        ];
+        let workspace_rows = vec![self.render_locale_selector(&palette)];
 
         let mut runtime_rows = vec![
             self.settings_row(
@@ -1133,6 +1365,292 @@ impl NibiDesktopApp {
             .into_any_element()
     }
 
+    fn render_theme_gallery(&self, palette: &theme::Palette) -> AnyElement {
+        let locale = self.locale;
+        let highlighted = self.settings_highlight.as_deref() == Some("appearance.theme");
+        let current_label = i18n_format(
+            locale,
+            "settings.theme.label",
+            &[("value", t(locale, self.appearance.theme.i18n_key()))],
+        );
+        let mut group = RadioGroup::new("setting-theme-gallery")
+            .axis(Axis::Horizontal)
+            .aria_label(self.tr("settings.themeMode"))
+            .flex()
+            .flex_wrap()
+            .gap_2();
+        for (index, pref) in THEME_GALLERY_PREFERENCES.into_iter().enumerate() {
+            let selected = self.appearance.theme == pref;
+            let name = t(locale, pref.i18n_key());
+            let desc = t(locale, theme_desc_key(pref));
+            let weak = self.self_weak.clone();
+            let card = Radio::new(format!("setting-theme-card-{}", pref.key()))
+                .checked(selected)
+                .set_position(index + 1, THEME_GALLERY_PREFERENCES.len())
+                .accessibility_label(format!("{name} — {desc}"))
+                .aria_description(desc)
+                .cursor_pointer()
+                .flex_1()
+                .min_w(px(148.))
+                .max_w(px(220.))
+                .rounded(px(10.))
+                .when(selected, |el| {
+                    el.border_2()
+                        .p(px(8.))
+                        .border_color(rgb(palette.primary))
+                        .bg(rgb(palette.selected))
+                })
+                .when(!selected, |el| {
+                    el.border_1()
+                        .p(px(9.))
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.card))
+                })
+                .on_change(move |next, _, _, cx| {
+                    if next && let Some(entity) = weak.upgrade() {
+                        entity.update(cx, |this, cx| {
+                            this.set_theme_preference(pref, cx);
+                        });
+                    }
+                })
+                .child(
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(render_theme_swatch_preview(pref, palette))
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .font_bold()
+                                                .text_size(ui_px(12.))
+                                                .text_color(rgb(palette.ink))
+                                                .child(name),
+                                        )
+                                        .child(if selected {
+                                            div()
+                                                .flex_none()
+                                                .px_1()
+                                                .rounded_full()
+                                                .bg(rgb(palette.primary))
+                                                .text_color(rgb(palette.primary_foreground))
+                                                .text_size(ui_px(10.))
+                                                .font_bold()
+                                                .child("✓")
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .flex_none()
+                                                .size(px(14.))
+                                                .rounded_full()
+                                                .border_1()
+                                                .border_color(rgb(palette.border_strong))
+                                                .into_any_element()
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(ui_px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(desc),
+                                ),
+                        ),
+                );
+            group = group.child(card);
+        }
+        v_flex()
+            .id("settings-row-appearance.theme")
+            .gap_2()
+            .p_2()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(if highlighted {
+                palette.brand
+            } else {
+                palette.border
+            }))
+            .bg(rgb(if highlighted {
+                palette.accent
+            } else {
+                palette.paper
+            }))
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(ui_px(12.))
+                                    .text_color(rgb(palette.ink))
+                                    .child(self.tr("settings.themeMode")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(ui_px(10.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(self.tr("settings.themeModeDescription")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.surface))
+                            .text_size(ui_px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(current_label),
+                    ),
+            )
+            .child(group)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_font_stepper(
+        &self,
+        palette: &theme::Palette,
+        dec_id: &'static str,
+        value_id: &'static str,
+        inc_id: &'static str,
+        group_label: &'static str,
+        value: u16,
+        min: u16,
+        max: u16,
+        cx: &mut Context<Self>,
+        on_step: impl Fn(&mut Self, i16, &mut Context<Self>) + Copy + 'static,
+    ) -> AnyElement {
+        h_flex()
+            .id(value_id)
+            .role(Role::Group)
+            .aria_label(group_label)
+            .gap_1()
+            .items_center()
+            .child(
+                Button::new(dec_id)
+                    .secondary()
+                    .compact()
+                    .label("−")
+                    .accessibility_label(self.tr("settings.font_decrease"))
+                    .disabled(value <= min)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        on_step(this, -1, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .min_w(px(56.))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .text_center()
+                    .text_size(ui_px(12.))
+                    .text_color(rgb(palette.ink))
+                    .child(format!("{value} px")),
+            )
+            .child(
+                Button::new(inc_id)
+                    .secondary()
+                    .compact()
+                    .label("+")
+                    .accessibility_label(self.tr("settings.font_increase"))
+                    .disabled(value >= max)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        on_step(this, 1, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_appearance_switch(
+        &self,
+        palette: &theme::Palette,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        on_toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let state_text = self.on_off(checked);
+        let weak = self.self_weak.clone();
+        Switch::new(id)
+            .checked(checked)
+            .accessibility_label(format!("{label}: {state_text}"))
+            .cursor_pointer()
+            .on_change(move |_, _, _, cx| {
+                if let Some(entity) = weak.upgrade() {
+                    entity.update(cx, |this, cx| {
+                        on_toggle(this, cx);
+                    });
+                }
+            })
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(if checked {
+                                palette.ink
+                            } else {
+                                palette.ink_subtle
+                            }))
+                            .child(state_text),
+                    )
+                    .child(
+                        h_flex()
+                            .w(px(36.))
+                            .h(px(20.))
+                            .p(px(2.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(if checked {
+                                palette.primary
+                            } else {
+                                palette.border_strong
+                            }))
+                            .bg(rgb(if checked {
+                                palette.primary
+                            } else {
+                                palette.surface
+                            }))
+                            .items_center()
+                            .when(checked, |track| track.justify_end())
+                            .when(!checked, |track| track.justify_start())
+                            .child(div().size(px(14.)).rounded_full().bg(rgb(if checked {
+                                palette.primary_foreground
+                            } else {
+                                palette.ink_subtle
+                            }))),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn render_settings_appearance(
         &self,
         palette: theme::Palette,
@@ -1140,99 +1658,113 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.locale;
-        let theme_label = i18n_format(
-            locale,
-            "settings.theme.label",
-            &[("value", t(locale, self.appearance.theme.i18n_key()))],
-        );
-        let ui_font_label = i18n_format(
-            locale,
-            "settings.ui_font_size",
-            &[("size", &self.appearance.ui_font_size_px.to_string())],
-        );
-        let code_font_label = i18n_format(
-            locale,
-            "settings.code_font_size",
-            &[("size", &self.appearance.code_font_size_px.to_string())],
-        );
         let zoom_label = crate::window_state::zoom_percent_label(self.zoom_level);
         let saved_size = crate::window_state::persistable_window_size(window.window_bounds());
         let size_label = format!("{} × {}", saved_size.width, saved_size.height);
 
         let appearance_rows = vec![
-            self.settings_row(
-                &palette,
-                "appearance.theme",
-                self.tr("settings.themeMode").to_owned(),
-                Some(self.tr("settings.themeModeDescription").to_owned()),
-                Button::new("setting-theme-preference")
-                    .secondary()
-                    .compact()
-                    .label(theme_label)
-                    .accessibility_label(self.tr("a11y.theme_toggle"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cycle_theme_preference(cx);
-                    }))
-                    .into_any_element(),
-            ),
+            self.render_theme_gallery(&palette),
             self.settings_row(
                 &palette,
                 "appearance.uiFontSize",
                 self.tr("settings.uiFontSize").to_owned(),
                 Some(self.tr("settings.uiFontSizeDescription").to_owned()),
-                Button::new("setting-ui-font-size")
-                    .secondary()
-                    .compact()
-                    .label(ui_font_label)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cycle_ui_font_size(cx);
-                    }))
-                    .into_any_element(),
+                self.render_font_stepper(
+                    &palette,
+                    "setting-ui-font-dec",
+                    "setting-ui-font-value",
+                    "setting-ui-font-inc",
+                    self.tr("settings.uiFontSize"),
+                    self.appearance.ui_font_size_px,
+                    crate::appearance::MIN_UI_FONT_SIZE_PX,
+                    crate::appearance::MAX_UI_FONT_SIZE_PX,
+                    cx,
+                    |this, delta, cx| this.step_ui_font_size(delta, cx),
+                ),
             ),
             self.settings_row(
                 &palette,
                 "appearance.codeFontSize",
                 self.tr("settings.fontSize").to_owned(),
                 Some(self.tr("settings.fontSizeDescription").to_owned()),
-                Button::new("setting-code-font-size")
-                    .secondary()
-                    .compact()
-                    .label(code_font_label)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cycle_code_font_size(cx);
-                    }))
-                    .into_any_element(),
+                self.render_font_stepper(
+                    &palette,
+                    "setting-code-font-dec",
+                    "setting-code-font-value",
+                    "setting-code-font-inc",
+                    self.tr("settings.fontSize"),
+                    self.appearance.code_font_size_px,
+                    crate::appearance::MIN_CODE_FONT_SIZE_PX,
+                    crate::appearance::MAX_CODE_FONT_SIZE_PX,
+                    cx,
+                    |this, delta, cx| this.step_code_font_size(delta, cx),
+                ),
+            ),
+            self.settings_row(
+                &palette,
+                "appearance.highContrast",
+                self.tr("settings.high_contrast").to_owned(),
+                Some(self.tr("settings.high_contrast_desc").to_owned()),
+                self.render_appearance_switch(
+                    &palette,
+                    "setting-high-contrast",
+                    self.tr("settings.high_contrast"),
+                    self.appearance.high_contrast,
+                    |this, cx| this.toggle_high_contrast(cx),
+                ),
+            ),
+            self.settings_row(
+                &palette,
+                "appearance.reducedMotion",
+                self.tr("settings.reduced_motion").to_owned(),
+                Some(self.tr("settings.reduced_motion_desc").to_owned()),
+                self.render_appearance_switch(
+                    &palette,
+                    "setting-reduced-motion",
+                    self.tr("settings.reduced_motion"),
+                    self.appearance.reduced_motion,
+                    |this, cx| this.toggle_reduced_motion(cx),
+                ),
             ),
         ];
 
         let zoom_control = h_flex()
-            .gap_2()
+            .id("setting-zoom-controls")
+            .role(Role::Group)
+            .aria_label(self.tr("settings.zoom_section"))
+            .gap_1()
             .items_center()
-            .child(
-                div()
-                    .text_size(ui_px(11.))
-                    .text_color(rgb(palette.ink_subtle))
-                    .child(i18n_format(
-                        locale,
-                        "settings.zoom",
-                        &[("zoom", zoom_label.as_str())],
-                    )),
-            )
             .child(
                 Button::new("setting-zoom-out")
                     .secondary()
                     .compact()
-                    .label(self.tr("settings.zoom_out"))
+                    .label("−")
+                    .accessibility_label(self.tr("settings.zoom_out"))
                     .disabled(self.zoom_level <= crate::window_state::ZOOM_MIN_LEVEL)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.zoom_out(cx);
                     })),
             )
             .child(
+                div()
+                    .min_w(px(56.))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.card))
+                    .text_center()
+                    .text_size(ui_px(12.))
+                    .text_color(rgb(palette.ink))
+                    .child(zoom_label),
+            )
+            .child(
                 Button::new("setting-zoom-in")
                     .secondary()
                     .compact()
-                    .label(self.tr("settings.zoom_in"))
+                    .label("+")
+                    .accessibility_label(self.tr("settings.zoom_in"))
                     .disabled(self.zoom_level >= crate::window_state::ZOOM_MAX_LEVEL)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.zoom_in(cx);

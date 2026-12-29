@@ -897,10 +897,10 @@ pub fn record_shortcut_binding(
     if input.is_held {
         return ShortcutRecordResult::Pending;
     }
-    if input.key.is_empty() || is_gpui_modifier_key(&input.key) {
+    if input.key.is_empty() || is_modifier_only_key(&input.key) {
         return ShortcutRecordResult::Pending;
     }
-    if input.key.eq_ignore_ascii_case("escape") || input.key.eq_ignore_ascii_case("backspace") {
+    if is_cancel_recording_key(&input.key) || input.key.eq_ignore_ascii_case("backspace") {
         return ShortcutRecordResult::InvalidKey;
     }
     let Some(key) = normalize_gpui_event_key(&input.key) else {
@@ -938,10 +938,52 @@ pub fn record_shortcut_binding(
     }
 }
 
+/// 录制态判断是否为取消键（Esc / Escape）。
+pub fn is_cancel_recording_key(key: &str) -> bool {
+    key.eq_ignore_ascii_case("escape") || key.eq_ignore_ascii_case("esc")
+}
+
+/// 录制态判断是否为纯修饰键；单独按下不得产生快捷键绑定。
+pub fn is_modifier_only_key(key: &str) -> bool {
+    is_gpui_modifier_key(key)
+}
+
 fn is_gpui_modifier_key(key: &str) -> bool {
     matches!(
         key.to_ascii_lowercase().as_str(),
-        "shift" | "control" | "alt" | "platform" | "function"
+        "shift"
+            | "shiftleft"
+            | "shiftright"
+            | "shift_l"
+            | "shift_r"
+            | "control"
+            | "controlleft"
+            | "controlright"
+            | "control_l"
+            | "control_r"
+            | "ctrl"
+            | "alt"
+            | "altleft"
+            | "altright"
+            | "alt_l"
+            | "alt_r"
+            | "altgr"
+            | "meta"
+            | "metaleft"
+            | "metaright"
+            | "meta_l"
+            | "meta_r"
+            | "super"
+            | "superleft"
+            | "superright"
+            | "super_l"
+            | "super_r"
+            | "platform"
+            | "command"
+            | "cmd"
+            | "option"
+            | "opt"
+            | "function"
     )
 }
 
@@ -1403,6 +1445,57 @@ mod tests {
             ),
             ShortcutRecordResult::InvalidKey
         );
+        assert_eq!(
+            record_shortcut_binding(
+                &input("esc", false, false, false, false),
+                ShortcutPlatform::Other
+            ),
+            ShortcutRecordResult::InvalidKey
+        );
+        assert!(is_cancel_recording_key("Escape"));
+        assert!(is_cancel_recording_key("esc"));
+        assert!(!is_cancel_recording_key("k"));
+
+        // 所有纯修饰键（含左右键与 Meta/Super/Command/Option）单独按下不得产生绑定。
+        for key in [
+            "shift",
+            "ShiftLeft",
+            "Shift_R",
+            "control",
+            "ctrl",
+            "Control_L",
+            "alt",
+            "AltGr",
+            "alt_r",
+            "meta",
+            "MetaLeft",
+            "super",
+            "Super_R",
+            "platform",
+            "command",
+            "cmd",
+            "option",
+            "opt",
+            "function",
+        ] {
+            assert!(is_modifier_only_key(key), "{key} should be modifier-only");
+            assert_eq!(
+                record_shortcut_binding(
+                    &input(key, false, false, false, false),
+                    ShortcutPlatform::Other
+                ),
+                ShortcutRecordResult::Pending,
+                "{key} alone should remain Pending"
+            );
+            assert_eq!(
+                record_shortcut_binding(
+                    &input(key, true, true, true, true),
+                    ShortcutPlatform::Apple
+                ),
+                ShortcutRecordResult::Pending,
+                "{key} with modifier flags should remain Pending"
+            );
+        }
     }
 
     #[test]

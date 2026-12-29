@@ -616,4 +616,67 @@ mod tests {
         );
         assert_eq!(TaskNotificationStatus::FeedbackUpdate.sound(), None);
     }
+
+    #[test]
+    fn notifications_localize_across_all_ten_locales_with_fallback() {
+        for locale in Locale::ALL {
+            let mut previous = BTreeMap::new();
+            previous.insert("t1".to_owned(), snapshot("t1", "Build", "running"));
+            previous.insert("t2".to_owned(), snapshot("t2", "", "running"));
+            let terminal = collect_terminal_notifications(
+                &previous,
+                &[
+                    snapshot("t1", "Build", "completedSuccess"),
+                    snapshot("t2", "", "error"),
+                ],
+                locale,
+            );
+            assert_eq!(terminal.len(), 2);
+            for payload in &terminal {
+                assert!(
+                    payload.has_localized_copy(),
+                    "{locale:?} empty terminal notification"
+                );
+                assert!(
+                    !payload.title.starts_with("notification.")
+                        && !payload.body.starts_with("notification."),
+                    "{locale:?} leaked notification key: {payload:?}"
+                );
+            }
+
+            let mut tracker = PendingInteractionTracker::default();
+            tracker.collect_new("s1", "Build", &[], locale);
+            let pending = tracker.collect_new(
+                "s1",
+                "Build",
+                &[
+                    json!({"interactionId": "i1", "kind": "permission", "payload": {"kind": "permission"}}),
+                    json!({"interactionId": "i2", "payload": {"kind": "userInput", "prompt": ""}}),
+                    json!({"interactionId": "i3", "payload": {"kind": "userInput", "toolName": "ExitPlanMode"}}),
+                ],
+                locale,
+            );
+            assert_eq!(pending.len(), 3);
+            for payload in &pending {
+                assert!(
+                    payload.has_localized_copy(),
+                    "{locale:?} empty pending notification"
+                );
+                assert!(
+                    !payload.title.starts_with("notification.")
+                        && !payload.body.starts_with("notification."),
+                    "{locale:?} leaked pending notification key: {payload:?}"
+                );
+            }
+        }
+
+        let mut prev = BTreeMap::new();
+        prev.insert("j1".to_owned(), snapshot("j1", "Demo", "running"));
+        let ja = collect_terminal_notifications(
+            &prev,
+            &[snapshot("j1", "Demo", "completedSuccess")],
+            Locale::JaJp,
+        );
+        assert_eq!(ja[0].title, "タスク完了");
+    }
 }

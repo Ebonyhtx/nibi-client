@@ -75,9 +75,9 @@ pub fn resolve_force_update_download_url(endpoint_origin: &str, locale: Locale) 
     } else {
         origin
     };
-    match locale {
+    match crate::i18n::to_zh_or_en_locale(locale) {
         Locale::ZhCn => format!("{origin}/cn"),
-        Locale::EnUs => format!("{origin}/en"),
+        _ => format!("{origin}/en"),
     }
 }
 

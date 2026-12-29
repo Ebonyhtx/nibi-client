@@ -215,4 +215,41 @@ mod tests {
         let item = found.expect("dynamic update menu item present");
         assert!(item.is_disabled());
     }
+
+    #[test]
+    fn all_ten_locales_produce_localized_menu_labels_without_raw_keys() {
+        for locale in Locale::ALL {
+            let menus = build_application_menus(locale, 0, true, None);
+            assert!(!menus.is_empty(), "{locale:?} menus must not be empty");
+            for menu in &menus {
+                let menu_name = menu.name.as_ref();
+                assert!(!menu_name.trim().is_empty(), "{locale:?} empty menu name");
+                assert!(
+                    !menu_name.starts_with("menu."),
+                    "{locale:?} leaked menu key {menu_name}"
+                );
+                for item in &menu.items {
+                    let label = match item {
+                        MenuItem::Action { name, .. } => Some(name.as_ref()),
+                        MenuItem::Submenu(submenu) => Some(submenu.name.as_ref()),
+                        MenuItem::SystemMenu(submenu) => Some(submenu.name.as_ref()),
+                        MenuItem::Separator => None,
+                    };
+                    if let Some(text) = label {
+                        assert!(!text.trim().is_empty(), "{locale:?} empty item label");
+                        assert!(
+                            !text.starts_with("menu."),
+                            "{locale:?} leaked menu item key {text}"
+                        );
+                    }
+                }
+            }
+        }
+        let ja_names: Vec<String> = build_application_menus(Locale::JaJp, 0, true, None)
+            .into_iter()
+            .map(|menu| menu.name.to_string())
+            .collect();
+        assert!(ja_names.iter().any(|name| name == "ファイル"));
+        assert!(ja_names.iter().any(|name| name == "ヘルプ"));
+    }
 }

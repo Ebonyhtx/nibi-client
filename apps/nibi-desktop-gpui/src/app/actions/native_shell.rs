@@ -245,7 +245,8 @@ impl NibiDesktopApp {
                 self.status_notice = None;
             }
             Err(error) => {
-                self.status_notice = Some(format!("保存设置失败：{error}"));
+                self.status_notice =
+                    Some(self.trf("settings.save_settings_failed", &[("error", &error)]));
             }
         }
         cx.notify();
@@ -260,7 +261,8 @@ impl NibiDesktopApp {
                 self.reconcile_keep_awake(cx);
             }
             Err(error) => {
-                self.status_notice = Some(format!("保存设置失败：{error}"));
+                self.status_notice =
+                    Some(self.trf("settings.save_settings_failed", &[("error", &error)]));
             }
         }
         cx.notify();
@@ -278,7 +280,8 @@ impl NibiDesktopApp {
                 self.status_notice = None;
             }
             Err(error) => {
-                self.status_notice = Some(format!("保存设置失败：{error}"));
+                self.status_notice =
+                    Some(self.trf("settings.save_settings_failed", &[("error", &error)]));
             }
         }
         cx.notify();
@@ -292,7 +295,8 @@ impl NibiDesktopApp {
                 self.status_notice = None;
             }
             Err(error) => {
-                self.status_notice = Some(format!("保存设置失败：{error}"));
+                self.status_notice =
+                    Some(self.trf("settings.save_settings_failed", &[("error", &error)]));
             }
         }
         cx.notify();
@@ -691,19 +695,40 @@ impl NibiDesktopApp {
             return;
         };
         let keystroke = &event.keystroke;
-        if keystroke.key.eq_ignore_ascii_case("escape") {
-            self.shortcut_recording = None;
-            self.rebuild_shortcut_keymap(cx);
-            cx.notify();
-            cx.stop_propagation();
-            return;
-        }
-        if keystroke.key.eq_ignore_ascii_case("backspace") {
-            let command = recording.command;
-            self.shortcut_recording = None;
-            self.restore_shortcut_default(command, cx);
-            cx.stop_propagation();
-            return;
+        match classify_shortcut_recording_key(&keystroke.key) {
+            ShortcutRecordingKeyIntent::Cancel => {
+                self.shortcut_recording = None;
+                self.rebuild_shortcut_keymap(cx);
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+            ShortcutRecordingKeyIntent::RestoreDefault => {
+                let command = recording.command;
+                self.shortcut_recording = None;
+                self.restore_shortcut_default(command, cx);
+                cx.stop_propagation();
+                return;
+            }
+            ShortcutRecordingKeyIntent::WaitModifier => {
+                // 原因：纯修饰键按下时不得误录绑定或显示非法键错误；保持录制等待主键，并清理残留旧提示。
+                if recording.preview.is_some()
+                    || recording.error.is_some()
+                    || recording.conflict_binding.is_some()
+                {
+                    self.shortcut_recording = Some(ShortcutRecording {
+                        preview: None,
+                        error: None,
+                        conflict_binding: None,
+                        conflict_owner: None,
+                        ..recording
+                    });
+                    cx.notify();
+                }
+                cx.stop_propagation();
+                return;
+            }
+            ShortcutRecordingKeyIntent::Record => {}
         }
         let platform = shortcuts::current_platform();
         let input = ShortcutKeyInput::from_gpui(keystroke, event.is_held);
@@ -1384,5 +1409,97 @@ impl NibiDesktopApp {
                     .child(t(locale, "settings.shortcuts_hint")),
             );
         section.into_any_element()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShortcutRecordingKeyIntent {
+    Cancel,
+    RestoreDefault,
+    WaitModifier,
+    Record,
+}
+
+fn classify_shortcut_recording_key(key: &str) -> ShortcutRecordingKeyIntent {
+    if shortcuts::is_cancel_recording_key(key) {
+        ShortcutRecordingKeyIntent::Cancel
+    } else if key.eq_ignore_ascii_case("backspace") {
+        ShortcutRecordingKeyIntent::RestoreDefault
+    } else if shortcuts::is_modifier_only_key(key) {
+        ShortcutRecordingKeyIntent::WaitModifier
+    } else {
+        ShortcutRecordingKeyIntent::Record
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShortcutRecordingKeyIntent, classify_shortcut_recording_key};
+    use crate::shortcuts::{self, ShortcutKeyInput, ShortcutPlatform, ShortcutRecordResult};
+
+    #[test]
+    fn shortcut_recording_key_classifier_handles_cancel_restore_and_modifiers() {
+        for cancel in ["escape", "Escape", "esc", "ESC"] {
+            assert_eq!(
+                classify_shortcut_recording_key(cancel),
+                ShortcutRecordingKeyIntent::Cancel
+            );
+        }
+        assert_eq!(
+            classify_shortcut_recording_key("Backspace"),
+            ShortcutRecordingKeyIntent::RestoreDefault
+        );
+        for modifier in [
+            "Shift",
+            "ShiftLeft",
+            "ShiftRight",
+            "Ctrl",
+            "Control",
+            "ControlLeft",
+            "Alt",
+            "AltGr",
+            "Meta",
+            "Platform",
+            "Super",
+            "Function",
+        ] {
+            assert_eq!(
+                classify_shortcut_recording_key(modifier),
+                ShortcutRecordingKeyIntent::WaitModifier,
+                "{modifier} must stay in WaitModifier"
+            );
+            let result = shortcuts::record_shortcut_binding(
+                &ShortcutKeyInput {
+                    key: modifier.to_owned(),
+                    control: false,
+                    alt: false,
+                    shift: true,
+                    platform: false,
+                    function: false,
+                    is_held: false,
+                },
+                ShortcutPlatform::Other,
+            );
+            assert_eq!(result, ShortcutRecordResult::Pending);
+        }
+        assert_eq!(
+            classify_shortcut_recording_key("k"),
+            ShortcutRecordingKeyIntent::Record
+        );
+        assert_eq!(
+            shortcuts::record_shortcut_binding(
+                &ShortcutKeyInput {
+                    key: "k".to_owned(),
+                    control: true,
+                    alt: false,
+                    shift: false,
+                    platform: false,
+                    function: false,
+                    is_held: true,
+                },
+                ShortcutPlatform::Other,
+            ),
+            ShortcutRecordResult::Pending
+        );
     }
 }
