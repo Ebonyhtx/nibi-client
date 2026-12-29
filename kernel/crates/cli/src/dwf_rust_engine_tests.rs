@@ -287,6 +287,10 @@ fn make_engine(temp: &TempDir, models: Arc<dyn ModelDirectory>) -> (TaskScope, R
     (scope, engine)
 }
 
+// `dwf_rust_engine.rs` 先释放 `run.mutable` 并写入 `state.status`（如 `"completed"`），
+// 随后再异步调用 `shared.emit(&run, "run-settled", ...).await`（先落盘 journal，再推送 progress 事件）。
+// `wait_for_terminal` 只轮询状态快照，可能先于 `run-settled` 事件到达返回，
+// 因此在断言事件序列或重放 journal 中的 `run-settled` 前，必须先调用 `wait_for_event(&kernel, "run-settled")`。
 async fn wait_for_terminal(engine: &RustWorkflowEngine, run_id: &str) -> super::RunSnapshot {
     for _ in 0..400 {
         if let Some(snap) = engine.run_snapshot(run_id)
@@ -499,6 +503,8 @@ async fn executes_dag_respecting_concurrency_limit_and_emits_events() {
             .unwrap()
             .contains("joined ok:one-alpha")
     );
+    // `wait_for_terminal` 仅观察状态快照，先等待 `run-settled` 事件到达再快照 `kernel.events()`。
+    wait_for_event(&kernel, "run-settled").await;
     let types: Vec<String> = kernel.events().into_iter().map(|e| e.event_type).collect();
     for required in [
         "run-started",
@@ -1035,7 +1041,7 @@ async fn journal_redacts_secrets_and_ignores_truncated_tail_on_replay() {
             })
         }),
     );
-    engine.attach_kernel(kernel);
+    engine.attach_kernel(kernel.clone());
 
     let script = json!({
         "name": "secret-check",
@@ -1057,6 +1063,8 @@ async fn journal_redacts_secrets_and_ignores_truncated_tail_on_replay() {
         .unwrap();
     let run_id = engine.live_run_ids().unwrap().into_iter().next().unwrap();
     wait_for_terminal(&engine, &run_id).await;
+    // `emit` 先写入 journal 再推送事件；先等待 `run-settled` 事件确保终态记录已落盘。
+    wait_for_event(&kernel, "run-settled").await;
 
     let path = engine.journal_dir().join(format!("{run_id}.jsonl"));
     let raw_bytes = nibi_kernel_fs::read_optional(&path).await.unwrap().unwrap();
