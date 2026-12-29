@@ -828,6 +828,14 @@ fn serve_cwd() -> Result<PathBuf> {
     std::env::current_dir().context("reading the current directory")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "入口 crate 是唯一读取进程事实（current_exe）的位置（spec §4）"
+)]
+fn serve_current_exe() -> Option<PathBuf> {
+    std::env::current_exe().ok()
+}
+
 /// 可执行文件入口；`src/main.rs` 只转发到这里，cdylib 也复用同一套 lib。
 pub fn main_entry() -> ExitCode {
     // 内嵌的 rg：以工具的名字启动时直接跑它，不做 zcode 的任何初始化（embedded-search.md §3，F53）。
@@ -847,7 +855,8 @@ pub fn main_entry() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        if let Some(code) = serve::try_run(&args, &env, &cwd) {
+        let current_exe = serve_current_exe();
+        if let Some(code) = serve::try_run(&args, &env, &cwd, current_exe.as_deref()) {
             return code;
         }
     }

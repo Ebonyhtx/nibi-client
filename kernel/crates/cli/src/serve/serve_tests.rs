@@ -437,7 +437,7 @@ async fn loopback_http_auth_manifest_web_and_ws2_replay() {
         .await
         .unwrap();
     let addr = listener.local_addr().unwrap();
-    let replay = ReplayLog::new(4);
+    let replay = Arc::new(ReplayLog::new(4));
     let config = ServerConfig {
         version: "0.1.0".to_owned(),
         min_compatible_version: "0.1.0".to_owned(),
@@ -694,4 +694,397 @@ Sec-WebSocket-Version: 13\r\n\r\n";
         .await
         .unwrap()
         .unwrap();
+}
+
+#[test]
+fn daemon_worker_and_token_file_args_never_expose_secret_on_argv() {
+    let env = EnvSnapshot::default();
+    let cwd = PathBuf::from("/tmp/nibi-ws");
+    let uuids = RandomUuids;
+
+    // --daemon-worker + --token-file 可正常解析且不自动重造 token。
+    let parsed = parse(
+        &[
+            "start".into(),
+            "--host".into(),
+            "0.0.0.0".into(),
+            "--port".into(),
+            "0".into(),
+            "--daemon-worker".into(),
+            "--token-file".into(),
+            "/tmp/nibi-state/auth.token".into(),
+            "--web".into(),
+        ],
+        &env,
+        &cwd,
+        &uuids,
+    )
+    .unwrap();
+    assert!(parsed.daemon_worker);
+    assert!(!parsed.token_generated);
+    assert!(parsed.auth_token.is_none());
+    assert_eq!(
+        parsed.token_file,
+        Some(PathBuf::from("/tmp/nibi-state/auth.token"))
+    );
+
+    // --token-file 与 --token / --no-token 互斥。
+    assert!(
+        parse(
+            &[
+                "--token".into(),
+                "secret".into(),
+                "--token-file".into(),
+                "/tmp/t".into()
+            ],
+            &env,
+            &cwd,
+            &uuids,
+        )
+        .is_err()
+    );
+    assert!(
+        parse(
+            &["--no-token".into(), "--token-file".into(), "/tmp/t".into()],
+            &env,
+            &cwd,
+            &uuids,
+        )
+        .is_err()
+    );
+
+    // build_worker_args 必须剥离 --daemon，绝不含 --token 或明文秘钥，只传 --token-file。
+    let sup_args = parse(
+        &[
+            "start".into(),
+            "--daemon".into(),
+            "--token".into(),
+            "top-secret-never-argv".into(),
+            "--web".into(),
+        ],
+        &env,
+        &cwd,
+        &uuids,
+    )
+    .unwrap();
+    let worker_args = crate::serve::supervisor::build_worker_args(
+        &sup_args,
+        Some(std::path::Path::new("/tmp/nibi-state/auth.token")),
+    );
+    assert!(worker_args.contains(&"--daemon-worker".to_owned()));
+    assert!(!worker_args.contains(&"--daemon".to_owned()));
+    assert!(!worker_args.contains(&"--token".to_owned()));
+    assert!(worker_args.contains(&"--token-file".to_owned()));
+    assert!(
+        !worker_args
+            .iter()
+            .any(|item| item.contains("top-secret-never-argv"))
+    );
+}
+
+#[test]
+fn embedded_web_assets_wire_v4_rpc_and_keep_strict_csp() {
+    let html = web_assets::lookup("/").unwrap();
+    assert!(html.body.contains("btn-new-session"));
+    assert!(html.body.contains("session-list"));
+    assert!(!html.body.contains("<style"));
+    assert!(!html.body.contains("<script>"));
+
+    let js = web_assets::lookup("/assets/app.js").unwrap();
+    assert!(!js.body.contains("innerHTML"));
+    assert!(!js.body.contains("outerHTML"));
+    assert!(!js.body.contains("insertAdjacentHTML"));
+    for required in [
+        "runtime/capabilities",
+        "session/list",
+        "session/create",
+        "session/messages",
+        "session/send",
+        "v4/conversation/subscribe",
+        "v4/command",
+        "crc32Ieee",
+        "msg.replayedCount === 0",
+        "ALLOWED_THEMES",
+    ] {
+        assert!(js.body.contains(required), "missing JS token {required}");
+    }
+}
+
+#[test]
+fn kernel_bridge_redact_json_value_scrubs_secrets_preserving_structure() {
+    let raw = json!({
+        "ok": true,
+        "count": 3,
+        "nested": {
+            "header": "Authorization: Bearer super_secret_token_value_123456",
+            "safe": "hello world"
+        },
+        "items": ["sk-abcdefghijklmnopqrstuvwxyz123456"]
+    });
+    let redacted = crate::serve::kernel_bridge::redact_json_value(raw);
+    assert_eq!(redacted["ok"], true);
+    assert_eq!(redacted["count"], 3);
+    assert_eq!(redacted["nested"]["safe"], "hello world");
+    let serialized = redacted.to_string();
+    assert!(!serialized.contains("super_secret_token_value_123456"));
+    assert!(!serialized.contains("sk-abcdefghijklmnopqrstuvwxyz123456"));
+}
+
+#[tokio::test]
+async fn live_kernel_rpc_dispatcher_round_trip_and_replay_events() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().join("ws");
+    let storage = tmp.path().join("storage");
+    let home = tmp.path().join("home");
+    nibi_kernel_fs::create_dir_all(&workspace).await.unwrap();
+    nibi_kernel_fs::create_dir_all(&storage).await.unwrap();
+    nibi_kernel_fs::create_dir_all(&home).await.unwrap();
+
+    let env = EnvSnapshot::from(vec![
+        ("HOME".to_owned(), home.to_string_lossy().into_owned()),
+        (
+            "USERPROFILE".to_owned(),
+            home.to_string_lossy().into_owned(),
+        ),
+        (
+            "NIBI_STORAGE_DIR".to_owned(),
+            storage.to_string_lossy().into_owned(),
+        ),
+        (
+            "NIBI_SESSION_DB_PATH".to_owned(),
+            storage
+                .join("sessions.sqlite")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    ]);
+
+    let replay = Arc::new(ReplayLog::with_epoch("ep_live_1".to_owned(), 64));
+    let bridge = crate::serve::kernel_bridge::LiveKernelRpcDispatcher::start(
+        &workspace,
+        &env,
+        replay.clone(),
+    )
+    .await
+    .unwrap();
+
+    // 1. 真实内核 runtime/capabilities 往返。
+    let caps = bridge
+        .dispatch("runtime/capabilities", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(caps["independentPlanState"], true);
+    assert_eq!(caps["historyFirst"], true);
+
+    // 2. 真实内核 session/list（自动绑定服务 workspace）。
+    let listed = bridge.dispatch("session/list", json!({})).await.unwrap();
+    assert!(listed["sessions"].is_array());
+
+    // 3. 越界 workspacePath 与未白名单方法必须 fail-closed 拒绝。
+    let outside = bridge
+        .dispatch(
+            "session/list",
+            json!({ "workspace": { "workspacePath": "/etc", "workspaceKey": "/etc" } }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(outside.http_status, 403);
+
+    let unallowed = bridge
+        .dispatch("evil/unknownMethod", json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(unallowed.code, -32601);
+
+    // 4. 创建会话并订阅 conversation/<id>，验证内核通知经 ReplayLog::publish 实时落入缓冲。
+    let mut rx = replay.subscribe();
+    let ws_str = workspace.to_string_lossy().into_owned();
+    let created = bridge
+        .dispatch(
+            "session/create",
+            json!({
+                "workspace": { "workspacePath": ws_str, "workspaceKey": ws_str },
+                "persistence": "immediate"
+            }),
+        )
+        .await
+        .unwrap();
+    let session_id = created["session"]["sessionId"]
+        .as_str()
+        .or_else(|| created["projection"]["sessionId"].as_str())
+        .expect("session/create should return session.sessionId")
+        .to_owned();
+
+    let sub = bridge
+        .dispatch(
+            "v4/conversation/subscribe",
+            json!({
+                "topic": format!("conversation/{session_id}"),
+                "connectionId": "conn_test",
+                "clientMode": "web-remote-replayable"
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(sub["ack"]["subscriptionId"].is_string());
+
+    let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("should receive live kernel notification in ReplayLog")
+        .unwrap();
+    assert!(ev.seq >= 1);
+    assert!(!ev.kind.is_empty());
+
+    let (_, latest_seq) = replay.epoch_and_latest();
+    assert!(latest_seq >= 1);
+
+    bridge.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn daemon_supervisor_recovers_exhausts_budget_and_honors_stop_request() {
+    use crate::serve::supervisor::{SupervisorPolicy, supervise_command};
+
+    fn fast_backoff(delay_ms: u64) -> Duration {
+        Duration::from_millis((delay_ms / 100).max(10))
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = tmp.path().join("state");
+    let count_file = tmp.path().join("count.txt");
+    let env = EnvSnapshot::default();
+    let parsed = parse(
+        &[
+            "start".into(),
+            "--daemon".into(),
+            "--workspace".into(),
+            tmp.path().to_string_lossy().into_owned(),
+            "--state-dir".into(),
+            state_dir.to_string_lossy().into_owned(),
+        ],
+        &env,
+        tmp.path(),
+        &RandomUuids,
+    )
+    .unwrap();
+    let clock = test_clock();
+    let fast_policy = SupervisorPolicy {
+        grace_timeout: Duration::from_secs(2),
+        kill_timeout: Duration::from_secs(2),
+        backoff_scale: fast_backoff,
+    };
+
+    // 场景 A：子进程持续非零退出并打印含 token 的 stderr，验证 CrashBudget 耗尽后落为 Failed 且 reason 已脱敏。
+    let crash_script = format!(
+        "echo Bearer sk-crashsecret1234567890abcdef >&2; n=$(cat \"{}\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"{}\"; exit 7",
+        count_file.display(),
+        count_file.display()
+    );
+    let code = supervise_command(
+        std::path::Path::new("/bin/sh"),
+        &["-c".to_owned(), crash_script],
+        &parsed,
+        "0.1.0",
+        clock.clone(),
+        CancellationToken::new(),
+        fast_policy,
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 1);
+    let final_status = read_status(&state_dir, "0.1.0", clock.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(final_status.state, LifecycleState::Failed);
+    assert_eq!(final_status.generation, 6);
+    assert!(final_status.crash_budget.exhausted);
+    let reason = final_status.last_exit_reason.unwrap_or_default();
+    assert!(reason.contains("status 7"));
+    assert!(!reason.contains("sk-crashsecret1234567890abcdef"));
+    let count_bytes = nibi_kernel_fs::read_optional(&count_file)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&count_bytes).trim(), "6");
+
+    // 场景 B：子进程前 1 次崩溃后恢复，收到 stop.request 后优雅退出且不触发重启。
+    let state_dir_b = tmp.path().join("state-b");
+    let count_file_b = tmp.path().join("count-b.txt");
+    let parsed_b = parse(
+        &[
+            "start".into(),
+            "--daemon".into(),
+            "--workspace".into(),
+            tmp.path().to_string_lossy().into_owned(),
+            "--state-dir".into(),
+            state_dir_b.to_string_lossy().into_owned(),
+        ],
+        &env,
+        tmp.path(),
+        &RandomUuids,
+    )
+    .unwrap();
+    let stop_file = crate::serve::supervisor::stop_request_path(&state_dir_b);
+    let recover_script = format!(
+        "n=$(cat \"{}\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"{}\"; if [ \"$n\" -eq 1 ]; then exit 2; fi; while [ ! -f \"{}\" ]; do sleep 0.05; done; exit 0",
+        count_file_b.display(),
+        count_file_b.display(),
+        stop_file.display()
+    );
+    let sup_state_dir = state_dir_b.clone();
+    let sup_clock = clock.clone();
+    let sup_task = tokio::spawn(async move {
+        supervise_command(
+            std::path::Path::new("/bin/sh"),
+            &["-c".to_owned(), recover_script],
+            &parsed_b,
+            "0.1.0",
+            sup_clock,
+            CancellationToken::new(),
+            fast_policy,
+        )
+        .await
+        .unwrap()
+    });
+
+    // 等待第 2 代 worker 启动（验证 Recovering -> generation == 2 发生）。
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(bytes) = nibi_kernel_fs::read_optional(&count_file_b).await.unwrap()
+            && String::from_utf8_lossy(&bytes).trim() == "2"
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "worker did not respawn"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // 写入 stop.request，验证监督进程干净停止且不进入第 3 代。
+    nibi_kernel_fs::atomic_write(
+        &stop_file,
+        b"stop:test\n",
+        nibi_kernel_fs::WriteOptions {
+            mode: nibi_kernel_fs::FileMode::Private,
+            temp_name: nibi_kernel_fs::TempName::Hidden,
+            parent: nibi_kernel_fs::ParentDir::Create,
+            rename_retry: nibi_kernel_fs::NODE_RENAME_RETRY,
+        },
+    )
+    .await
+    .unwrap();
+    let stop_code = tokio::time::timeout(Duration::from_secs(5), sup_task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stop_code, 0);
+    let stopped_status = read_status(&sup_state_dir, "0.1.0", clock.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(stopped_status.state, LifecycleState::Stopped);
+    assert_eq!(stopped_status.generation, 2);
+    assert!(!nibi_kernel_fs::exists(&stop_file).await);
 }

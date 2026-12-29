@@ -6,6 +6,7 @@
 
 pub(crate) mod args;
 pub(crate) mod http_ws;
+pub(crate) mod kernel_bridge;
 pub(crate) mod protocol;
 pub(crate) mod supervisor;
 pub(crate) mod web_assets;
@@ -28,21 +29,28 @@ use tokio_util::sync::CancellationToken;
 
 use crate::output::{eprint_line, print_line};
 use crate::serve::args::{ServeAction, ServeArgs};
+use crate::serve::kernel_bridge::LiveKernelRpcDispatcher;
 use crate::serve::protocol::{
     DEFAULT_REPLAY_CAPACITY, ReplayLog, RpcDispatcher, ServerConfig, ServerState as ProtocolState,
-    UnavailableRpcDispatcher, source_server_manifest,
+    source_server_manifest,
 };
 use crate::serve::supervisor::{
-    CrashBudget, LifecycleState, PersistedStatus, SERVER_STOP_WAIT_TIMEOUT_MS, clear_stop_request,
-    has_stop_request, persist_generated_token, persist_status, read_status,
-    render_service_template, request_stop,
+    CrashBudget, LifecycleState, PersistedStatus, SERVER_STOP_WAIT_TIMEOUT_MS, WorkerStatus,
+    clear_stop_request, has_stop_request, load_token_file, persist_generated_token, persist_status,
+    persist_worker_status, read_status, remove_worker_status, render_service_template,
+    request_stop, run_daemon_supervisor,
 };
 
 /// 当前二进制产品版本号（对齐 `Cargo.toml` package version）。
 pub(crate) const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 若 `raw_args` 以 `serve` 开头则接管执行，否则返回 `None` 交给既有 CLI 路由。
-pub(crate) fn try_run(raw_args: &[String], env: &EnvSnapshot, cwd: &Path) -> Option<ExitCode> {
+pub(crate) fn try_run(
+    raw_args: &[String],
+    env: &EnvSnapshot,
+    cwd: &Path,
+    current_exe: Option<&Path>,
+) -> Option<ExitCode> {
     if raw_args.first().map(String::as_str) != Some("serve") {
         return None;
     }
@@ -65,12 +73,7 @@ pub(crate) fn try_run(raw_args: &[String], env: &EnvSnapshot, cwd: &Path) -> Opt
     };
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new(Arc::new(FixedOffset::utc())));
     let stop = crate::signals::Stop::listen();
-    let result = runtime.block_on(run_command(
-        parsed,
-        clock,
-        Arc::new(UnavailableRpcDispatcher),
-        stop.token,
-    ));
+    let result = runtime.block_on(run_cli_command(parsed, env, current_exe, clock, stop.token));
     Some(match result {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
@@ -80,11 +83,11 @@ pub(crate) fn try_run(raw_args: &[String], env: &EnvSnapshot, cwd: &Path) -> Opt
     })
 }
 
-/// 执行已解析的 `serve` 子命令。外部可注入 `Clock`、`RpcDispatcher` 与优雅关停令牌。
-pub(crate) async fn run_command(
-    parsed: ServeArgs,
+async fn run_cli_command(
+    mut parsed: ServeArgs,
+    env: &EnvSnapshot,
+    current_exe: Option<&Path>,
     clock: Arc<dyn Clock>,
-    dispatcher: Arc<dyn RpcDispatcher>,
     shutdown: CancellationToken,
 ) -> anyhow::Result<u8> {
     if let Some(platform) = parsed.service_template {
@@ -93,14 +96,83 @@ pub(crate) async fn run_command(
         return Ok(0);
     }
 
-    run_command_with_stop_timeout(
+    let stop_timeout = Duration::from_millis(SERVER_STOP_WAIT_TIMEOUT_MS);
+    match parsed.action {
+        // 元数据/状态/停止命令绝不启动 LocalKernel 或触碰工作区 SQLite。
+        ServeAction::Manifest | ServeAction::Status | ServeAction::Stop => {
+            run_command_with_stop_timeout(
+                parsed,
+                clock,
+                Arc::new(crate::serve::protocol::UnavailableRpcDispatcher),
+                shutdown,
+                stop_timeout,
+            )
+            .await
+        }
+        ServeAction::Restart => {
+            let outcome = request_stop(
+                &parsed.state_dir,
+                PRODUCT_VERSION,
+                true,
+                stop_timeout,
+                clock.as_ref(),
+            )
+            .await?;
+            if outcome.state == LifecycleState::StopFailed {
+                print_line(&serde_json::to_string_pretty(&outcome.to_json())?);
+                return Ok(1);
+            }
+            parsed.action = ServeAction::Start;
+            run_live_start_or_supervisor(parsed, env, current_exe, clock, shutdown).await
+        }
+        ServeAction::Start => {
+            run_live_start_or_supervisor(parsed, env, current_exe, clock, shutdown).await
+        }
+    }
+}
+
+async fn run_live_start_or_supervisor(
+    mut parsed: ServeArgs,
+    env: &EnvSnapshot,
+    current_exe: Option<&Path>,
+    clock: Arc<dyn Clock>,
+    shutdown: CancellationToken,
+) -> anyhow::Result<u8> {
+    // `--daemon` 监督父进程不启动 LocalKernel、不打开工作区 SQLite，仅落盘私有 token 文件并拉起 `--daemon-worker`。
+    if parsed.daemon && !parsed.daemon_worker {
+        let Some(exe) = current_exe else {
+            anyhow::bail!("cannot locate current executable for --daemon supervision");
+        };
+        return run_daemon_supervisor(exe, &parsed, PRODUCT_VERSION, clock, shutdown).await;
+    }
+
+    if let Some(token_path) = &parsed.token_file {
+        parsed.auth_token = Some(load_token_file(token_path).await?);
+    }
+
+    let worker_generation = if parsed.daemon_worker {
+        env.get("NIBI_SERVE_GENERATION")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(1)
+    } else {
+        1
+    };
+
+    let replay = Arc::new(ReplayLog::new(DEFAULT_REPLAY_CAPACITY));
+    let bridge = LiveKernelRpcDispatcher::start(&parsed.workspace, env, replay.clone()).await?;
+    let dispatcher: Arc<dyn RpcDispatcher> = bridge.clone();
+    let result = run_server_with_replay(
         parsed,
         clock,
+        replay,
         dispatcher,
         shutdown,
-        Duration::from_millis(SERVER_STOP_WAIT_TIMEOUT_MS),
+        worker_generation,
     )
-    .await
+    .await;
+    bridge.shutdown().await;
+    result
 }
 
 pub(crate) async fn run_command_with_stop_timeout(
@@ -151,21 +223,30 @@ pub(crate) async fn run_command_with_stop_timeout(
                 print_line(&serde_json::to_string_pretty(&outcome.to_json())?);
                 return Ok(1);
             }
-            run_server(parsed, clock, dispatcher, shutdown).await
+            let replay = Arc::new(ReplayLog::new(DEFAULT_REPLAY_CAPACITY));
+            run_server_with_replay(parsed, clock, replay, dispatcher, shutdown, 1).await
         }
-        ServeAction::Start => run_server(parsed, clock, dispatcher, shutdown).await,
+        ServeAction::Start => {
+            let replay = Arc::new(ReplayLog::new(DEFAULT_REPLAY_CAPACITY));
+            run_server_with_replay(parsed, clock, replay, dispatcher, shutdown, 1).await
+        }
     }
 }
 
-async fn run_server(
+async fn run_server_with_replay(
     parsed: ServeArgs,
     clock: Arc<dyn Clock>,
+    replay: Arc<ReplayLog>,
     dispatcher: Arc<dyn RpcDispatcher>,
     shutdown: CancellationToken,
+    worker_generation: u64,
 ) -> anyhow::Result<u8> {
-    clear_stop_request(&parsed.state_dir).await?;
+    if !parsed.daemon_worker {
+        clear_stop_request(&parsed.state_dir).await?;
+    }
 
-    if parsed.token_generated
+    if !parsed.daemon_worker
+        && parsed.token_generated
         && let Some(token) = &parsed.auth_token
     {
         let token_path = persist_generated_token(&parsed.state_dir, token).await?;
@@ -187,23 +268,37 @@ async fn run_server(
     let local_addr = listener.local_addr()?;
     let now_ms = clock.now_ms();
 
-    // 注：单进程当前直接记录崩溃快照；后续阶段在 `--daemon` 守护循环中接入 CrashBudget 自动退避拉起。
     let mut budget = CrashBudget::new();
-    let status = PersistedStatus {
-        state: LifecycleState::Ready,
-        pid: Some(std::process::id()),
-        port: Some(local_addr.port()),
-        host: Some(local_addr.ip().to_string()),
-        version: PRODUCT_VERSION.to_owned(),
-        generation: 1,
-        started_at: Some(now_ms),
-        last_exit_reason: None,
-        service_registered: false,
-        running_task_count: 0,
-        crash_budget: budget.snapshot(now_ms),
-        updated_at: now_ms,
-    };
-    persist_status(&parsed.state_dir, &status).await?;
+    if parsed.daemon_worker {
+        // `--daemon-worker` 只写私有 `worker.json`，绝不覆盖监督父进程独占的 `state.json` / `server.pid`。
+        persist_worker_status(
+            &parsed.state_dir,
+            &WorkerStatus {
+                pid: std::process::id(),
+                host: local_addr.ip().to_string(),
+                port: local_addr.port(),
+                generation: worker_generation,
+                started_at: now_ms,
+            },
+        )
+        .await?;
+    } else {
+        let status = PersistedStatus {
+            state: LifecycleState::Ready,
+            pid: Some(std::process::id()),
+            port: Some(local_addr.port()),
+            host: Some(local_addr.ip().to_string()),
+            version: PRODUCT_VERSION.to_owned(),
+            generation: 1,
+            started_at: Some(now_ms),
+            last_exit_reason: None,
+            service_registered: false,
+            running_task_count: 0,
+            crash_budget: budget.snapshot(now_ms),
+            updated_at: now_ms,
+        };
+        persist_status(&parsed.state_dir, &status).await?;
+    }
 
     // 轮询 stop.request 文件，确保跨平台 `nibi-rs serve stop` 均可触发优雅退出。
     let stop_watcher_token = shutdown.clone();
@@ -233,13 +328,13 @@ async fn run_server(
         port: local_addr.port(),
         auth_token: parsed.auth_token.clone(),
         serve_web: parsed.web,
-        daemon: parsed.daemon,
+        daemon: parsed.daemon || parsed.daemon_worker,
         log_epoch,
     };
     let app_state = Arc::new(ProtocolState::new(
         config,
         dispatcher,
-        ReplayLog::new(DEFAULT_REPLAY_CAPACITY),
+        replay,
         clock.clone(),
     ));
 
@@ -255,6 +350,8 @@ async fn run_server(
         workspace = %parsed.workspace.display(),
         web = parsed.web,
         daemon = parsed.daemon,
+        daemon_worker = parsed.daemon_worker,
+        generation = worker_generation,
         auth = auth_mode,
         "nibi-rs serve listening"
     );
@@ -266,45 +363,49 @@ async fn run_server(
     let serve_result = http_ws::serve_listener(listener, app_state, shutdown).await;
     stop_watch.abort();
 
-    let exit_ms = clock.now_ms();
-    let final_status = match &serve_result {
-        Ok(()) => PersistedStatus {
-            state: LifecycleState::Stopped,
-            pid: None,
-            port: None,
-            host: None,
-            version: PRODUCT_VERSION.to_owned(),
-            generation: 1,
-            started_at: Some(now_ms),
-            last_exit_reason: None,
-            service_registered: false,
-            running_task_count: 0,
-            crash_budget: budget.snapshot(exit_ms),
-            updated_at: exit_ms,
-        },
-        Err(error) => {
-            let _ = budget.record_crash(exit_ms);
-            let raw_error = error.to_string();
-            let sanitized = nibi_kernel_base::redact::redact_secrets(&raw_error);
-            let reason = sanitized.chars().take(500).collect::<String>();
-            PersistedStatus {
-                state: LifecycleState::Crashed,
+    if parsed.daemon_worker {
+        remove_worker_status(&parsed.state_dir).await;
+    } else {
+        let exit_ms = clock.now_ms();
+        let final_status = match &serve_result {
+            Ok(()) => PersistedStatus {
+                state: LifecycleState::Stopped,
                 pid: None,
                 port: None,
                 host: None,
                 version: PRODUCT_VERSION.to_owned(),
                 generation: 1,
                 started_at: Some(now_ms),
-                last_exit_reason: Some(reason),
+                last_exit_reason: None,
                 service_registered: false,
                 running_task_count: 0,
                 crash_budget: budget.snapshot(exit_ms),
                 updated_at: exit_ms,
+            },
+            Err(error) => {
+                let _ = budget.record_crash(exit_ms);
+                let raw_error = error.to_string();
+                let sanitized = nibi_kernel_base::redact::redact_secrets(&raw_error);
+                let reason = sanitized.chars().take(500).collect::<String>();
+                PersistedStatus {
+                    state: LifecycleState::Crashed,
+                    pid: None,
+                    port: None,
+                    host: None,
+                    version: PRODUCT_VERSION.to_owned(),
+                    generation: 1,
+                    started_at: Some(now_ms),
+                    last_exit_reason: Some(reason),
+                    service_registered: false,
+                    running_task_count: 0,
+                    crash_budget: budget.snapshot(exit_ms),
+                    updated_at: exit_ms,
+                }
             }
-        }
-    };
-    let _ = clear_stop_request(&parsed.state_dir).await;
-    let _ = persist_status(&parsed.state_dir, &final_status).await;
+        };
+        let _ = clear_stop_request(&parsed.state_dir).await;
+        let _ = persist_status(&parsed.state_dir, &final_status).await;
+    }
     serve_result?;
     Ok(0)
 }

@@ -32,6 +32,9 @@ const STATE_FILE_NAME: &str = "state.json";
 const PID_FILE_NAME: &str = "server.pid";
 const STOP_REQUEST_FILE_NAME: &str = "stop.request";
 const GENERATED_TOKEN_FILE_NAME: &str = "auth.token";
+const WORKER_STATUS_FILE_NAME: &str = "worker.json";
+const MAX_EXIT_REASON_CHARS: usize = 500;
+const MAX_WORKER_STDERR_BYTES: usize = 4 * 1024;
 
 const PRIVATE_WRITE: WriteOptions = WriteOptions {
     mode: FileMode::Private,
@@ -40,15 +43,17 @@ const PRIVATE_WRITE: WriteOptions = WriteOptions {
     rename_retry: NODE_RENAME_RETRY,
 };
 
-/// 生命周期状态（对齐 `lifecycleStateSchema`）。
+/// 生命周期状态（对齐 `lifecycleStateSchema` 并补充守护恢复/耗尽语义）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LifecycleState {
     Starting,
     Ready,
+    Recovering,
     Stopping,
     StopFailed,
     Stopped,
     Crashed,
+    Failed,
     CrashLoopStopped,
 }
 
@@ -57,10 +62,12 @@ impl LifecycleState {
         match self {
             Self::Starting => "starting",
             Self::Ready => "ready",
+            Self::Recovering => "recovering",
             Self::Stopping => "stopping",
             Self::StopFailed => "stop-failed",
             Self::Stopped => "stopped",
             Self::Crashed => "crashed",
+            Self::Failed => "failed",
             Self::CrashLoopStopped => "crash-loop-stopped",
         }
     }
@@ -69,16 +76,21 @@ impl LifecycleState {
         match raw {
             "starting" => Self::Starting,
             "ready" => Self::Ready,
+            "recovering" => Self::Recovering,
             "stopping" => Self::Stopping,
             "stop-failed" => Self::StopFailed,
             "crashed" => Self::Crashed,
+            "failed" => Self::Failed,
             "crash-loop-stopped" => Self::CrashLoopStopped,
             _ => Self::Stopped,
         }
     }
 
     fn is_live_state(self) -> bool {
-        matches!(self, Self::Starting | Self::Ready | Self::Stopping)
+        matches!(
+            self,
+            Self::Starting | Self::Ready | Self::Recovering | Self::Stopping
+        )
     }
 }
 
@@ -476,6 +488,696 @@ pub(crate) async fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
             return false;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+pub(crate) fn worker_status_path(state_dir: &Path) -> PathBuf {
+    state_dir.join(WORKER_STATUS_FILE_NAME)
+}
+
+/// 守护子进程（`--daemon-worker`）的私有状态文件，避免覆盖监督父进程独占的 `state.json` / `server.pid`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorkerStatus {
+    pub pid: u32,
+    pub host: String,
+    pub port: u16,
+    pub generation: u64,
+    pub started_at: u64,
+}
+
+impl WorkerStatus {
+    fn to_json(&self) -> Value {
+        json!({
+            "pid": self.pid,
+            "host": self.host,
+            "port": self.port,
+            "generation": self.generation,
+            "startedAt": self.started_at,
+        })
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        let pid = u32::try_from(value.get("pid").and_then(Value::as_u64)?).ok()?;
+        let host = value
+            .get("host")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())?
+            .to_owned();
+        let port = u16::try_from(value.get("port").and_then(Value::as_u64)?).ok()?;
+        let generation = value.get("generation").and_then(Value::as_u64)?;
+        let started_at = value.get("startedAt").and_then(Value::as_u64).unwrap_or(0);
+        Some(Self {
+            pid,
+            host,
+            port,
+            generation,
+            started_at,
+        })
+    }
+}
+
+pub(crate) async fn persist_worker_status(
+    state_dir: &Path,
+    status: &WorkerStatus,
+) -> anyhow::Result<()> {
+    create_private_dir_all(state_dir).await?;
+    let bytes = serde_json::to_vec_pretty(&status.to_json())?;
+    let path = worker_status_path(state_dir);
+    atomic_write(&path, &bytes, PRIVATE_WRITE)
+        .await
+        .with_context(|| format!("failed to write worker status file {}", path.display()))?;
+    Ok(())
+}
+
+pub(crate) async fn read_worker_status(state_dir: &Path) -> Option<WorkerStatus> {
+    let bytes = read_optional(&worker_status_path(state_dir)).await.ok()??;
+    let parsed: Value = serde_json::from_slice(&bytes).ok()?;
+    WorkerStatus::from_json(&parsed)
+}
+
+pub(crate) async fn remove_worker_status(state_dir: &Path) {
+    let _ = remove_optional(&worker_status_path(state_dir)).await;
+}
+
+/// 从私有 token 文件读取 ingress token（绝不通过 CLI argv 传递 token 明文）。
+pub(crate) async fn load_token_file(
+    path: &Path,
+) -> anyhow::Result<nibi_kernel_base::secret::RedactedString> {
+    let bytes = read_optional(path)
+        .await
+        .with_context(|| format!("failed to read token file {}", path.display()))?
+        .ok_or_else(|| anyhow::anyhow!("token file does not exist: {}", path.display()))?;
+    let text = String::from_utf8(bytes)
+        .with_context(|| format!("token file is not valid UTF-8: {}", path.display()))?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("token file is empty: {}", path.display());
+    }
+    Ok(nibi_kernel_base::secret::RedactedString::new(trimmed))
+}
+
+/// 对子进程退出原因与 stderr 尾部执行密钥脱敏并截断至 500 字符。
+pub(crate) fn sanitize_exit_reason(raw: &str) -> String {
+    let redacted = nibi_kernel_base::redact::redact_secrets(raw);
+    redacted
+        .trim()
+        .chars()
+        .take(MAX_EXIT_REASON_CHARS)
+        .collect()
+}
+
+/// 构造 `--daemon-worker` 子进程参数：去掉 `--daemon`，绝不透传 `--token` 明文，改用 `--token-file`。
+pub(crate) fn build_worker_args(parsed: &ServeArgs, token_file: Option<&Path>) -> Vec<String> {
+    let mut args = vec![
+        "serve".to_owned(),
+        "start".to_owned(),
+        "--daemon-worker".to_owned(),
+        "--workspace".to_owned(),
+        parsed.workspace.to_string_lossy().into_owned(),
+        "--host".to_owned(),
+        parsed.host.to_string(),
+        "--port".to_owned(),
+        parsed.port.to_string(),
+        "--state-dir".to_owned(),
+        parsed.state_dir.to_string_lossy().into_owned(),
+    ];
+    if parsed.web {
+        args.push("--web".to_owned());
+    }
+    if parsed.no_token {
+        args.push("--no-token".to_owned());
+    } else if let Some(path) = token_file {
+        args.push("--token-file".to_owned());
+        args.push(path.to_string_lossy().into_owned());
+    }
+    args
+}
+
+/// 守护监督时序策略（测试可缩短退避/超时避免慢用例）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SupervisorPolicy {
+    pub grace_timeout: Duration,
+    pub kill_timeout: Duration,
+    pub backoff_scale: fn(u64) -> Duration,
+}
+
+impl Default for SupervisorPolicy {
+    fn default() -> Self {
+        Self {
+            grace_timeout: Duration::from_millis(CORE_STOP_GRACE_TIMEOUT_MS),
+            kill_timeout: Duration::from_millis(CORE_KILL_TIMEOUT_MS),
+            backoff_scale: Duration::from_millis,
+        }
+    }
+}
+
+/// 启动 `--daemon` 多进程监督父进程：落盘 `0600` token 文件（如需），独占 `CrashBudget` 与 `state.json`。
+pub(crate) async fn run_daemon_supervisor(
+    program: &Path,
+    parsed: &ServeArgs,
+    version: &str,
+    clock: std::sync::Arc<dyn Clock>,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<u8> {
+    let effective_token_file = if parsed.no_token {
+        None
+    } else if let Some(existing) = &parsed.token_file {
+        // 启动前验证 token 文件可读且非空，避免 worker 无休止崩溃。
+        let _ = load_token_file(existing).await?;
+        Some(existing.clone())
+    } else if let Some(token) = &parsed.auth_token {
+        let token_path = persist_generated_token(&parsed.state_dir, token).await?;
+        if parsed.token_generated {
+            tracing::info!(
+                target: "nibi_serve",
+                token_file = %token_path.display(),
+                "generated ingress token saved to private file (0600); token value is never logged"
+            );
+            crate::output::print_line(&format!(
+                "nibi serve: generated ingress token written to {}",
+                token_path.display()
+            ));
+        }
+        Some(token_path)
+    } else {
+        None
+    };
+
+    let worker_args = build_worker_args(parsed, effective_token_file.as_deref());
+    supervise_command(
+        program,
+        &worker_args,
+        parsed,
+        version,
+        clock,
+        shutdown,
+        SupervisorPolicy::default(),
+    )
+    .await
+}
+
+/// 监督指定子进程命令，处理 `CrashBudget` 退避重启、`generation` 递增与 `stop.request` 优雅关停。
+pub(crate) async fn supervise_command(
+    program: &Path,
+    worker_args: &[String],
+    parsed: &ServeArgs,
+    version: &str,
+    clock: std::sync::Arc<dyn Clock>,
+    shutdown: tokio_util::sync::CancellationToken,
+    policy: SupervisorPolicy,
+) -> anyhow::Result<u8> {
+    clear_stop_request(&parsed.state_dir).await?;
+    remove_worker_status(&parsed.state_dir).await;
+
+    let supervisor_pid = std::process::id();
+    let started_at = clock.now_ms();
+    let mut budget = CrashBudget::new();
+    let mut generation: u64 = 1;
+    let mut last_exit_reason: Option<String> = None;
+
+    loop {
+        if shutdown.is_cancelled() || has_stop_request(&parsed.state_dir).await {
+            let exit_ms = clock.now_ms();
+            remove_worker_status(&parsed.state_dir).await;
+            let _ = clear_stop_request(&parsed.state_dir).await;
+            let _ = persist_status(
+                &parsed.state_dir,
+                &PersistedStatus {
+                    state: LifecycleState::Stopped,
+                    pid: None,
+                    port: None,
+                    host: None,
+                    version: version.to_owned(),
+                    generation,
+                    started_at: Some(started_at),
+                    last_exit_reason,
+                    service_registered: false,
+                    running_task_count: 0,
+                    crash_budget: budget.snapshot(exit_ms),
+                    updated_at: exit_ms,
+                },
+            )
+            .await;
+            return Ok(0);
+        }
+
+        let now_ms = clock.now_ms();
+        persist_status(
+            &parsed.state_dir,
+            &PersistedStatus {
+                state: if generation == 1 {
+                    LifecycleState::Starting
+                } else {
+                    LifecycleState::Recovering
+                },
+                pid: Some(supervisor_pid),
+                port: None,
+                host: None,
+                version: version.to_owned(),
+                generation,
+                started_at: Some(started_at),
+                last_exit_reason: last_exit_reason.clone(),
+                service_registered: false,
+                running_task_count: 0,
+                crash_budget: budget.snapshot(now_ms),
+                updated_at: now_ms,
+            },
+        )
+        .await?;
+
+        let mut command = nibi_kernel_proc::command(program);
+        command
+            .args(worker_args)
+            .env("NIBI_SERVE_GENERATION", generation.to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let fail_ms = clock.now_ms();
+                let reason =
+                    sanitize_exit_reason(&format!("failed to spawn serve worker: {error}"));
+                let decision = budget.record_crash(fail_ms);
+                last_exit_reason = Some(reason.clone());
+                if !decision.should_restart {
+                    persist_status(
+                        &parsed.state_dir,
+                        &PersistedStatus {
+                            state: LifecycleState::Failed,
+                            pid: None,
+                            port: None,
+                            host: None,
+                            version: version.to_owned(),
+                            generation,
+                            started_at: Some(started_at),
+                            last_exit_reason,
+                            service_registered: false,
+                            running_task_count: 0,
+                            crash_budget: budget.snapshot(fail_ms),
+                            updated_at: fail_ms,
+                        },
+                    )
+                    .await?;
+                    return Ok(1);
+                }
+                persist_status(
+                    &parsed.state_dir,
+                    &PersistedStatus {
+                        state: LifecycleState::Recovering,
+                        pid: Some(supervisor_pid),
+                        port: None,
+                        host: None,
+                        version: version.to_owned(),
+                        generation,
+                        started_at: Some(started_at),
+                        last_exit_reason: last_exit_reason.clone(),
+                        service_registered: false,
+                        running_task_count: 0,
+                        crash_budget: budget.snapshot(fail_ms),
+                        updated_at: fail_ms,
+                    },
+                )
+                .await?;
+                if sleep_interruptible(
+                    (policy.backoff_scale)(decision.delay_ms),
+                    &parsed.state_dir,
+                    &shutdown,
+                )
+                .await
+                {
+                    let stop_ms = clock.now_ms();
+                    let _ = clear_stop_request(&parsed.state_dir).await;
+                    let _ = persist_status(
+                        &parsed.state_dir,
+                        &PersistedStatus {
+                            state: LifecycleState::Stopped,
+                            pid: None,
+                            port: None,
+                            host: None,
+                            version: version.to_owned(),
+                            generation,
+                            started_at: Some(started_at),
+                            last_exit_reason,
+                            service_registered: false,
+                            running_task_count: 0,
+                            crash_budget: budget.snapshot(stop_ms),
+                            updated_at: stop_ms,
+                        },
+                    )
+                    .await;
+                    return Ok(0);
+                }
+                generation = generation.saturating_add(1);
+                continue;
+            }
+        };
+
+        let child_pid = child.id();
+        let stderr_tail = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let stderr_drain = child.stderr.take().map(|mut stderr| {
+            let tail = stderr_tail.clone();
+            tokio::spawn(async move {
+                use tokio::io::AsyncReadExt;
+                let mut buf = [0_u8; 1024];
+                loop {
+                    match stderr.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => {
+                            let mut guard = tail
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            guard.extend_from_slice(&buf[..read]);
+                            if guard.len() > MAX_WORKER_STDERR_BYTES {
+                                let overflow = guard.len() - MAX_WORKER_STDERR_BYTES;
+                                guard.drain(..overflow);
+                            }
+                        }
+                    }
+                }
+            })
+        });
+
+        let mut marked_ready = false;
+        let mut poll = tokio::time::interval(Duration::from_millis(50));
+        let (exit_status, stop_requested) = loop {
+            tokio::select! {
+                () = shutdown.cancelled() => {
+                    // 确保 worker 也观察到 stop.request 并优雅刷出 WS Close。
+                    let _ = write_stop_request_marker(&parsed.state_dir, clock.now_ms()).await;
+                    let status = stop_child_gracefully(
+                        &mut child,
+                        &parsed.state_dir,
+                        version,
+                        supervisor_pid,
+                        generation,
+                        started_at,
+                        &mut budget,
+                        clock.as_ref(),
+                        policy,
+                    )
+                    .await;
+                    break (status, true);
+                }
+                status = child.wait() => {
+                    let stop_req = has_stop_request(&parsed.state_dir).await;
+                    break (status.ok(), stop_req);
+                }
+                _ = poll.tick() => {
+                    if has_stop_request(&parsed.state_dir).await {
+                        let status = stop_child_gracefully(
+                            &mut child,
+                            &parsed.state_dir,
+                            version,
+                            supervisor_pid,
+                            generation,
+                            started_at,
+                            &mut budget,
+                            clock.as_ref(),
+                            policy,
+                        )
+                        .await;
+                        break (status, true);
+                    }
+                    if !marked_ready
+                        && let Some(worker) = read_worker_status(&parsed.state_dir).await
+                        && worker.generation == generation
+                        && child_pid.is_none_or(|pid| worker.pid == pid)
+                    {
+                        marked_ready = true;
+                        let ready_ms = clock.now_ms();
+                        let _ = persist_status(
+                            &parsed.state_dir,
+                            &PersistedStatus {
+                                state: LifecycleState::Ready,
+                                pid: Some(supervisor_pid),
+                                port: Some(worker.port),
+                                host: Some(worker.host),
+                                version: version.to_owned(),
+                                generation,
+                                started_at: Some(worker.started_at.max(started_at)),
+                                last_exit_reason: None,
+                                service_registered: false,
+                                running_task_count: 0,
+                                crash_budget: budget.snapshot(ready_ms),
+                                updated_at: ready_ms,
+                            },
+                        )
+                        .await;
+                    }
+                }
+            }
+        };
+
+        if let Some(drain) = stderr_drain {
+            let _ = tokio::time::timeout(Duration::from_millis(200), drain).await;
+        }
+        remove_worker_status(&parsed.state_dir).await;
+
+        let stderr_text = {
+            let guard = stderr_tail
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            String::from_utf8_lossy(&guard).into_owned()
+        };
+
+        if stop_requested {
+            let stop_ms = clock.now_ms();
+            let _ = clear_stop_request(&parsed.state_dir).await;
+            let state = if exit_status.is_some() {
+                LifecycleState::Stopped
+            } else {
+                LifecycleState::StopFailed
+            };
+            persist_status(
+                &parsed.state_dir,
+                &PersistedStatus {
+                    state,
+                    pid: None,
+                    port: None,
+                    host: None,
+                    version: version.to_owned(),
+                    generation,
+                    started_at: Some(started_at),
+                    last_exit_reason: (state == LifecycleState::StopFailed)
+                        .then(|| "timed out waiting for serve worker to exit".to_owned()),
+                    service_registered: false,
+                    running_task_count: 0,
+                    crash_budget: budget.snapshot(stop_ms),
+                    updated_at: stop_ms,
+                },
+            )
+            .await?;
+            return Ok(if state == LifecycleState::StopFailed {
+                1
+            } else {
+                0
+            });
+        }
+
+        // 子进程正常 0 退出视为显式收尾，不触发崩溃退避重启。
+        if exit_status.is_some_and(|status| status.success()) {
+            let exit_ms = clock.now_ms();
+            let _ = clear_stop_request(&parsed.state_dir).await;
+            persist_status(
+                &parsed.state_dir,
+                &PersistedStatus {
+                    state: LifecycleState::Stopped,
+                    pid: None,
+                    port: None,
+                    host: None,
+                    version: version.to_owned(),
+                    generation,
+                    started_at: Some(started_at),
+                    last_exit_reason: None,
+                    service_registered: false,
+                    running_task_count: 0,
+                    crash_budget: budget.snapshot(exit_ms),
+                    updated_at: exit_ms,
+                },
+            )
+            .await?;
+            return Ok(0);
+        }
+
+        let crash_ms = clock.now_ms();
+        let summary = match exit_status.and_then(|status| status.code()) {
+            Some(code) => format!("worker exited with status {code}"),
+            None => "worker terminated unexpectedly".to_owned(),
+        };
+        let combined = if stderr_text.trim().is_empty() {
+            summary
+        } else {
+            format!("{summary}: {}", stderr_text.trim())
+        };
+        last_exit_reason = Some(sanitize_exit_reason(&combined));
+
+        let decision = budget.record_crash(crash_ms);
+        if !decision.should_restart {
+            tracing::error!(
+                target: "nibi_serve",
+                generation,
+                reason = %last_exit_reason.as_deref().unwrap_or("unknown"),
+                "nibi-rs serve crash budget exhausted; entering failed state"
+            );
+            persist_status(
+                &parsed.state_dir,
+                &PersistedStatus {
+                    state: LifecycleState::Failed,
+                    pid: None,
+                    port: None,
+                    host: None,
+                    version: version.to_owned(),
+                    generation,
+                    started_at: Some(started_at),
+                    last_exit_reason,
+                    service_registered: false,
+                    running_task_count: 0,
+                    crash_budget: budget.snapshot(crash_ms),
+                    updated_at: crash_ms,
+                },
+            )
+            .await?;
+            return Ok(1);
+        }
+
+        tracing::warn!(
+            target: "nibi_serve",
+            generation,
+            next_generation = generation.saturating_add(1),
+            backoff_ms = decision.delay_ms,
+            reason = %last_exit_reason.as_deref().unwrap_or("unknown"),
+            "nibi-rs serve worker exited non-zero; scheduling recovery restart"
+        );
+        persist_status(
+            &parsed.state_dir,
+            &PersistedStatus {
+                state: LifecycleState::Recovering,
+                pid: Some(supervisor_pid),
+                port: None,
+                host: None,
+                version: version.to_owned(),
+                generation,
+                started_at: Some(started_at),
+                last_exit_reason: last_exit_reason.clone(),
+                service_registered: false,
+                running_task_count: 0,
+                crash_budget: budget.snapshot(crash_ms),
+                updated_at: crash_ms,
+            },
+        )
+        .await?;
+
+        let interrupted = sleep_interruptible(
+            (policy.backoff_scale)(decision.delay_ms),
+            &parsed.state_dir,
+            &shutdown,
+        )
+        .await;
+        if interrupted {
+            let stop_ms = clock.now_ms();
+            let _ = clear_stop_request(&parsed.state_dir).await;
+            persist_status(
+                &parsed.state_dir,
+                &PersistedStatus {
+                    state: LifecycleState::Stopped,
+                    pid: None,
+                    port: None,
+                    host: None,
+                    version: version.to_owned(),
+                    generation,
+                    started_at: Some(started_at),
+                    last_exit_reason,
+                    service_registered: false,
+                    running_task_count: 0,
+                    crash_budget: budget.snapshot(stop_ms),
+                    updated_at: stop_ms,
+                },
+            )
+            .await?;
+            return Ok(0);
+        }
+        generation = generation.saturating_add(1);
+    }
+}
+
+async fn write_stop_request_marker(state_dir: &Path, now_ms: u64) -> anyhow::Result<()> {
+    create_private_dir_all(state_dir).await?;
+    atomic_write(
+        &stop_request_path(state_dir),
+        format!("stop:{now_ms}\n").as_bytes(),
+        PRIVATE_WRITE,
+    )
+    .await?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "persists stopping snapshot and enforces grace+kill timeouts for daemon worker"
+)]
+async fn stop_child_gracefully(
+    child: &mut tokio::process::Child,
+    state_dir: &Path,
+    version: &str,
+    supervisor_pid: u32,
+    generation: u64,
+    started_at: u64,
+    budget: &mut CrashBudget,
+    clock: &dyn Clock,
+    policy: SupervisorPolicy,
+) -> Option<std::process::ExitStatus> {
+    let now_ms = clock.now_ms();
+    let _ = persist_status(
+        state_dir,
+        &PersistedStatus {
+            state: LifecycleState::Stopping,
+            pid: Some(supervisor_pid),
+            port: None,
+            host: None,
+            version: version.to_owned(),
+            generation,
+            started_at: Some(started_at),
+            last_exit_reason: None,
+            service_registered: false,
+            running_task_count: 0,
+            crash_budget: budget.snapshot(now_ms),
+            updated_at: now_ms,
+        },
+    )
+    .await;
+
+    if let Ok(Ok(status)) = tokio::time::timeout(policy.grace_timeout, child.wait()).await {
+        return Some(status);
+    }
+    let _ = child.start_kill();
+    tokio::time::timeout(policy.kill_timeout, child.wait())
+        .await
+        .ok()
+        .and_then(Result::ok)
+}
+
+async fn sleep_interruptible(
+    duration: Duration,
+    state_dir: &Path,
+    shutdown: &tokio_util::sync::CancellationToken,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + duration;
+    loop {
+        if shutdown.is_cancelled() || has_stop_request(state_dir).await {
+            return true;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let step = (deadline - now).min(Duration::from_millis(50));
+        tokio::select! {
+            () = shutdown.cancelled() => return true,
+            () = tokio::time::sleep(step) => {}
+        }
     }
 }
 

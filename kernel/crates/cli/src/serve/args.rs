@@ -46,10 +46,12 @@ pub(crate) struct ServeArgs {
     pub host: IpAddr,
     pub port: u16,
     pub auth_token: Option<RedactedString>,
+    pub token_file: Option<PathBuf>,
     pub token_generated: bool,
     pub no_token: bool,
     pub web: bool,
     pub daemon: bool,
+    pub daemon_worker: bool,
     pub wait: bool,
     pub state_dir: PathBuf,
     pub service_template: Option<ServicePlatform>,
@@ -121,9 +123,11 @@ pub(crate) fn parse(
     let mut host = DEFAULT_HOST;
     let mut port = DEFAULT_PORT;
     let mut explicit_token: Option<RedactedString> = None;
+    let mut token_file: Option<PathBuf> = None;
     let mut no_token = false;
     let mut web = false;
     let mut daemon = false;
+    let mut daemon_worker = false;
     let mut wait = false;
     let mut state_dir: Option<PathBuf> = None;
     let mut service_template: Option<ServicePlatform> = None;
@@ -163,6 +167,13 @@ pub(crate) fn parse(
                 }
                 explicit_token = Some(RedactedString::new(value));
             }
+            "--token-file" => {
+                let value = next_value(args, &mut index, "--token-file")?.trim();
+                if value.is_empty() {
+                    bail!("--token-file cannot be empty");
+                }
+                token_file = Some(PathBuf::from(value));
+            }
             "--no-token" => {
                 no_token = true;
             }
@@ -171,6 +182,9 @@ pub(crate) fn parse(
             }
             "--daemon" => {
                 daemon = true;
+            }
+            "--daemon-worker" => {
+                daemon_worker = true;
             }
             "--wait" => {
                 wait = true;
@@ -213,6 +227,12 @@ pub(crate) fn parse(
                         bail!("--token cannot be empty");
                     }
                     explicit_token = Some(RedactedString::new(trimmed));
+                } else if let Some(value) = other.strip_prefix("--token-file=") {
+                    let trimmed = value.trim();
+                    if trimmed.is_empty() {
+                        bail!("--token-file cannot be empty");
+                    }
+                    token_file = Some(PathBuf::from(trimmed));
                 } else if let Some(value) = other.strip_prefix("--state-dir=") {
                     if value.trim().is_empty() {
                         bail!("--state-dir cannot be empty");
@@ -240,6 +260,12 @@ pub(crate) fn parse(
     if explicit_token.is_some() && no_token {
         bail!("--token and --no-token cannot be used together");
     }
+    if token_file.is_some() && no_token {
+        bail!("--token-file and --no-token cannot be used together");
+    }
+    if explicit_token.is_some() && token_file.is_some() {
+        bail!("--token and --token-file cannot be used together");
+    }
 
     let workspace = workspace
         .or_else(|| {
@@ -258,7 +284,7 @@ pub(crate) fn parse(
         .unwrap_or_else(|| workspace.join(".nibi").join("serve"));
 
     // 允许环境变量提供默认 token（与 packages/server/src/http.ts 的 NIBI_SERVER_TOKEN 对齐）。
-    let env_token = if no_token || explicit_token.is_some() {
+    let env_token = if no_token || explicit_token.is_some() || token_file.is_some() {
         None
     } else {
         env.get("NIBI_SERVER_TOKEN")
@@ -270,10 +296,11 @@ pub(crate) fn parse(
     let mut auth_token = explicit_token.or(env_token);
     let mut token_generated = false;
 
-    // 安全门禁：非回环地址监听且未显式 --no-token 时，必须具备高熵 ingress token。
+    // 安全门禁：非回环地址监听且未显式 --no-token / --token-file 时，必须具备高熵 ingress token。
     if matches!(action, ServeAction::Start | ServeAction::Restart)
         && !is_loopback_ip(host)
         && !no_token
+        && token_file.is_none()
         && auth_token.is_none()
     {
         auth_token = Some(generate_csprng_token(uuids));
@@ -286,10 +313,12 @@ pub(crate) fn parse(
         host,
         port,
         auth_token,
+        token_file,
         token_generated,
         no_token,
         web,
         daemon,
+        daemon_worker,
         wait,
         state_dir,
         service_template,

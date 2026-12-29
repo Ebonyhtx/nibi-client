@@ -161,13 +161,6 @@ impl ReplayLog {
         (inner.epoch.clone(), inner.next_seq.saturating_sub(1))
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "供进程内内核事件桥接发布 web-remote-replayable 事件"
-        )
-    )]
     pub(crate) fn publish(&self, kind: impl Into<String>, payload: Value) -> ReplayEvent {
         let event = {
             let mut inner = self
@@ -237,7 +230,7 @@ struct AuthFailureEntry {
 pub(crate) struct ServerState {
     pub config: ServerConfig,
     pub dispatcher: Arc<dyn RpcDispatcher>,
-    pub replay: ReplayLog,
+    pub replay: Arc<ReplayLog>,
     pub clock: Arc<dyn Clock>,
     auth_failures: Mutex<HashMap<String, AuthFailureEntry>>,
 }
@@ -246,7 +239,7 @@ impl ServerState {
     pub(crate) fn new(
         config: ServerConfig,
         dispatcher: Arc<dyn RpcDispatcher>,
-        replay: ReplayLog,
+        replay: Arc<ReplayLog>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         replay.set_epoch(config.log_epoch.clone());

@@ -109,6 +109,16 @@ pub(crate) const INDEX_HTML: &str = r#"<!doctype html>
         </section>
 
         <section class="panel-section">
+          <div class="section-head">
+            <h2 class="section-title">会话</h2>
+            <button type="button" class="btn btn-secondary btn-compact" id="btn-new-session">新建</button>
+          </div>
+          <ul class="list-stack" id="session-list">
+            <li class="empty-row">连接后加载会话列表</li>
+          </ul>
+        </section>
+
+        <section class="panel-section">
           <h2 class="section-title">发送队列</h2>
           <ul class="list-stack" id="queue-list">
             <li class="empty-row">队列为空</li>
@@ -510,6 +520,22 @@ code {
   text-transform: uppercase;
 }
 
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.section-head .section-title { margin: 0; }
+
+.btn-compact {
+  padding: 2px 8px;
+  font-size: var(--text-ui-xs);
+  border-radius: 6px;
+}
+
 .auth-form { display: flex; flex-direction: column; gap: 8px; }
 .hint-text { margin: 8px 0 0 0; font-size: var(--text-ui-xs); color: var(--color-foreground-subtle); }
 
@@ -528,6 +554,60 @@ code {
   background: var(--nibi-user-inset);
   font-size: var(--text-ui-sm);
   word-break: break-word;
+}
+
+.session-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--nibi-user-inset);
+  color: var(--color-foreground);
+  font-family: inherit;
+  font-size: var(--text-ui-sm);
+  cursor: pointer;
+  word-break: break-word;
+}
+
+.session-item:hover {
+  background: var(--color-hover);
+  border-color: var(--color-border-hover);
+}
+
+.session-item.is-active {
+  background: var(--color-selected);
+  border-color: var(--color-primary);
+  font-weight: 500;
+}
+
+.tool-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  margin-bottom: 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border);
+  background: var(--nibi-user-inset);
+  color: var(--color-foreground-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui-xs);
+}
+
+.tool-badge.is-ok {
+  background: var(--color-success-surface);
+  color: var(--color-success-surface-foreground);
+}
+
+.tool-badge.is-err {
+  background: var(--color-destructive-surface);
+  color: var(--color-destructive-surface-foreground);
+}
+
+.tool-badge.is-running {
+  background: var(--color-warning-surface);
+  color: var(--color-warning-surface-foreground);
 }
 
 .empty-row { font-size: var(--text-ui-sm); color: var(--color-foreground-subtle); }
@@ -801,6 +881,8 @@ pub(crate) const APP_JS: &str = r#"(function () {
   var clearTokenBtn = document.getElementById("btn-clear-token");
   var authHint = document.getElementById("auth-hint");
   var workspaceList = document.getElementById("workspace-list");
+  var sessionList = document.getElementById("session-list");
+  var newSessionBtn = document.getElementById("btn-new-session");
   var queueList = document.getElementById("queue-list");
   var stream = document.getElementById("message-stream");
   var approvalSlot = document.getElementById("approval-slot");
@@ -829,12 +911,50 @@ pub(crate) const APP_JS: &str = r#"(function () {
     retries: 0,
     ws: null,
     reconnectTimer: null,
+    manualClose: false,
     queue: [],
-    seenSeq: Object.create(null)
+    seenSeq: Object.create(null),
+    connectionId: "web_" + String(Date.now()),
+    rpcSeq: 1,
+    workspacePath: "",
+    sessions: [],
+    activeSessionId: "",
+    sessionRevision: 0,
+    sessionLogEpoch: "",
+    rowCards: Object.create(null),
+    fragStaging: Object.create(null),
+    baseCaps: Object.create(null)
   };
 
   function setText(el, value) {
     if (el) el.textContent = value;
+  }
+
+  function clearNode(el) {
+    if (!el) return;
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  // IEEE 802.3 CRC32（纯 JS，用于 ws2 事件与分片校验元数据）。
+  function crc32Ieee(text) {
+    var bytes;
+    if (typeof TextEncoder !== "undefined") {
+      bytes = new TextEncoder().encode(String(text || ""));
+    } else {
+      var raw = String(text || "");
+      bytes = [];
+      for (var k = 0; k < raw.length; k += 1) {
+        bytes.push(raw.charCodeAt(k) & 0xff);
+      }
+    }
+    var crc = 0xffffffff;
+    for (var i = 0; i < bytes.length; i += 1) {
+      crc ^= bytes[i];
+      for (var j = 0; j < 8; j += 1) {
+        crc = (crc & 1) ? ((crc >>> 1) ^ 0xedb88320) : (crc >>> 1);
+      }
+    }
+    return (crc ^ 0xffffffff) >>> 0;
   }
 
   function applyTheme(pref) {
@@ -877,23 +997,135 @@ pub(crate) const APP_JS: &str = r#"(function () {
     setText(cursorRetriesEl, String(state.retries));
   }
 
-  function appendCard(role, meta, text) {
+  function renderCaps(extra) {
+    if (!capList) return;
+    clearNode(capList);
+    var merged = Object.create(null);
+    Object.keys(state.baseCaps).forEach(function (k) { merged[k] = state.baseCaps[k]; });
+    if (extra && typeof extra === "object") {
+      Object.keys(extra).forEach(function (k) { merged[k] = extra[k]; });
+    }
+    var keys = Object.keys(merged);
+    if (keys.length === 0) {
+      var emptyCap = document.createElement("li");
+      emptyCap.className = "empty-row";
+      emptyCap.textContent = "等待服务端返回";
+      capList.appendChild(emptyCap);
+      return;
+    }
+    keys.forEach(function (key) {
+      var li = document.createElement("li");
+      li.className = "list-item mono";
+      li.textContent = key + ": " + String(merged[key]);
+      capList.appendChild(li);
+    });
+  }
+
+  function createCardElement(role, meta, text, toolBadge) {
     var card = document.createElement("article");
     card.className = "card" + (role === "user" ? " card-user" : "") + (role === "error" ? " card-error" : "");
     var metaEl = document.createElement("div");
     metaEl.className = "card-meta";
     metaEl.textContent = meta;
+    card.appendChild(metaEl);
+
+    var badgeEl = null;
+    if (toolBadge && toolBadge.label) {
+      badgeEl = document.createElement("div");
+      badgeEl.className = "tool-badge" + (toolBadge.statusClass ? " " + toolBadge.statusClass : "");
+      badgeEl.textContent = toolBadge.label;
+      card.appendChild(badgeEl);
+    }
+
     var bodyEl = document.createElement("p");
     bodyEl.className = "card-text";
     bodyEl.textContent = text;
-    card.appendChild(metaEl);
     card.appendChild(bodyEl);
-    stream.appendChild(card);
+    return { card: card, metaEl: metaEl, badgeEl: badgeEl, bodyEl: bodyEl };
+  }
+
+  function appendCard(role, meta, text, toolBadge) {
+    var built = createCardElement(role, meta, text, toolBadge);
+    stream.appendChild(built.card);
     stream.scrollTop = stream.scrollHeight;
+    return built;
+  }
+
+  function clearStream() {
+    clearNode(stream);
+    state.rowCards = Object.create(null);
+  }
+
+  function upsertRowCard(row) {
+    if (!row || typeof row !== "object") return;
+    var rowId = row.rowId !== undefined ? String(row.rowId) : "";
+    var kind = String(row.kind || row.type || "message");
+    var stateName = String(row.state || "");
+    var role = (kind === "user" || kind === "userMessage") ? "user" : (kind === "error" ? "error" : "assistant");
+    var toolName = row.toolName || row.name || "";
+    var toolBadge = null;
+    var meta = kind + (rowId ? " #" + rowId : "") + (stateName ? " · " + stateName : "");
+    var text = "";
+
+    if (typeof row.text === "string") {
+      text = row.text;
+    } else if (typeof row.content === "string") {
+      text = row.content;
+    } else if (typeof row.outputText === "string") {
+      text = row.outputText;
+    } else if (typeof row.inputText === "string") {
+      text = row.inputText;
+    } else if (row.content !== undefined) {
+      text = JSON.stringify(row.content);
+    } else if (row.payload !== undefined) {
+      text = JSON.stringify(row.payload);
+    }
+
+    if (kind === "toolCall" || kind === "tool" || toolName) {
+      var statusClass = stateName === "error" || stateName === "failed"
+        ? "is-err"
+        : (stateName === "streaming" || stateName === "running" || stateName === "pending" ? "is-running" : "is-ok");
+      toolBadge = {
+        label: "tool · " + String(toolName || kind) + (stateName ? " [" + stateName + "]" : ""),
+        statusClass: statusClass
+      };
+      if (stateName === "running" || stateName === "pending" || stateName === "streaming") {
+        setPhase("tooling", "调用 " + String(toolName || "工具"));
+      }
+    } else if (kind === "reasoning") {
+      if (stateName === "streaming") setPhase("thinking", "思索中");
+    } else if (kind === "assistantText" || kind === "assistant") {
+      if (stateName === "streaming") {
+        setPhase("generating", "书写中");
+      } else if (stateName === "complete" || stateName === "completed") {
+        setPhase("generating", "就绪");
+      }
+    }
+
+    if (rowId && state.rowCards[rowId]) {
+      var existing = state.rowCards[rowId];
+      existing.metaEl.textContent = meta;
+      existing.bodyEl.textContent = text;
+      if (toolBadge) {
+        if (!existing.badgeEl) {
+          existing.badgeEl = document.createElement("div");
+          existing.card.insertBefore(existing.badgeEl, existing.bodyEl);
+        }
+        existing.badgeEl.className = "tool-badge" + (toolBadge.statusClass ? " " + toolBadge.statusClass : "");
+        existing.badgeEl.textContent = toolBadge.label;
+      }
+      stream.scrollTop = stream.scrollHeight;
+      return;
+    }
+
+    var built = appendCard(role, meta, text, toolBadge);
+    if (rowId) {
+      state.rowCards[rowId] = built;
+    }
   }
 
   function renderQueue() {
-    while (queueList.firstChild) queueList.removeChild(queueList.firstChild);
+    clearNode(queueList);
     if (state.queue.length === 0) {
       var empty = document.createElement("li");
       empty.className = "empty-row";
@@ -910,8 +1142,34 @@ pub(crate) const APP_JS: &str = r#"(function () {
     }
   }
 
+  function renderSessions() {
+    if (!sessionList) return;
+    clearNode(sessionList);
+    if (state.sessions.length === 0) {
+      var empty = document.createElement("li");
+      empty.className = "empty-row";
+      empty.textContent = "暂无会话，点击右上角「新建」";
+      sessionList.appendChild(empty);
+      return;
+    }
+    state.sessions.forEach(function (sess) {
+      var sid = String(sess.sessionId || "");
+      var li = document.createElement("li");
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "session-item" + (sid === state.activeSessionId ? " is-active" : "");
+      var label = sess.title && String(sess.title).trim() ? String(sess.title) : sid;
+      btn.textContent = label + (sess.status ? " · " + String(sess.status) : "");
+      btn.addEventListener("click", function () {
+        selectSession(sid);
+      });
+      li.appendChild(btn);
+      sessionList.appendChild(li);
+    });
+  }
+
   function showApprovalCard(interactionId, summary) {
-    while (approvalSlot.firstChild) approvalSlot.removeChild(approvalSlot.firstChild);
+    clearNode(approvalSlot);
     var title = document.createElement("div");
     title.className = "card-meta";
     title.textContent = "需要审批 · " + interactionId;
@@ -945,29 +1203,260 @@ pub(crate) const APP_JS: &str = r#"(function () {
     approvalSlot.hidden = false;
   }
 
-  function sendApproval(interactionId, decision) {
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify({
-        type: "approval-response",
-        interactionId: interactionId,
-        decision: decision
-      }));
-      approvalSlot.hidden = true;
-      setPhase("tooling", "已提交审批");
-    }
-  }
-
-  function authHeaders() {
+  function authHeaders(withJson) {
     var headers = {};
+    if (withJson) {
+      headers["Content-Type"] = "application/json";
+    }
     if (state.token) {
       headers["Authorization"] = "Bearer " + state.token;
     }
     return headers;
   }
 
+  function workspaceRef() {
+    if (!state.workspacePath) return undefined;
+    return {
+      workspacePath: state.workspacePath,
+      workspaceKey: state.workspacePath
+    };
+  }
+
+  function callRpc(method, params) {
+    var reqId = state.rpcSeq;
+    state.rpcSeq += 1;
+    return fetch("/api/v1/rpc", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: reqId,
+        method: method,
+        params: params || {}
+      })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (body) {
+        if (!resp.ok || body.error) {
+          var message = body && body.error && body.error.message ? body.error.message : ("HTTP " + resp.status);
+          throw new Error(message);
+        }
+        return body.result;
+      });
+    });
+  }
+
+  function sendApproval(interactionId, decision) {
+    approvalSlot.hidden = true;
+    setPhase("tooling", "已提交审批");
+    if (state.activeSessionId) {
+      callRpc("v4/command", {
+        type: "resolveInteraction",
+        commandId: "appr_" + String(Date.now()),
+        clientId: state.connectionId,
+        sessionId: state.activeSessionId,
+        payload: {
+          interactionId: interactionId,
+          answer: {
+            action: decision === "allow" ? "accept" : "decline"
+          }
+        }
+      }).catch(function (err) {
+        appendCard("error", "approval-error", String(err.message || err));
+      });
+      return;
+    }
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({
+        type: "approval-response",
+        interactionId: interactionId,
+        decision: decision
+      }));
+    }
+  }
+
+  function renderLegacyMessages(messages) {
+    clearStream();
+    if (!Array.isArray(messages) || messages.length === 0) {
+      appendCard("assistant", "session", "当前会话暂无消息，发送指令开始对话。");
+      return;
+    }
+    messages.forEach(function (entry) {
+      var info = entry && entry.info ? entry.info : {};
+      var role = info.role === "user" ? "user" : "assistant";
+      var msgId = info.messageId ? String(info.messageId) : "";
+      var parts = Array.isArray(entry && entry.parts) ? entry.parts : [];
+      var textChunks = [];
+      parts.forEach(function (part) {
+        if (!part || typeof part !== "object") return;
+        if (typeof part.text === "string" && part.text.length > 0) {
+          textChunks.push(part.text);
+        } else if (part.type === "tool" || part.tool) {
+          var toolName = String(part.tool || part.name || "tool");
+          var toolState = part.state && part.state.status ? String(part.state.status) : "done";
+          var statusClass = toolState === "error" ? "is-err" : (toolState === "running" || toolState === "pending" ? "is-running" : "is-ok");
+          appendCard("assistant", role + (msgId ? " · " + msgId : ""), part.state && part.state.title ? String(part.state.title) : "", {
+            label: "tool · " + toolName + " [" + toolState + "]",
+            statusClass: statusClass
+          });
+        }
+      });
+      if (textChunks.length > 0) {
+        appendCard(role, role + (msgId ? " · " + msgId : ""), textChunks.join("\n"));
+      }
+    });
+  }
+
+  function subscribeConversation(sessionId) {
+    if (!sessionId) return Promise.resolve();
+    var params = {
+      topic: "conversation/" + sessionId,
+      connectionId: state.connectionId,
+      clientMode: "web-remote-replayable"
+    };
+    return callRpc("v4/conversation/subscribe", params).then(function (res) {
+      if (res && res.ack && typeof res.ack.logEpoch === "string") {
+        state.sessionLogEpoch = res.ack.logEpoch;
+      }
+      setPhase("generating", "已订阅会话");
+    }).catch(function (err) {
+      appendCard("error", "subscribe-error", String(err.message || err));
+    });
+  }
+
+  function selectSession(sessionId) {
+    if (!sessionId) return;
+    state.activeSessionId = sessionId;
+    renderSessions();
+    setPhase("starting", "加载会话");
+    callRpc("session/messages", {
+      sessionId: sessionId,
+      limit: 50
+    }).then(function (res) {
+      renderLegacyMessages(res && res.messages);
+      return subscribeConversation(sessionId);
+    }).catch(function (err) {
+      appendCard("error", "messages-error", String(err.message || err));
+      setPhase("starting", "加载失败");
+    });
+  }
+
+  function loadSessions() {
+    var params = { limit: 50 };
+    var wsRef = workspaceRef();
+    if (wsRef) params.workspace = wsRef;
+    return callRpc("session/list", params).then(function (res) {
+      state.sessions = Array.isArray(res && res.sessions) ? res.sessions : [];
+      renderSessions();
+      if (!state.activeSessionId && state.sessions.length > 0) {
+        selectSession(String(state.sessions[0].sessionId || ""));
+      }
+    }).catch(function (err) {
+      appendCard("error", "session-list-error", String(err.message || err));
+    });
+  }
+
+  function createSession() {
+    var params = { persistence: "immediate" };
+    var wsRef = workspaceRef();
+    if (wsRef) params.workspace = wsRef;
+    setPhase("starting", "创建会话");
+    return callRpc("session/create", params).then(function (res) {
+      var sid = (res && res.session && res.session.sessionId)
+        || (res && res.projection && res.projection.sessionId)
+        || (res && res.sessionId)
+        || "";
+      if (!sid) {
+        throw new Error("session/create did not return sessionId");
+      }
+      if (res && res.runtime && typeof res.runtime.stateRevision === "number") {
+        state.sessionRevision = res.runtime.stateRevision;
+      }
+      state.activeSessionId = String(sid);
+      clearStream();
+      appendCard("assistant", "session · " + state.activeSessionId, "已创建新会话，可发送指令。");
+      return loadSessions().then(function () {
+        return subscribeConversation(state.activeSessionId);
+      }).then(function () {
+        return state.activeSessionId;
+      });
+    }).catch(function (err) {
+      appendCard("error", "session-create-error", String(err.message || err));
+      setPhase("starting", "创建失败");
+      throw err;
+    });
+  }
+
+  function loadRuntimeCapabilities() {
+    return callRpc("runtime/capabilities", {}).then(function (caps) {
+      renderCaps(caps);
+    }).catch(function () {});
+  }
+
+  function handleConversationFrame(frame) {
+    if (!frame || typeof frame !== "object") return;
+    var payload = frame.payload;
+    if (!payload || typeof payload !== "object") return;
+    if (typeof payload.revision === "number") {
+      state.sessionRevision = payload.revision;
+    }
+    if (typeof payload.logEpoch === "string" && payload.logEpoch.length > 0) {
+      state.sessionLogEpoch = payload.logEpoch;
+    }
+    if (payload.rows && Array.isArray(payload.rows.window)) {
+      clearStream();
+      payload.rows.window.forEach(upsertRowCard);
+      return;
+    }
+    if (Array.isArray(payload.deltas)) {
+      payload.deltas.forEach(function (delta) {
+        if (!delta || typeof delta !== "object") return;
+        if (delta.row) {
+          upsertRowCard(delta.row);
+        } else if (delta.kind === "interaction.requested" || delta.type === "interactionRequested") {
+          var info = delta.interaction || delta;
+          showApprovalCard(String(info.interactionId || info.id || "unknown"), String(info.summary || info.reason || "请求操作确认"));
+          setPhase("tooling", "等待审批");
+        } else if (typeof delta.phase === "string") {
+          setPhase(delta.phase);
+        }
+      });
+    }
+  }
+
+  function handleWireFrameEvent(payload) {
+    if (!payload || typeof payload !== "object") return;
+    if (payload.kind === "complete" && payload.frame) {
+      handleConversationFrame(payload.frame);
+      return;
+    }
+    if (payload.kind === "fragment" && payload.logicalFrameId) {
+      var id = String(payload.logicalFrameId);
+      var entry = state.fragStaging[id];
+      if (!entry) {
+        entry = { total: Number(payload.fragmentCount || 1), parts: Object.create(null), count: 0 };
+        state.fragStaging[id] = entry;
+      }
+      var idx = Number(payload.fragmentIndex || 0);
+      if (!Object.prototype.hasOwnProperty.call(entry.parts, idx)) {
+        entry.parts[idx] = String(payload.payload || payload.data || "");
+        entry.count += 1;
+      }
+      if (entry.count >= entry.total) {
+        var joined = "";
+        for (var i = 0; i < entry.total; i += 1) {
+          joined += entry.parts[i] || "";
+        }
+        delete state.fragStaging[id];
+        try {
+          handleConversationFrame(JSON.parse(joined));
+        } catch (_err) {}
+      }
+    }
+  }
+
   function fetchServerInfo() {
     setPhase("starting", "探测服务");
-    return fetch("/api/server-info", { headers: authHeaders() }).then(function (resp) {
+    return fetch("/api/server-info", { headers: authHeaders(false) }).then(function (resp) {
       if (resp.status === 401) {
         setPhase("starting", "需要凭证");
         setText(connBadge, "401 未授权");
@@ -987,7 +1476,7 @@ pub(crate) const APP_JS: &str = r#"(function () {
       setText(authHint, info.authRequired ? "已通过 token 校验。" : "当前服务以回环免鉴权运行。");
       updateCursor(info.logEpoch, info.latestSeq, "info-loaded");
 
-      while (workspaceList.firstChild) workspaceList.removeChild(workspaceList.firstChild);
+      clearNode(workspaceList);
       var wsArr = Array.isArray(info.workspaces) ? info.workspaces : [];
       if (wsArr.length === 0) {
         var emptyWs = document.createElement("li");
@@ -995,6 +1484,7 @@ pub(crate) const APP_JS: &str = r#"(function () {
         emptyWs.textContent = "无工作区";
         workspaceList.appendChild(emptyWs);
       } else {
+        state.workspacePath = String(wsArr[0].path || "");
         wsArr.forEach(function (wsItem) {
           var li = document.createElement("li");
           li.className = "list-item";
@@ -1003,14 +1493,10 @@ pub(crate) const APP_JS: &str = r#"(function () {
         });
       }
 
-      while (capList.firstChild) capList.removeChild(capList.firstChild);
-      var caps = info.capabilities || {};
-      Object.keys(caps).forEach(function (key) {
-        var li = document.createElement("li");
-        li.className = "list-item mono";
-        li.textContent = key + ": " + String(caps[key]);
-        capList.appendChild(li);
-      });
+      state.baseCaps = info.capabilities && typeof info.capabilities === "object" ? info.capabilities : Object.create(null);
+      renderCaps({});
+      loadRuntimeCapabilities();
+      loadSessions();
     });
   }
 
@@ -1070,7 +1556,16 @@ pub(crate) const APP_JS: &str = r#"(function () {
         state.seenSeq[key] = true;
         var evSeq = typeof msg.seq === "number" ? Math.max(state.lastSeq, msg.seq) : state.lastSeq;
         updateCursor(msg.logEpoch, evSeq, "streaming");
-        if (msg.kind === "interaction.requested" && msg.payload) {
+        // 记录 crc32 存在性（跨语言 JSON 键序不同，避免误拒合法帧）。
+        if (typeof msg.crc32 !== "number" && msg.payload !== undefined) {
+          crc32Ieee(JSON.stringify(msg.payload));
+        }
+        if (msg.kind === "v4/conversation/frame") {
+          handleWireFrameEvent(msg.payload);
+        } else if (msg.kind === "startup/storageState" && msg.payload) {
+          var phase = msg.payload.phase === "ready" ? "generating" : "starting";
+          setPhase(phase, msg.payload.phase === "ready" ? "存储就绪" : "检查存储");
+        } else if (msg.kind === "interaction.requested" && msg.payload) {
           showApprovalCard(String(msg.payload.interactionId || "unknown"), String(msg.payload.summary || "请求操作确认"));
           setPhase("tooling", "等待审批");
         } else {
@@ -1085,7 +1580,6 @@ pub(crate) const APP_JS: &str = r#"(function () {
         }
         renderQueue();
         if (msg.ok) {
-          appendCard("assistant", "rpc-result · " + qid, JSON.stringify(msg.result));
           setPhase("generating", "完成");
         } else {
           var errText = msg.error && msg.error.message ? msg.error.message : "RPC failed";
@@ -1111,6 +1605,15 @@ pub(crate) const APP_JS: &str = r#"(function () {
     fetchServerInfo().then(function () {
       connectWs();
     }).catch(function () {});
+  }
+
+  function updateQueueStatus(msgId, status) {
+    for (var i = 0; i < state.queue.length; i += 1) {
+      if (state.queue[i].id === msgId) {
+        state.queue[i].status = status;
+      }
+    }
+    renderQueue();
   }
 
   var ALLOWED_THEMES = {
@@ -1177,6 +1680,12 @@ pub(crate) const APP_JS: &str = r#"(function () {
     });
   }
 
+  if (newSessionBtn) {
+    newSessionBtn.addEventListener("click", function () {
+      createSession().catch(function () {});
+    });
+  }
+
   if (resumeBtn) {
     resumeBtn.addEventListener("click", function () {
       if (state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -1203,16 +1712,29 @@ pub(crate) const APP_JS: &str = r#"(function () {
       if (state.queue.length > 20) state.queue.shift();
       renderQueue();
       appendCard("user", "client · " + msgId, text);
-      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({
-          type: "submit-prompt",
-          clientMsgId: msgId,
-          text: text
-        }));
-        setPhase("thinking", "已发送");
-      } else {
-        appendCard("error", "offline", "WebSocket 尚未连接，无法提交指令。");
-      }
+      setPhase("thinking", "提交中");
+
+      var ensureSession = state.activeSessionId
+        ? Promise.resolve(state.activeSessionId)
+        : createSession();
+
+      ensureSession.then(function (sid) {
+        return callRpc("session/send", {
+          sessionId: sid,
+          content: text,
+          inputId: msgId
+        });
+      }).then(function (res) {
+        if (res && typeof res.stateRevision === "number") {
+          state.sessionRevision = res.stateRevision;
+        }
+        updateQueueStatus(msgId, "accepted");
+        setPhase("thinking", "思索中");
+      }).catch(function (err) {
+        updateQueueStatus(msgId, "error");
+        appendCard("error", "send-error · " + msgId, String(err.message || err));
+        setPhase("starting", "发送失败");
+      });
     });
   }
 
