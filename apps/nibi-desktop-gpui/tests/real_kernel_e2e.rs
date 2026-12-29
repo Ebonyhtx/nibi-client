@@ -12,17 +12,20 @@
 //! - QA6：真实 `nibi-rs serve start` 回环 Source Server 端到端：`probe_source_server`、`connect_source_server`、
 //!   远程建会话与 `workspaceIdentity` 隔离校验、优雅停服与 `Drop` 进程清理守护；
 //! - QA7：回环 HTTP Webhook 服务端联调 `BotReverseBridge` / `ReverseRouter`（`bot/channel/reply`）与
-//!   `AutomationScheduler::notify_terminal_outcome` 卡片投递、飞书签名验签与 `logging` 敏感凭据脱敏。
+//!   `AutomationScheduler::notify_terminal_outcome` 卡片投递、飞书签名验签与 `logging` 敏感凭据脱敏；
+//! - QA8：纯 Rust 内置 Host MCP 桥（`nibi-rs __internal-host-mcp`）在 `PATH=""`（零 Node.js）环境下
+//!   经回环 `NativeCuaBrokerServer` 完成 `initialize` / `tools/list` / `cua_get_permission_status` /
+//!   `cua_screenshot`（PNG 魔数校验）与 `cua_mouse_move`（dry-run）全链路往返。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -42,6 +45,9 @@ use nibi_desktop_gpui::browser_design::{
     plan_element_commit, plan_variable_commit, read_design_source_file, write_design_source_file,
 };
 use nibi_desktop_gpui::browser_preview::LocalPreviewKey;
+use nibi_desktop_gpui::cua::native_broker::{
+    NativeCuaBrokerConfig, NativeCuaBrokerServer, granted_permission_status,
+};
 use nibi_desktop_gpui::host::Host;
 use nibi_desktop_gpui::http::ReqwestTransport;
 use nibi_desktop_gpui::i18n::{self, EN_US, Locale, ZH_CN};
@@ -1950,4 +1956,283 @@ Connection: close\r\n\r\n\
         );
     }
     assert!(combined_logs.contains(REDACTED));
+}
+
+// ── QA8：纯 Rust 内置 Host MCP 桥（nibi-rs __internal-host-mcp）零 Node CUA 往返 ──
+
+#[test]
+fn qa8_pure_rust_host_mcp_bridge_cua_roundtrip_without_node() {
+    let _env_read = ENV_RW_LOCK.read().unwrap_or_else(PoisonError::into_inner);
+
+    let authority = "0123456789abcdef0123456789abcdef";
+    let broker_config = NativeCuaBrokerConfig::new(authority)
+        .with_permission_status(granted_permission_status())
+        .with_allow_live_os_input(false);
+    let mut broker =
+        NativeCuaBrokerServer::start_loopback(broker_config).expect("start loopback CUA broker");
+    let broker_socket = broker.addr().to_string();
+
+    let Some(kernel_bin) = require_real_kernel_or_skip() else {
+        broker.shutdown();
+        return;
+    };
+
+    let mut child = Command::new(&kernel_bin)
+        .arg("__internal-host-mcp")
+        .env("NIBI_CUA_NATIVE_RUST_BROKER", "1")
+        .env("NIBI_CUA_PERMISSION_BROKER_SOCKET", &broker_socket)
+        .env("NIBI_CUA_PLUGIN_AUTHORITY", authority)
+        .env("PATH", "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn nibi-rs __internal-host-mcp");
+
+    let mut child_stdin = child.stdin.take().expect("mcp child stdin");
+    let child_stdout = child.stdout.take().expect("mcp child stdout");
+    let child_stderr = child.stderr.take().expect("mcp child stderr");
+    let mut guard = ChildKillGuard::new(child);
+
+    let (line_tx, line_rx) = mpsc::channel::<Result<String, String>>();
+    let stdout_thread = thread::spawn(move || {
+        let mut reader = BufReader::new(child_stdout);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() && line_tx.send(Ok(trimmed.to_owned())).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    let _ = line_tx.send(Err(err.to_string()));
+                    break;
+                }
+            }
+        }
+    });
+
+    let stderr_thread = thread::spawn(move || {
+        let mut err_buf = String::new();
+        let mut reader = BufReader::new(child_stderr);
+        let _ = reader.read_to_string(&mut err_buf);
+        err_buf
+    });
+
+    let send_msg = |stdin: &mut std::process::ChildStdin, msg: &Value| {
+        let mut raw = serde_json::to_string(msg).expect("serialize mcp message");
+        raw.push('\n');
+        stdin
+            .write_all(raw.as_bytes())
+            .expect("write mcp stdin line");
+        stdin.flush().expect("flush mcp stdin");
+    };
+
+    let recv_json = |expected_id: u64| -> Value {
+        let line = line_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|err| {
+                panic!("timed out waiting for MCP response id={expected_id}: {err}")
+            })
+            .unwrap_or_else(|err| panic!("failed reading MCP stdout for id={expected_id}: {err}"));
+        let parsed: Value = serde_json::from_str(&line)
+            .unwrap_or_else(|err| panic!("invalid JSON from MCP bridge ({err}): {line}"));
+        assert_eq!(
+            parsed["id"],
+            json!(expected_id),
+            "unexpected MCP response id: {parsed}"
+        );
+        assert!(
+            parsed.get("error").is_none_or(Value::is_null),
+            "MCP JSON-RPC error for id={expected_id}: {parsed}"
+        );
+        parsed
+    };
+
+    // 1. initialize
+    send_msg(
+        &mut child_stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "gpui-e2e", "version": "4.3.0" }
+            }
+        }),
+    );
+    let init_resp = recv_json(1);
+    assert!(
+        init_resp["result"]["capabilities"]["tools"].is_object(),
+        "initialize response missing capabilities.tools object: {init_resp}"
+    );
+
+    // 2. notifications/initialized（通知无响应）
+    send_msg(
+        &mut child_stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }),
+    );
+
+    // 3. tools/list
+    send_msg(
+        &mut child_stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }),
+    );
+    let list_resp = recv_json(2);
+    let tool_names: Vec<&str> = list_resp["result"]["tools"]
+        .as_array()
+        .expect("tools/list result.tools array")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    for expected_tool in [
+        "cua_get_permission_status",
+        "cua_screenshot",
+        "cua_mouse_move",
+    ] {
+        assert!(
+            tool_names.contains(&expected_tool),
+            "tools/list missing {expected_tool}: {tool_names:?}"
+        );
+    }
+
+    // 4. tools/call cua_get_permission_status
+    send_msg(
+        &mut child_stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "cua_get_permission_status",
+                "arguments": {}
+            }
+        }),
+    );
+    let perm_resp = recv_json(3);
+    assert_ne!(
+        perm_resp["result"]["isError"].as_bool(),
+        Some(true),
+        "cua_get_permission_status returned error: {perm_resp}"
+    );
+    let perm_text = perm_resp["result"]["content"]
+        .as_array()
+        .expect("permission content array")
+        .iter()
+        .find_map(|item| {
+            if item["type"].as_str() == Some("text") {
+                item["text"].as_str()
+            } else {
+                None
+            }
+        })
+        .expect("permission text content");
+    assert!(
+        perm_text.to_ascii_lowercase().contains("granted"),
+        "expected granted permission status in MCP text: {perm_text}"
+    );
+
+    // 5. tools/call cua_screenshot -> PNG base64 魔数校验
+    send_msg(
+        &mut child_stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "cua_screenshot",
+                "arguments": {}
+            }
+        }),
+    );
+    let shot_resp = recv_json(4);
+    assert_ne!(
+        shot_resp["result"]["isError"].as_bool(),
+        Some(true),
+        "cua_screenshot returned error: {shot_resp}"
+    );
+    let image_item = shot_resp["result"]["content"]
+        .as_array()
+        .expect("screenshot content array")
+        .iter()
+        .find(|item| item["type"].as_str() == Some("image"))
+        .unwrap_or_else(|| panic!("cua_screenshot missing image content block: {shot_resp}"));
+    assert_eq!(image_item["mimeType"].as_str(), Some("image/png"));
+    let encoded_png = image_item["data"]
+        .as_str()
+        .expect("cua_screenshot image base64 data");
+    let png_bytes = BASE64_STANDARD
+        .decode(encoded_png)
+        .expect("decode cua_screenshot base64 PNG");
+    const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    assert!(
+        png_bytes.starts_with(PNG_MAGIC),
+        "decoded cua_screenshot bytes do not start with PNG magic header (len={})",
+        png_bytes.len()
+    );
+
+    // 6. tools/call cua_mouse_move -> dry-run 成功回执
+    send_msg(
+        &mut child_stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "cua_mouse_move",
+                "arguments": { "x": 120, "y": 80 }
+            }
+        }),
+    );
+    let move_resp = recv_json(5);
+    assert_ne!(
+        move_resp["result"]["isError"].as_bool(),
+        Some(true),
+        "cua_mouse_move returned error: {move_resp}"
+    );
+    let move_text = move_resp["result"]["content"]
+        .as_array()
+        .expect("mouse_move content array")
+        .iter()
+        .find_map(|item| {
+            if item["type"].as_str() == Some("text") {
+                item["text"].as_str()
+            } else {
+                None
+            }
+        })
+        .expect("mouse_move text content");
+    assert!(
+        move_text.contains("dryRun") || move_text.contains("mouseMove"),
+        "unexpected cua_mouse_move dry-run receipt: {move_text}"
+    );
+
+    // 7. 关闭 stdin，等待进程干净退出并停机回环 broker
+    drop(child_stdin);
+    let exit_status = guard.wait_until_exit(Duration::from_secs(5));
+    let _ = stdout_thread.join();
+    let captured_stderr = stderr_thread.join().unwrap_or_default();
+    let Some(status) = exit_status else {
+        panic!(
+            "nibi-rs __internal-host-mcp did not exit within 5s after EOF\nstderr:\n{captured_stderr}"
+        );
+    };
+    assert!(
+        status.success(),
+        "nibi-rs __internal-host-mcp exited with non-zero status: {status}\nstderr:\n{captured_stderr}"
+    );
+    broker.shutdown();
 }

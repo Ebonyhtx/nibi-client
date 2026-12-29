@@ -1,7 +1,8 @@
 //! 构建脚本：注入单一来源的产品版本号，并在 Windows 目标嵌入产品图标与版本资源（W0-04 / W2-11）。
 //!
-//! 产品版本优先级：`NIBI_RELEASE_VERSION` 环境变量 → 仓库根目录 `package.json` 的 `"version"` →
-//! `CARGO_PKG_VERSION`，统一写入 `NIBI_PRODUCT_VERSION` 供 `about`、自动更新、强更门禁、日志与反馈共用。
+//! 产品版本优先级：`NIBI_RELEASE_VERSION` 环境变量 → 仓库根目录 `VERSION` →
+//! 仓库根目录 `package.json`（兼容回退）→ `CARGO_PKG_VERSION`，统一写入 `NIBI_PRODUCT_VERSION`
+//! 供 `about`、自动更新、强更门禁、日志与反馈共用。
 //! DPI 感知 manifest 由 rustc 默认内嵌（PerMonitorV2），这里不再额外写入，
 //! 否则与 rustc 的 MANIFEST 资源重名导致 CVTRES CVT1100 / LNK1123。
 
@@ -30,6 +31,13 @@ fn resolve_product_version(manifest_dir: &Path) -> String {
             return trimmed.to_owned();
         }
     }
+    let root_version_file = manifest_dir.join("../../VERSION");
+    if let Ok(raw) = std::fs::read_to_string(&root_version_file) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
     let root_package_json = manifest_dir.join("../../package.json");
     if let Ok(raw) = std::fs::read_to_string(&root_package_json)
         && let Some(version) = extract_json_string_field(&raw, "version")
@@ -46,8 +54,12 @@ fn main() {
     let manifest_dir = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"),
     );
+    let root_version_file = manifest_dir.join("../../VERSION");
+    println!("cargo:rerun-if-changed={}", root_version_file.display());
     let root_package_json = manifest_dir.join("../../package.json");
-    println!("cargo:rerun-if-changed={}", root_package_json.display());
+    if root_package_json.exists() {
+        println!("cargo:rerun-if-changed={}", root_package_json.display());
+    }
 
     let product_version = resolve_product_version(&manifest_dir);
     println!("cargo:rustc-env=NIBI_PRODUCT_VERSION={product_version}");

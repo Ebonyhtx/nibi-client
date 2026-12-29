@@ -1068,12 +1068,9 @@ impl PluginRuntimeHost {
             return host;
         }
 
-        let node_binary = options.node_binary.clone().unwrap_or_else(|| {
-            env::var_os("NIBI_NODE_BINARY")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("node"))
-        });
-        if !node_binary_available(&node_binary) {
+        let legacy_env_enabled = env::var("NIBI_PLUGIN_LEGACY_NODE_HOST").as_deref() == Ok("1");
+        let node_binary = resolve_legacy_node_binary(&options, legacy_env_enabled);
+        let Some(node_binary) = node_binary.filter(|binary| node_binary_available(binary)) else {
             for (plugin, selection) in legacy_plugins {
                 let detail = legacy_unsupported_detail(&selection, None);
                 push_log(&logs, "warn", format!("skipped {}: {detail}", plugin.id));
@@ -1085,7 +1082,7 @@ impl PluginRuntimeHost {
                 });
             }
             return host;
-        }
+        };
 
         let selections_by_id: HashMap<String, crate::plugin_host_rust::HostBackendSelection> =
             legacy_plugins
@@ -1488,6 +1485,22 @@ fn push_log(logs: &Arc<Mutex<VecDeque<RuntimeLogEntry>>>, level: &str, message: 
         level: level.to_owned(),
         message,
     });
+}
+
+fn resolve_legacy_node_binary(
+    options: &RuntimeOptions,
+    legacy_env_enabled: bool,
+) -> Option<PathBuf> {
+    if let Some(explicit) = options.node_binary.clone() {
+        return Some(explicit);
+    }
+    if !legacy_env_enabled {
+        return None;
+    }
+    env::var_os("NIBI_NODE_BINARY")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+        .or_else(|| Some(PathBuf::from("node")))
 }
 
 fn node_binary_available(binary: &Path) -> bool {
@@ -2852,6 +2865,69 @@ done
                 .len(),
             0
         );
+        host.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn runtime_host_default_zero_node_marks_legacy_js_unsupported_without_spawning_node() {
+        assert!(resolve_legacy_node_binary(&RuntimeOptions::default(), false).is_none());
+        assert_eq!(
+            resolve_legacy_node_binary(
+                &RuntimeOptions {
+                    node_binary: Some(PathBuf::from("/explicit/node")),
+                    force_permission_model: None,
+                },
+                false,
+            ),
+            Some(PathBuf::from("/explicit/node"))
+        );
+        assert!(resolve_legacy_node_binary(&RuntimeOptions::default(), true).is_some());
+
+        // When NIBI_PLUGIN_LEGACY_NODE_HOST is not explicitly set, default RuntimeOptions
+        // must never auto-probe or spawn `node` on PATH for legacy JS plugins.
+        if env::var("NIBI_PLUGIN_LEGACY_NODE_HOST").as_deref() == Ok("1") {
+            return;
+        }
+        let dir = temp_dir("zero-node-default-legacy");
+        let plugin_root = dir.join("plugins");
+        let workspace = dir.join("ws");
+        let legacy_dir = plugin_root.join("legacy-default");
+        fs::create_dir_all(&legacy_dir).expect("legacy dir");
+        fs::create_dir_all(&workspace).expect("ws dir");
+        fs::write(legacy_dir.join("index.js"), "export function activate() {}")
+            .expect("write legacy js");
+        fs::write(
+            legacy_dir.join("plugin.json"),
+            serde_json::to_vec(&json!({
+                "name": "legacy-default",
+                "js_runtime": true,
+                "runtimeEntry": "index.js"
+            }))
+            .expect("legacy json"),
+        )
+        .expect("write legacy manifest");
+
+        let record = make_record(
+            "legacy-default@local",
+            "local",
+            legacy_dir,
+            &[],
+            Some("index.js"),
+        );
+        let host = PluginRuntimeHost::start(
+            &plugin_root,
+            &workspace,
+            &[record],
+            RuntimeHandlers::default(),
+            RuntimeOptions::default(),
+        );
+        let status = host
+            .status_for("legacy-default@local")
+            .expect("legacy status");
+        assert_eq!(status.state, "unsupported");
+        assert_eq!(host.process_count(), 0);
+        assert_eq!(host.active_count(), 0);
         host.shutdown();
         let _ = fs::remove_dir_all(dir);
     }

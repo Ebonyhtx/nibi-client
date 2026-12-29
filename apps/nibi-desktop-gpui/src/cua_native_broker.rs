@@ -1446,6 +1446,10 @@ impl NativeCuaBrokerServer {
         self.addr
     }
 
+    pub fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+
     pub fn endpoint_uri(&self) -> String {
         format!("tcp://{}", self.addr)
     }

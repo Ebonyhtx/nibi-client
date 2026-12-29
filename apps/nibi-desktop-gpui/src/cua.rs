@@ -39,6 +39,8 @@ pub const BROKER_UNAVAILABLE_ENV: &str = "NIBI_CUA_PERMISSION_BROKER_UNAVAILABLE
 pub const BROKER_REFRESH_MARKER_ENV: &str = "NIBI_CUA_PERMISSION_BROKER_REFRESH_MARKER";
 pub const DEV_ROOT_ENV: &str = "NIBI_CUA_DEV_ROOT";
 pub const HOST_NODE_REPL_ENV: &str = "NIBI_HOST_NODE_REPL";
+pub const HOST_RUST_MCP_ENV: &str = "NIBI_HOST_RUST_MCP";
+pub const RUST_MCP_EXEC_PATH_ENV: &str = "NIBI_RUST_MCP_EXEC_PATH";
 pub const NODE_EXEC_PATH_ENV: &str = "NIBI_NODE_EXEC_PATH";
 pub const NODE_FALLBACK_EXEC_PATH_ENV: &str = "NIBI_NODE_FALLBACK_EXEC_PATH";
 pub const STORAGE_DIR_ENV: &str = "NIBI_STORAGE_DIR";
@@ -114,6 +116,8 @@ const CUA_KERNEL_ENV_KEYS: &[&str] = &[
     "NIBI_CUA_HELPER_INSTALL_VARIANT",
     "NIBI_CUA_HELPER_ALLOW_UNSIGNED_LOCAL",
     "NIBI_HOST_NODE_REPL",
+    "NIBI_HOST_RUST_MCP",
+    "NIBI_RUST_MCP_EXEC_PATH",
     "NIBI_NODE_EXEC_PATH",
     "NIBI_HOST_BROWSER_BROKER",
 ];
@@ -2947,11 +2951,11 @@ pub fn compute_cua_kernel_env(input: &CuaKernelEnvInput<'_>) -> CuaKernelEnv {
             NODE_EXEC_PATH_ENV.to_owned(),
             node.to_string_lossy().into_owned(),
         ));
-        if input.browser_broker {
-            vars.push((HOST_BROWSER_BROKER_ENV.to_owned(), "1".to_owned()));
-        }
     } else if input.cua_enabled && legacy_helper_requested {
         warnings.push("找不到 Node 可执行文件，node_repl 执行面不会装配（CUA 不可用）".to_owned());
+    }
+    if input.browser_broker {
+        vars.push((HOST_BROWSER_BROKER_ENV.to_owned(), "1".to_owned()));
     }
     if input.cua_enabled && matches!(input.platform, "darwin" | "win32") {
         let storage_root_text = input.storage_root.to_string_lossy();
@@ -4003,7 +4007,7 @@ mod tests {
         let storage = root.join("data").join(".nibi");
         fs::create_dir_all(&storage).expect("storage");
 
-        // Zero Node, zero Electron Helper, packaged resources dir present on Windows.
+        // Zero Node, zero Electron Helper, packaged resources dir present on Windows (with browser broker).
         let win_input = CuaKernelEnvInput {
             env: &[],
             platform: "win32",
@@ -4013,13 +4017,17 @@ mod tests {
             resources_path: Some(&resources),
             electron_version: None,
             cua_enabled: true,
-            browser_broker: false,
+            browser_broker: true,
             host_pid: 4242,
         };
         let win_env = compute_cua_kernel_env(&win_input);
         let win_map: BTreeMap<_, _> = win_env.vars.iter().cloned().collect();
         assert_eq!(
             win_map.get(NATIVE_RUST_BROKER_ENV).map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            win_map.get(HOST_BROWSER_BROKER_ENV).map(String::as_str),
             Some("1")
         );
         assert!(
@@ -4097,7 +4105,7 @@ mod tests {
         assert!(!legacy_map.contains_key(NATIVE_RUST_BROKER_ENV));
         assert!(!legacy_env.warnings.is_empty());
 
-        // `merge_kernel_env` scrubs stale inherited NIBI_CUA_NATIVE_RUST_BROKER.
+        // `merge_kernel_env` scrubs stale inherited native Rust broker & host MCP keys.
         let empty = CuaKernelEnv {
             vars: Vec::new(),
             warnings: Vec::new(),
@@ -4105,11 +4113,18 @@ mod tests {
         let merged = merge_kernel_env(
             vec![
                 (NATIVE_RUST_BROKER_ENV.to_owned(), "1".to_owned()),
+                (HOST_RUST_MCP_ENV.to_owned(), "1".to_owned()),
+                (
+                    RUST_MCP_EXEC_PATH_ENV.to_owned(),
+                    "/stale/nibi-rs".to_owned(),
+                ),
                 ("KEEP_OTHER".to_owned(), "ok".to_owned()),
             ],
             &empty,
         );
         assert!(!merged.iter().any(|(key, _)| key == NATIVE_RUST_BROKER_ENV));
+        assert!(!merged.iter().any(|(key, _)| key == HOST_RUST_MCP_ENV));
+        assert!(!merged.iter().any(|(key, _)| key == RUST_MCP_EXEC_PATH_ENV));
         assert!(merged.iter().any(|(key, _)| key == "KEEP_OTHER"));
 
         let _ = fs::remove_dir_all(root);
