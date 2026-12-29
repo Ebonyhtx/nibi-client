@@ -14,12 +14,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use serde_json::Value;
 use smol::channel::Receiver;
 
 use crate::app_control::AppControlDispatcher;
 use crate::host::bus::EventBus;
 use crate::http::ReqwestTransport;
 use crate::kernel::{KernelClient, KernelEvent};
+use crate::model::SessionSummary;
 use crate::paths::ShellPaths;
 use crate::remote_workspace::{
     RemoteProfile, RemoteTransportKind, redact_remote_text, resolve_profile_bearer_token,
@@ -115,6 +117,50 @@ impl Host {
     #[allow(dead_code, reason = "Host 门面访问器：供后续 Host 模块与测试使用")]
     pub fn kernel(&self) -> Option<&Arc<KernelClient>> {
         self.kernel.as_ref()
+    }
+
+    /// 返回当前窗口是否已挂载活动内核客户端。
+    pub fn is_kernel_connected(&self) -> bool {
+        self.kernel.is_some()
+    }
+
+    fn active_kernel(&self, operation: &str) -> Result<&Arc<KernelClient>, String> {
+        self.kernel
+            .as_ref()
+            .ok_or_else(|| format!("当前窗口未连接内核，无法执行{operation}"))
+    }
+
+    /// 查询当前活动内核的真实协议能力面（`runtime/capabilities`）；未连接内核时 fail-closed。
+    pub fn runtime_capabilities(&self) -> Result<Value, String> {
+        self.active_kernel("内核能力查询")?.runtime_capabilities()
+    }
+
+    /// 查询当前工作区的会话列表（`session/list`）；未连接内核时 fail-closed。
+    pub fn list_workspace_sessions(&self) -> Result<Vec<SessionSummary>, String> {
+        self.active_kernel("工作区会话列表查询")?
+            .list_sessions(&self.workspace)
+    }
+
+    /// 通知当前活动内核刷新 Provider 注册表（`provider/refreshRegistry`）；未连接内核时 fail-closed。
+    pub fn refresh_provider_registry(&self) -> Result<Value, String> {
+        self.active_kernel("模型提供方注册表刷新")?
+            .refresh_provider_registry()
+    }
+
+    /// 向当前活动内核同步无 Secret 的账户 Provider 配置（`provider/updateAccountConfig`）；未连接内核时 fail-closed。
+    pub fn update_provider_account_config(
+        &self,
+        revision: u64,
+        providers: &Value,
+    ) -> Result<Value, String> {
+        self.active_kernel("账户提供方配置同步")?
+            .update_provider_account_config(revision, providers)
+    }
+
+    /// 为当前工作区授予钩子信任（`workspace/hooks/trustGrant`）；未连接内核时 fail-closed。
+    pub fn grant_workspace_hook_trust(&self, extra: Option<&Value>) -> Result<Value, String> {
+        self.active_kernel("工作区钩子信任授权")?
+            .grant_workspace_hook_trust(&self.workspace, extra)
     }
 
     /// 订阅 Host 事件（内核事件按 generation 包装广播）。
@@ -275,5 +321,144 @@ mod tests {
         host.set_bot_bridge(custom.clone());
         assert!(Arc::ptr_eq(host.bot_bridge(), &custom));
         assert!(!Arc::ptr_eq(host.bot_bridge(), &original));
+    }
+
+    #[test]
+    fn host_facade_fails_closed_with_chinese_errors_when_kernel_disconnected() {
+        let host = Host::with_paths(None, PathBuf::from("/ws/disconnected"));
+        assert!(!host.is_kernel_connected());
+
+        let errors = [
+            host.runtime_capabilities()
+                .expect_err("runtime_capabilities disconnected"),
+            host.list_workspace_sessions()
+                .expect_err("list_workspace_sessions disconnected"),
+            host.refresh_provider_registry()
+                .expect_err("refresh_provider_registry disconnected"),
+            host.update_provider_account_config(1, &serde_json::json!({}))
+                .expect_err("update_provider_account_config disconnected"),
+            host.grant_workspace_hook_trust(None)
+                .expect_err("grant_workspace_hook_trust disconnected"),
+        ];
+        for error in errors {
+            assert!(
+                error.contains("未连接内核"),
+                "expected Chinese fail-closed error, got: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn host_facade_delegates_typed_requests_to_active_kernel() {
+        use std::sync::{Mutex, PoisonError};
+
+        use serde_json::json;
+
+        use crate::http::{HttpRequest, HttpResponse, HttpTransport};
+
+        struct MockKernelRpc {
+            calls: Mutex<Vec<(String, Value)>>,
+        }
+
+        impl HttpTransport for MockKernelRpc {
+            fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+                let body = request.body.as_deref().unwrap_or_default();
+                let parsed: Value = serde_json::from_slice(body).map_err(|err| err.to_string())?;
+                let method = parsed["method"].as_str().unwrap_or_default().to_owned();
+                let params = parsed["params"].clone();
+                self.calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((method.clone(), params.clone()));
+                let result = match method.as_str() {
+                    "runtime/capabilities" => {
+                        json!({"independentPlanState": true, "worktreeCwd": true})
+                    }
+                    "session/list" => json!({
+                        "sessions": [
+                            {"sessionId": "s1", "title": "First", "phase": "idle", "lastActivityAt": 10},
+                            {"sessionId": "s2", "title": "Second", "phase": "running", "lastActivityAt": 20},
+                        ]
+                    }),
+                    "provider/refreshRegistry" => json!({"refreshed": true}),
+                    "provider/updateAccountConfig" => json!({
+                        "receivedRevision": params["revision"],
+                        "providerCount": params["providers"].as_object().map_or(0, serde_json::Map::len),
+                        "status": "received",
+                    }),
+                    "workspace/hooks/trustGrant" => json!({"accepted": true}),
+                    _ => json!({}),
+                };
+                let reply = json!({"jsonrpc": "2.0", "id": parsed["id"], "result": result});
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: serde_json::to_vec(&reply).unwrap_or_default(),
+                })
+            }
+        }
+
+        let rpc = Arc::new(MockKernelRpc {
+            calls: Mutex::new(Vec::new()),
+        });
+        let mut host = Host::with_paths(None, PathBuf::from("/ws/facade"));
+        host.kernel = Some(KernelClient::mock_http_client(rpc.clone(), None));
+        assert!(host.is_kernel_connected());
+
+        let caps = host.runtime_capabilities().expect("runtime capabilities");
+        assert_eq!(caps["independentPlanState"], json!(true));
+        assert_eq!(caps["worktreeCwd"], json!(true));
+
+        let sessions = host
+            .list_workspace_sessions()
+            .expect("list workspace sessions");
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].id, "s1");
+        assert_eq!(sessions[1].title, "Second");
+
+        let refreshed = host
+            .refresh_provider_registry()
+            .expect("refresh provider registry");
+        assert_eq!(refreshed["refreshed"], json!(true));
+
+        let providers = json!({"openai": {"enabled": true}});
+        let updated = host
+            .update_provider_account_config(7, &providers)
+            .expect("update provider account config");
+        assert_eq!(updated["receivedRevision"], json!("7"));
+        assert_eq!(updated["providerCount"], json!(1));
+        assert_eq!(updated["status"], json!("received"));
+
+        let grant = host
+            .grant_workspace_hook_trust(Some(&json!({
+                "bundleDigest": "b".repeat(64),
+                "hookDeclarationDigest": "a".repeat(64),
+            })))
+            .expect("grant workspace hook trust");
+        assert_eq!(grant["accepted"], json!(true));
+
+        let recorded = rpc
+            .calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(recorded.len(), 5);
+        assert_eq!(recorded[0].0, "runtime/capabilities");
+        assert_eq!(recorded[1].0, "session/list");
+        assert_eq!(
+            recorded[1].1["workspace"]["workspacePath"],
+            json!("/ws/facade")
+        );
+        assert_eq!(recorded[2].0, "provider/refreshRegistry");
+        assert_eq!(recorded[3].0, "provider/updateAccountConfig");
+        assert_eq!(recorded[4].0, "workspace/hooks/trustGrant");
+        assert_eq!(
+            recorded[4].1["workspace"]["workspacePath"],
+            json!("/ws/facade")
+        );
+
+        host.shutdown_kernel();
+        assert!(!host.is_kernel_connected());
+        assert!(host.runtime_capabilities().is_err());
     }
 }

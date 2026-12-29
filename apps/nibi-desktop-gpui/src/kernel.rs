@@ -432,6 +432,31 @@ impl KernelClient {
         self.events.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn mock_http_client(
+        http: Arc<dyn HttpTransport>,
+        workspace_identity: Option<String>,
+    ) -> Arc<Self> {
+        let (_event_tx, event_rx) = unbounded();
+        Arc::new(Self {
+            transport: KernelTransport::SourceServer {
+                rpc_url: "http://127.0.0.1:0/api/v1/rpc".to_owned(),
+                ws_url: "ws://127.0.0.1:0/api/v1/remote/ws2".to_owned(),
+                bearer_token: None,
+                http,
+                ws_sender: Arc::new(Mutex::new(None)),
+                closed: Arc::new(AtomicBool::new(false)),
+            },
+            next_id: AtomicU64::new(0),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            events: event_rx,
+            connection_id: CONNECTION_ID.to_owned(),
+            dynamic_workflow_mode: Mutex::new("alwaysOn".to_owned()),
+            workspace_identity,
+            remote_profile_id: None,
+        })
+    }
+
     #[allow(dead_code, reason = "诊断与远端隔离检查访问器")]
     pub fn workspace_identity(&self) -> Option<&str> {
         self.workspace_identity.as_deref()
@@ -761,6 +786,12 @@ impl KernelClient {
         }
         let result = self.request("v4/conversation/resync", params)?;
         parse_subscription_ack(&result)
+    }
+
+    /// `v4/connection/flow`：向下游内核同步当前连接背压状态（`saturated` / `drained` / `closed`）。
+    pub fn update_connection_flow(&self, params: Value) -> Result<Value, String> {
+        let params = update_connection_flow_params(&self.connection_id, params)?;
+        self.request("v4/connection/flow", params)
     }
 
     pub fn subscribe_sessions_index(&self, workspace: &Path) -> Result<SubscriptionAck, String> {
@@ -1369,6 +1400,14 @@ impl KernelClient {
         self.request("v4/conversation/plans", json!({"sessionId": session_id}))
     }
 
+    /// `v4/conversation/workflowRuns`：查询指定会话发起的动态工作流 run 目录。
+    pub fn conversation_workflow_runs(&self, session_id: &str) -> Result<Value, String> {
+        self.request(
+            "v4/conversation/workflowRuns",
+            conversation_workflow_runs_params(session_id),
+        )
+    }
+
     pub fn workflow_run_events(
         &self,
         session_id: &str,
@@ -1554,6 +1593,47 @@ impl KernelClient {
                 "offset": offset,
                 "limit": limit,
             }),
+        )
+    }
+
+    /// `v4/attachment/read`：按 512 KiB 分块读取已授权的图片/视频/PDF/材料附件预览。
+    pub fn attachment_read(
+        &self,
+        session_id: &str,
+        reference: &str,
+        target: Option<(u64, &str, usize)>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/attachment/read",
+            attachment_read_params(session_id, reference, target, offset, limit),
+        )
+    }
+
+    /// `v4/attachment/previewSource`：查询已授权媒体附件的预览源（桌面或 Web 远端回放模式）。
+    pub fn attachment_preview_source(
+        &self,
+        session_id: &str,
+        reference: &str,
+        target: Option<(u64, &str, usize)>,
+        client_mode: &str,
+    ) -> Result<Value, String> {
+        let params = attachment_preview_source_params(session_id, reference, target, client_mode)?;
+        self.request("v4/attachment/previewSource", params)
+    }
+
+    /// `v4/conversation/attachmentStat`：探测已授权会话附件的元信息（MIME / 总字节 / mtime）。
+    pub fn conversation_attachment_stat(
+        &self,
+        session_id: &str,
+        target: (u64, &str),
+        attachment_index: usize,
+        reference: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "v4/conversation/attachmentStat",
+            conversation_attachment_stat_params(session_id, target, attachment_index, reference),
         )
     }
 
@@ -2067,6 +2147,12 @@ impl KernelClient {
         )
     }
 
+    /// `workflows/forRun`：根据 runId 推导对应的已保存工作流。
+    pub fn workflow_for_run(&self, workspace: &Path, run_id: &str) -> Result<Value, String> {
+        let params = workflow_for_run_params(self.scoped_workspace_ref(workspace), run_id)?;
+        self.request("workflows/forRun", params)
+    }
+
     pub fn test_model_connectivity(
         &self,
         workspace: &Path,
@@ -2079,6 +2165,24 @@ impl KernelClient {
                 "workspace": workspace_ref(workspace),
                 "selection": {"providerId": provider_id, "modelId": model_id},
             }),
+        )
+    }
+
+    /// `provider/updateAccountConfig`：向内核同步无 Secret 的账户 Provider 覆盖配置。
+    pub fn update_provider_account_config(
+        &self,
+        revision: u64,
+        providers: &Value,
+    ) -> Result<Value, String> {
+        let params = update_provider_account_config_params(revision, providers)?;
+        self.request("provider/updateAccountConfig", params)
+    }
+
+    /// `provider/refreshRegistry`：通知内核重新读取本地配置并刷新 Provider 注册表。
+    pub fn refresh_provider_registry(&self) -> Result<Value, String> {
+        self.request(
+            "provider/refreshRegistry",
+            refresh_provider_registry_params(),
         )
     }
 
@@ -2119,6 +2223,30 @@ impl KernelClient {
             params["sessionId"] = json!(session_id);
         }
         self.request("plugins/referenceCatalogWithCategory", params)
+    }
+
+    /// `plugins/referenceCatalog`：基础插件引用目录（不含 `category` 扩展字段）。
+    pub fn plugin_reference_catalog_basic(
+        &self,
+        workspace: &Path,
+        session_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let params =
+            plugin_reference_catalog_params(self.scoped_workspace_ref(workspace), session_id);
+        self.request("plugins/referenceCatalog", params)
+    }
+
+    /// `plugins/resolveSuggestedReference`：安装前可信解析官方推荐插件引用。
+    pub fn resolve_suggested_plugin_reference(
+        &self,
+        workspace: &Path,
+        params: Value,
+    ) -> Result<Value, String> {
+        let params = resolve_suggested_plugin_reference_params(
+            self.scoped_workspace_ref(workspace),
+            params,
+        )?;
+        self.request("plugins/resolveSuggestedReference", params)
     }
 
     pub fn skill_reference_catalog(
@@ -2234,6 +2362,17 @@ impl KernelClient {
         payload: Value,
     ) -> Result<Value, String> {
         self.session_command(session_id, kind, payload, "工作区 Hook 审核")
+    }
+
+    /// `workspace/hooks/trustGrant`：设置页无会话上下文时的工作区钩子预信任授权。
+    pub fn grant_workspace_hook_trust(
+        &self,
+        workspace: &Path,
+        extra: Option<&Value>,
+    ) -> Result<Value, String> {
+        let params =
+            grant_workspace_hook_trust_params(self.scoped_workspace_ref(workspace), extra)?;
+        self.request("workspace/hooks/trustGrant", params)
     }
 
     fn session_command(
@@ -3248,6 +3387,229 @@ fn generate_text_params(
         params["sessionId"] = json!(session_id);
     }
     params
+}
+
+fn merge_workspace_remote_session(workspace: &mut Value, candidate: Option<&Value>) {
+    if workspace.get("remoteSessionId").is_some() {
+        return;
+    }
+    if let Some(remote_session_id) = candidate
+        .and_then(Value::as_object)
+        .and_then(|map| map.get("remoteSessionId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        workspace["remoteSessionId"] = json!(remote_session_id);
+    }
+}
+
+fn plugin_reference_catalog_params(workspace: Value, session_id: Option<&str>) -> Value {
+    let mut params = json!({"workspace": workspace});
+    if let Some(session_id) = session_id
+        .map(str::trim)
+        .filter(|session_id| !session_id.is_empty())
+    {
+        params["sessionId"] = json!(session_id);
+    }
+    params
+}
+
+fn resolve_suggested_plugin_reference_params(
+    mut workspace: Value,
+    params: Value,
+) -> Result<Value, String> {
+    let Value::Object(mut obj) = params else {
+        return Err("plugins/resolveSuggestedReference 参数必须是 JSON 对象".to_owned());
+    };
+    for key in obj.keys() {
+        if !matches!(
+            key.as_str(),
+            "workspace" | "stableId" | "operationId" | "clientMode" | "deliveryKind"
+        ) {
+            return Err(format!(
+                "plugins/resolveSuggestedReference 包含未知参数：{key}"
+            ));
+        }
+    }
+    merge_workspace_remote_session(&mut workspace, obj.get("workspace"));
+    obj.insert("workspace".to_owned(), workspace);
+    if obj.get("stableId").and_then(Value::as_str).is_none() {
+        return Err("plugins/resolveSuggestedReference 缺少字符串参数 stableId".to_owned());
+    }
+    for (key, fallback) in [
+        ("clientMode", "desktop-continuous"),
+        ("deliveryKind", "desktop-continuous"),
+    ] {
+        match obj.get(key) {
+            None => {
+                obj.insert(key.to_owned(), json!(fallback));
+            }
+            Some(Value::String(text)) if !text.trim().is_empty() => {}
+            Some(_) => {
+                return Err(format!(
+                    "plugins/resolveSuggestedReference 的 {key} 必须是非空字符串"
+                ));
+            }
+        }
+    }
+    match obj.get("operationId") {
+        None => {
+            obj.insert("operationId".to_owned(), json!(fresh_command_id()));
+        }
+        Some(Value::String(text)) if !text.trim().is_empty() => {}
+        Some(_) => {
+            return Err(
+                "plugins/resolveSuggestedReference 的 operationId 必须是非空字符串".to_owned(),
+            );
+        }
+    }
+    Ok(Value::Object(obj))
+}
+
+fn update_provider_account_config_params(
+    revision: u64,
+    providers: &Value,
+) -> Result<Value, String> {
+    if !providers.is_object() {
+        return Err("provider/updateAccountConfig 的 providers 必须是 JSON 对象".to_owned());
+    }
+    Ok(json!({
+        "revision": revision.to_string(),
+        "basedOnNibiBuiltinRevision": "nibi-builtin:1",
+        "providers": providers,
+        "states": {},
+    }))
+}
+
+fn refresh_provider_registry_params() -> Value {
+    json!({"reason": "manual-refresh"})
+}
+
+fn grant_workspace_hook_trust_params(
+    mut workspace: Value,
+    extra: Option<&Value>,
+) -> Result<Value, String> {
+    let mut obj = serde_json::Map::new();
+    if let Some(extra) = extra {
+        let Some(map) = extra.as_object() else {
+            return Err("workspace/hooks/trustGrant 附加参数必须是 JSON 对象".to_owned());
+        };
+        merge_workspace_remote_session(&mut workspace, map.get("workspace"));
+        for (key, value) in map {
+            if key != "workspace" {
+                obj.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    obj.insert("workspace".to_owned(), workspace);
+    Ok(Value::Object(obj))
+}
+
+fn update_connection_flow_params(
+    default_connection_id: &str,
+    params: Value,
+) -> Result<Value, String> {
+    let Value::Object(obj) = params else {
+        return Err("v4/connection/flow 参数必须是 JSON 对象".to_owned());
+    };
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "connectionId" | "state") {
+            return Err(format!("v4/connection/flow 包含未知参数：{key}"));
+        }
+    }
+    let connection_id = match obj.get("connectionId") {
+        None => default_connection_id.to_owned(),
+        Some(Value::String(id)) if !id.trim().is_empty() => id.trim().to_owned(),
+        Some(_) => {
+            return Err("v4/connection/flow 的 connectionId 必须是非空字符串".to_owned());
+        }
+    };
+    let state = obj
+        .get("state")
+        .and_then(Value::as_str)
+        .filter(|state| matches!(*state, "saturated" | "drained" | "closed"))
+        .ok_or_else(|| {
+            "v4/connection/flow 的 state 必须是 saturated、drained 或 closed".to_owned()
+        })?;
+    Ok(json!({
+        "connectionId": connection_id,
+        "state": state,
+    }))
+}
+
+fn workflow_for_run_params(workspace: Value, run_id: &str) -> Result<Value, String> {
+    let run_id = run_id.trim();
+    if run_id.is_empty() {
+        return Err("workflows/forRun 的 runId 不能为空".to_owned());
+    }
+    Ok(json!({
+        "workspace": workspace,
+        "runId": run_id,
+    }))
+}
+
+fn conversation_workflow_runs_params(session_id: &str) -> Value {
+    json!({"sessionId": session_id})
+}
+
+fn attachment_read_params(
+    session_id: &str,
+    reference: &str,
+    target: Option<(u64, &str, usize)>,
+    offset: u64,
+    limit: u64,
+) -> Value {
+    let mut params = json!({
+        "sessionId": session_id,
+        "ref": reference,
+        "offset": offset,
+        "limit": limit,
+    });
+    if let Some((row_id, entity_id, attachment_index)) = target {
+        params["target"] = json!({"rowId": row_id, "entityId": entity_id});
+        params["attachmentIndex"] = json!(attachment_index);
+    }
+    params
+}
+
+fn attachment_preview_source_params(
+    session_id: &str,
+    reference: &str,
+    target: Option<(u64, &str, usize)>,
+    client_mode: &str,
+) -> Result<Value, String> {
+    if !matches!(client_mode, "desktop-continuous" | "web-remote-replayable") {
+        return Err(
+            "v4/attachment/previewSource 的 clientMode 必须是 desktop-continuous 或 web-remote-replayable"
+                .to_owned(),
+        );
+    }
+    let mut params = json!({
+        "sessionId": session_id,
+        "ref": reference,
+        "clientMode": client_mode,
+    });
+    if let Some((row_id, entity_id, attachment_index)) = target {
+        params["target"] = json!({"rowId": row_id, "entityId": entity_id});
+        params["attachmentIndex"] = json!(attachment_index);
+    }
+    Ok(params)
+}
+
+fn conversation_attachment_stat_params(
+    session_id: &str,
+    target: (u64, &str),
+    attachment_index: usize,
+    reference: &str,
+) -> Value {
+    let (row_id, entity_id) = target;
+    json!({
+        "sessionId": session_id,
+        "ref": reference,
+        "target": {"rowId": row_id, "entityId": entity_id},
+        "attachmentIndex": attachment_index,
+    })
 }
 
 fn handle_notification(
@@ -4364,5 +4726,327 @@ done
 
         client.shutdown_gracefully(Duration::from_secs(2));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct RecordingRpcTransport {
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl RecordingRpcTransport {
+        fn new() -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn recorded(&self) -> Vec<(String, Value)> {
+            self.calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl HttpTransport for RecordingRpcTransport {
+        fn execute(&self, request: &HttpRequest) -> Result<crate::http::HttpResponse, String> {
+            let body = request.body.as_deref().unwrap_or_default();
+            let parsed: Value = serde_json::from_slice(body).map_err(|err| err.to_string())?;
+            let method = parsed["method"].as_str().unwrap_or_default().to_owned();
+            let params = parsed["params"].clone();
+            self.calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((method.clone(), params.clone()));
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": parsed["id"],
+                "result": {
+                    "echoMethod": method,
+                    "echoParams": params,
+                },
+            });
+            Ok(crate::http::HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: serde_json::to_vec(&reply).unwrap_or_default(),
+            })
+        }
+    }
+
+    #[test]
+    fn active_v4_forward_protocol_methods_serialize_exact_rpc_payloads() {
+        let transport = Arc::new(RecordingRpcTransport::new());
+        let client = KernelClient::mock_http_client(transport.clone(), None);
+        let workspace = Path::new("/workspace/demo");
+
+        // 1. plugins/referenceCatalog
+        let catalog_ws = client
+            .plugin_reference_catalog_basic(workspace, None)
+            .expect("plugins/referenceCatalog workspace");
+        assert_eq!(catalog_ws["echoMethod"], json!("plugins/referenceCatalog"));
+        assert_eq!(
+            catalog_ws["echoParams"],
+            json!({"workspace": {"workspacePath": "/workspace/demo", "workspaceKey": "/workspace/demo"}})
+        );
+        let catalog_sess = client
+            .plugin_reference_catalog_basic(workspace, Some(" sess_1 "))
+            .expect("plugins/referenceCatalog session");
+        assert_eq!(catalog_sess["echoParams"]["sessionId"], json!("sess_1"));
+
+        // 2. plugins/resolveSuggestedReference
+        let suggested = client
+            .resolve_suggested_plugin_reference(
+                workspace,
+                json!({
+                    "stableId": "pdf@nibi-official",
+                    "operationId": "op-suggested-1",
+                    "workspace": {"workspacePath": "/ignored", "remoteSessionId": "rs-9"},
+                }),
+            )
+            .expect("plugins/resolveSuggestedReference");
+        assert_eq!(
+            suggested["echoMethod"],
+            json!("plugins/resolveSuggestedReference")
+        );
+        assert_eq!(
+            suggested["echoParams"],
+            json!({
+                "workspace": {
+                    "workspacePath": "/workspace/demo",
+                    "workspaceKey": "/workspace/demo",
+                    "remoteSessionId": "rs-9",
+                },
+                "stableId": "pdf@nibi-official",
+                "operationId": "op-suggested-1",
+                "clientMode": "desktop-continuous",
+                "deliveryKind": "desktop-continuous",
+            })
+        );
+
+        // 3. provider/updateAccountConfig
+        let providers = json!({"account:demo": {"builtinModelIds": ["glm-5"]}});
+        let account_cfg = client
+            .update_provider_account_config(42, &providers)
+            .expect("provider/updateAccountConfig");
+        assert_eq!(
+            account_cfg["echoMethod"],
+            json!("provider/updateAccountConfig")
+        );
+        assert_eq!(
+            account_cfg["echoParams"],
+            json!({
+                "revision": "42",
+                "basedOnNibiBuiltinRevision": "nibi-builtin:1",
+                "providers": providers,
+                "states": {},
+            })
+        );
+
+        // 4. provider/refreshRegistry
+        let refreshed = client
+            .refresh_provider_registry()
+            .expect("provider/refreshRegistry");
+        assert_eq!(refreshed["echoMethod"], json!("provider/refreshRegistry"));
+        assert_eq!(refreshed["echoParams"], json!({"reason": "manual-refresh"}));
+
+        // 5. workspace/hooks/trustGrant
+        let bundle_digest = "b".repeat(64);
+        let decl_digest = "a".repeat(64);
+        let hook_grant = client
+            .grant_workspace_hook_trust(
+                workspace,
+                Some(&json!({
+                    "bundleDigest": bundle_digest,
+                    "hookDeclarationDigest": decl_digest,
+                })),
+            )
+            .expect("workspace/hooks/trustGrant");
+        assert_eq!(
+            hook_grant["echoMethod"],
+            json!("workspace/hooks/trustGrant")
+        );
+        assert_eq!(
+            hook_grant["echoParams"],
+            json!({
+                "workspace": {"workspacePath": "/workspace/demo", "workspaceKey": "/workspace/demo"},
+                "bundleDigest": "b".repeat(64),
+                "hookDeclarationDigest": "a".repeat(64),
+            })
+        );
+
+        // 6. v4/connection/flow
+        let flow_default = client
+            .update_connection_flow(json!({"state": "saturated"}))
+            .expect("v4/connection/flow default connection");
+        assert_eq!(flow_default["echoMethod"], json!("v4/connection/flow"));
+        assert_eq!(
+            flow_default["echoParams"],
+            json!({"connectionId": CONNECTION_ID, "state": "saturated"})
+        );
+        let flow_custom = client
+            .update_connection_flow(json!({"connectionId": "conn-9", "state": "drained"}))
+            .expect("v4/connection/flow custom connection");
+        assert_eq!(
+            flow_custom["echoParams"],
+            json!({"connectionId": "conn-9", "state": "drained"})
+        );
+
+        // 7. workflows/forRun
+        let for_run = client
+            .workflow_for_run(workspace, " run-123 ")
+            .expect("workflows/forRun");
+        assert_eq!(for_run["echoMethod"], json!("workflows/forRun"));
+        assert_eq!(
+            for_run["echoParams"],
+            json!({
+                "workspace": {"workspacePath": "/workspace/demo", "workspaceKey": "/workspace/demo"},
+                "runId": "run-123",
+            })
+        );
+
+        // 8. v4/conversation/workflowRuns
+        let runs = client
+            .conversation_workflow_runs("sess_wf")
+            .expect("v4/conversation/workflowRuns");
+        assert_eq!(runs["echoMethod"], json!("v4/conversation/workflowRuns"));
+        assert_eq!(runs["echoParams"], json!({"sessionId": "sess_wf"}));
+
+        // 9. v4/attachment/read (legacy without target + targeted with paired row/index)
+        let read_legacy = client
+            .attachment_read("sess_a", "nibi-artifact://sess_a/img-1", None, 0, 4096)
+            .expect("v4/attachment/read legacy");
+        assert_eq!(read_legacy["echoMethod"], json!("v4/attachment/read"));
+        assert_eq!(
+            read_legacy["echoParams"],
+            json!({
+                "sessionId": "sess_a",
+                "ref": "nibi-artifact://sess_a/img-1",
+                "offset": 0,
+                "limit": 4096,
+            })
+        );
+        assert!(read_legacy["echoParams"].get("target").is_none());
+        assert!(read_legacy["echoParams"].get("attachmentIndex").is_none());
+
+        let read_targeted = client
+            .attachment_read(
+                "sess_a",
+                "nibi-artifact://sess_a/img-1",
+                Some((7, "msg_u1", 2)),
+                128,
+                1024,
+            )
+            .expect("v4/attachment/read targeted");
+        assert_eq!(
+            read_targeted["echoParams"],
+            json!({
+                "sessionId": "sess_a",
+                "ref": "nibi-artifact://sess_a/img-1",
+                "target": {"rowId": 7, "entityId": "msg_u1"},
+                "attachmentIndex": 2,
+                "offset": 128,
+                "limit": 1024,
+            })
+        );
+
+        // 10. v4/attachment/previewSource
+        let preview = client
+            .attachment_preview_source(
+                "sess_a",
+                "nibi-artifact://sess_a/vid-1",
+                Some((9, "msg_u2", 0)),
+                "desktop-continuous",
+            )
+            .expect("v4/attachment/previewSource");
+        assert_eq!(preview["echoMethod"], json!("v4/attachment/previewSource"));
+        assert_eq!(
+            preview["echoParams"],
+            json!({
+                "sessionId": "sess_a",
+                "ref": "nibi-artifact://sess_a/vid-1",
+                "target": {"rowId": 9, "entityId": "msg_u2"},
+                "attachmentIndex": 0,
+                "clientMode": "desktop-continuous",
+            })
+        );
+
+        // 11. v4/conversation/attachmentStat
+        let stat = client
+            .conversation_attachment_stat(
+                "sess_a",
+                (11, "msg_u3"),
+                1,
+                "nibi-artifact://sess_a/doc.pdf",
+            )
+            .expect("v4/conversation/attachmentStat");
+        assert_eq!(stat["echoMethod"], json!("v4/conversation/attachmentStat"));
+        assert_eq!(
+            stat["echoParams"],
+            json!({
+                "sessionId": "sess_a",
+                "ref": "nibi-artifact://sess_a/doc.pdf",
+                "target": {"rowId": 11, "entityId": "msg_u3"},
+                "attachmentIndex": 1,
+            })
+        );
+
+        assert_eq!(transport.recorded().len(), 14);
+    }
+
+    #[test]
+    fn active_v4_forward_protocol_param_builders_reject_invalid_inputs_and_scope_remote() {
+        let remote_transport = Arc::new(RecordingRpcTransport::new());
+        let remote_client = KernelClient::mock_http_client(
+            remote_transport,
+            Some("remote:ssh:box:/srv/app".to_owned()),
+        );
+        let remote_catalog = remote_client
+            .plugin_reference_catalog_basic(Path::new("/srv/app"), Some("   "))
+            .expect("remote catalog");
+        assert_eq!(
+            remote_catalog["echoParams"],
+            json!({
+                "workspace": {
+                    "workspacePath": "/srv/app",
+                    "workspaceKey": "remote:ssh:box:/srv/app",
+                    "workspaceIdentity": "remote:ssh:box:/srv/app",
+                }
+            })
+        );
+
+        let ws = workspace_ref(Path::new("/ws"));
+        assert!(resolve_suggested_plugin_reference_params(ws.clone(), json!("bad")).is_err());
+        assert!(
+            resolve_suggested_plugin_reference_params(
+                ws.clone(),
+                json!({"stableId": "pdf@nibi-official", "unknown": true})
+            )
+            .is_err()
+        );
+        assert!(resolve_suggested_plugin_reference_params(ws.clone(), json!({})).is_err());
+        assert!(
+            resolve_suggested_plugin_reference_params(
+                ws.clone(),
+                json!({"stableId": "pdf@nibi-official", "operationId": 7})
+            )
+            .is_err()
+        );
+
+        assert!(update_provider_account_config_params(1, &json!([])).is_err());
+        assert!(grant_workspace_hook_trust_params(ws.clone(), Some(&json!("bad"))).is_err());
+        assert!(update_connection_flow_params(CONNECTION_ID, json!({"state": "paused"})).is_err());
+        assert!(
+            update_connection_flow_params(CONNECTION_ID, json!({"state": "closed", "extra": true}))
+                .is_err()
+        );
+        assert!(
+            update_connection_flow_params(
+                CONNECTION_ID,
+                json!({"connectionId": " ", "state": "closed"})
+            )
+            .is_err()
+        );
+        assert!(workflow_for_run_params(ws, "   ").is_err());
+        assert!(attachment_preview_source_params("s1", "ref", None, "bogus-mode").is_err());
     }
 }

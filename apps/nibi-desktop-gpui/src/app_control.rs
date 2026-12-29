@@ -38,8 +38,12 @@ pub const METHOD_APP_CONTROL_SESSION_CREATED: &str = "appControl/sessionCreated"
 pub const UI_TARGET: &str = "gpui-main-window";
 /// Node `reverseRpc.ts` 的默认单请求上限。
 pub const APP_CONTROL_TIMEOUT: Duration = Duration::from_secs(60);
-/// 与 Node `MAX_RECEIPTS` 一致：容量满时保留旧回执，新请求按不可用拒绝。
+/// 与 Node `MAX_RECEIPTS` 一致：默认上限 4096 条，结合 TTL 自动回收过期回执以限制内存。
 pub const MAX_RECEIPTS: usize = 4096;
+/// 写请求幂等回执默认存活时长（30 分钟）；过期回执自动淘汰以防常驻内存无限增长。
+pub const RECEIPT_TTL: Duration = Duration::from_secs(30 * 60);
+const RECEIPT_CAPACITY_ERROR: &str =
+    "App control receipt capacity reached; existing receipts remain queryable";
 const MAX_IDENTIFIER_UNITS: usize = 4096;
 
 pub fn is_method(method: &str) -> bool {
@@ -97,9 +101,30 @@ pub struct AppControlRequest {
     pub action: AppControlAction,
 }
 
+#[derive(Debug, Default)]
+struct PendingState {
+    cancelled: AtomicBool,
+    timed_out: AtomicBool,
+}
+
+impl PendingState {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn is_timed_out(&self) -> bool {
+        self.timed_out.load(Ordering::SeqCst)
+    }
+
+    fn is_aborted(&self) -> bool {
+        self.is_cancelled() || self.is_timed_out()
+    }
+}
+
 pub struct AppControlCall {
     request: AppControlRequest,
     reply: SyncSender<Value>,
+    state: Arc<PendingState>,
 }
 
 impl AppControlCall {
@@ -107,8 +132,15 @@ impl AppControlCall {
         &self.request
     }
 
+    /// 返回该调用是否已被 `appControl/cancel` 取消或已超时，供 UI 线程跳过过时副作用。
+    pub fn is_cancelled(&self) -> bool {
+        self.state.is_aborted()
+    }
+
     pub fn respond(self, value: Value) {
-        let _ = self.reply.send(value);
+        if !self.is_cancelled() {
+            let _ = self.reply.send(value);
+        }
     }
 }
 
@@ -220,6 +252,23 @@ fn optional_identifier(object: &Map<String, Value>, key: &str) -> Result<Option<
     }
 }
 
+fn required_mutation_request_id(object: &Map<String, Value>) -> Result<String, String> {
+    let request_id = optional_identifier(object, "requestId")?;
+    let retry_of = optional_identifier(object, "retryOf")?;
+    match (retry_of, request_id) {
+        (Some(retry_of), _) => Ok(retry_of),
+        (None, Some(request_id)) => Ok(request_id),
+        (None, None) => Err("requestId or retryOf must be a canonical identifier".to_owned()),
+    }
+}
+
+/// 解析写请求的幂等键：`retryOf` 优先于 `requestId`，确保重试命中原始回执而非重复产生副作用。
+pub fn resolve_idempotency_key<'a>(request_id: &'a str, retry_of: Option<&'a str>) -> &'a str {
+    retry_of
+        .filter(|value| !value.is_empty())
+        .unwrap_or(request_id)
+}
+
 fn ensure_known_keys(object: &Map<String, Value>, allowed: &[&str]) -> Result<(), String> {
     for key in object.keys() {
         if !allowed.contains(&key.as_str()) {
@@ -302,7 +351,7 @@ pub fn parse_request(method: &str, params: &Value) -> Result<AppControlRequest, 
             }
         }
         METHOD_APP_CONTROL_SET_SESSION_ARCHIVED => {
-            ensure_known_keys(input, &["sessionId", "archived", "requestId"])?;
+            ensure_known_keys(input, &["sessionId", "archived", "requestId", "retryOf"])?;
             let archived = input
                 .get("archived")
                 .and_then(Value::as_bool)
@@ -310,11 +359,11 @@ pub fn parse_request(method: &str, params: &Value) -> Result<AppControlRequest, 
             AppControlAction::SetSessionArchived {
                 session_id: required_identifier(input, "sessionId")?,
                 archived,
-                request_id: required_identifier(input, "requestId")?,
+                request_id: required_mutation_request_id(input)?,
             }
         }
         METHOD_APP_CONTROL_SET_SESSION_PINNED => {
-            ensure_known_keys(input, &["sessionId", "pinned", "requestId"])?;
+            ensure_known_keys(input, &["sessionId", "pinned", "requestId", "retryOf"])?;
             let pinned = input
                 .get("pinned")
                 .and_then(Value::as_bool)
@@ -322,7 +371,7 @@ pub fn parse_request(method: &str, params: &Value) -> Result<AppControlRequest, 
             AppControlAction::SetSessionPinned {
                 session_id: required_identifier(input, "sessionId")?,
                 pinned,
-                request_id: required_identifier(input, "requestId")?,
+                request_id: required_mutation_request_id(input)?,
             }
         }
         METHOD_APP_CONTROL_SESSION_ARCHIVED => {
@@ -401,6 +450,8 @@ pub fn request_fingerprint(action: &AppControlAction) -> String {
 struct Receipt {
     fingerprint: String,
     result: Value,
+    recorded_at: Instant,
+    order: u64,
 }
 
 #[derive(Debug, PartialEq)]
@@ -410,27 +461,128 @@ pub enum ReceiptLookup {
     Conflict,
 }
 
-/// 写请求幂等回执；进程内有效，不落盘（与 Node `createAppControlReverseRpc` 一致）。
-#[derive(Debug, Default)]
+/// 写请求幂等回执；进程内有效，不落盘（与 Node `createAppControlReverseRpc` 一致），
+/// 并通过 TTL 过期清理与容量上限（支持默认保旧或显式 FIFO 淘汰）防止内存泄漏。
+#[derive(Debug)]
 pub struct AppControlReceipts {
     entries: HashMap<(String, String), Receipt>,
+    max_entries: usize,
+    ttl: Duration,
+    evict_oldest_on_full: bool,
+    next_order: u64,
+}
+
+impl Default for AppControlReceipts {
+    fn default() -> Self {
+        Self::with_limits(MAX_RECEIPTS, RECEIPT_TTL)
+    }
 }
 
 impl AppControlReceipts {
+    /// 构造有界且带 TTL 的幂等回执缓存；容量满且全部未过期时保留旧回执并拒绝新写入。
+    pub fn with_limits(max_entries: usize, ttl: Duration) -> Self {
+        Self {
+            entries: HashMap::new(),
+            max_entries: max_entries.max(1),
+            ttl,
+            evict_oldest_on_full: false,
+            next_order: 0,
+        }
+    }
+
+    /// 构造在容量满时自动按 FIFO 淘汰最旧回执的有界缓存。
+    pub fn with_evicting_limits(max_entries: usize, ttl: Duration) -> Self {
+        Self {
+            evict_oldest_on_full: true,
+            ..Self::with_limits(max_entries, ttl)
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn is_expired(&self, receipt: &Receipt, now: Instant) -> bool {
+        now.saturating_duration_since(receipt.recorded_at) >= self.ttl
+    }
+
+    /// 清理所有超过 TTL 的过期回执，返回回收条数。
+    pub fn evict_expired(&mut self) -> usize {
+        self.evict_expired_at(Instant::now())
+    }
+
+    pub fn evict_expired_at(&mut self, now: Instant) -> usize {
+        let before = self.entries.len();
+        let ttl = self.ttl;
+        self.entries
+            .retain(|_, receipt| now.saturating_duration_since(receipt.recorded_at) < ttl);
+        before - self.entries.len()
+    }
+
+    /// 按写入顺序淘汰最旧的 `count` 条回执，返回实际淘汰条数。
+    pub fn evict_oldest(&mut self, count: usize) -> usize {
+        if count == 0 || self.entries.is_empty() {
+            return 0;
+        }
+        let mut keys_by_age: Vec<((String, String), u64)> = self
+            .entries
+            .iter()
+            .map(|(key, receipt)| (key.clone(), receipt.order))
+            .collect();
+        keys_by_age.sort_by_key(|(_, order)| *order);
+        let mut removed = 0usize;
+        for (key, _) in keys_by_age.into_iter().take(count) {
+            if self.entries.remove(&key).is_some() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
     pub fn check(
         &self,
         caller_session_id: &str,
         request_id: &str,
         fingerprint: &str,
     ) -> ReceiptLookup {
+        self.check_at(caller_session_id, request_id, fingerprint, Instant::now())
+    }
+
+    pub fn check_with_retry_of(
+        &self,
+        caller_session_id: &str,
+        request_id: &str,
+        retry_of: Option<&str>,
+        fingerprint: &str,
+    ) -> ReceiptLookup {
+        let key = resolve_idempotency_key(request_id, retry_of);
+        self.check(caller_session_id, key, fingerprint)
+    }
+
+    pub fn check_at(
+        &self,
+        caller_session_id: &str,
+        request_id: &str,
+        fingerprint: &str,
+        now: Instant,
+    ) -> ReceiptLookup {
         let key = (caller_session_id.to_owned(), request_id.to_owned());
         match self.entries.get(&key) {
             None => ReceiptLookup::Miss,
+            Some(entry) if self.is_expired(entry, now) => ReceiptLookup::Miss,
             Some(entry) if entry.fingerprint == fingerprint => {
                 ReceiptLookup::Hit(entry.result.clone())
             }
             Some(_) => ReceiptLookup::Conflict,
         }
+    }
+
+    fn has_slot_for_new(&self) -> bool {
+        self.evict_oldest_on_full || self.entries.len() < self.max_entries
     }
 
     pub fn remember(
@@ -440,18 +592,66 @@ impl AppControlReceipts {
         fingerprint: String,
         result: Value,
     ) -> Result<(), String> {
-        if self.entries.len() >= MAX_RECEIPTS {
-            // 容量满时保留旧回执（仍可对账），新请求按 unavailable 拒绝，不淘汰仍可重放的记录。
-            return Err(
-                "App control receipt capacity reached; existing receipts remain queryable"
-                    .to_owned(),
-            );
+        self.remember_at(
+            caller_session_id,
+            request_id,
+            fingerprint,
+            result,
+            Instant::now(),
+        )
+    }
+
+    pub fn remember_with_retry_of(
+        &mut self,
+        caller_session_id: &str,
+        request_id: &str,
+        retry_of: Option<&str>,
+        fingerprint: String,
+        result: Value,
+    ) -> Result<(), String> {
+        let key = resolve_idempotency_key(request_id, retry_of);
+        self.remember(caller_session_id, key, fingerprint, result)
+    }
+
+    pub fn remember_at(
+        &mut self,
+        caller_session_id: &str,
+        request_id: &str,
+        fingerprint: String,
+        result: Value,
+        now: Instant,
+    ) -> Result<(), String> {
+        self.evict_expired_at(now);
+        let key = (caller_session_id.to_owned(), request_id.to_owned());
+        if let Some(existing) = self.entries.get(&key) {
+            return if existing.fingerprint == fingerprint {
+                Ok(())
+            } else {
+                Err("requestId already belongs to a different request".to_owned())
+            };
         }
+        if self.entries.len() >= self.max_entries {
+            if self.evict_oldest_on_full {
+                let overflow = self
+                    .entries
+                    .len()
+                    .saturating_add(1)
+                    .saturating_sub(self.max_entries);
+                self.evict_oldest(overflow);
+            } else {
+                // 容量满且未过期时保留旧回执（仍可对账），新请求按 unavailable 拒绝。
+                return Err(RECEIPT_CAPACITY_ERROR.to_owned());
+            }
+        }
+        let order = self.next_order;
+        self.next_order = self.next_order.saturating_add(1);
         self.entries.insert(
-            (caller_session_id.to_owned(), request_id.to_owned()),
+            key,
             Receipt {
                 fingerprint,
                 result,
+                recorded_at: now,
+                order,
             },
         );
         Ok(())
@@ -596,8 +796,10 @@ fn mutation_response(
     action: AppControlAction,
     apply: impl FnOnce(&mut TaskIndex) -> Result<(), String>,
 ) -> Value {
+    let now = Instant::now();
+    receipts.evict_expired_at(now);
     let fingerprint = request_fingerprint(&action);
-    match receipts.check(caller_session_id, request_id, &fingerprint) {
+    match receipts.check_at(caller_session_id, request_id, &fingerprint, now) {
         ReceiptLookup::Hit(result) => return ok_result(result),
         ReceiptLookup::Conflict => {
             return error_reply(
@@ -610,11 +812,21 @@ fn mutation_response(
     if let Err(error) = resolve_session(task_index, session_id) {
         return error.into_reply();
     }
+    if !receipts.has_slot_for_new() {
+        // 先检查回执容量再执行副作用，防止容量满时已落盘却无回执可对账导致重试重复写入。
+        return error_reply("unavailable", RECEIPT_CAPACITY_ERROR);
+    }
     let result = match apply(task_index) {
         Ok(()) => json!({"status": "applied", "requestId": request_id}),
         Err(error) => json!({"status": "unknown", "requestId": request_id, "reason": error}),
     };
-    match receipts.remember(caller_session_id, request_id, fingerprint, result.clone()) {
+    match receipts.remember_at(
+        caller_session_id,
+        request_id,
+        fingerprint,
+        result.clone(),
+        now,
+    ) {
         Ok(()) => ok_result(result),
         Err(message) => error_reply("unavailable", message),
     }
@@ -668,10 +880,37 @@ pub fn set_session_pinned_response(
     )
 }
 
+struct PendingEntry {
+    state: Arc<PendingState>,
+    deadline: Instant,
+}
+
+struct PendingEntryGuard {
+    pending: Arc<Mutex<HashMap<String, PendingEntry>>>,
+    key: String,
+    state: Arc<PendingState>,
+    active: bool,
+}
+
+impl Drop for PendingEntryGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let mut map = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        if map
+            .get(&self.key)
+            .is_some_and(|entry| Arc::ptr_eq(&entry.state, &self.state))
+        {
+            map.remove(&self.key);
+        }
+    }
+}
+
 /// 把 UI 线程请求桥接给后台等待线程：`dispatch` 立即返回，不阻塞内核协议读取线程。
 pub struct AppControlBridge {
     tx: Sender<AppControlCall>,
-    pending: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    pending: Arc<Mutex<HashMap<String, PendingEntry>>>,
     timeout: Duration,
 }
 
@@ -688,26 +927,81 @@ impl AppControlBridge {
         )
     }
 
-    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<AtomicBool>>> {
+    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, PendingEntry>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 返回当前在途可取消请求数量（取消、超时或完成后应收敛为 0）。
+    pub fn pending_count(&self) -> usize {
+        self.pending().len()
+    }
+
+    /// 显式按 `(callerSessionId, callId)` 取消并清理在途请求；命中时返回 `true`。
+    pub fn cancel_call(&self, caller_session_id: &str, call_id: &str) -> bool {
+        let call_key = format!("{caller_session_id}\0{call_id}");
+        if let Some(entry) = self.pending().remove(&call_key) {
+            entry.state.cancelled.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 显式取消并清空所有在途请求（窗口退出或桥接销毁时确保零泄漏）。
+    pub fn cancel_all(&self) -> usize {
+        let mut map = self.pending();
+        let mut count = 0usize;
+        for (_, entry) in map.drain() {
+            entry.state.cancelled.store(true, Ordering::SeqCst);
+            count += 1;
+        }
+        count
+    }
+
+    /// 扫描并清理已超过截止时间的在途条目，标记超时状态并返回清理条数。
+    pub fn sweep_expired_pending(&self) -> usize {
+        self.sweep_expired_pending_at(Instant::now())
+    }
+
+    fn sweep_expired_pending_at(&self, now: Instant) -> usize {
+        let mut map = self.pending();
+        let mut swept = 0usize;
+        map.retain(|_, entry| {
+            if now >= entry.deadline {
+                entry.state.timed_out.store(true, Ordering::SeqCst);
+                swept += 1;
+                false
+            } else {
+                true
+            }
+        });
+        swept
+    }
+}
+
+impl Drop for AppControlBridge {
+    fn drop(&mut self) {
+        self.cancel_all();
     }
 }
 
 fn deliver_response(
     reply: &std::sync::mpsc::Receiver<Value>,
-    cancelled: &AtomicBool,
-    timeout: Duration,
+    state: &PendingState,
+    deadline: Instant,
 ) -> Value {
-    let deadline = Instant::now() + timeout;
     loop {
-        if cancelled.load(Ordering::SeqCst) {
+        if state.is_cancelled() {
             return error_reply("cancelled", "App control request was cancelled");
         }
         let now = Instant::now();
-        if now >= deadline {
+        if state.is_timed_out() || now >= deadline {
+            state.timed_out.store(true, Ordering::SeqCst);
             return error_reply("unavailable", "App control request timed out");
         }
-        let wait = (deadline - now).min(Duration::from_millis(10));
+        let wait = deadline
+            .saturating_duration_since(now)
+            .min(Duration::from_millis(10));
         match reply.recv_timeout(wait) {
             Ok(value) => return value,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -720,67 +1014,69 @@ fn deliver_response(
 
 impl AppControlDispatcher for AppControlBridge {
     fn dispatch(&self, id: Value, request: AppControlRequest, respond: Responder) {
+        let now = Instant::now();
+        self.sweep_expired_pending_at(now);
+        if matches!(request.action, AppControlAction::Cancel) {
+            self.cancel_call(
+                &request.envelope.caller_session_id,
+                &request.envelope.call_id,
+            );
+            respond(ReverseResponse::result(id, ok_result(json!({}))));
+            return;
+        }
         let call_key = format!(
             "{}\0{}",
             request.envelope.caller_session_id, request.envelope.call_id
         );
-        if matches!(request.action, AppControlAction::Cancel) {
-            if let Some(cancelled) = self.pending().remove(&call_key) {
-                cancelled.store(true, Ordering::SeqCst);
-            }
-            respond(ReverseResponse::result(id, ok_result(json!({}))));
-            return;
-        }
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(PendingState::default());
+        let deadline = now + self.timeout;
         // 与 Node reverseRpc 一致：sessionCreated 是单向通知，不登记到可取消的 pending map。
         let track_pending = !matches!(request.action, AppControlAction::SessionCreated { .. });
-        if track_pending {
-            self.pending().insert(call_key.clone(), cancelled.clone());
+        if track_pending
+            && let Some(previous) = self.pending().insert(
+                call_key.clone(),
+                PendingEntry {
+                    state: state.clone(),
+                    deadline,
+                },
+            )
+        {
+            // 同键重复在途请求：显式取消旧条目，防止旧工作线程成为悬空孤儿。
+            previous.state.cancelled.store(true, Ordering::SeqCst);
         }
+        let guard = PendingEntryGuard {
+            pending: self.pending.clone(),
+            key: call_key,
+            state: state.clone(),
+            active: track_pending,
+        };
         let tx = self.tx.clone();
-        let pending = self.pending.clone();
-        let timeout = self.timeout;
         let worker_respond = respond.clone();
-        let worker_key = call_key.clone();
-        let worker_cancelled = cancelled.clone();
         let worker_id = id.clone();
         let spawn = thread::Builder::new()
             .name("nibi-app-control".to_owned())
             .spawn(move || {
-                let call_key = worker_key;
-                let cancelled = worker_cancelled;
                 let id = worker_id;
-                let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
-                let call = AppControlCall {
-                    request,
-                    reply: reply_tx,
-                };
-                let payload = if tx.try_send(call).is_err() {
-                    error_reply("unavailable", "App control is unavailable in this host")
+                let payload = if state.is_cancelled() {
+                    error_reply("cancelled", "App control request was cancelled")
                 } else {
-                    deliver_response(&reply_rx, &cancelled, timeout)
-                };
-                if track_pending {
-                    let mut map = pending.lock().unwrap_or_else(PoisonError::into_inner);
-                    if map
-                        .get(&call_key)
-                        .is_some_and(|entry| Arc::ptr_eq(entry, &cancelled))
-                    {
-                        map.remove(&call_key);
+                    let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+                    let call = AppControlCall {
+                        request,
+                        reply: reply_tx,
+                        state: state.clone(),
+                    };
+                    if tx.try_send(call).is_err() {
+                        error_reply("unavailable", "App control is unavailable in this host")
+                    } else {
+                        deliver_response(&reply_rx, &state, deadline)
                     }
-                }
+                };
+                // 在回包前即释放 pending 注册，保证调用方收到取消/超时/结果时 pending 已归零。
+                drop(guard);
                 worker_respond(ReverseResponse::result(id, payload));
             });
         if let Err(error) = spawn {
-            if track_pending {
-                let mut map = self.pending();
-                if map
-                    .get(&call_key)
-                    .is_some_and(|entry| Arc::ptr_eq(entry, &cancelled))
-                {
-                    map.remove(&call_key);
-                }
-            }
             respond(ReverseResponse::result(
                 id,
                 error_reply(
@@ -1396,5 +1692,409 @@ mod tests {
             json!({"ok": true, "result": {}})
         );
         assert!(responses.try_recv().is_err());
+    }
+
+    #[test]
+    fn retry_of_parses_and_replays_without_duplicate_side_effects() {
+        assert_eq!(resolve_idempotency_key("req-2", Some("req-1")), "req-1");
+        assert_eq!(resolve_idempotency_key("req-2", Some("")), "req-2");
+        assert_eq!(resolve_idempotency_key("req-2", None), "req-2");
+
+        let parsed_retry_only = parse_request(
+            METHOD_APP_CONTROL_SET_SESSION_ARCHIVED,
+            &envelope_with(json!({
+                "sessionId": "sess_1",
+                "archived": true,
+                "retryOf": "req-orig",
+            })),
+        )
+        .expect("retryOf alone");
+        assert_eq!(
+            parsed_retry_only.action,
+            AppControlAction::SetSessionArchived {
+                session_id: "sess_1".to_owned(),
+                archived: true,
+                request_id: "req-orig".to_owned(),
+            }
+        );
+
+        let parsed_both = parse_request(
+            METHOD_APP_CONTROL_SET_SESSION_PINNED,
+            &envelope_with(json!({
+                "sessionId": "sess_2",
+                "pinned": true,
+                "requestId": "req-attempt-2",
+                "retryOf": "req-pin-1",
+            })),
+        )
+        .expect("requestId + retryOf");
+        assert_eq!(
+            parsed_both.action,
+            AppControlAction::SetSessionPinned {
+                session_id: "sess_2".to_owned(),
+                pinned: true,
+                request_id: "req-pin-1".to_owned(),
+            }
+        );
+
+        assert!(
+            parse_request(
+                METHOD_APP_CONTROL_SET_SESSION_ARCHIVED,
+                &envelope_with(json!({
+                    "sessionId": "sess_1",
+                    "archived": true,
+                    "retryOf": " bad ",
+                })),
+            )
+            .is_err()
+        );
+
+        let root = temp_root("retry-of");
+        let db_path = root.join("tasks-index.sqlite");
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(&workspace).expect("mkdir workspace");
+        let mut index =
+            crate::task_index::load_task_index_at(&db_path, &root.join("legacy.json"), &workspace);
+        index
+            .sync_sessions(&[session("sess_1", "One")])
+            .expect("sync");
+        let mut receipts = AppControlReceipts::default();
+
+        let first_req = parse_request(
+            METHOD_APP_CONTROL_SET_SESSION_ARCHIVED,
+            &envelope_with(json!({
+                "sessionId": "sess_1",
+                "archived": true,
+                "requestId": "req-orig",
+            })),
+        )
+        .expect("first archive");
+        let AppControlAction::SetSessionArchived {
+            session_id,
+            archived,
+            request_id,
+        } = first_req.action
+        else {
+            panic!("expected SetSessionArchived");
+        };
+        let applied = set_session_archived_response(
+            &mut index,
+            &mut receipts,
+            &first_req.envelope.caller_session_id,
+            &session_id,
+            archived,
+            &request_id,
+        );
+        assert_eq!(
+            applied,
+            ok_result(json!({"status": "applied", "requestId": "req-orig"}))
+        );
+        assert!(index.is_archived("sess_1"));
+
+        // 手动解除归档后用 retryOf 重试：命中幂等回执，不得重复执行副作用。
+        index.set_archived("sess_1", false).expect("unarchive");
+        let AppControlAction::SetSessionArchived {
+            session_id,
+            archived,
+            request_id,
+        } = parsed_retry_only.action
+        else {
+            panic!("expected SetSessionArchived");
+        };
+        let replayed = set_session_archived_response(
+            &mut index,
+            &mut receipts,
+            &parsed_retry_only.envelope.caller_session_id,
+            &session_id,
+            archived,
+            &request_id,
+        );
+        assert_eq!(replayed, applied);
+        assert!(!index.is_archived("sess_1"));
+
+        // 同 retryOf 改写不同动作或载荷必须报 conflict。
+        let conflict_action = set_session_pinned_response(
+            &mut index,
+            &mut receipts,
+            "sess_caller",
+            "sess_1",
+            true,
+            "req-orig",
+        );
+        assert_eq!(conflict_action["ok"], false);
+        assert_eq!(conflict_action["error"]["code"], "conflict");
+        assert!(!index.is_pinned("sess_1"));
+
+        // 显式辅助 API 也遵循 retryOf 优先语义。
+        let fp = request_fingerprint(&AppControlAction::SetSessionArchived {
+            session_id: "sess_1".to_owned(),
+            archived: true,
+            request_id: "req-orig".to_owned(),
+        });
+        assert_eq!(
+            receipts.check_with_retry_of("sess_caller", "req-new", Some("req-orig"), &fp),
+            ReceiptLookup::Hit(json!({"status": "applied", "requestId": "req-orig"}))
+        );
+        receipts
+            .remember_with_retry_of(
+                "sess_caller",
+                "req-pin-new",
+                Some("req-pin-orig"),
+                "fp-pin".to_owned(),
+                json!({"status": "applied"}),
+            )
+            .expect("remember with retryOf");
+        assert_eq!(
+            receipts.check("sess_caller", "req-pin-orig", "fp-pin"),
+            ReceiptLookup::Hit(json!({"status": "applied"}))
+        );
+
+        drop(index);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn receipts_enforce_ttl_expiration_bounded_eviction_and_pre_apply_capacity_guard() {
+        let base = Instant::now();
+        let mut ttl_cache = AppControlReceipts::with_limits(2, Duration::from_secs(60));
+        assert!(ttl_cache.is_empty());
+        ttl_cache
+            .remember_at("caller", "req-1", "fp-1".to_owned(), json!(1), base)
+            .expect("req-1");
+        ttl_cache
+            .remember_at(
+                "caller",
+                "req-2",
+                "fp-2".to_owned(),
+                json!(2),
+                base + Duration::from_secs(10),
+            )
+            .expect("req-2");
+        assert_eq!(ttl_cache.len(), 2);
+
+        // 全部未过期且容量满：拒绝新写入并保留旧回执，但重复写同一指纹幂等成功。
+        assert!(
+            ttl_cache
+                .remember_at(
+                    "caller",
+                    "req-3",
+                    "fp-3".to_owned(),
+                    json!(3),
+                    base + Duration::from_secs(20),
+                )
+                .is_err()
+        );
+        ttl_cache
+            .remember_at(
+                "caller",
+                "req-1",
+                "fp-1".to_owned(),
+                json!(1),
+                base + Duration::from_secs(20),
+            )
+            .expect("same fingerprint at capacity is idempotent");
+
+        // req-1 超过 TTL 后立即失效并被回收，腾出容量给 req-3，同时 req-2 仍有效。
+        let after_first_ttl = base + Duration::from_secs(65);
+        assert_eq!(
+            ttl_cache.check_at("caller", "req-1", "fp-1", after_first_ttl),
+            ReceiptLookup::Miss
+        );
+        assert_eq!(
+            ttl_cache.check_at("caller", "req-2", "fp-2", after_first_ttl),
+            ReceiptLookup::Hit(json!(2))
+        );
+        ttl_cache
+            .remember_at(
+                "caller",
+                "req-3",
+                "fp-3".to_owned(),
+                json!(3),
+                after_first_ttl,
+            )
+            .expect("expired req-1 evicted to make room");
+        assert_eq!(ttl_cache.len(), 2);
+        assert_eq!(
+            ttl_cache.evict_expired_at(base + Duration::from_secs(200)),
+            2
+        );
+        assert!(ttl_cache.is_empty());
+
+        // FIFO 淘汰模式：容量严格封顶，按写入顺序淘汰最旧条目。
+        let mut fifo = AppControlReceipts::with_evicting_limits(2, Duration::from_secs(60));
+        fifo.remember_at("c", "r1", "f1".to_owned(), json!(1), base)
+            .expect("r1");
+        fifo.remember_at("c", "r2", "f2".to_owned(), json!(2), base)
+            .expect("r2");
+        fifo.remember_at("c", "r3", "f3".to_owned(), json!(3), base)
+            .expect("r3");
+        assert_eq!(fifo.len(), 2);
+        assert_eq!(fifo.check_at("c", "r1", "f1", base), ReceiptLookup::Miss);
+        assert_eq!(
+            fifo.check_at("c", "r2", "f2", base),
+            ReceiptLookup::Hit(json!(2))
+        );
+        assert_eq!(
+            fifo.check_at("c", "r3", "f3", base),
+            ReceiptLookup::Hit(json!(3))
+        );
+        assert_eq!(fifo.evict_oldest(1), 1);
+        assert_eq!(fifo.check_at("c", "r2", "f2", base), ReceiptLookup::Miss);
+        assert_eq!(fifo.len(), 1);
+
+        // mutation_response 在容量满时必须在执行 TaskIndex 副作用前即 fail-closed。
+        let root = temp_root("capacity-guard");
+        let db_path = root.join("tasks-index.sqlite");
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(&workspace).expect("mkdir workspace");
+        let mut index =
+            crate::task_index::load_task_index_at(&db_path, &root.join("legacy.json"), &workspace);
+        index
+            .sync_sessions(&[session("sess_cap", "Cap")])
+            .expect("sync");
+        let mut bounded = AppControlReceipts::with_limits(1, Duration::from_secs(600));
+        bounded
+            .remember("caller", "existing", "fp-existing".to_owned(), json!({}))
+            .expect("seed existing");
+        let rejected = set_session_archived_response(
+            &mut index,
+            &mut bounded,
+            "caller",
+            "sess_cap",
+            true,
+            "req-over-cap",
+        );
+        assert_eq!(rejected["ok"], false);
+        assert_eq!(rejected["error"]["code"], "unavailable");
+        assert!(
+            !index.is_archived("sess_cap"),
+            "side effect must not run when receipt capacity is full"
+        );
+        assert_eq!(bounded.evict_expired(), 0);
+        drop(index);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bridge_cleans_up_pending_entries_with_zero_leaks_on_cancel_timeout_duplicate_and_drop() {
+        // 1. 取消场景：取消后 pending 立即归零，UI 持有的 AppControlCall 感知已取消。
+        let (bridge, inbox) = AppControlBridge::channel(Duration::from_secs(2));
+        let (respond, responses) = responder_channel();
+        let open_req = parse_request(
+            METHOD_APP_CONTROL_OPEN_SESSION,
+            &envelope_with(json!({"sessionId": "sess_1"})),
+        )
+        .expect("open req");
+        bridge.dispatch(json!(100), open_req, respond.clone());
+        let call = inbox.recv_blocking().expect("receive open call");
+        assert!(!call.is_cancelled());
+        assert_eq!(bridge.pending_count(), 1);
+
+        let cancel_req =
+            parse_request(METHOD_APP_CONTROL_CANCEL, &envelope_with(json!({}))).expect("cancel");
+        bridge.dispatch(json!(101), cancel_req, respond.clone());
+        assert_eq!(bridge.pending_count(), 0);
+        assert!(call.is_cancelled());
+        // 重复/未知 cancel 幂等无副作用且不泄漏 pending。
+        assert!(!bridge.cancel_call("sess_caller", "call-1"));
+        assert_eq!(bridge.pending_count(), 0);
+
+        let mut got_cancelled = false;
+        let mut got_ack = false;
+        for _ in 0..2 {
+            let reply = responses.recv_blocking().expect("reply");
+            if reply.id == json!(100) {
+                assert_eq!(reply.result.expect("res")["error"]["code"], "cancelled");
+                got_cancelled = true;
+            } else if reply.id == json!(101) {
+                assert_eq!(
+                    reply.result.expect("res"),
+                    json!({"ok": true, "result": {}})
+                );
+                got_ack = true;
+            }
+        }
+        assert!(got_cancelled && got_ack);
+        call.respond(ok_result(json!({"ignored": true})));
+        assert_eq!(bridge.pending_count(), 0);
+
+        // 2. 超时场景：超时响应到达时 pending 已为 0，且迟到 UI 看到的 call.is_cancelled() 为 true。
+        let (bridge, inbox) = AppControlBridge::channel(Duration::from_millis(30));
+        let (respond, responses) = responder_channel();
+        let req = parse_request(METHOD_APP_CONTROL_LIST_PROJECTS, &envelope_with(json!({})))
+            .expect("list req");
+        bridge.dispatch(json!(200), req, respond);
+        let timed_out_reply = responses.recv_blocking().expect("timeout reply");
+        assert_eq!(
+            timed_out_reply.result.expect("res")["error"]["code"],
+            "unavailable"
+        );
+        assert_eq!(bridge.pending_count(), 0);
+        let stale_call = inbox.recv_blocking().expect("stale call");
+        assert!(stale_call.is_cancelled());
+        stale_call.respond(ok_result(json!({"tooLate": true})));
+        assert_eq!(bridge.pending_count(), 0);
+
+        // 3. 相同 (callerSessionId, callId) 重复派发：显式取消旧条目，两个响应收敛后 pending 归零。
+        let (bridge, inbox) = AppControlBridge::channel(Duration::from_secs(2));
+        let (respond, responses) = responder_channel();
+        let req1 = parse_request(METHOD_APP_CONTROL_LIST_PROJECTS, &envelope_with(json!({})))
+            .expect("req1");
+        let req2 = parse_request(METHOD_APP_CONTROL_LIST_PROJECTS, &envelope_with(json!({})))
+            .expect("req2");
+        bridge.dispatch(json!(301), req1, respond.clone());
+        let first_call = inbox.recv_blocking().expect("first call");
+        bridge.dispatch(json!(302), req2, respond);
+        let second_call = inbox.recv_blocking().expect("second call");
+        assert!(first_call.is_cancelled());
+        assert!(!second_call.is_cancelled());
+        second_call.respond(ok_result(json!({"winner": 302})));
+        let mut saw_301_cancelled = false;
+        let mut saw_302_ok = false;
+        for _ in 0..2 {
+            let reply = responses.recv_blocking().expect("dup reply");
+            if reply.id == json!(301) {
+                assert_eq!(reply.result.expect("res")["error"]["code"], "cancelled");
+                saw_301_cancelled = true;
+            } else if reply.id == json!(302) {
+                assert_eq!(reply.result.expect("res")["result"]["winner"], json!(302));
+                saw_302_ok = true;
+            }
+        }
+        assert!(saw_301_cancelled && saw_302_ok);
+        assert_eq!(bridge.pending_count(), 0);
+
+        // 4. sweep_expired_pending 与 cancel_all：确保零残留条目。
+        let (bridge, _inbox) = AppControlBridge::channel(Duration::from_secs(30));
+        let (respond, responses) = responder_channel();
+        let req = parse_request(METHOD_APP_CONTROL_LIST_PROJECTS, &envelope_with(json!({})))
+            .expect("sweep req");
+        bridge.dispatch(json!(400), req, respond);
+        assert_eq!(bridge.pending_count(), 1);
+        assert_eq!(bridge.sweep_expired_pending(), 0);
+        assert_eq!(
+            bridge.sweep_expired_pending_at(Instant::now() + Duration::from_secs(60)),
+            1
+        );
+        assert_eq!(bridge.pending_count(), 0);
+        let swept_reply = responses.recv_blocking().expect("swept reply");
+        assert_eq!(
+            swept_reply.result.expect("res")["error"]["code"],
+            "unavailable"
+        );
+
+        let (bridge, _inbox) = AppControlBridge::channel(Duration::from_secs(30));
+        let (respond, responses) = responder_channel();
+        let req = parse_request(METHOD_APP_CONTROL_LIST_PROJECTS, &envelope_with(json!({})))
+            .expect("cancel_all req");
+        bridge.dispatch(json!(500), req, respond);
+        assert_eq!(bridge.pending_count(), 1);
+        assert_eq!(bridge.cancel_all(), 1);
+        assert_eq!(bridge.pending_count(), 0);
+        let cancelled_reply = responses.recv_blocking().expect("cancel_all reply");
+        assert_eq!(
+            cancelled_reply.result.expect("res")["error"]["code"],
+            "cancelled"
+        );
     }
 }
