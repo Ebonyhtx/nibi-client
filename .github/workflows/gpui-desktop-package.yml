@@ -152,6 +152,39 @@ jobs:
         run: |
           $v = node -p "require('./package.json').version"
           "NIBI_RELEASE_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Ensure NSIS (makensis) is installed and on PATH
+        shell: pwsh
+        run: |
+          function Resolve-MakensisDir {
+            @(
+              "C:\Program Files (x86)\NSIS",
+              "C:\Program Files\NSIS",
+              "C:\ProgramData\chocolatey\bin"
+            ) | Where-Object { Test-Path (Join-Path $_ "makensis.exe") } | Select-Object -First 1
+          }
+          $bin = Get-Command makensis -ErrorAction SilentlyContinue
+          if (-not $bin) {
+            $nsisDir = Resolve-MakensisDir
+            if (-not $nsisDir) {
+              choco install nsis -y --no-progress
+              if ($LASTEXITCODE -ne 0) {
+                throw "choco install nsis failed with exit code $LASTEXITCODE"
+              }
+              $nsisDir = Resolve-MakensisDir
+            }
+            if ($nsisDir) {
+              $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+              $env:PATH = "$nsisDir;$env:PATH"
+            }
+            $bin = Get-Command makensis -ErrorAction SilentlyContinue
+          }
+          if (-not $bin) {
+            throw "makensis.exe not found on runner PATH or standard NSIS install directories"
+          }
+          & $bin.Source /VERSION
+          if ($LASTEXITCODE -ne 0) {
+            throw "makensis /VERSION failed with exit code $LASTEXITCODE"
+          }
       - name: Build Rust kernel (nibi-rs.exe)
         working-directory: kernel
         run: cargo build --locked --release -p nibi-kernel-cli --bin nibi-rs
@@ -164,22 +197,6 @@ jobs:
           NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
           NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
         run: cargo build --locked --release
-      - name: Ensure NSIS (makensis) is on PATH
-        shell: pwsh
-        run: |
-          $nsisDir = @(
-            "C:\Program Files (x86)\NSIS",
-            "C:\Program Files\NSIS"
-          ) | Where-Object { Test-Path (Join-Path $_ "makensis.exe") } | Select-Object -First 1
-          if ($nsisDir) {
-            $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-            $env:PATH = "$nsisDir;$env:PATH"
-          }
-          $bin = Get-Command makensis -ErrorAction SilentlyContinue
-          if (-not $bin) {
-            throw "makensis.exe not found on runner PATH or standard NSIS install directories"
-          }
-          & $bin.Source /VERSION
       - name: Stage and build Windows NSIS installer (unsigned beta)
         env:
           NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
@@ -199,7 +216,9 @@ jobs:
           if (-not (Test-Path "$dist/latest.yml")) { throw "missing latest.yml" }
           if (-not (Test-Path "$dist/SHA256SUMS.txt")) { throw "missing SHA256SUMS.txt" }
           node scripts/gpui-desktop/compliance.mjs --verify-dist --os windows --arch x64 --dist "$dist" --stage "$stage"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/desktop-package/smoke-prepare-storage.mjs "$stage/resources/rust-kernel/nibi-rs.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run GPUI real-kernel E2E tests against staged nibi-rs.exe
         working-directory: apps/nibi-desktop-gpui
         shell: pwsh
