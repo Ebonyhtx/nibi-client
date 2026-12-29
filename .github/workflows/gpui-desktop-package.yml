@@ -65,17 +65,21 @@ jobs:
           NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
           NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
         run: node scripts/gpui-desktop/package.mjs --os linux --arch x64
-      - name: Smoke packaged kernel storage handshake and manifest integrity
+      - name: Smoke packaged kernel storage handshake and release compliance
         shell: bash
         run: |
           DIST="apps/nibi-desktop-gpui/dist"
           STAGE="$DIST/stage-linux-x64"
           test -x "$STAGE/nibi-desktop-gpui"
           test -x "$STAGE/resources/rust-kernel/nibi-rs"
+          test -s "$STAGE/LICENSE"
+          test -s "$STAGE/THIRD-PARTY-NOTICES.txt"
           test -s "$STAGE/resources/rust-kernel/LICENSE"
           test -s "$STAGE/resources/rust-kernel/THIRD-PARTY-NOTICES.txt"
+          test -s "$DIST/gpui-desktop-sbom.cdx.json"
           test -s "$DIST/latest.yml"
           test -s "$DIST/SHA256SUMS.txt"
+          node scripts/gpui-desktop/compliance.mjs --verify-dist --os linux --arch x64 --dist "$DIST" --stage "$STAGE"
           node scripts/desktop-package/smoke-prepare-storage.mjs "$STAGE/resources/rust-kernel/nibi-rs"
       - name: Upload Linux packages
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4
@@ -87,6 +91,7 @@ jobs:
             apps/nibi-desktop-gpui/dist/*.pkg.tar.zst
             apps/nibi-desktop-gpui/dist/*.AppImage
             apps/nibi-desktop-gpui/dist/latest*.yml
+            apps/nibi-desktop-gpui/dist/gpui-desktop-sbom.cdx.json
             apps/nibi-desktop-gpui/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -141,16 +146,20 @@ jobs:
           NIBI_ENV: ${{ inputs.nibi_env || 'production' }}
           NIBI_PREVIEW_IDENTITY: ${{ inputs.preview_identity || '0' }}
         run: node scripts/gpui-desktop/package.mjs --os windows --arch x64
-      - name: Smoke staged kernel, ownership manifest, and update manifest
+      - name: Smoke staged kernel, ownership manifest, and release compliance
         shell: pwsh
         run: |
           $dist = "apps/nibi-desktop-gpui/dist"
           $stage = "$dist/stage-windows-x64"
           if (-not (Test-Path "$stage/nibi-desktop-gpui.exe")) { throw "missing gpui exe" }
+          if (-not (Test-Path "$stage/LICENSE")) { throw "missing top-level LICENSE" }
+          if (-not (Test-Path "$stage/THIRD-PARTY-NOTICES.txt")) { throw "missing top-level notices" }
           if (-not (Test-Path "$stage/.nibi-install-manifest")) { throw "missing ownership manifest" }
           if (-not (Test-Path "$stage/resources/rust-kernel/nibi-rs.exe")) { throw "missing kernel exe" }
+          if (-not (Test-Path "$dist/gpui-desktop-sbom.cdx.json")) { throw "missing SBOM" }
           if (-not (Test-Path "$dist/latest.yml")) { throw "missing latest.yml" }
           if (-not (Test-Path "$dist/SHA256SUMS.txt")) { throw "missing SHA256SUMS.txt" }
+          node scripts/gpui-desktop/compliance.mjs --verify-dist --os windows --arch x64 --dist "$dist" --stage "$stage"
           node scripts/desktop-package/smoke-prepare-storage.mjs "$stage/resources/rust-kernel/nibi-rs.exe"
       - name: Upload Windows installer
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4
@@ -159,6 +168,7 @@ jobs:
           path: |
             apps/nibi-desktop-gpui/dist/*-setup.exe
             apps/nibi-desktop-gpui/dist/latest.yml
+            apps/nibi-desktop-gpui/dist/gpui-desktop-sbom.cdx.json
             apps/nibi-desktop-gpui/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

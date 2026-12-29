@@ -66,10 +66,10 @@ jobs:
         run: cargo test --locked
       - name: cargo build
         run: cargo build --locked
-      - name: GPUI packaging script tests
+      - name: GPUI packaging and compliance script tests
         if: runner.os == 'Linux'
         working-directory: .
-        run: node --test scripts/gpui-desktop/package.test.mjs
+        run: node --test scripts/gpui-desktop/package.test.mjs scripts/gpui-desktop/compliance.test.mjs
 
   supply-chain:
     name: gpui-desktop-supply-chain

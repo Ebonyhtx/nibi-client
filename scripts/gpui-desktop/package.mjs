@@ -41,29 +41,35 @@ import {
   resolveProductIdentity,
   resolveProductVersion,
 } from "./package-helpers.mjs";
+import {
+  SBOM_FILENAME,
+  buildGpuiThirdPartyNotices,
+  generateGpuiCycloneDxSbom,
+  verifyGpuiReleaseCompliance,
+} from "./compliance.mjs";
 
 export {
   DEFAULT_REPO_ROOT,
+  SBOM_FILENAME,
   WINDOWS_INSTALL_MANIFEST_NAME,
+  buildGpuiThirdPartyNotices,
   computeFileHashes,
   extractChangelogReleaseNotes,
+  generateGpuiCycloneDxSbom,
   generateWindowsInstallManifest,
   renderUpdateManifestYaml,
   resolveProductIdentity,
   resolveProductVersion,
+  verifyGpuiReleaseCompliance,
 };
 
 /**
- * 暂存 GPUI 发行目录：
- * - `<stageDir>/nibi-desktop-gpui[.exe]`
- * - `<stageDir>/resources/rust-kernel/nibi-rs[.exe]`（内置纯 Rust 工作流引擎与 `nibi-rs serve` 零 Node 网关）
- * - `<stageDir>/resources/rust-kernel/LICENSE`
- * - `<stageDir>/resources/rust-kernel/THIRD-PARTY-NOTICES.txt`
- * - 可选 `<stageDir>/resources/nibi/nibi.cjs`（仅用于遗留 JS/TS 工作流兼容或外部工具）
+ * 暂存 GPUI 发行目录（含顶层与随包内核 LICENSE / THIRD-PARTY-NOTICES.txt 及可选 nibi.cjs）。
  */
 export function stageGpuiBundle({
   repoRoot = DEFAULT_REPO_ROOT,
   os,
+  version,
   binaryPath,
   kernelPath,
   dwfBundlePath,
@@ -91,6 +97,7 @@ export function stageGpuiBundle({
   if (!isWin) chmodSync(stagedKernel, 0o755);
 
   const licenseSrc = join(repoRoot, "kernel", "LICENSE");
+  const rootLicenseSrc = join(repoRoot, "LICENSE");
   const noticesSrc = join(repoRoot, "kernel", "vendor", "THIRD-PARTY-NOTICES.txt");
   if (!existsSync(licenseSrc)) {
     throw new Error(`Kernel LICENSE missing: ${licenseSrc}`);
@@ -100,6 +107,15 @@ export function stageGpuiBundle({
   }
   copyFileSync(licenseSrc, join(kernelDir, "LICENSE"));
   copyFileSync(noticesSrc, join(kernelDir, "THIRD-PARTY-NOTICES.txt"));
+
+  // W4-05：在生成 Windows 所有权清单前写入顶层 LICENSE 与统一 THIRD-PARTY-NOTICES.txt。
+  const effectiveVersion = version ?? resolveProductVersion(repoRoot, {});
+  copyFileSync(existsSync(rootLicenseSrc) ? rootLicenseSrc : licenseSrc, join(stageDir, "LICENSE"));
+  writeFileSync(
+    join(stageDir, "THIRD-PARTY-NOTICES.txt"),
+    buildGpuiThirdPartyNotices({ repoRoot, version: effectiveVersion }),
+    "utf8",
+  );
 
   if (dwfBundlePath && existsSync(dwfBundlePath)) {
     const nibiDir = join(stageDir, "resources", "nibi");
@@ -460,16 +476,23 @@ export function buildWindowsNsis({
     `${identity.productName.replaceAll(" ", "-")}-${version}-windows-${arch}${identity.artifactEnvSuffix}-setup.exe`,
   );
 
-  // 可选签名钩子（预收入阶段默认 unsigned beta；仅当运维显式提供本机/CI 签名脚本时执行）
+  // W4-04：两段式 Authenticode 签名与验签钩子（预收入阶段默认 unsigned beta）。
   const signScript = env.NIBI_WINDOWS_SIGN_SCRIPT?.trim();
-  if (signScript && existsSync(signScript)) {
-    const signApp = spawnSync(signScript, [join(stageDir, "nibi-desktop-gpui.exe")], {
-      encoding: "utf8",
-    });
-    if (signApp.status !== 0) {
-      throw new Error(`Windows binary signing failed: ${signApp.stderr || signApp.stdout}`);
+  const verifyScript = env.NIBI_WINDOWS_SIGN_VERIFY_SCRIPT?.trim();
+  const runHook = (script, label, target) => {
+    const res = spawnSync(script, [target], { encoding: "utf8", env });
+    if (res.status !== 0) {
+      throw new Error(`${label} failed: ${res.stderr || res.stdout}`);
     }
-  }
+  };
+  const signAndVerify = (label, target) => {
+    if (signScript && existsSync(signScript)) runHook(signScript, `${label} signing`, target);
+    if (verifyScript && existsSync(verifyScript)) {
+      runHook(verifyScript, `${label} signature verification`, target);
+    }
+  };
+  signAndVerify("Windows app binary", join(stageDir, "nibi-desktop-gpui.exe"));
+  signAndVerify("Windows kernel binary", join(stageDir, "resources", "rust-kernel", "nibi-rs.exe"));
 
   const makensisBin = resolveMakensisPath(env);
   if (!makensisBin) {
@@ -483,21 +506,12 @@ export function buildWindowsNsis({
     `${def}NIBI_PRODUCT_NAME=${identity.productName}`,
     `${def}NIBI_AUMID=${identity.aumid}`,
   ];
-  if (existsSync(iconPath)) {
-    args.push(`${def}NIBI_ICON_PATH=${iconPath}`);
-  }
+  if (existsSync(iconPath)) args.push(`${def}NIBI_ICON_PATH=${iconPath}`);
   args.push(nsiPath);
 
   const res = spawnSync(makensisBin, args, { encoding: "utf8" });
-  if (res.status !== 0) {
-    throw new Error(`makensis failed: ${res.stderr || res.stdout}`);
-  }
-  if (signScript && existsSync(signScript)) {
-    const signInst = spawnSync(signScript, [outFile], { encoding: "utf8" });
-    if (signInst.status !== 0) {
-      throw new Error(`Windows installer signing failed: ${signInst.stderr || signInst.stdout}`);
-    }
-  }
+  if (res.status !== 0) throw new Error(`makensis failed: ${res.stderr || res.stdout}`);
+  signAndVerify("Windows installer", outFile);
   return { skipped: false, artifactPath: outFile };
 }
 
@@ -507,17 +521,29 @@ export function writeReleaseManifestsAndChecksums({
   version,
   os,
   artifactPaths,
+  checksumExtraPaths = [],
   cdnBaseUrl = "",
 }) {
   const checksumLines = [];
+  const checksumSeen = new Set();
   const manifestFiles = [];
+  const appendChecksum = (filePath) => {
+    const fileName = filePath.split(/[/\\]/u).pop();
+    const hashes = computeFileHashes(filePath);
+    if (!checksumSeen.has(fileName)) {
+      checksumSeen.add(fileName);
+      checksumLines.push(`${hashes.sha256Hex}  ${fileName}`);
+    }
+    return { fileName, ...hashes };
+  };
 
   for (const artifactPath of artifactPaths) {
-    const fileName = artifactPath.split(/[/\\]/u).pop();
-    const { sha512Base64, sha256Hex, size } = computeFileHashes(artifactPath);
-    checksumLines.push(`${sha256Hex}  ${fileName}`);
+    const { fileName, sha512Base64, size } = appendChecksum(artifactPath);
     const url = cdnBaseUrl ? `${cdnBaseUrl.replace(/\/+$/u, "")}/${fileName}` : fileName;
     manifestFiles.push({ url, sha512: sha512Base64, size });
+  }
+  for (const extraPath of checksumExtraPaths) {
+    appendChecksum(extraPath);
   }
 
   const sumsPath = join(outputDir, "SHA256SUMS.txt");
@@ -543,9 +569,7 @@ export function writeReleaseManifestsAndChecksums({
     });
     manifestPath = join(outputDir, "latest.yml");
     writeFileSync(manifestPath, yaml, "utf8");
-    if (os === "linux") {
-      writeFileSync(join(outputDir, "latest-linux.yml"), yaml, "utf8");
-    }
+    if (os === "linux") writeFileSync(join(outputDir, "latest-linux.yml"), yaml, "utf8");
   }
 
   return { sumsPath, manifestPath, manifestFiles };
@@ -629,6 +653,7 @@ async function main() {
   stageGpuiBundle({
     repoRoot: DEFAULT_REPO_ROOT,
     os: opts.os,
+    version,
     binaryPath,
     kernelPath,
     dwfBundlePath: existsSync(dwfBundlePath) ? dwfBundlePath : null,
@@ -682,18 +707,35 @@ async function main() {
     }
   }
 
+  const sbomPath = join(opts.outputDir, SBOM_FILENAME);
+  const sbom = generateGpuiCycloneDxSbom({ repoRoot: DEFAULT_REPO_ROOT, version });
+  writeFileSync(sbomPath, `${JSON.stringify(sbom, null, 2)}\n`, "utf8");
+  console.log(`[gpui-package] sbom -> ${sbomPath}`);
+
   const { sumsPath, manifestPath } = writeReleaseManifestsAndChecksums({
     repoRoot: DEFAULT_REPO_ROOT,
     outputDir: opts.outputDir,
     version,
     os: opts.os,
     artifactPaths: artifacts,
+    checksumExtraPaths: [sbomPath],
     cdnBaseUrl: opts.cdnBaseUrl,
   });
   console.log(`[gpui-package] checksums -> ${sumsPath}`);
-  if (manifestPath) {
-    console.log(`[gpui-package] manifest -> ${manifestPath}`);
+  if (manifestPath) console.log(`[gpui-package] manifest -> ${manifestPath}`);
+
+  const compliance = verifyGpuiReleaseCompliance({
+    repoRoot: DEFAULT_REPO_ROOT,
+    stageDir,
+    distDir: opts.outputDir,
+    os: opts.os,
+    version,
+    requireArtifacts: artifacts.length > 0,
+  });
+  if (!compliance.ok) {
+    throw new Error(`Compliance gate failed:\n- ${compliance.violations.join("\n- ")}`);
   }
+  console.log(`[gpui-package] compliance verified (v${compliance.version})`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
