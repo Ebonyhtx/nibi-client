@@ -1172,7 +1172,7 @@ fn build_causality_graph(
             participant_order.push(pkey.clone());
             Vec::new()
         });
-        entry_steps.push(step_id.clone());
+        entry_steps.push(step_id);
         step_phase_map.insert(step.id.clone(), phase_id);
         let pid = truncate_chars(&format!("{}:{}", pkey.0, pkey.1), MAX_ID_CHARS);
         step_participant_map.insert(step.id.clone(), pid);

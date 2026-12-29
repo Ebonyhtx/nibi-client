@@ -1088,3 +1088,183 @@ async fn daemon_supervisor_recovers_exhausts_budget_and_honors_stop_request() {
     assert_eq!(stopped_status.generation, 2);
     assert!(!nibi_kernel_fs::exists(&stop_file).await);
 }
+
+/// 与 `web_assets.rs` 中 `extractRawPayloadJson` 同语义的顶层 `"payload"` 原始 JSON 切片器。
+fn extract_raw_payload_json(raw: &str) -> Option<&str> {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+
+    let skip_ws = |mut idx: usize| -> usize {
+        while idx < len && matches!(bytes[idx], b' ' | b'\t' | b'\r' | b'\n') {
+            idx += 1;
+        }
+        idx
+    };
+
+    let scan_string_end = |start: usize| -> Option<usize> {
+        let mut j = start + 1;
+        while j < len {
+            match bytes[j] {
+                b'\\' => j = j.checked_add(2)?,
+                b'"' => return Some(j + 1),
+                _ => j += 1,
+            }
+        }
+        None
+    };
+
+    let scan_value_end = |start: usize| -> Option<usize> {
+        let first = *bytes.get(start)?;
+        if first == b'"' {
+            return scan_string_end(start);
+        }
+        if first == b'{' || first == b'[' {
+            let mut stack = vec![if first == b'{' { b'}' } else { b']' }];
+            let mut j = start + 1;
+            while j < len && !stack.is_empty() {
+                match bytes[j] {
+                    b'"' => {
+                        j = scan_string_end(j)?;
+                        continue;
+                    }
+                    b'{' => stack.push(b'}'),
+                    b'[' => stack.push(b']'),
+                    b'}' | b']' if stack.pop() != Some(bytes[j]) => {
+                        return None;
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            return stack.is_empty().then_some(j);
+        }
+        let mut k = start;
+        while k < len && !matches!(bytes[k], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
+            k += 1;
+        }
+        (k > start).then_some(k)
+    };
+
+    let mut pos = skip_ws(0);
+    if bytes.get(pos) != Some(&b'{') {
+        return None;
+    }
+    pos = skip_ws(pos + 1);
+    if bytes.get(pos) == Some(&b'}') {
+        return None;
+    }
+    let mut matched = None;
+    while pos < len {
+        if bytes[pos] != b'"' {
+            return None;
+        }
+        let key_end = scan_string_end(pos)?;
+        let key: String = serde_json::from_str(&raw[pos..key_end]).ok()?;
+        pos = skip_ws(key_end);
+        if bytes.get(pos) != Some(&b':') {
+            return None;
+        }
+        let val_start = skip_ws(pos + 1);
+        let val_end = scan_value_end(val_start)?;
+        if key == "payload" {
+            matched = Some(&raw[val_start..val_end]);
+        }
+        pos = skip_ws(val_end);
+        match bytes.get(pos).copied()? {
+            b',' => pos = skip_ws(pos + 1),
+            b'}' => return matched,
+            _ => return None,
+        }
+    }
+    None
+}
+
+#[test]
+fn web_assets_crc32_utf8_verification_and_payload_slice_parity() {
+    let html = web_assets::lookup("/").unwrap();
+    assert!(!html.body.contains("<script>"));
+    assert!(!html.body.contains("<style"));
+
+    let js = web_assets::lookup("/assets/app.js").unwrap();
+    for forbidden in ["innerHTML", "outerHTML", "insertAdjacentHTML"] {
+        assert!(!js.body.contains(forbidden), "unexpected sink {forbidden}");
+    }
+    for required in [
+        "crc32IeeeUtf8",
+        "TextEncoder",
+        "extractRawPayloadJson",
+        "\"crc-mismatch\"",
+        "socket.close()",
+    ] {
+        assert!(js.body.contains(required), "missing JS token {required}");
+    }
+
+    // 校验 CRC32 检查发生在更新 seenSeq / lastSeq 与 DOM 之前。
+    let event_branch = js
+        .body
+        .split("else if (msg.type === \"event\")")
+        .nth(1)
+        .expect("missing event branch");
+    let extract_idx = event_branch.find("extractRawPayloadJson").unwrap();
+    let mismatch_idx = event_branch.find("\"crc-mismatch\"").unwrap();
+    let close_idx = event_branch.find("socket.close()").unwrap();
+    let seen_idx = event_branch.find("state.seenSeq[key] = true").unwrap();
+    let cursor_idx = event_branch
+        .find("updateCursor(msg.logEpoch, evSeq")
+        .unwrap();
+    assert!(extract_idx < seen_idx && mismatch_idx < seen_idx && close_idx < seen_idx);
+    assert!(extract_idx < cursor_idx && mismatch_idx < cursor_idx && close_idx < cursor_idx);
+
+    // 验证 ReplayEvent::to_ws_json 序列化后顶层 payload 原始 UTF-8 切片 CRC32 与服务端严格一致。
+    let payloads = vec![
+        json!({
+            "text": "宣纸书案·远控测试 🪶 \"quoted\" \\\\ path",
+            "nested": { "payload": "decoy\\\",}", "arr": [1, { "k": "你好" }] },
+            "ok": true,
+            "empty": null,
+        }),
+        json!("纯中文与引号 \"测试\"\\结尾"),
+        json!([1, "二", { "三": false }, null]),
+        json!(null),
+        json!(true),
+        json!(false),
+        json!(42),
+        json!(-3.5),
+    ];
+
+    for (idx, payload) in payloads.into_iter().enumerate() {
+        let ev = crate::serve::protocol::ReplayEvent {
+            seq: (idx + 1) as u64,
+            kind: "assistant.\"payload\":trap".to_owned(),
+            payload,
+        };
+        let ws_json = ev.to_ws_json("ep_crc_1");
+        let serialized = serde_json::to_string(&ws_json).unwrap();
+        let expected_crc = u32::try_from(ws_json["crc32"].as_u64().unwrap()).unwrap();
+        let raw_payload = extract_raw_payload_json(&serialized)
+            .expect("top-level payload slice should be extracted");
+        assert!(
+            verify_ws2_crc32(raw_payload.as_bytes(), expected_crc),
+            "CRC32 mismatch for event seq={}",
+            ev.seq
+        );
+        // 篡改一个字符后必须拒绝。
+        let tampered = if let Some(rest) = raw_payload.strip_prefix('"') {
+            format!("\"X{rest}")
+        } else {
+            format!("{raw_payload} ")
+        };
+        assert!(!verify_ws2_crc32(tampered.as_bytes(), expected_crc));
+    }
+
+    // 边界：仅嵌套存在 "payload" 必须返回 None；带空白与 Unicode 转义键名必须命中。
+    let nested_only = r#"{"type":"event","meta":{"payload":{"x":1}},"crc32":0}"#;
+    assert_eq!(extract_raw_payload_json(nested_only), None);
+    let escaped_key = r#"{ "kind" : "\"payload\":decoy" , "pay\u006coad" : { "文" : "字" } }"#;
+    assert_eq!(
+        extract_raw_payload_json(escaped_key),
+        Some(r#"{ "文" : "字" }"#)
+    );
+    let dup_key = r#"{"payload":1,"payload":{"a":"宣纸"}}"#;
+    assert_eq!(extract_raw_payload_json(dup_key), Some(r#"{"a":"宣纸"}"#));
+}

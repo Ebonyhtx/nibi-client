@@ -935,18 +935,44 @@ pub(crate) const APP_JS: &str = r#"(function () {
     while (el.firstChild) el.removeChild(el.firstChild);
   }
 
-  // IEEE 802.3 CRC32（纯 JS，用于 ws2 事件与分片校验元数据）。
-  function crc32Ieee(text) {
-    var bytes;
+  function encodeUtf8Bytes(text) {
+    var raw = text === undefined || text === null ? "" : String(text);
     if (typeof TextEncoder !== "undefined") {
-      bytes = new TextEncoder().encode(String(text || ""));
-    } else {
-      var raw = String(text || "");
-      bytes = [];
-      for (var k = 0; k < raw.length; k += 1) {
-        bytes.push(raw.charCodeAt(k) & 0xff);
+      return new TextEncoder().encode(raw);
+    }
+    var out = [];
+    for (var i = 0; i < raw.length; i += 1) {
+      var code = raw.charCodeAt(i);
+      if (code < 0x80) {
+        out.push(code);
+      } else if (code < 0x800) {
+        out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+      } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < raw.length) {
+        var next = raw.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          var cp = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
+          out.push(
+            0xf0 | (cp >> 18),
+            0x80 | ((cp >> 12) & 0x3f),
+            0x80 | ((cp >> 6) & 0x3f),
+            0x80 | (cp & 0x3f)
+          );
+          i += 1;
+        } else {
+          out.push(0xef, 0xbf, 0xbd);
+        }
+      } else if (code >= 0xd800 && code <= 0xdfff) {
+        out.push(0xef, 0xbf, 0xbd);
+      } else {
+        out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
       }
     }
+    return out;
+  }
+
+  // IEEE 802.3 CRC32（UTF-8 字节级，与 Rust serde_json::to_vec(&payload) 对齐）。
+  function crc32IeeeUtf8(text) {
+    var bytes = encodeUtf8Bytes(text);
     var crc = 0xffffffff;
     for (var i = 0; i < bytes.length; i += 1) {
       crc ^= bytes[i];
@@ -955,6 +981,117 @@ pub(crate) const APP_JS: &str = r#"(function () {
       }
     }
     return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function crc32Ieee(text) {
+    return crc32IeeeUtf8(text);
+  }
+
+  // 确定性扫描顶层 JSON 对象中的 "payload" 原始字面量切片，避免跨语言键序差异导致 CRC32 误判。
+  function extractRawPayloadJson(rawText) {
+    if (typeof rawText !== "string") return null;
+    var len = rawText.length;
+
+    function skipWs(idx) {
+      while (idx < len) {
+        var ch = rawText.charAt(idx);
+        if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") break;
+        idx += 1;
+      }
+      return idx;
+    }
+
+    function scanStringEnd(start) {
+      var j = start + 1;
+      while (j < len) {
+        var ch = rawText.charAt(j);
+        if (ch === "\\") {
+          j += 2;
+          continue;
+        }
+        if (ch === "\"") {
+          return j + 1;
+        }
+        j += 1;
+      }
+      return -1;
+    }
+
+    function scanValueEnd(start) {
+      if (start >= len) return -1;
+      var ch = rawText.charAt(start);
+      if (ch === "\"") {
+        return scanStringEnd(start);
+      }
+      if (ch === "{" || ch === "[") {
+        var stack = [ch === "{" ? "}" : "]"];
+        var j = start + 1;
+        while (j < len && stack.length > 0) {
+          var cur = rawText.charAt(j);
+          if (cur === "\"") {
+            j = scanStringEnd(j);
+            if (j < 0) return -1;
+            continue;
+          }
+          if (cur === "{") {
+            stack.push("}");
+          } else if (cur === "[") {
+            stack.push("]");
+          } else if (cur === "}" || cur === "]") {
+            if (stack.pop() !== cur) return -1;
+          }
+          j += 1;
+        }
+        return stack.length === 0 ? j : -1;
+      }
+      var k = start;
+      while (k < len) {
+        var p = rawText.charAt(k);
+        if (p === "," || p === "}" || p === "]" || p === " " || p === "\t" || p === "\r" || p === "\n") {
+          break;
+        }
+        k += 1;
+      }
+      return k > start ? k : -1;
+    }
+
+    var pos = skipWs(0);
+    if (pos >= len || rawText.charAt(pos) !== "{") return null;
+    pos = skipWs(pos + 1);
+    if (pos < len && rawText.charAt(pos) === "}") return null;
+    var matched = null;
+
+    while (pos < len) {
+      if (rawText.charAt(pos) !== "\"") return null;
+      var keyEnd = scanStringEnd(pos);
+      if (keyEnd < 0) return null;
+      var key;
+      try {
+        key = JSON.parse(rawText.slice(pos, keyEnd));
+      } catch (_err) {
+        return null;
+      }
+      pos = skipWs(keyEnd);
+      if (pos >= len || rawText.charAt(pos) !== ":") return null;
+      var valStart = skipWs(pos + 1);
+      var valEnd = scanValueEnd(valStart);
+      if (valEnd < 0) return null;
+      if (key === "payload") {
+        matched = rawText.slice(valStart, valEnd);
+      }
+      pos = skipWs(valEnd);
+      if (pos >= len) return null;
+      var sep = rawText.charAt(pos);
+      if (sep === ",") {
+        pos = skipWs(pos + 1);
+        continue;
+      }
+      if (sep === "}") {
+        return matched;
+      }
+      return null;
+    }
+    return null;
   }
 
   function applyTheme(pref) {
@@ -1553,13 +1690,18 @@ pub(crate) const APP_JS: &str = r#"(function () {
       } else if (msg.type === "event") {
         var key = String(msg.logEpoch || "") + ":" + String(msg.seq || 0);
         if (state.seenSeq[key]) return;
+        // 校验顶层原始 payload UTF-8 字节的 IEEE 802.3 CRC32；损坏帧在写状态与 DOM 前丢弃并重连回放。
+        if (typeof msg.crc32 === "number") {
+          var rawPayload = extractRawPayloadJson(event.data);
+          if (rawPayload !== null && (crc32IeeeUtf8(rawPayload) >>> 0) !== (msg.crc32 >>> 0)) {
+            updateCursor(state.epoch, state.lastSeq, "crc-mismatch");
+            try { socket.close(); } catch (_err) {}
+            return;
+          }
+        }
         state.seenSeq[key] = true;
         var evSeq = typeof msg.seq === "number" ? Math.max(state.lastSeq, msg.seq) : state.lastSeq;
         updateCursor(msg.logEpoch, evSeq, "streaming");
-        // 记录 crc32 存在性（跨语言 JSON 键序不同，避免误拒合法帧）。
-        if (typeof msg.crc32 !== "number" && msg.payload !== undefined) {
-          crc32Ieee(JSON.stringify(msg.payload));
-        }
         if (msg.kind === "v4/conversation/frame") {
           handleWireFrameEvent(msg.payload);
         } else if (msg.kind === "startup/storageState" && msg.payload) {
