@@ -1623,8 +1623,10 @@ fn qa6_real_nibi_rs_serve_source_server_remote_workspace_e2e() {
 
     client.shutdown_gracefully(Duration::from_secs(3));
 
-    // 通过 `nibi-rs serve stop --state-dir <dir> --wait` 优雅停止服务端
-    let stop_status = Command::new(&kernel_bin)
+    // 原因：在 POSIX 上 `serve start` 是当前测试的直接子进程；若主线程阻塞在 `serve stop --wait`
+    // 而不先回收 `serve start`，后者优雅退出后会停留在僵尸态，`kill(pid, 0)` 仍返回存活导致
+    // `serve stop --wait` 超时。先异步拉起 `serve stop --wait`，立即回收服务端再读取停服结果。
+    let mut stop_child = Command::new(&kernel_bin)
         .args(["serve", "stop", "--state-dir"])
         .arg(&state_dir)
         .arg("--wait")
@@ -1632,18 +1634,46 @@ fn qa6_real_nibi_rs_serve_source_server_remote_workspace_e2e() {
         .env("NIBI_STORAGE_DIR", &storage_dir)
         .env("NIBI_SETTINGS_DIR", &settings_dir)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .expect("run nibi-rs serve stop");
-    assert!(
-        stop_status.success(),
-        "nibi-rs serve stop failed: {stop_status}"
-    );
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn nibi-rs serve stop");
+
     let exited = guard.wait_until_exit(Duration::from_secs(10));
-    assert!(
-        exited.is_some(),
-        "nibi-rs serve start did not exit cleanly after serve stop"
+    let Some(server_status) = exited else {
+        let _ = stop_child.kill();
+        let _ = stop_child.wait();
+        let stderr_text = fs::read_to_string(&stderr_log).unwrap_or_default();
+        panic!("nibi-rs serve start did not exit cleanly after serve stop\nstderr:\n{stderr_text}");
+    };
+    if !server_status.success() {
+        let _ = stop_child.kill();
+        let _ = stop_child.wait();
+        let stderr_text = fs::read_to_string(&stderr_log).unwrap_or_default();
+        panic!(
+            "nibi-rs serve start exited with non-zero status after serve stop: {server_status}\nstderr:\n{stderr_text}"
+        );
+    }
+
+    let stop_output = stop_child
+        .wait_with_output()
+        .expect("wait for nibi-rs serve stop");
+    let stop_stdout = String::from_utf8_lossy(&stop_output.stdout);
+    let stop_stderr = String::from_utf8_lossy(&stop_output.stderr);
+    if !stop_output.status.success() {
+        let serve_stderr = fs::read_to_string(&stderr_log).unwrap_or_default();
+        panic!(
+            "nibi-rs serve stop failed: {}\nstop stdout:\n{stop_stdout}\nstop stderr:\n{stop_stderr}\nserve stderr:\n{serve_stderr}",
+            stop_output.status
+        );
+    }
+    let stop_json: Value = serde_json::from_str(&stop_stdout).unwrap_or_else(|err| {
+        panic!("nibi-rs serve stop stdout is not valid JSON ({err}): {stop_stdout}")
+    });
+    assert_eq!(
+        stop_json["state"].as_str(),
+        Some("stopped"),
+        "unexpected serve stop state JSON: {stop_json}"
     );
 }
 
