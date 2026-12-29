@@ -469,7 +469,6 @@ pub fn scan_workflow_lines(file: &str, content: &str) -> Vec<String> {
             .or_else(|| trimmed.strip_prefix("uses:"));
         if let Some(after_uses) = maybe_uses {
             let spec = after_uses
-                .trim()
                 .split_whitespace()
                 .next()
                 .unwrap_or("")

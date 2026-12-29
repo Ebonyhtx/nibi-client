@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::crypto::{compute_file_hashes, write_gzip_file};
 use crate::json::{JsonValue, parse_json};
+use crate::package_desktop::resolve_abs_executable;
 use crate::policy::resolve_product_version;
 
 pub const SOURCE_SERVER_DESCRIPTOR_FILENAME: &str = "source-server-release.json";
@@ -200,6 +201,7 @@ pub fn smoke_source_server_binary(kernel_path: &Path) -> Result<JsonValue, Strin
             kernel_path.display()
         ));
     }
+    let abs_kernel = resolve_abs_executable(kernel_path);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -211,7 +213,7 @@ pub fn smoke_source_server_binary(kernel_path: &Path) -> Result<JsonValue, Strin
     let workspace = home.join("workspace");
     fs::create_dir_all(&workspace).map_err(|e| format!("failed to create smoke workspace: {e}"))?;
 
-    let output = Command::new(kernel_path)
+    let output = Command::new(&abs_kernel)
         .args(["serve", "manifest"])
         .current_dir(&workspace)
         .env("HOME", &home)
@@ -225,7 +227,7 @@ pub fn smoke_source_server_binary(kernel_path: &Path) -> Result<JsonValue, Strin
     let output = output.map_err(|e| {
         format!(
             "failed to execute {} serve manifest: {e}",
-            kernel_path.display()
+            abs_kernel.display()
         )
     })?;
     if !output.status.success() {

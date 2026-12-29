@@ -1543,12 +1543,35 @@ pub fn verify_gpui_release_compliance(opts: &ComplianceOpts) -> Result<String, V
     }
 }
 
+pub fn resolve_abs_executable(path: &Path) -> PathBuf {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        }
+    });
+    if cfg!(windows) {
+        let raw = resolved.to_string_lossy();
+        if let Some(stripped) = raw
+            .strip_prefix(r"\\?\")
+            .or_else(|| raw.strip_prefix("//?/"))
+        {
+            return PathBuf::from(stripped);
+        }
+    }
+    resolved
+}
+
 /// Spawn `<nibi-rs> app-server --stdio --prepare-storage` in an isolated temp home
 /// and complete the storage preparation NDJSON handshake within 30s.
 pub fn smoke_kernel_prepare_storage(kernel_bin: &Path) -> Result<(), String> {
     if !kernel_bin.is_file() {
         return Err(format!("kernel binary not found: {}", kernel_bin.display()));
     }
+    let abs_kernel = resolve_abs_executable(kernel_bin);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -1559,7 +1582,7 @@ pub fn smoke_kernel_prepare_storage(kernel_bin: &Path) -> Result<(), String> {
     let workspace = home.join("workspace");
     fs::create_dir_all(&workspace).map_err(|e| format!("failed to create smoke workspace: {e}"))?;
 
-    let mut child = Command::new(kernel_bin)
+    let mut child = Command::new(&abs_kernel)
         .args(["app-server", "--stdio", "--prepare-storage"])
         .current_dir(&workspace)
         .stdin(Stdio::piped())
@@ -1577,7 +1600,7 @@ pub fn smoke_kernel_prepare_storage(kernel_bin: &Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| {
             let _ = fs::remove_dir_all(&home);
-            format!("failed to spawn {}: {e}", kernel_bin.display())
+            format!("failed to spawn {}: {e}", abs_kernel.display())
         })?;
 
     let mut stdin = child.stdin.take();
