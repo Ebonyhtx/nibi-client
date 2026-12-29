@@ -598,7 +598,7 @@ fn capture_native_screen_rgba(region: Option<(i32, i32, u32, u32)>) -> Option<(u
         return None;
     }
 
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }

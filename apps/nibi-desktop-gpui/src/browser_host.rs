@@ -968,7 +968,12 @@ impl BrowserHost {
     #[cfg(windows)]
     pub fn open_devtools(&self, tab_id: &str) {
         if let Some(tab) = self.tabs.get(tab_id) {
-            tab.webview.open_devtools();
+            // 缺陷修复：`wry 0.58.2` 的 `WebView::open_devtools` 被门控在
+            // `#[cfg(any(debug_assertions, feature = "devtools"))]` 下，导致 release 构建报 E0599；
+            // 直接经 `WebViewExtWindows::webview()` 调用 WebView2 COM 接口，在 debug/release 下均可用。
+            // SAFETY: `tab.webview` 由当前 UI 线程的 `BrowserHost` 持有且存活，
+            // `webview()` 返回有效的 `ICoreWebView2` COM 接口指针，调用 `OpenDevToolsWindow` 无额外前置条件。
+            let _ = unsafe { tab.webview.webview().OpenDevToolsWindow() };
         }
     }
 

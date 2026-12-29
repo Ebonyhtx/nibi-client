@@ -1444,6 +1444,8 @@ fn qa6_real_nibi_rs_serve_source_server_remote_workspace_e2e() {
     }
 
     let token = "tok_e2e_source_server_0123456789abcdef";
+    let stderr_log = temp.path().join("serve-stderr.log");
+    let stderr_file = fs::File::create(&stderr_log).expect("create serve-stderr.log");
     let mut cmd = Command::new(&kernel_bin);
     cmd.args([
         "serve",
@@ -1463,7 +1465,7 @@ fn qa6_real_nibi_rs_serve_source_server_remote_workspace_e2e() {
     .env("NIBI_SETTINGS_DIR", &settings_dir)
     .stdin(Stdio::null())
     .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    .stderr(Stdio::from(stderr_file));
 
     let child = cmd.spawn().expect("spawn real nibi-rs serve start");
     let mut guard = ChildKillGuard::new(child);
@@ -1475,7 +1477,8 @@ fn qa6_real_nibi_rs_serve_source_server_remote_workspace_e2e() {
         if let Some(child) = guard.child_mut()
             && let Ok(Some(status)) = child.try_wait()
         {
-            panic!("nibi-rs serve start exited prematurely with {status}");
+            let stderr_text = fs::read_to_string(&stderr_log).unwrap_or_default();
+            panic!("nibi-rs serve start exited prematurely with {status}\nstderr:\n{stderr_text}");
         }
         if let Ok(text) = fs::read_to_string(&state_file)
             && let Ok(parsed) = serde_json::from_str::<Value>(&text)
@@ -1486,11 +1489,13 @@ fn qa6_real_nibi_rs_serve_source_server_remote_workspace_e2e() {
         {
             break bound_port as u16;
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for nibi-rs serve state.json ready at {}",
-            state_file.display()
-        );
+        if Instant::now() >= deadline {
+            let stderr_text = fs::read_to_string(&stderr_log).unwrap_or_default();
+            panic!(
+                "timed out waiting for nibi-rs serve state.json ready at {}\nstderr:\n{stderr_text}",
+                state_file.display()
+            );
+        }
         thread::sleep(Duration::from_millis(50));
     };
 
