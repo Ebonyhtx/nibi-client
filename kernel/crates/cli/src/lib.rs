@@ -21,6 +21,7 @@ mod config;
 mod doctor;
 mod dwf_engine_client;
 mod dwf_run_notification;
+mod dwf_rust_engine;
 mod editor;
 mod effort;
 mod embedded;
@@ -51,6 +52,7 @@ mod peers;
 mod prepare_storage;
 mod print_format;
 mod request_headers;
+mod serve;
 mod signals;
 mod skills;
 mod ssh_executor;
@@ -818,6 +820,14 @@ fn args() -> Vec<String> {
     std::env::args().skip(1).collect()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "入口 crate 是唯一读取 cwd 的位置（spec §4）"
+)]
+fn serve_cwd() -> Result<PathBuf> {
+    std::env::current_dir().context("reading the current directory")
+}
+
 /// 可执行文件入口；`src/main.rs` 只转发到这里，cdylib 也复用同一套 lib。
 pub fn main_entry() -> ExitCode {
     // 内嵌的 rg：以工具的名字启动时直接跑它，不做 zcode 的任何初始化（embedded-search.md §3，F53）。
@@ -827,6 +837,19 @@ pub fn main_entry() -> ExitCode {
     let args = args();
     if let Some(code) = app_server::dispatch(&args) {
         return code;
+    }
+    if args.first().map(String::as_str) == Some("serve") {
+        let env: EnvSnapshot = setup::process_env().into();
+        let cwd = match serve_cwd() {
+            Ok(cwd) => cwd,
+            Err(error) => {
+                eprint_line(&format!("nibi serve: {error:#}"));
+                return ExitCode::FAILURE;
+            }
+        };
+        if let Some(code) = serve::try_run(&args, &env, &cwd) {
+            return code;
+        }
     }
     // Provider 的查看与配置（只读写本机文件）。
     let job = match provider::parse(&args) {

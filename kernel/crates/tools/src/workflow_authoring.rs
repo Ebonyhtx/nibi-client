@@ -69,11 +69,13 @@ pub const ENGINE_TOOLS: [&str; 6] = [
     RESUME_WORKFLOW_RUN_TOOL,
 ];
 
-/// 作者工具的 `prepare` 结果：解析后的入参 + 确认门。
+/// 作者工具的 `prepare` 结果：解析后的入参 + 确认门 + 归一化展示摘要与可调设置元数据。
 #[derive(Clone)]
 struct Prepared {
     input: Value,
     gate: String,
+    display: Option<Value>,
+    adjustable_settings: Option<Value>,
 }
 
 /// 解析缓存：`tool_use` → 原入参 + 解析结果。确认窗在 `check_permissions` 里读它，
@@ -253,8 +255,15 @@ is not available here. This is a capability gap, not a bad input.",
         let Some(engine) = self.engine() else {
             return Err(self.unavailable());
         };
+        let mut sanitized_request_input = input.clone();
+        if matches!(self.kind, Kind::Create | Kind::Amend)
+            && let Some(obj) = sanitized_request_input.as_object_mut()
+        {
+            // 先剥离模型可能伪造的 adjustable_settings，确保引擎回传的值只可能来自服务端解析。
+            obj.remove(ADJUSTABLE_SETTINGS_KEY);
+        }
         let reply = engine
-            .author_prepare(self.request(input.clone(), context).await)
+            .author_prepare(self.request(sanitized_request_input, context).await)
             .await
             .map_err(|error| Validation::Invalid {
                 message: error.message.unwrap_or(error.reason),
@@ -272,9 +281,16 @@ is not available here. This is a capability gap, not a bad input.",
             });
         }
         let gate = reply["gate"].as_str().unwrap_or("ask").to_owned();
+        let raw_resolved = reply.get("input").cloned().unwrap_or(Value::Null);
+        let (resolved_input, adjustable_settings) =
+            resolve_adjustable_settings(self.kind, raw_resolved, &reply);
+        let display = normalize_author_display(self.kind, &resolved_input, &reply, None);
+        let display = (!display.is_null()).then_some(display);
         let prepared = Prepared {
-            input: reply.get("input").cloned().unwrap_or(Value::Null),
+            input: resolved_input,
             gate,
+            display,
+            adjustable_settings,
         };
         self.prepared
             .put(context.tool_use.as_str(), input, prepared.clone());
@@ -328,25 +344,35 @@ impl Tool for AuthoringTool {
         input: &Value,
         context: &ToolUseContext,
     ) -> PermissionDecision {
+        let prepared = self.prepared.get(context.tool_use.as_str(), input);
         match self.kind {
             Kind::ListSaved | Kind::Resume => PermissionDecision::Allow {
                 updated_input: None,
             },
-            Kind::Create | Kind::Save => ask(self.kind.name(), self.kind.name()),
-            Kind::Eval => {
-                let prepared = self.prepared.get(context.tool_use.as_str(), input);
-                match prepared.as_ref().map(|prepared| prepared.gate.as_str()) {
-                    Some("proceed") => PermissionDecision::Allow {
-                        updated_input: None,
-                    },
-                    _ => ask(
-                        self.kind.name(),
-                        "EvalWorkflowSnippet runs a snippet that carries world.run commands",
-                    ),
-                }
-            }
+            Kind::Create | Kind::Save => ask_with_summary(
+                self.kind,
+                self.kind.name(),
+                prepared.as_ref().map(|p| &p.input).unwrap_or(input),
+                prepared.as_ref().and_then(|p| p.display.as_ref()),
+                prepared
+                    .as_ref()
+                    .and_then(|p| p.adjustable_settings.as_ref()),
+            ),
+            Kind::Eval => match prepared.as_ref().map(|prepared| prepared.gate.as_str()) {
+                Some("proceed") => PermissionDecision::Allow {
+                    updated_input: None,
+                },
+                _ => ask_with_summary(
+                    self.kind,
+                    "EvalWorkflowSnippet runs a snippet that carries world.run commands",
+                    prepared.as_ref().map(|p| &p.input).unwrap_or(input),
+                    prepared.as_ref().and_then(|p| p.display.as_ref()),
+                    prepared
+                        .as_ref()
+                        .and_then(|p| p.adjustable_settings.as_ref()),
+                ),
+            },
             Kind::Amend => {
-                let prepared = self.prepared.get(context.tool_use.as_str(), input);
                 if prepared
                     .as_ref()
                     .is_some_and(|prepared| amend_is_owned(&prepared.input["predecessor"]))
@@ -355,9 +381,14 @@ impl Tool for AuthoringTool {
                         updated_input: None,
                     }
                 } else {
-                    ask(
-                        AMEND_WORKFLOW_TOOL,
+                    ask_with_summary(
+                        self.kind,
                         "AmendWorkflow starts a revised workflow run",
+                        prepared.as_ref().map(|p| &p.input).unwrap_or(input),
+                        prepared.as_ref().and_then(|p| p.display.as_ref()),
+                        prepared
+                            .as_ref()
+                            .and_then(|p| p.adjustable_settings.as_ref()),
                     )
                 }
             }
@@ -391,8 +422,9 @@ impl Tool for AuthoringTool {
                 ),
             });
         };
+        let prepared_input = prepared.input;
         let reply = engine
-            .author_execute(self.request(prepared.input, &context).await)
+            .author_execute(self.request(prepared_input.clone(), &context).await)
             .await
             .map_err(|error| ToolError::Failed {
                 message: error.message.unwrap_or(error.reason),
@@ -410,18 +442,467 @@ impl Tool for AuthoringTool {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         };
+        let display = normalize_author_display(
+            self.kind,
+            &prepared_input,
+            &reply,
+            prepared.display.as_ref(),
+        );
         Ok(ToolOutput {
             content: vec![nibi_kernel_api::message::ToolResultContent::Text { text: content }],
             is_error: reply["isError"].as_bool() == Some(true),
-            display: Value::Null,
+            display,
         })
     }
 }
 
-fn ask(tool: &str, what: &str) -> PermissionDecision {
+const ADJUSTABLE_SETTINGS_KEY: &str = "adjustable_settings";
+const DISPLAY_MAX_DIAGNOSTICS: usize = 100;
+const DISPLAY_MAX_MESSAGE_CHARS: usize = 2_048;
+
+/// 归一化 `adjustable_settings` 元数据（只允许 `{ subagent_model: bool, concurrency_ceiling?: positive int }`）。
+fn normalize_adjustable_settings(value: Option<&Value>) -> Option<Value> {
+    let obj = value?.as_object()?;
+    let subagent_model = obj.get("subagent_model")?.as_bool()?;
+    let mut normalized = serde_json::Map::new();
+    normalized.insert("subagent_model".to_owned(), json!(subagent_model));
+    if let Some(ceiling) = obj
+        .get("concurrency_ceiling")
+        .and_then(Value::as_u64)
+        .filter(|ceiling| *ceiling >= 1)
+    {
+        normalized.insert("concurrency_ceiling".to_owned(), json!(ceiling));
+    }
+    Some(Value::Object(normalized))
+}
+
+/// 始终覆写模型侧可能伪造的 `adjustable_settings`：只接受引擎 `author_prepare` 给出的真实元数据。
+fn resolve_adjustable_settings(
+    kind: Kind,
+    mut input: Value,
+    reply: &Value,
+) -> (Value, Option<Value>) {
+    if !matches!(kind, Kind::Create | Kind::Amend) {
+        return (input, None);
+    }
+    let candidate = normalize_adjustable_settings(reply.get(ADJUSTABLE_SETTINGS_KEY)).or_else(
+        || {
+            normalize_adjustable_settings(
+                reply
+                    .get("input")
+                    .and_then(|value| value.get(ADJUSTABLE_SETTINGS_KEY)),
+            )
+        },
+    );
+    if let Some(obj) = input.as_object_mut() {
+        obj.remove(ADJUSTABLE_SETTINGS_KEY);
+        if let Some(ref settings) = candidate {
+            obj.insert(ADJUSTABLE_SETTINGS_KEY.to_owned(), settings.clone());
+        }
+    }
+    (input, candidate)
+}
+
+/// 严格按 `create_workflow` 冻结字段集裁剪 display（严禁混入额外键导致严格解析器整块丢弃）。
+fn sanitize_create_workflow_display(raw: &Value) -> Option<Value> {
+    let obj = raw.as_object()?;
+    let ok = obj.get("ok").and_then(Value::as_bool)?;
+    let error_count = obj
+        .get("errorCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let diagnostics: Vec<Value> = obj
+        .get("diagnostics")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .take(DISPLAY_MAX_DIAGNOSTICS)
+                .filter_map(|item| {
+                    let msg = item
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())?;
+                    Some(json!({
+                        "line": item.get("line").and_then(Value::as_u64).unwrap_or(0),
+                        "column": item.get("column").and_then(Value::as_u64).unwrap_or(0),
+                        "code": item.get("code").and_then(Value::as_u64).unwrap_or(0),
+                        "message": truncate_chars_safe(msg, DISPLAY_MAX_MESSAGE_CHARS),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    out.insert("kind".to_owned(), json!("create_workflow"));
+    out.insert("ok".to_owned(), json!(ok));
+    out.insert("errorCount".to_owned(), json!(error_count));
+    out.insert("diagnostics".to_owned(), Value::Array(diagnostics));
+    if let Some(graph) = obj.get("causalityGraph").filter(|value| value.is_object()) {
+        out.insert("causalityGraph".to_owned(), graph.clone());
+    }
+    if obj.get("truncated").and_then(Value::as_bool) == Some(true) {
+        out.insert("truncated".to_owned(), json!(true));
+    }
+    Some(Value::Object(out))
+}
+
+/// 若引擎未显式返回 `display`，为结构化 JSON 工作流入参兜底生成最小 `create_workflow` 摘要。
+fn fallback_display_from_input(kind: Kind, input: &Value, ok: bool) -> Option<Value> {
+    if !matches!(kind, Kind::Create | Kind::Amend) {
+        return None;
+    }
+    let script = input
+        .get("_resolved_script")
+        .or_else(|| input.get("script"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.starts_with('{'))?;
+    let parsed: Value = serde_json::from_str(script).ok()?;
+    let steps_raw = parsed.get("steps")?.as_array()?;
+    if steps_raw.is_empty() {
+        return None;
+    }
+    let mut phases: Vec<Value> = Vec::new();
+    let mut phase_ids: HashMap<String, String> = HashMap::new();
+    let mut steps: Vec<Value> = Vec::new();
+    let mut lanes: HashMap<String, String> = HashMap::new();
+    let mut participants: HashMap<(String, String), Vec<String>> = HashMap::new();
+    let mut handoffs: Vec<Value> = Vec::new();
+    let mut holes: Vec<Value> = Vec::new();
+    let mut step_phase_map: HashMap<String, String> = HashMap::new();
+    let mut step_part_map: HashMap<String, String> = HashMap::new();
+    let mut has_outgoing: HashSet<String> = HashSet::new();
+    let mut phase_edges_seen: HashSet<(String, String)> = HashSet::new();
+    let mut phase_edges: Vec<Value> = Vec::new();
+
+    if let Some(raw_phases) = parsed.get("phases").and_then(Value::as_array) {
+        for raw_phase in raw_phases {
+            let name = raw_phase
+                .as_str()
+                .or_else(|| raw_phase.get("name").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|n| !n.is_empty());
+            if let Some(name) = name
+                && !phase_ids.contains_key(name)
+            {
+                let id = format!("phase#{}", phases.len() + 1);
+                phase_ids.insert(name.to_owned(), id.clone());
+                phases.push(json!({ "id": id, "name": truncate_chars_safe(name, 128) }));
+            }
+        }
+    }
+    for step in steps_raw {
+        if let Some(name) = step
+            .get("phase")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            && !phase_ids.contains_key(name)
+        {
+            let id = format!("phase#{}", phases.len() + 1);
+            phase_ids.insert(name.to_owned(), id.clone());
+            phases.push(json!({ "id": id, "name": truncate_chars_safe(name, 128) }));
+        }
+    }
+    let has_phases = !phases.is_empty() && phases.len() <= 32;
+    for step in steps_raw.iter().take(64) {
+        let Some(step_id) = step
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let raw_kind = step.get("kind").and_then(Value::as_str).unwrap_or("ask");
+        let graph_kind = match raw_kind {
+            "hole" => "hole",
+            "report" | "checkpoint" => "world-read",
+            _ => "ask",
+        };
+        let lane_name = match raw_kind {
+            "hole" => "main",
+            "report" | "checkpoint" => "workspace",
+            _ => step
+                .get("actor")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(step_id),
+        };
+        let next_lane_id = if lane_name == "main" || lane_name == "workspace" {
+            lane_name.to_owned()
+        } else {
+            format!("lane#{}", lanes.len() + 1)
+        };
+        let lane_id = lanes
+            .entry(lane_name.to_owned())
+            .or_insert(next_lane_id)
+            .clone();
+        let phase_id = if has_phases {
+            step.get("phase")
+                .and_then(Value::as_str)
+                .and_then(|name| phase_ids.get(name.trim()))
+                .cloned()
+                .unwrap_or_else(|| "unphased".to_owned())
+        } else {
+            "unphased".to_owned()
+        };
+        let mut entry = serde_json::Map::new();
+        entry.insert("id".to_owned(), json!(truncate_chars_safe(step_id, 64)));
+        entry.insert("kind".to_owned(), json!(graph_kind));
+        entry.insert(
+            "label".to_owned(),
+            json!(truncate_chars_safe(
+                step.get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or(step_id),
+                128
+            )),
+        );
+        entry.insert("lane".to_owned(), json!(lane_id));
+        if has_phases {
+            entry.insert("phase".to_owned(), json!(phase_id));
+        }
+        steps.push(Value::Object(entry));
+        if raw_kind == "hole" {
+            let mut hole = serde_json::Map::new();
+            hole.insert("siteId".to_owned(), json!(truncate_chars_safe(step_id, 64)));
+            hole.insert(
+                "name".to_owned(),
+                json!(truncate_chars_safe(
+                    step.get("hole_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(step_id),
+                    128
+                )),
+            );
+            hole.insert(
+                "type".to_owned(),
+                json!(truncate_chars_safe(
+                    step.get("hole_type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown"),
+                    128
+                )),
+            );
+            if has_phases {
+                hole.insert("phase".to_owned(), json!(phase_id));
+            }
+            holes.push(Value::Object(hole));
+        }
+        let pid = format!("{phase_id}:{lane_id}");
+        participants
+            .entry((phase_id.clone(), lane_id))
+            .or_default()
+            .push(truncate_chars_safe(step_id, 64));
+        step_phase_map.insert(step_id.to_owned(), phase_id);
+        step_part_map.insert(step_id.to_owned(), pid);
+    }
+    for step in steps_raw {
+        let Some(to_id) = step.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let deps = step
+            .get("depends_on")
+            .or_else(|| step.get("dependsOn"))
+            .and_then(Value::as_array);
+        let Some(deps) = deps else {
+            continue;
+        };
+        for dep in deps.iter().filter_map(Value::as_str) {
+            has_outgoing.insert(dep.to_owned());
+            if let (Some(from_p), Some(to_p)) = (step_part_map.get(dep), step_part_map.get(to_id))
+                && from_p != to_p
+            {
+                handoffs.push(json!({ "from": from_p, "to": to_p }));
+            }
+            if has_phases
+                && let (Some(fp), Some(tp)) = (step_phase_map.get(dep), step_phase_map.get(to_id))
+                && fp != tp
+                && phase_edges_seen.insert((fp.clone(), tp.clone()))
+            {
+                phase_edges.push(json!({ "from": fp, "to": tp }));
+            }
+        }
+    }
+    let lane_values: Vec<Value> = lanes
+        .into_iter()
+        .map(|(name, id)| {
+            if name == "main" || name == "workspace" {
+                json!({ "id": id })
+            } else {
+                json!({ "id": id, "name": truncate_chars_safe(&name, 128) })
+            }
+        })
+        .collect();
+    let participant_values: Vec<Value> = participants
+        .into_iter()
+        .map(|((phase, lane), step_ids)| {
+            json!({
+                "id": format!("{phase}:{lane}"),
+                "phase": phase,
+                "lane": lane,
+                "steps": step_ids,
+            })
+        })
+        .collect();
+    let mut graph = serde_json::Map::new();
+    graph.insert("steps".to_owned(), Value::Array(steps));
+    graph.insert("lanes".to_owned(), Value::Array(lane_values));
+    graph.insert("participants".to_owned(), Value::Array(participant_values));
+    graph.insert("handoffs".to_owned(), Value::Array(handoffs));
+    if has_phases {
+        let exits: Vec<String> = step_phase_map
+            .iter()
+            .filter_map(|(sid, pid)| (!has_outgoing.contains(sid)).then_some(pid.clone()))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        graph.insert("phases".to_owned(), Value::Array(phases));
+        graph.insert("phaseEdges".to_owned(), Value::Array(phase_edges));
+        graph.insert("exits".to_owned(), json!(exits));
+    }
+    if !holes.is_empty() {
+        graph.insert("holes".to_owned(), Value::Array(holes));
+    }
+    Some(json!({
+        "kind": "create_workflow",
+        "ok": ok,
+        "errorCount": 0,
+        "diagnostics": [],
+        "causalityGraph": Value::Object(graph),
+    }))
+}
+
+/// 归一化作者工具 `display` 载荷（优先采用引擎返回，缺失时尝试从结构化入参构建摘要）。
+fn normalize_author_display(
+    kind: Kind,
+    input: &Value,
+    reply: &Value,
+    prepared_display: Option<&Value>,
+) -> Value {
+    if let Some(raw) = reply.get("display").filter(|value| value.is_object()) {
+        if raw.get("kind").and_then(Value::as_str) == Some("create_workflow") {
+            if let Some(sanitized) = sanitize_create_workflow_display(raw) {
+                return sanitized;
+            }
+        } else if raw.get("kind").and_then(Value::as_str).is_some() {
+            return raw.clone();
+        }
+    }
+    if let Some(prepared) = prepared_display {
+        return prepared.clone();
+    }
+    let ok = reply["ok"].as_bool().unwrap_or(true) && reply["isError"].as_bool() != Some(true);
+    fallback_display_from_input(kind, input, ok).unwrap_or(Value::Null)
+}
+
+/// 从归一化 `display` 与 `adjustable_settings` 生成权限确认窗的结构化摘要说明。
+fn format_permission_ask_message(
+    kind: Kind,
+    what: &str,
+    input: &Value,
+    display: Option<&Value>,
+    adjustable_settings: Option<&Value>,
+) -> String {
+    let mut lines = vec![format!("{}: the user must confirm before {what}.", kind.name())];
+    if let Some(name) = input
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        lines.push(format!("name={}", truncate_chars_safe(name.trim(), 80)));
+    }
+    if let Some(concurrency) = input.get("max_concurrency").and_then(Value::as_u64) {
+        lines.push(format!("max_concurrency={concurrency}"));
+    }
+    if let Some(model) = input
+        .get("subagent_model")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        lines.push(format!("subagent_model={}", truncate_chars_safe(model.trim(), 120)));
+    }
+    if let Some(display) = display
+        && display.get("kind").and_then(Value::as_str) == Some("create_workflow")
+    {
+        if let Some(graph) = display.get("causalityGraph").and_then(Value::as_object) {
+            let steps = graph.get("steps").and_then(Value::as_array).map_or(0, Vec::len);
+            let participants = graph
+                .get("participants")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let handoffs = graph
+                .get("handoffs")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let phase_edges = graph
+                .get("phaseEdges")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let edges = handoffs + phase_edges;
+            let phase_names: Vec<&str> = graph
+                .get("phases")
+                .and_then(Value::as_array)
+                .map(|phases| {
+                    phases
+                        .iter()
+                        .filter_map(|p| p.get("name").and_then(Value::as_str))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut summary =
+                format!("graph: {steps} step(s), {participants} participant(s), {edges} causal edge(s)");
+            if !phase_names.is_empty() {
+                summary.push_str(&format!(", phases: {}", phase_names.join(" -> ")));
+            }
+            if let Some(holes) = graph.get("holes").and_then(Value::as_array)
+                && !holes.is_empty()
+            {
+                summary.push_str(&format!(", {} hole(s)", holes.len()));
+            }
+            lines.push(summary);
+        }
+        let error_count = display.get("errorCount").and_then(Value::as_u64).unwrap_or(0);
+        if error_count > 0 {
+            lines.push(format!("diagnostics: {error_count} error(s)"));
+        }
+    }
+    if let Some(settings) = adjustable_settings.and_then(Value::as_object) {
+        let model_adj = settings
+            .get("subagent_model")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ceiling = settings
+            .get("concurrency_ceiling")
+            .and_then(Value::as_u64)
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "default".to_owned());
+        lines.push(format!(
+            "adjustable_settings: subagent_model={model_adj}, concurrency_ceiling={ceiling}"
+        ));
+    }
+    lines.join("\n")
+}
+
+fn ask_with_summary(
+    kind: Kind,
+    what: &str,
+    input: &Value,
+    display: Option<&Value>,
+    adjustable_settings: Option<&Value>,
+) -> PermissionDecision {
     PermissionDecision::Ask {
-        message: format!("{tool}: the user must confirm before {what}."),
+        message: format_permission_ask_message(kind, what, input, display, adjustable_settings),
         suggestions: Vec::new(),
+    }
+}
+
+fn truncate_chars_safe(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_owned()
+    } else {
+        text.chars().take(max).collect()
     }
 }
 

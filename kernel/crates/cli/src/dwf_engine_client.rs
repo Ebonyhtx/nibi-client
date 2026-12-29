@@ -1,4 +1,8 @@
-//! DWF 引擎 sidecar 的客户端（路线 C）：起 Node CLI 的 `__nibi-dwf-engine`，说 LF-JSON。
+//! DWF 引擎 sidecar 的客户端（路线 C 兼容桥）：起 Node CLI 的 `__nibi-dwf-engine`，说 LF-JSON。
+//!
+//! 迁移边界：未显式配置可执行的 `NIBI_DWF_ENGINE_CMD` 时，`app-server` 默认使用内置纯 Rust
+//! 引擎 [`crate::dwf_rust_engine::RustWorkflowEngine`]；本模块仅在用户/宿主显式指定外部 Node
+//! sidecar（用于执行历史 JS/TS 任意脚本工作流）时保留委托兼容。
 //!
 //! 分工：引擎、沙箱与 journal 在 sidecar；模型、工具、权限在这里。driver 的每个方法都是一条
 //! 回到本进程的 RPC，本模块把它转成 [`Kernel::run_workflow_actor`] 与文件端口的调用。

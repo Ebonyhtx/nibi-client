@@ -23,12 +23,13 @@ mod egress;
 mod error;
 pub mod header;
 mod http;
+pub mod local;
 mod no_proxy;
 pub mod retry;
 mod roots;
 mod sha1;
-pub mod local;
 pub mod sse;
+pub mod tcp;
 pub mod timeout;
 pub mod uds;
 pub mod websocket;
@@ -39,3 +40,13 @@ pub use error::NetError;
 pub use http::{HeaderValue, HttpRequest, HttpResponse, Method, ResponseHeaders};
 pub use no_proxy::NoProxy;
 pub use roots::{CaBundle, TrustRoots};
+
+/// SHA-1 摘要（仅用于 RFC 6455 WebSocket 握手 `Sec-WebSocket-Accept` 等非安全用途，复用 [`sha1`] 实现）。
+pub fn sha1_digest(data: &[u8]) -> [u8; 20] {
+    sha1::digest(data)
+}
+
+/// RFC 6455 §4.2.2 服务端握手 `Sec-WebSocket-Accept` 计算（复用 [`websocket::accept_key`]）。
+pub fn websocket_accept(key: &str) -> String {
+    websocket::accept_key(key)
+}
