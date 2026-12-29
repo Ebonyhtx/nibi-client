@@ -195,7 +195,11 @@ async fn a_repository_root_is_found_with_native_windows_paths() {
         additional_directories: Vec::new(),
         home: Some(EnvPath::new(&home)),
     };
-    let head = repo.join(".git").join("HEAD").to_string_lossy().into_owned();
+    let head = repo
+        .join(".git")
+        .join("HEAD")
+        .to_string_lossy()
+        .into_owned();
     let env = MemoryEnvironment::new(facts).with_file(&head, "ref: refs/heads/main\n");
     let store = MemoryStore::default();
     let start = repo.join("a").join("b").to_string_lossy().into_owned();

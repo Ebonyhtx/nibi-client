@@ -141,7 +141,8 @@ fn enable_tool_search_maps_to_the_setting() {
 /// `NIBI_SUBAGENT_STALL_NOTIFY_MS`：正整数才算；低于 10 秒按 10 秒算（误设会在短时间内烧掉大量 token）。
 #[test]
 fn subagent_stall_threshold_reads_the_nibi_name_and_is_floored() {
-    let read = |value: &str| subagent_stall_notify_ms(&env(&[("NIBI_SUBAGENT_STALL_NOTIFY_MS", value)]));
+    let read =
+        |value: &str| subagent_stall_notify_ms(&env(&[("NIBI_SUBAGENT_STALL_NOTIFY_MS", value)]));
     assert_eq!(subagent_stall_notify_ms(&env(&[])), None);
     assert_eq!(read(""), None);
     assert_eq!(read("0"), None);

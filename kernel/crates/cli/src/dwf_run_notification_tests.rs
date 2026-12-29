@@ -46,7 +46,8 @@ fn a_stall_notice_reads_as_the_full_envelope_with_reason_and_cap() {
 #[test]
 fn a_stall_without_reason_and_cap_says_the_provider_fails() {
     let stall = json!({"sinceMs": 20 * 60_000});
-    let (text, manifest) = compose_stall_notice("dwfrun_stall2", None, &stall).expect("stall composes");
+    let (text, manifest) =
+        compose_stall_notice("dwfrun_stall2", None, &stall).expect("stall composes");
     // 展示名缺席落 runId；缺 reason 走「provider keeps failing」句；缺 cap 省括号。
     assert_eq!(
         text,
@@ -70,11 +71,14 @@ fn a_stall_without_reason_and_cap_says_the_provider_fails() {
 #[test]
 fn a_stall_escapes_xml_only_in_the_structured_half_and_clamps_minutes() {
     let stall = json!({"sinceMs": 59_999, "reason": "server_error"});
-    let (text, _manifest) =
-        compose_stall_notice("dwfrun_stall3", Some("weird<&>\"run"), &stall).expect("stall composes");
+    let (text, _manifest) = compose_stall_notice("dwfrun_stall3", Some("weird<&>\"run"), &stall)
+        .expect("stall composes");
     // 结构化半段转义、散文半段原样（Node 的同一条分界）；59_999ms 取整后钳到 1（Node
     // Math.max(1, Math.round(...))，不单数化——"1 minutes" 逐字）。
-    assert!(text.contains("<run>weird&lt;&amp;&gt;&quot;run</run>"), "{text}");
+    assert!(
+        text.contains("<run>weird&lt;&amp;&gt;&quot;run</run>"),
+        "{text}"
+    );
     assert!(
         text.contains(
             "Workflow run weird<&>\"run (dwfrun_stall3) has not completed a model request in 1 minutes; the provider keeps answering server_error and the run is retrying with backoff."
@@ -91,15 +95,19 @@ fn a_malformed_stall_payload_is_skipped_not_composed() {
         json!({"sinceMs": "soon"}),
         json!({"sinceMs": -5}),
     ] {
-        assert!(compose_stall_notice("r", Some("n"), &bad).is_none(), "{bad}");
+        assert!(
+            compose_stall_notice("r", Some("n"), &bad).is_none(),
+            "{bad}"
+        );
     }
 }
 
 #[test]
 fn a_completed_run_reads_as_the_full_envelope_with_guidance() {
     let settlement = json!({"status": "completed", "artifact": "the worker said hi"});
-    let (text, _manifest) = compose_run_settled_notice("dwfrun-1", Some("launch-abc"), &facts(), &settlement)
-        .expect("completed composes");
+    let (text, _manifest) =
+        compose_run_settled_notice("dwfrun-1", Some("launch-abc"), &facts(), &settlement)
+            .expect("completed composes");
     assert_eq!(
         text,
         "<task-notification>\n\
@@ -120,14 +128,26 @@ fn a_completed_run_reads_as_the_full_envelope_with_guidance() {
 #[test]
 fn an_unnamed_run_falls_back_to_the_run_id_as_subject() {
     let settlement = json!({"status": "completed", "artifact": {"answer": 2}});
-    let (text, _manifest) = compose_run_settled_notice("dwfrun-9", None, &RunNoticeFacts::default(), &settlement)
-        .expect("completed composes");
-    assert!(text.contains("<description>dwfrun-9</description>"), "{text}");
-    assert!(text.contains("<summary>Workflow &quot;dwfrun-9&quot; completed.</summary>"), "{text}");
+    let (text, _manifest) =
+        compose_run_settled_notice("dwfrun-9", None, &RunNoticeFacts::default(), &settlement)
+            .expect("completed composes");
+    assert!(
+        text.contains("<description>dwfrun-9</description>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<summary>Workflow &quot;dwfrun-9&quot; completed.</summary>"),
+        "{text}"
+    );
     // 非字符串产物是两空格缩进的 JSON。
-    assert!(text.contains("<result>{
+    assert!(
+        text.contains(
+            "<result>{
   &quot;answer&quot;: 2
-}</result>"), "{text}");
+}</result>"
+        ),
+        "{text}"
+    );
 }
 
 #[test]
@@ -137,7 +157,10 @@ fn a_user_stopped_run_says_do_not_resume() {
         .expect("stopped composes");
     assert!(text.contains("<status>stopped</status>"), "{text}");
     assert!(text.contains("<stop-reason>user</stop-reason>"), "{text}");
-    assert!(text.contains("<summary>Workflow &quot;probe&quot; was stopped by the user.</summary>"), "{text}");
+    assert!(
+        text.contains("<summary>Workflow &quot;probe&quot; was stopped by the user.</summary>"),
+        "{text}"
+    );
     assert!(
         text.contains(
             "The user stopped this workflow on purpose. Do not resume it with ResumeWorkflowRun and do not amend or rebuild it unless the user asks you to.",
@@ -148,13 +171,18 @@ fn a_user_stopped_run_says_do_not_resume() {
 
 #[test]
 fn an_errored_run_points_at_amend_with_the_script_path() {
-    let settlement = json!({"status": "errored", "error": {"code": "ValidationFailed", "message": "boom"}});
+    let settlement =
+        json!({"status": "errored", "error": {"code": "ValidationFailed", "message": "boom"}});
     let mut my_facts = facts();
     my_facts.script_path = Some("D:/repo/.nibi/workflows/probe.dwf.ts".to_owned());
-    let (text, _manifest) = compose_run_settled_notice("dwfrun-3", Some("launch-1"), &my_facts, &settlement)
-        .expect("errored composes");
+    let (text, _manifest) =
+        compose_run_settled_notice("dwfrun-3", Some("launch-1"), &my_facts, &settlement)
+            .expect("errored composes");
     assert!(text.contains("<status>errored</status>"), "{text}");
-    assert!(text.contains("<summary>Workflow &quot;probe&quot; errored: the script failed.</summary>"), "{text}");
+    assert!(
+        text.contains("<summary>Workflow &quot;probe&quot; errored: the script failed.</summary>"),
+        "{text}"
+    );
     assert!(text.contains("<error>boom</error>"), "{text}");
     assert!(
         text.contains(
@@ -206,10 +234,18 @@ fn reports_carry_the_true_count_and_a_budgeted_preview() {
     my_facts.report_count = 11;
     let (text, _manifest) = compose_run_settled_notice("dwfrun-5", None, &my_facts, &settlement)
         .expect("completed composes");
-    assert!(text.contains("<reports count=\"11\" shown=\"3\">"), "{text}");
-    assert!(text.contains("[1] finding 1
+    assert!(
+        text.contains("<reports count=\"11\" shown=\"3\">"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "[1] finding 1
 [2] finding 2
-[3] finding 3"), "{text}");
+[3] finding 3"
+        ),
+        "{text}"
+    );
     assert!(text.contains("</reports>"), "{text}");
 }
 
@@ -313,7 +349,10 @@ fn the_manifest_bounds_and_kind_filter_follow_the_shared_schema() {
     let (_, manifest) =
         compose_run_settled_notice("dwfrun-1", None, &my_facts, &settlement).expect("composes");
     assert_eq!(manifest["resultTruncated"], json!(true));
-    assert_eq!(manifest["result"].as_str().map(|s| s.chars().count()), Some(4_000));
+    assert_eq!(
+        manifest["result"].as_str().map(|s| s.chars().count()),
+        Some(4_000)
+    );
     // 未知 kind 整条丢；剩下的那条构成截断诚实（画出来的比总数少）。
     assert_eq!(manifest["artifacts"].as_array().unwrap().len(), 1);
     assert_eq!(manifest["artifacts"][0]["id"], json!("board"));
@@ -343,8 +382,14 @@ fn the_hole_notification_reads_as_the_full_envelope_with_a_hole_manifest() {
     assert!(text.contains("  <run>holeprobe</run>"), "{text}");
     assert!(text.contains("  <hole-id>hole#abc123</hole-id>"), "{text}");
     assert!(text.contains("  <type>Plan</type>"), "{text}");
-    assert!(text.contains("  <prompt>What should I return for the probe?</prompt>"), "{text}");
-    assert!(text.contains("  <draft>D:/repo/.nibi/workflows/holeprobe.dwf.ts</draft>"), "{text}");
+    assert!(
+        text.contains("  <prompt>What should I return for the probe?</prompt>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  <draft>D:/repo/.nibi/workflows/holeprobe.dwf.ts</draft>"),
+        "{text}"
+    );
     assert!(text.contains("  <line>5</line>"), "{text}");
     assert!(
         text.contains("Workflow run holeprobe (dwfrun-1) reached the hole \"fill the verdict\" (hole#abc123) and is waiting for you to write its body."),
@@ -379,7 +424,10 @@ fn the_hole_notification_falls_back_without_a_script_file() {
     });
     let (text, manifest) =
         compose_hole_reached_notice("dwfrun-2", &hole, None, None).expect("composes");
-    assert!(text.contains("Next step: Read the run's script with GetWorkflowRun for the context"), "{text}");
+    assert!(
+        text.contains("Next step: Read the run's script with GetWorkflowRun for the context"),
+        "{text}"
+    );
     assert!(text.contains("  <type>unknown</type>"), "{text}");
     assert_eq!(manifest["type"], json!("unknown"));
     assert!(manifest.get("draftPath").is_none());

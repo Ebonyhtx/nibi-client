@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
-use nibi_kernel_base::js::iso_timestamp;
 use nibi_kernel_api::testing::FixedClock;
+use nibi_kernel_base::js::iso_timestamp;
 use serde_json::Value;
 
 use super::*;

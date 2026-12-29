@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use nibi_kernel_api::env_registry::{EnvironmentRegistry, LocalRegistry};
+use nibi_kernel_api::local_services::LocalServices;
+use nibi_kernel_api::machine::MachineEnv;
 use nibi_kernel_env_local::{LocalEnvironment, LocalMcpTransport};
 use nibi_kernel_env_remote::RemoteEnvironment;
 use nibi_kernel_exec_client::{ClientOptions, Reconnect};
 use nibi_kernel_exec_transport::{Connector, LinkError, Provisioned, Provisioner};
 use nibi_kernel_exec_wire::handshake::PROTOCOL;
-use nibi_kernel_api::env_registry::{EnvironmentRegistry, LocalRegistry};
-use nibi_kernel_api::local_services::LocalServices;
-use nibi_kernel_api::machine::MachineEnv;
 use nibi_kernel_machines::{Endpoint, Machine};
 use nibi_kernel_paths::{ExecutorPaths, StorageSettings};
 use nibi_kernel_ssh_connect::{

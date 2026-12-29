@@ -20,8 +20,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use nibi_kernel_base::{Task, TaskScope};
 use nibi_kernel_api::clock::Clock;
+use nibi_kernel_base::{Task, TaskScope};
 use nibi_kernel_net::Egress;
 use nibi_kernel_tui::update::{UpdateChoice, UpdateInfo};
 

@@ -538,6 +538,54 @@ async fn a_hosted_browser_broker_admits_browser_use_too() {
     assert!(loaded.skipped.is_empty());
 }
 
+#[tokio::test]
+async fn a_hosted_rust_mcp_admits_computer_use_and_browser_use_without_node_repl() {
+    let files = [
+        official_manifest("node-repl-host", ""),
+        official_manifest("browser-use", ""),
+        official_manifest("computer-use", ""),
+    ];
+    let cua_only = PluginSources {
+        candidates: vec![
+            official("node-repl-host"),
+            official("browser-use"),
+            official("computer-use"),
+        ],
+        enabled_plugins: enabled(&[("computer-use@nibi-official", true)]),
+        host_rust_mcp: true,
+        ..PluginSources::default()
+    };
+    let loaded = load_all(&env(&files), &workspace(), &[], &cua_only).await;
+    assert_eq!(names(&loaded), ["computer-use"]);
+    assert_eq!(
+        reasons(&loaded),
+        [
+            (
+                Some("node-repl-host@nibi-official"),
+                &SkipReason::NodeRuntime(NodeDependency::NodeRepl)
+            ),
+            (
+                Some("browser-use@nibi-official"),
+                &SkipReason::NodeRuntime(NodeDependency::NodeRepl)
+            ),
+        ]
+    );
+
+    let with_browser = PluginSources {
+        host_browser_broker: true,
+        ..cua_only
+    };
+    let loaded_both = load_all(&env(&files), &workspace(), &[], &with_browser).await;
+    assert_eq!(names(&loaded_both), ["browser-use", "computer-use"]);
+    assert_eq!(
+        reasons(&loaded_both),
+        [(
+            Some("node-repl-host@nibi-official"),
+            &SkipReason::NodeRuntime(NodeDependency::NodeRepl)
+        )]
+    );
+}
+
 /// 加载一次的产出里就带着 Composer `@` 面板的身份目录：已加载条目的身份/能力/展示，以及停用条目
 /// 声明出来的组件名（Node `buildPluginReferenceCatalog` 的口径）。
 #[tokio::test]

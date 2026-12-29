@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use nibi_kernel_base::names::{DOT_DIR, LOCAL_RULES_FILE, RULES_FILE};
-use nibi_kernel_headless::SessionTarget;
 use nibi_kernel_api::env::WorkspaceRef;
 use nibi_kernel_api::model::ModelSelection;
 use nibi_kernel_api::permission::PermissionMode;
 use nibi_kernel_api::provider::ModelDirectory;
+use nibi_kernel_base::names::{DOT_DIR, LOCAL_RULES_FILE, RULES_FILE};
+use nibi_kernel_headless::SessionTarget;
 use nibi_kernel_node_store::{NodeIds, SystemClock};
 use nibi_kernel_paths::StoragePaths;
 use nibi_kernel_platform::{Recorder, UiLocale, UiTheme};
@@ -80,8 +80,7 @@ fn pixel_graphics(env: &[(String, String)]) -> bool {
 
 /// 环境变量开关：只认 `1`。
 fn flag(env: &[(String, String)], name: &str) -> bool {
-    env.iter()
-        .any(|(key, value)| key == name && value == "1")
+    env.iter().any(|(key, value)| key == name && value == "1")
 }
 
 /// TUI 的机器服务与 MCP 服务器的机器标记（remote-exec.md §21.2、§22.8）。
@@ -326,10 +325,7 @@ mod tests {
         let vars = vars(&env);
         assert_eq!(vars.len(), 4);
         assert!(!vars.contains_key("NIBI_API_KEY"));
-        assert_eq!(
-            vars.get("NIBI_SCROLL_SPEED").map(String::as_str),
-            Some("5")
-        );
+        assert_eq!(vars.get("NIBI_SCROLL_SPEED").map(String::as_str), Some("5"));
     }
 
     /// 提问框空闲超时的环境变量（tools-more.md §1.1，工作线 F72）：JS 的整数读法，读不出整数时没设。

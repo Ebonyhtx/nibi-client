@@ -21,7 +21,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use base64::Engine;
-use nibi_kernel_base::Spawner;
 use nibi_kernel_api::clock::Ids;
 use nibi_kernel_api::env::{EnvPath, ReadFile, WorkspaceRef};
 use nibi_kernel_api::env_files::{GlobFiles, GrepMode, GrepOutcome, GrepSearch};
@@ -32,6 +31,7 @@ use nibi_kernel_api::store::{ArtifactPurpose, ArtifactStore};
 use nibi_kernel_api::workflow::{
     WorkflowAmend, WorkflowEngine, WorkflowEngineError, WorkflowRunStarted, WorkflowStart,
 };
+use nibi_kernel_base::Spawner;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
@@ -67,9 +67,7 @@ impl SidecarCommand {
             .as_object()
             .map(|env| {
                 env.iter()
-                    .filter_map(|(key, value)| {
-                        Some((key.clone(), value.as_str()?.to_owned()))
-                    })
+                    .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
                     .collect()
             })
             .unwrap_or_default();
@@ -103,8 +101,10 @@ impl Process {
             .insert(id.clone(), tx);
         let line = json!({"id": id, "method": method, "params": params}).to_string();
         self.lines
-            .send(format!("{line}
-"))
+            .send(format!(
+                "{line}
+"
+            ))
             .map_err(|_| "the sidecar closed its stdin".to_owned())?;
         rx.await
             .map_err(|_| "the sidecar closed the request".to_owned())
@@ -112,14 +112,18 @@ impl Process {
 
     fn notify(&self, method: &str, params: Value) {
         let line = json!({"method": method, "params": params}).to_string();
-        let _ = self.lines.send(format!("{line}
-"));
+        let _ = self.lines.send(format!(
+            "{line}
+"
+        ));
     }
 
     fn respond(&self, id: &Value, result: Value) {
         let line = json!({"id": id, "result": result}).to_string();
-        let _ = self.lines.send(format!("{line}
-"));
+        let _ = self.lines.send(format!(
+            "{line}
+"
+        ));
     }
 }
 
@@ -389,9 +393,9 @@ impl SidecarEngine {
                 Value::Object(entry)
             })
             .collect();
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("authoring_unavailable", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("authoring_unavailable", error))?;
         let params = json!({
             "tool": request.tool,
             "input": request.input,
@@ -403,9 +407,10 @@ impl SidecarEngine {
             "parentSessionId": request.session,
             "models": models,
         });
-        process.request(method, params).await.map_err(|error| {
-            WorkflowEngineError::with_message("authoring_unavailable", error)
-        })
+        process
+            .request(method, params)
+            .await
+            .map_err(|error| WorkflowEngineError::with_message("authoring_unavailable", error))
     }
 
     /// 起（或复用）sidecar 进程；读线程在第一次用到时启动。
@@ -509,9 +514,12 @@ impl SidecarEngine {
                     .shared
                     .machine
                     .files()
-                    .read_file(&workspace, ReadFile {
-                        path: EnvPath::new(resolve_path(&run.cwd, &path)),
-                    })
+                    .read_file(
+                        &workspace,
+                        ReadFile {
+                            path: EnvPath::new(resolve_path(&run.cwd, &path)),
+                        },
+                    )
                     .await
                     .map_err(|error| error.to_string())?;
                 Ok(Value::String(
@@ -535,7 +543,10 @@ impl SidecarEngine {
                             globs: glob.into_iter().collect(),
                             file_type: None,
                             hidden: false,
-                            mode: GrepMode::Content { before: 0, after: 0 },
+                            mode: GrepMode::Content {
+                                before: 0,
+                                after: 0,
+                            },
                         },
                     )
                     .await
@@ -561,18 +572,24 @@ impl SidecarEngine {
                 }
                 Ok(Value::Array(hits))
             }
-            other => Err(format!("world read `{other}` is not supported by the Rust host yet")),
+            other => Err(format!(
+                "world read `{other}` is not supported by the Rust host yet"
+            )),
         }
     }
 }
 
 fn resolve_path(cwd: &str, path: &str) -> String {
-    let absolute = std::path::Path::new(path).is_absolute()
-        || (path.len() > 2 && path.as_bytes()[1] == b':');
+    let absolute =
+        std::path::Path::new(path).is_absolute() || (path.len() > 2 && path.as_bytes()[1] == b':');
     if absolute {
         path.to_owned()
     } else {
-        format!("{}/{}", cwd.trim_end_matches(['/', '\\']), path.replace('\\', "/"))
+        format!(
+            "{}/{}",
+            cwd.trim_end_matches(['/', '\\']),
+            path.replace('\\', "/")
+        )
     }
 }
 
@@ -656,7 +673,12 @@ async fn publish_artifact(shared: &EngineShared, params: &Value) -> Value {
         .to_owned();
     let reference = match shared
         .artifacts
-        .put(&run.parent, ArtifactPurpose::Deliverable, content_type.clone(), bytes)
+        .put(
+            &run.parent,
+            ArtifactPurpose::Deliverable,
+            content_type.clone(),
+            bytes,
+        )
         .await
     {
         Ok(reference) => reference,
@@ -747,7 +769,10 @@ where
                     }
                     continue;
                 };
-                let site = params["actor"]["siteId"].as_str().unwrap_or("actor").to_owned();
+                let site = params["actor"]["siteId"]
+                    .as_str()
+                    .unwrap_or("actor")
+                    .to_owned();
                 let ordinal = params["actor"]["ordinal"].as_i64().unwrap_or(0);
                 let persona = &params["persona"];
                 let prompt = persona["system"].as_str().unwrap_or_default().to_owned();
@@ -757,9 +782,9 @@ where
                     .map(str::to_owned);
                 let label = name.clone().unwrap_or_else(|| site.clone());
                 // 本 run 的子代理选型（规范串在 sidecar 侧已解析成结构化选择）。
-                let selection = serde_json::from_value::<
-                    nibi_kernel_api::model::ModelSelection,
-                >(params["model"].clone())
+                let selection = serde_json::from_value::<nibi_kernel_api::model::ModelSelection>(
+                    params["model"].clone(),
+                )
                 .ok();
                 let child = SessionId::new(format!(
                     "sess_dwf_{}",
@@ -781,14 +806,17 @@ where
                 run.actors
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .insert(site.clone(), ActorHandle {
-                        child: child.clone(),
-                        prompt,
-                        label,
-                        name,
-                        selection,
-                        seed,
-                    });
+                    .insert(
+                        site.clone(),
+                        ActorHandle {
+                            child: child.clone(),
+                            prompt,
+                            label,
+                            name,
+                            selection,
+                            seed,
+                        },
+                    );
                 tracing::debug!(event = "dwf.actor.stored", site = %site);
                 // `workflow.lifecycle` 的 `actor-spawned`：子代理会话 ↔ actor ↔ 父会话的归属事实
                 // （Node 的 `DynamicWorkflowRunProgress` → 埋点同源）。没有启动输入 id 时
@@ -821,7 +849,6 @@ where
                 }
                 if let Some(id) = &id {
                     process.respond(id, json!({"session": child.as_str()}));
-
                 }
             }
             "models/resolve" => {
@@ -873,10 +900,7 @@ where
                 let op = params["op"].as_str().unwrap_or_default().to_owned();
                 let args = params["args"].as_array().cloned().unwrap_or_default();
                 let run = {
-                    let runs = shared
-                        .runs
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
+                    let runs = shared.runs.lock().unwrap_or_else(PoisonError::into_inner);
                     runs.get(&run_id).cloned()
                 };
                 let result = match run {
@@ -1011,7 +1035,12 @@ where
                 // 端口转发。run 不在进程表里（上一世的）没有父会话可转。
                 if matches!(
                     params["type"].as_str(),
-                    Some("escalation-raised" | "escalation-resolved" | "hole-reached" | "hole-filled")
+                    Some(
+                        "escalation-raised"
+                            | "escalation-resolved"
+                            | "hole-reached"
+                            | "hole-filled"
+                    )
                 ) && let Some(run) = shared
                     .runs
                     .lock()
@@ -1025,7 +1054,8 @@ where
                         .unwrap_or_else(PoisonError::into_inner)
                         .as_ref()
                         .and_then(Weak::upgrade);
-                    if let Some(blocked) = kernel.as_ref().and_then(|kernel| kernel.workflow_blocked())
+                    if let Some(blocked) =
+                        kernel.as_ref().and_then(|kernel| kernel.workflow_blocked())
                     {
                         blocked.open_set_changed(
                             &run.parent,
@@ -1033,7 +1063,8 @@ where
                         );
                     }
                 }
-                if params["type"] == "hole-reached" {                    // 留白到达的通知（Node notifyHoleReached 同一条后台任务路）：sidecar 的
+                if params["type"] == "hole-reached" {
+                    // 留白到达的通知（Node notifyHoleReached 同一条后台任务路）：sidecar 的
                     // run/event 带完整载荷（事件原文 + 编译期事实 + run 展示元数据），宿主组
                     // `<workflow-hole>` 信封与 kind:"hole" 的 manifest 投给父会话。run 还在飞
                     // （停驻在留白上），进程表里有它的父会话。
@@ -1050,30 +1081,30 @@ where
                                 params["name"].as_str(),
                                 params["scriptPath"].as_str(),
                             )
-                        {
-                            let origin_meta = serde_json::json!({
-                                "backgroundSource": "workflow",
-                                "title": params["name"]
-                                    .as_str()
-                                    .unwrap_or(params["runId"].as_str().unwrap_or_default()),
-                                "workId": params["runId"],
-                                "workflowNotification": manifest,
-                            });
-                            let kernel = shared
-                                .kernel
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .as_ref()
-                                .and_then(Weak::upgrade);
-                            match kernel.as_ref().and_then(|kernel| kernel.workflow_notices()) {
-                                Some(notices) => {
-                                    notices.notify_with(&run.parent, text, Some(origin_meta))
-                                }
-                                None => {
-                                    tracing::warn!(event = "dwf.hole.no_notices", run = %params["runId"])
-                                }
+                    {
+                        let origin_meta = serde_json::json!({
+                            "backgroundSource": "workflow",
+                            "title": params["name"]
+                                .as_str()
+                                .unwrap_or(params["runId"].as_str().unwrap_or_default()),
+                            "workId": params["runId"],
+                            "workflowNotification": manifest,
+                        });
+                        let kernel = shared
+                            .kernel
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .as_ref()
+                            .and_then(Weak::upgrade);
+                        match kernel.as_ref().and_then(|kernel| kernel.workflow_notices()) {
+                            Some(notices) => {
+                                notices.notify_with(&run.parent, text, Some(origin_meta))
+                            }
+                            None => {
+                                tracing::warn!(event = "dwf.hole.no_notices", run = %params["runId"])
                             }
                         }
+                    }
                 }
                 if params["type"] == "run-stalled" {
                     // run 级停滞的 run 中通知（Node notifyRunStalled 同一条后台任务路）：20 分钟
@@ -1181,8 +1212,7 @@ where
                         };
                         let fact = nibi_kernel_api::session_api::WorkflowLifecycleFact {
                             run_id: run_id.to_owned(),
-                            phase:
-                                nibi_kernel_api::session_api::WorkflowLifecyclePhase::RunSettled,
+                            phase: nibi_kernel_api::session_api::WorkflowLifecyclePhase::RunSettled,
                             tool_call_id: run.tool_call_id.clone(),
                             agent_id: None,
                             child_session_id: None,
@@ -1207,7 +1237,8 @@ where
                     // 终态通知进父会话（Node 的后台任务结算通知同一条 `task-notification` 路）：
                     // 锚点宿主铸的用宿主的，resume 沿用 journal 行上的原值，都没有按 Node 的
                     // 兜底合成 `resume-` 前缀。
-                    let facts = crate::dwf_run_notification::RunNoticeFacts::parse(&params["notice"]);
+                    let facts =
+                        crate::dwf_run_notification::RunNoticeFacts::parse(&params["notice"]);
                     let tool_use_id = run
                         .tool_call_id
                         .clone()
@@ -1281,11 +1312,20 @@ async fn run_ask(shared: Arc<EngineShared>, process: Arc<Process>, params: Value
         typed = params["typed"].as_bool().unwrap_or(false),
     );
     let key = params["key"].as_str().unwrap_or_default().to_owned();
-    let site = params["instance"]["siteId"].as_str().unwrap_or_default().to_owned();
+    let site = params["instance"]["siteId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     // ask 指向的是**actor 会话**（`actor/create` 回来的 id），不是 actor 站点；按会话找。
-    let session_id = params["session"]["id"].as_str().unwrap_or_default().to_owned();
+    let session_id = params["session"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let typed = params["typed"].as_bool().unwrap_or(false);
-    let instructions = params["instructions"].as_str().unwrap_or_default().to_owned();
+    let instructions = params["instructions"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let schema = params["schema"].clone();
     let Some(run) = shared
         .runs
@@ -1315,10 +1355,7 @@ async fn run_ask(shared: Arc<EngineShared>, process: Arc<Process>, params: Value
         return;
     };
     let kernel = {
-        let slot = shared
-            .kernel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let slot = shared.kernel.lock().unwrap_or_else(PoisonError::into_inner);
         match slot.as_ref().and_then(Weak::upgrade) {
             Some(kernel) => kernel,
             None => {
@@ -1353,7 +1390,10 @@ async fn run_ask(shared: Arc<EngineShared>, process: Arc<Process>, params: Value
                 max_turns: None,
                 submit_schema: if typed { Some(schema.clone()) } else { None },
                 run_id: run_id.clone(),
-                actor: format!("{site}@{}", params["instance"]["ordinal"].as_u64().unwrap_or(1)),
+                actor: format!(
+                    "{site}@{}",
+                    params["instance"]["ordinal"].as_u64().unwrap_or(1)
+                ),
                 actor_name: actor.name.clone(),
                 // ask 实例键与 sidecar 的 `key` 同一个（`site@ordinal`）：升级预算按它计。
                 ask: key.clone(),
@@ -1368,12 +1408,15 @@ async fn run_ask(shared: Arc<EngineShared>, process: Arc<Process>, params: Value
         let turn = match outcome {
             Ok(turn) => turn,
             Err(error) => {
-                process.notify("ask/reply", json!({
+                process.notify(
+                    "ask/reply",
+                    json!({
                         "runId": run_id,
                         "instance": params["instance"],
                         "kind": "fail",
                         "payload": {"code": "ActorFailed", "message": error.to_string()},
-                    }));
+                    }),
+                );
                 break;
             }
         };
@@ -1404,12 +1447,15 @@ async fn run_ask(shared: Arc<EngineShared>, process: Arc<Process>, params: Value
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(key.clone(), tx);
-            process.notify("ask/reply", json!({
+            process.notify(
+                "ask/reply",
+                json!({
                     "runId": run_id,
                     "instance": params["instance"],
                     "kind": "submit",
                     "payload": turn.submitted,
-                }));
+                }),
+            );
             let verdict = match rx.await {
                 Ok(verdict) => verdict,
                 Err(_) => break,
@@ -1425,7 +1471,8 @@ async fn run_ask(shared: Arc<EngineShared>, process: Arc<Process>, params: Value
                     continue;
                 }
                 Some("nudge") => {
-                    message = "Continue the task and submit the result with submit_result.".to_owned();
+                    message =
+                        "Continue the task and submit the result with submit_result.".to_owned();
                     first = false;
                     continue;
                 }
@@ -1435,13 +1482,16 @@ async fn run_ask(shared: Arc<EngineShared>, process: Arc<Process>, params: Value
         }
         // messageCount 随文本同车：sidecar 据它补写 ask 节点的 messageBoundary（先数后报——
         // 宿主在交出本轮结果之前已经数好）。
-        process.notify("ask/reply", json!({
+        process.notify(
+            "ask/reply",
+            json!({
                 "runId": run_id,
                 "instance": params["instance"],
                 "kind": "text",
                 "text": turn.text,
                 "messageCount": turn.message_count,
-            }));
+            }),
+        );
         break;
     }
     run.cancels
@@ -1482,9 +1532,9 @@ impl WorkflowEngine for SidecarEngine {
             &run_id,
             RunState::new(parent.clone(), cwd.clone(), Some(tool_call_id.clone())),
         );
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let mut params = json!({
             "runId": run_id,
             "parentSessionId": parent.as_str(),
@@ -1500,7 +1550,9 @@ impl WorkflowEngine for SidecarEngine {
         if let Some(args) = request.args {
             params["args"] = args;
         }
-        let reply = process.request("submit", params).await
+        let reply = process
+            .request("submit", params)
+            .await
             .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         if reply["ok"].as_bool() != Some(true) {
             self.shared
@@ -1510,7 +1562,9 @@ impl WorkflowEngine for SidecarEngine {
                 .remove(&run_id);
             return Err(WorkflowEngineError::with_message(
                 reply["reason"].as_str().unwrap_or("start_failed"),
-                reply["message"].as_str().unwrap_or("the workflow could not start"),
+                reply["message"]
+                    .as_str()
+                    .unwrap_or("the workflow could not start"),
             ));
         }
         // 启动轮材料（中枢直接启动）：解析 saved 定义的引擎原样转交，宿主写启动轮。
@@ -1540,9 +1594,9 @@ impl WorkflowEngine for SidecarEngine {
         run_id: &str,
         _name: Option<&str>,
     ) -> Result<WorkflowRunStarted, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let reply = process
             .request(
                 "resume",
@@ -1556,7 +1610,9 @@ impl WorkflowEngine for SidecarEngine {
         if reply["ok"].as_bool() != Some(true) {
             return Err(WorkflowEngineError::with_message(
                 reply["reason"].as_str().unwrap_or("start_failed"),
-                reply["message"].as_str().unwrap_or("the workflow could not resume"),
+                reply["message"]
+                    .as_str()
+                    .unwrap_or("the workflow could not resume"),
             ));
         }
         // 引擎把 run 的父会话与 cwd 从 journal 读回来；恢复的 run 重新登记，供 actor RPC 使用。
@@ -1575,10 +1631,13 @@ impl WorkflowEngine for SidecarEngine {
         })
     }
 
-    async fn amend(&self, request: WorkflowAmend) -> Result<WorkflowRunStarted, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+    async fn amend(
+        &self,
+        request: WorkflowAmend,
+    ) -> Result<WorkflowRunStarted, WorkflowEngineError> {
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let run_id = format!("dwfrun-{}", self.shared.ids.uuid());
         let tool_call_id = format!("settings-{}", self.shared.ids.uuid());
         let mut params = json!({
@@ -1601,7 +1660,9 @@ impl WorkflowEngine for SidecarEngine {
         if reply["ok"].as_bool() != Some(true) {
             return Err(WorkflowEngineError::with_message(
                 reply["reason"].as_str().unwrap_or("start_failed"),
-                reply["message"].as_str().unwrap_or("the workflow run could not be amended"),
+                reply["message"]
+                    .as_str()
+                    .unwrap_or("the workflow run could not be amended"),
             ));
         }
         let started_run = reply["runId"].as_str().unwrap_or_default().to_owned();
@@ -1611,7 +1672,11 @@ impl WorkflowEngine for SidecarEngine {
             let cwd = reply["cwd"].as_str().unwrap_or_default();
             self.register_run(
                 &started_run,
-                RunState::new(SessionId::new(parent), cwd.to_owned(), Some(tool_call_id.clone())),
+                RunState::new(
+                    SessionId::new(parent),
+                    cwd.to_owned(),
+                    Some(tool_call_id.clone()),
+                ),
             );
         }
         // 设置轮材料（引擎算好的「改了什么」）：原样交给协议层写会话记录。`predecessorRunId`
@@ -1640,9 +1705,9 @@ impl WorkflowEngine for SidecarEngine {
     }
 
     async fn cancel(&self, run_id: &str) -> Result<(), WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         process.notify("cancel", json!({"runId": run_id}));
         Ok(())
     }
@@ -1666,9 +1731,9 @@ impl WorkflowEngine for SidecarEngine {
         workspace_path: &str,
         scope: &str,
     ) -> Result<Value, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let reply = process
             .request(
                 "workflows/list",
@@ -1685,9 +1750,9 @@ impl WorkflowEngine for SidecarEngine {
         name: &str,
         scope: &str,
     ) -> Result<Value, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let reply = process
             .request(
                 "workflows/get",
@@ -1707,9 +1772,9 @@ impl WorkflowEngine for SidecarEngine {
         scope: &str,
         overwrite: bool,
     ) -> Result<Value, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         // dbPath 与 holes/fill 同源：journal 是 run 记录的家，脚本正文从它读。
         let reply = process
             .request(
@@ -1736,9 +1801,9 @@ impl WorkflowEngine for SidecarEngine {
         meta: Value,
         scope: &str,
     ) -> Result<Value, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let reply = process
             .request(
                 "workflows/updateMeta",
@@ -1760,9 +1825,9 @@ impl WorkflowEngine for SidecarEngine {
         name: &str,
         scope: &str,
     ) -> Result<Value, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let reply = process
             .request(
                 "workflows/delete",
@@ -1778,9 +1843,9 @@ impl WorkflowEngine for SidecarEngine {
         workspace_path: &str,
         name: &str,
     ) -> Result<Value, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let reply = process
             .request(
                 "workflows/move",
@@ -1797,9 +1862,9 @@ impl WorkflowEngine for SidecarEngine {
         run_id: &str,
         candidates: Value,
     ) -> Result<Value, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         // dbPath 与 save 同源：三规则里两条要读 run 记录（脚本与名字），候选规则不读也照收。
         let reply = process
             .request(
@@ -1820,9 +1885,9 @@ impl WorkflowEngine for SidecarEngine {
         &self,
         run_id: &str,
     ) -> Result<nibi_kernel_api::workflow::WorkflowFillTarget, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let reply = process
             .request(
                 "holes",
@@ -1836,7 +1901,9 @@ impl WorkflowEngine for SidecarEngine {
         if reply["ok"].as_bool() != Some(true) {
             return Err(WorkflowEngineError::with_message(
                 reply["reason"].as_str().unwrap_or("start_failed"),
-                reply["message"].as_str().unwrap_or("the run could not be read"),
+                reply["message"]
+                    .as_str()
+                    .unwrap_or("the run could not be read"),
             ));
         }
         Ok(nibi_kernel_api::workflow::WorkflowFillTarget {
@@ -1869,9 +1936,9 @@ impl WorkflowEngine for SidecarEngine {
         hole_id: &str,
         body: &str,
     ) -> Result<nibi_kernel_api::workflow::WorkflowFillOutcome, WorkflowEngineError> {
-        let process = self.ensure_process().map_err(|error| {
-            WorkflowEngineError::with_message("start_failed", error)
-        })?;
+        let process = self
+            .ensure_process()
+            .map_err(|error| WorkflowEngineError::with_message("start_failed", error))?;
         let reply = process
             .request(
                 "fill",
@@ -1901,15 +1968,18 @@ impl WorkflowEngine for SidecarEngine {
             });
         }
         Ok(nibi_kernel_api::workflow::WorkflowFillOutcome::Refused {
-            reason: reply["reason"].as_str().unwrap_or("hole_not_waiting").to_owned(),
+            reason: reply["reason"]
+                .as_str()
+                .unwrap_or("hole_not_waiting")
+                .to_owned(),
             message: reply["message"].as_str().unwrap_or_default().to_owned(),
             diagnostics: reply["diagnostics"]
                 .as_array()
                 .map(|diagnostics| {
                     diagnostics
                         .iter()
-                        .map(|diagnostic| {
-                            nibi_kernel_api::workflow::WorkflowFillDiagnostic {
+                        .map(
+                            |diagnostic| nibi_kernel_api::workflow::WorkflowFillDiagnostic {
                                 line: diagnostic["line"].as_u64().unwrap_or_default(),
                                 column: diagnostic["column"].as_u64().unwrap_or_default(),
                                 message: diagnostic["message"]
@@ -1918,8 +1988,8 @@ impl WorkflowEngine for SidecarEngine {
                                     .to_owned(),
                                 code: diagnostic["code"].as_u64().unwrap_or_default(),
                                 in_fill: diagnostic["inFill"].as_bool().unwrap_or(false),
-                            }
-                        })
+                            },
+                        )
                         .collect()
                 })
                 .unwrap_or_default(),

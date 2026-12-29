@@ -520,7 +520,10 @@ async fn check_provider(paths: &nibi_kernel_paths::StoragePaths) -> Check {
     }
     // `provider_config.json` 把规则放在 `config` 下（`config.providerConfigRules`、
     // `config.defaultModelSelection`）；也容忍顶层写法（旧文件/手工文件）。
-    let settings = value.get("config").filter(|value| value.is_object()).unwrap_or(&value);
+    let settings = value
+        .get("config")
+        .filter(|value| value.is_object())
+        .unwrap_or(&value);
     let rules = settings
         .get("providerConfigRules")
         .and_then(|object| object.get("providerRules"))

@@ -119,7 +119,9 @@ async fn a_version_that_cannot_be_installed_fails_the_check() {
             routes.push((PLATFORM.to_owned(), 200, platform));
         }
         let registry = FakeRegistry::start(routes);
-        let platform_name = platform.is_some().then_some("@nibi-studio/cli-darwin-arm64");
+        let platform_name = platform
+            .is_some()
+            .then_some("@nibi-studio/cli-darwin-arm64");
         let error = latest(&egress().await, &registry.url, &install(platform_name))
             .await
             .unwrap_err();

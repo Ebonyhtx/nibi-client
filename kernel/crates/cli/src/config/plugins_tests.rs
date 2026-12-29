@@ -1,8 +1,8 @@
 //! `plugins` 段、插件存储根与插件候选（config.md §2.1、ext.md §4.1）。
 #![allow(clippy::disallowed_methods, reason = "测试准备临时目录里的插件清单")]
 
-use nibi_kernel_ext::plugins::PluginOrigin;
 use nibi_kernel_api::permission::RuleSource;
+use nibi_kernel_ext::plugins::PluginOrigin;
 use nibi_kernel_paths::StoragePaths;
 use serde_json::{Map, Value, json};
 
@@ -206,8 +206,5 @@ fn config_dirs_resolve_like_node_path_resolve() {
     assert_eq!(resolve_dir(&repo, &absolute), absolute);
     assert_eq!(resolve_dir(&repo, "./kit"), resolved(&[&repo, "kit"]));
     assert_eq!(resolve_dir(&repo, "../kit/"), resolved(&[&base, "kit"]));
-    assert_eq!(
-        resolve_dir(&repo, "~/kit"),
-        resolved(&[&repo, "~", "kit"])
-    );
+    assert_eq!(resolve_dir(&repo, "~/kit"), resolved(&[&repo, "~", "kit"]));
 }

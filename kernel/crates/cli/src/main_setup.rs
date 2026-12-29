@@ -203,7 +203,14 @@ pub(super) async fn providers(command: provider::Command) -> Result<u8> {
     let paths = storage_paths(&startup, &StorageSettings::default());
     let platform = platform(&startup, &paths, egress, clock)?;
     let env = &startup.env;
-    Ok(provider::run(command, &provider::Context { platform: &platform, env }).await)
+    Ok(provider::run(
+        command,
+        &provider::Context {
+            platform: &platform,
+            env,
+        },
+    )
+    .await)
 }
 
 /// 执行环境的注册表（remote-exec.md §15.8.1）：R0 只有本机——`LocalEnvironment` 实现一台机器的 8 个端口与本机的 Git、
@@ -234,8 +241,7 @@ pub(super) fn account_context(
     clock: Arc<dyn nibi_kernel_api::clock::Clock>,
 ) -> Result<Arc<login::AccountContext>> {
     let lookup = |key: &str| get_env(key);
-    let (auth_origin, api_base_url) =
-        login::origins(&lookup).map_err(anyhow::Error::msg)?;
+    let (auth_origin, api_base_url) = login::origins(&lookup).map_err(anyhow::Error::msg)?;
     let store = nibi_store(get_env, credentials);
     Ok(Arc::new(login::AccountContext {
         store,
@@ -456,7 +462,10 @@ pub(super) async fn fresh_session_id(
 
 /// 设备身份的来源（platform.md §10，工作线 F52）：`<dataBaseDir>/.nibi/v2/telemetry-state.json` 的 `deviceMid`，与 App、
 /// Node CLI 共用；新值由同一个 `NodeIds` 生成（README §4 的 ID 入口）。第一次请求时才解析，之后进程内同一个值。
-pub(super) fn device_id(paths: &StoragePaths, ids: Arc<NodeIds>) -> nibi_kernel_model::DeviceIdSource {
+pub(super) fn device_id(
+    paths: &StoragePaths,
+    ids: Arc<NodeIds>,
+) -> nibi_kernel_model::DeviceIdSource {
     use futures_util::FutureExt as _;
     let device = Arc::new(nibi_kernel_platform::DeviceMid::new(
         paths,

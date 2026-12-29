@@ -207,8 +207,15 @@ pub(crate) async fn assemble(
     interactive: bool,
 ) -> Assembled {
     let assumed_base_url = explicit.assumed_base_url.clone();
-    let mut assembled =
-        assemble_model(egress, platform, explicit, (flag, effort), clock, interactive).await;
+    let mut assembled = assemble_model(
+        egress,
+        platform,
+        explicit,
+        (flag, effort),
+        clock,
+        interactive,
+    )
+    .await;
     assembled.model = assembled.model.with_device_id(device);
     if let Some(base_url) = assumed_base_url {
         assembled.model = assembled.model.with_assumed_base_url(base_url);

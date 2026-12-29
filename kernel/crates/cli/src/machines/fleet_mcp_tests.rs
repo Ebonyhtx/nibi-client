@@ -8,12 +8,6 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
-use nibi_kernel_base::{OwnedTask, TaskScope};
-use nibi_kernel_env_remote::RemoteEnvironment;
-use nibi_kernel_exec_client::{ClientOptions, ExecClient};
-use nibi_kernel_exec_server::{AllowAll, ExecServer, MemoryLedger, ServerConfig};
-use nibi_kernel_exec_transport::memory::{MemoryConnector, network};
-use nibi_kernel_exec_transport::{Connector, LinkError, Provisioned, Provisioner, Ready};
 use nibi_kernel_api::env::{EnvPath, WorkspaceRef};
 use nibi_kernel_api::env_registry::EnvironmentRegistry;
 use nibi_kernel_api::ids::EnvironmentId;
@@ -22,6 +16,12 @@ use nibi_kernel_api::mcp::{
     McpConnect, McpConnectionId, McpError, McpTransport, McpTransportConfig, McpTransportEvent,
 };
 use nibi_kernel_api::testing::{UnusedEnvironment, environments};
+use nibi_kernel_base::{OwnedTask, TaskScope};
+use nibi_kernel_env_remote::RemoteEnvironment;
+use nibi_kernel_exec_client::{ClientOptions, ExecClient};
+use nibi_kernel_exec_server::{AllowAll, ExecServer, MemoryLedger, ServerConfig};
+use nibi_kernel_exec_transport::memory::{MemoryConnector, network};
+use nibi_kernel_exec_transport::{Connector, LinkError, Provisioned, Provisioner, Ready};
 use nibi_kernel_machines::{Endpoint, Machine, MachineEntry, MachineList};
 
 use super::Fleet;

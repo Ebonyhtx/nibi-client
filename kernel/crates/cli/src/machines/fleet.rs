@@ -8,11 +8,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use nibi_kernel_api::mcp::McpConnect;
 use nibi_kernel_base::{Spawner, Task};
 use nibi_kernel_env_remote::RemoteEnvironment;
 use nibi_kernel_exec_client::ExecClient;
 use nibi_kernel_exec_wire::handshake::Welcome;
-use nibi_kernel_api::mcp::McpConnect;
 use nibi_kernel_machines::{
     Machine, MachineEntry, MachineError, MachineList, MachineState, MachinesError,
 };

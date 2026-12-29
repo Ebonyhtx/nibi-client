@@ -7,14 +7,14 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use nibi_kernel_env_local::{LocalEnvironment, LocalMcpTransport};
-use nibi_kernel_env_remote::RemoteEnvironment;
-use nibi_kernel_exec_client::{ClientOptions, ExecClient};
-use nibi_kernel_exec_transport::stdio::{ChildCommand, StdioConnector};
 use nibi_kernel_api::env::EnvPath;
 use nibi_kernel_api::env_registry::{EnvironmentRegistry, LocalRegistry};
 use nibi_kernel_api::local_services::LocalServices;
 use nibi_kernel_api::machine::MachineEnv;
+use nibi_kernel_env_local::{LocalEnvironment, LocalMcpTransport};
+use nibi_kernel_env_remote::RemoteEnvironment;
+use nibi_kernel_exec_client::{ClientOptions, ExecClient};
+use nibi_kernel_exec_transport::stdio::{ChildCommand, StdioConnector};
 
 use crate::executor::child_args;
 use crate::executor_run::this_executable;

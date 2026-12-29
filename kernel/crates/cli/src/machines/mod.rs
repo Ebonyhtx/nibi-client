@@ -13,14 +13,14 @@ mod registry;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, anyhow};
-use nibi_kernel_base::TaskScope;
-use nibi_kernel_env_remote::RemoteEnvironment;
-use nibi_kernel_exec_client::{ClientOptions, ExecClient};
-use nibi_kernel_exec_wire::dto::core::PathStyle as WirePathStyle;
 use nibi_kernel_api::env::{EnvPath, WorkspaceRef};
 use nibi_kernel_api::env_files::PathStyle;
 use nibi_kernel_api::env_registry::{EnvironmentRegistry, MachineFacts, RemoteMachine};
 use nibi_kernel_api::ids::EnvironmentId;
+use nibi_kernel_base::TaskScope;
+use nibi_kernel_env_remote::RemoteEnvironment;
+use nibi_kernel_exec_client::{ClientOptions, ExecClient};
+use nibi_kernel_exec_wire::dto::core::PathStyle as WirePathStyle;
 use nibi_kernel_machines::{MachineEntry, MachineList};
 
 pub(crate) use fleet::{Changed, Fleet, FleetError, Seen};

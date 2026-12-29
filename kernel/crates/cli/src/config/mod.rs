@@ -13,16 +13,16 @@ mod project_scope;
 mod storage;
 pub(crate) mod trust;
 
-use nibi_kernel_ext::PluginSources;
-use nibi_kernel_ext::mcp::McpServer;
-use nibi_kernel_hooks::node_config::NodeHooks;
-use nibi_kernel_hooks::{HookSource, HooksConfig};
 use nibi_kernel_api::env::WorkspaceRef;
 use nibi_kernel_api::machine::Files as FilesPort;
 use nibi_kernel_api::permission::{
     PermissionMode, PermissionRules, RuleBehavior, RuleSource, SourcedRule,
 };
 use nibi_kernel_api::store::SessionStore;
+use nibi_kernel_ext::PluginSources;
+use nibi_kernel_ext::mcp::McpServer;
+use nibi_kernel_hooks::node_config::NodeHooks;
+use nibi_kernel_hooks::{HookSource, HooksConfig};
 use nibi_kernel_paths::StoragePaths;
 use nibi_kernel_platform::{ConfigFile, read_cli_config};
 use nibi_kernel_policy::rules::parse_rule;
@@ -204,11 +204,7 @@ struct ProjectScopes {
 }
 
 impl ProjectScopes {
-    fn new(
-        projects: &[ProjectFile],
-        workspace_root: &str,
-        warnings: &mut Vec<String>,
-    ) -> Self {
+    fn new(projects: &[ProjectFile], workspace_root: &str, warnings: &mut Vec<String>) -> Self {
         let objects = projects
             .iter()
             .map(|project| {
@@ -294,9 +290,7 @@ pub(crate) async fn user_hooks(paths: &nibi_kernel_paths::StoragePaths) -> NodeH
 ///
 /// 只读、不改进程级快照；app-server 每个 `session/create` 调一次。付费门禁的 license 也在这里
 /// 重新读，所以会员刷新后新会话能立刻生效（老会话保持原快照）。
-pub(crate) async fn plugin_snapshot(
-    inputs: &ConfigInputs<'_>,
-) -> nibi_kernel_ext::plugins::Loaded {
+pub(crate) async fn plugin_snapshot(inputs: &ConfigInputs<'_>) -> nibi_kernel_ext::plugins::Loaded {
     let Files {
         user_path,
         user,
@@ -421,11 +415,7 @@ pub(crate) async fn mcp_snapshot_identity(inputs: &ConfigInputs<'_>) -> Option<S
 /// 的启用集合、开关与信任快照。坏项照常跳过并记警告（与启动一致），不因单个坏项失败。
 pub(crate) async fn mcp_face(
     inputs: &ConfigInputs<'_>,
-) -> (
-    Vec<McpServer>,
-    bool,
-    nibi_kernel_ext::mcp::ProjectMcpTrust,
-) {
+) -> (Vec<McpServer>, bool, nibi_kernel_ext::mcp::ProjectMcpTrust) {
     let Files {
         user_path,
         user,
@@ -454,8 +444,7 @@ pub(crate) async fn mcp_face(
                 .then(|| value.trim().to_owned())
         })
         .unwrap_or_else(|| root.to_owned());
-    let mcp_trust =
-        mcp_trust::load(inputs.paths, user_object, &workspace_identity, &servers).await;
+    let mcp_trust = mcp_trust::load(inputs.paths, user_object, &workspace_identity, &servers).await;
     for warning in warnings {
         tracing::warn!(warning, "session mcp face config");
     }

@@ -184,7 +184,9 @@ pub(crate) fn parse_scutil(output: &str) -> ScutilProxy {
         if host.contains("://") {
             return Some(host.to_owned());
         }
-        let port = get(port).filter(|value| !value.is_empty()).unwrap_or(default);
+        let port = get(port)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(default);
         Some(format!("http://{host}:{port}"))
     };
     ScutilProxy {

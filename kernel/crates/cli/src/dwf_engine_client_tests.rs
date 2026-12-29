@@ -34,7 +34,10 @@ fn catalog(entries: &[(&str, &str, &[&str])], default: Option<(&str, &str)>) -> 
 #[test]
 fn the_reference_resolves_by_specificity() {
     let table = catalog(
-        &[("drive-fake", "fake-model", &["disabled", "enabled"]), ("drive-fake", "fake-model-b", &["disabled", "enabled"])],
+        &[
+            ("drive-fake", "fake-model", &["disabled", "enabled"]),
+            ("drive-fake", "fake-model-b", &["disabled", "enabled"]),
+        ],
         Some(("drive-fake", "fake-model")),
     );
     // 全称精确命中（档位原样，注册表拼写胜出大小写）。
@@ -48,8 +51,14 @@ fn the_reference_resolves_by_specificity() {
         "drive-fake/fake-model-b$enabled"
     );
     // 没有档位的模型不带 $。
-    let plain = catalog(&[("drive-fake", "fake-model", &[])], Some(("drive-fake", "fake-model")));
-    assert_eq!(resolve_model_reference(&plain, "fake-model").unwrap(), "drive-fake/fake-model");
+    let plain = catalog(
+        &[("drive-fake", "fake-model", &[])],
+        Some(("drive-fake", "fake-model")),
+    );
+    assert_eq!(
+        resolve_model_reference(&plain, "fake-model").unwrap(),
+        "drive-fake/fake-model"
+    );
 }
 
 #[test]
@@ -63,7 +72,10 @@ fn the_reference_refuses_to_cross_providers_and_bad_levels() {
     );
     // 裸名只在别的 provider 下有：不替用户跨账单。
     let error = resolve_model_reference(&table, "fake-model-b").unwrap_err();
-    assert!(error.contains("other providers") && error.contains("other/fake-model-b"), "{error}");
+    assert!(
+        error.contains("other providers") && error.contains("other/fake-model-b"),
+        "{error}"
+    );
     // 全称可以。
     assert_eq!(
         resolve_model_reference(&table, "other/fake-model-b").unwrap(),
@@ -71,7 +83,10 @@ fn the_reference_refuses_to_cross_providers_and_bad_levels() {
     );
     // 档位不存在：报合法档位。
     let error = resolve_model_reference(&table, "drive-fake/fake-model$high").unwrap_err();
-    assert!(error.contains("`high`") && error.contains("disabled, enabled"), "{error}");
+    assert!(
+        error.contains("`high`") && error.contains("disabled, enabled"),
+        "{error}"
+    );
     // 找不到：候选清单里有全称。
     let error = resolve_model_reference(&table, "no-such-model").unwrap_err();
     assert!(error.contains("drive-fake/fake-model"), "{error}");
@@ -80,7 +95,10 @@ fn the_reference_refuses_to_cross_providers_and_bad_levels() {
 #[test]
 fn ambiguous_bare_names_fail_without_a_default_anchor() {
     let table = catalog(
-        &[("drive-fake", "fake-model", &[]), ("other", "fake-model", &[])],
+        &[
+            ("drive-fake", "fake-model", &[]),
+            ("other", "fake-model", &[]),
+        ],
         None,
     );
     let error = resolve_model_reference(&table, "fake-model").unwrap_err();

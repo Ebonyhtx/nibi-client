@@ -5,9 +5,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use nibi_kernel_base::TaskScope;
 use nibi_kernel_api::clock::{Clock, Ids};
 use nibi_kernel_api::peers::DEFAULT_HOLD_TIMEOUT_MS;
+use nibi_kernel_base::TaskScope;
 use nibi_kernel_paths::StoragePaths;
 use nibi_kernel_peers::{LocalPeers, PeerConfig};
 use nibi_kernel_runtime::PeerDeps;

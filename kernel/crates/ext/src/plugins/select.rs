@@ -71,8 +71,11 @@ pub struct PluginSources {
     /// Host 在本进程外提供 `node_repl` MCP 服务器（桌面 Rust 内核）。三个 Node 宿主插件里，
     /// `node-repl-host` 是服务器产物本身、`computer-use` 只贡献 skill；两者都放行。
     pub host_node_repl: bool,
-    /// Host 同时提供 `node_repl` 的浏览器 broker socket。浏览器 broker 尚未在 Rust 侧实现，
-    /// 未置位时 `browser-use` 仍跳过：只有 skill 没有执行面比没有更糟。
+    /// Host 提供纯 Rust 内置 Host MCP 桥（`NIBI_HOST_RUST_MCP=1`）：无需 Node 即可放行
+    /// `computer-use`（以及配合 `host_browser_broker` 时的 `browser-use`）。
+    pub host_rust_mcp: bool,
+    /// Host 同时提供 `node_repl` / `nibi_host` 的浏览器 broker socket。未置位时 `browser-use`
+    /// 仍跳过：只有 skill 没有执行面比没有更糟。
     pub host_browser_broker: bool,
     /// 商店目录的展示投影（官方分片 + `marketplaces/<id>/marketplace.json` 快照），按稳定 ID join 到
     /// 引用目录的条目上；入口从本机存储读（platform `plugin_marketplace`）。
@@ -229,17 +232,20 @@ fn node_dependency(
     marketplace: &str,
     tables: &[Value],
     host_node_repl: bool,
+    host_rust_mcp: bool,
     host_browser_broker: bool,
 ) -> Option<NodeDependency> {
     if marketplace != OFFICIAL {
         return None;
     }
     if NODE_REPL.contains(&name) {
-        // 桌面 Rust 内核里 Host 会注入共享的 `node_repl` MCP 服务器（与 Node bootstrap 同形），
-        // 这三个插件的执行面因此存在。浏览器还多一个 Host 侧 broker socket：没有它时继续跳过。
+        // 桌面 Rust 内核里 Host 可注入共享的 `node_repl` 或纯 Rust `nibi_host` MCP 服务器：
+        // `node-repl-host` 仍要求 `host_node_repl`；`computer-use` 在任一宿主就绪时放行；
+        // `browser-use` 额外要求 `host_browser_broker`。
         let satisfied = match name {
-            "node-repl-host" | "computer-use" => host_node_repl,
-            "browser-use" => host_node_repl && host_browser_broker,
+            "node-repl-host" => host_node_repl,
+            "computer-use" => host_node_repl || host_rust_mcp,
+            "browser-use" => (host_node_repl || host_rust_mcp) && host_browser_broker,
             _ => false,
         };
         return (!satisfied).then_some(NodeDependency::NodeRepl);
@@ -361,6 +367,7 @@ impl Admission<'_> {
             &candidate.marketplace,
             &tables,
             self.sources.host_node_repl,
+            self.sources.host_rust_mcp,
             self.sources.host_browser_broker,
         ) {
             return Err(self

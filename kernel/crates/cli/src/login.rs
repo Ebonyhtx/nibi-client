@@ -118,10 +118,7 @@ async fn logout(context: &AccountContext, json: bool) -> Result<(), String> {
         let _ = write!(std::io::stdout(), "{}", format_json(&value));
         return Ok(());
     }
-    let _ = writeln!(
-        std::io::stdout(),
-        "Signed out of NIBI. Credentials: {path}"
-    );
+    let _ = writeln!(std::io::stdout(), "Signed out of NIBI. Credentials: {path}");
     Ok(())
 }
 
@@ -147,7 +144,10 @@ pub(crate) async fn device_login(
     let client = Client::with_defaults(&transport, &context.auth_origin, move || now());
     let authorization = client.start().await.map_err(text)?;
     device(&authorization);
-    let token = client.poll_until_ready(&authorization, cancel).await.map_err(text)?;
+    let token = client
+        .poll_until_ready(&authorization, cancel)
+        .await
+        .map_err(text)?;
     let user = client.user_info(&token.access_token).await.map_err(text)?;
     session::save_session(&context.store, &token, &user)
         .await
