@@ -1,11 +1,11 @@
 # NIBI 桌面端 GPUI 完整移植实施计划
 
-> 状态：开发中（跟踪文档；2026-12-28 恢复开发）
+> 状态：100% 纯 Rust 仓库切流完成（`W4-07` 已执行，旧 Electron / TS / Node / pnpm 代码库归档于 `NIBI-Client-archive`）
 > 分支：`feat/gpui-desktop`  
 > 首轮审计基线提交：`fc06f8a6`（2026-12-20，CI 通过）
-> 旧桌面功能基线：NIBI 4.3.0
-> 当前进度：W0 全部、W1-01～W1-12、W2-01～W2-12、Folio Desk UI 大改版（`app/render/*` 八模块拆分）、Phase 3 零 Node Rust 化（W3-01～W3-08a/b/c）、Plan A 数据面闭环、Phase 4 发布合规与自包含零 Node 化（`W4-01`/`W4-05` 及 `W4-02`/`W4-04` 钩子、零 `curl`、纯 Rust Source Server 发行包、纯 Rust 原生 CUA Broker、100% 活跃 V4 前向协议 + `H01`/`H05` 闭环）、云端 CI 全栈 E2E（`real_kernel_e2e` 7 QA 域 + `W4-03` `verify-installer-e2e.mjs`）及 `W4-06`/`W4-07` 切流退役规格已落地；剩余项为保留基线、物理窗口人工点验、外部真实服务在线联调、付费签名证书/macOS 安装包及 `W4-06`/`W4-07` 灰度与切流执行
-> 最后更新：2026-12-29
+> 历史功能基线：NIBI 4.3.0
+> 当前进度：W0 全部、W1-01～W1-12、W2-01～W2-12、Folio Desk UI 大改版（`app/render/*` 八模块拆分）、Phase 3 零 Node Rust 化（W3-01～W3-08a/b/c）、Plan A 数据面闭环、Phase 4 发布合规与自包含零 Node 化（`W4-01`/`W4-05` 及 `W4-02`/`W4-04` 钩子、零 `curl`、零 FUSE 纯 Rust `.AppImage`、纯 Rust 多架构 Source Server 发行包、纯 Rust 原生 CUA Broker + `nibi-rs __internal-host-mcp` 内置 MCP 桥、100% 活跃 V4 前向协议 + `H01`/`H05` 闭环）、零依赖纯 Rust `tools/nibi-xtask` 全链替代脚本、`W4-07` 100% 纯 Rust 仓库物理切流与云端 CI 全栈 E2E（`real_kernel_e2e` 8 QA 域含 `qa8` + `W4-03` `nibi-xtask verify-installer-e2e`）均已落地；剩余项为物理窗口人工点验、外部真实服务在线联调、付费签名证书/macOS 安装包及 `W4-06` 线上灰度放量
+> 最后更新：2026-12-30
 
 ## 0. 跟踪约定
 
@@ -19,7 +19,7 @@
   `docs/conversation-session-case-catalog.md`、`docs/testing/*` 为准；旧桌面能力以 4.3.0 代码与
   `docs/upstream-parity-report.md` 为准。
 - 发版节奏门禁（4.3.0 起）：主发布每次至少 8 个新功能 + 8 个修复，且距离上次发版至少 14 天
-  （`pnpm check:release-notes`）。
+  （`tools/nibi-xtask check-policy`）。
 - 不把仅设计/延期项纳入硬验收：语音输入、分享历史/TTL 管理、原生 Office 编辑/批注/PPTX 高保真、
   CUA 接管/Linux、Chrome/Edge 扩展桥（待核实）、macOS 安装包与 Source Server mac/win 产物、Windows 代码签名购买。
 
@@ -49,10 +49,10 @@
    - 统一路径解析：优先 `NIBI_STORAGE_DIR` / `NIBI_DATA_BASE_DIR` / `NIBI_SETTINGS_DIR`（旧 Electron
      `setting.json.dataBaseDir` bootstrap 由壳读取后映射为 `NIBI_DATA_BASE_DIR`），兼容旧 `~/.nibi/v2` 与 `~/.nibi/cli`；内核不读取 `NIBI_HOME`。
    - `theme.rs`、`settings.rs`、`task_index.rs`、`models.rs`、`account.rs` 不得各自硬编码 `~/.nibi/v2`。
-4. **Rust 化与 Node sidecar 边界**
-   - 长期目标：Renderer（GPUI）、Host 服务层、内核全部 Rust。
-   - 2026-12-28 进展：已落地 `W3-08a`（内置 `RustWorkflowEngine`）、`W3-08b`（`RustPluginHost` 零 Node 插件能力沙箱）、`W3-08c`（`nibi-rs serve` 零 Node 网关/Source Server manifest/内嵌 Folio Desk Web UI）。
-   - `nibi.cjs` 仅保留给显式配置 `NIBI_DWF_ENGINE_CMD` 的遗留 JS/TS 工作流兼容、旧 Node 插件宿主、`node_repl` 与既有远端 Node Source Server。
+4. **100% 纯 Rust 仓库与零 Node 架构（2026-12-30 `W4-07` 切流）**
+   - Renderer（GPUI）、Host 服务层、内核（`nibi-rs`）与构建/打包/合规/策略工具链（零外部依赖 `tools/nibi-xtask`）已 100% Rust 化。
+   - 内核提供内置 `RustWorkflowEngine`（`W3-08a`）、`nibi-rs serve` 零 Node 网关/Web UI（`W3-02`/`W3-08c`）与内置 Host MCP 桥 `nibi-rs __internal-host-mcp`（对接 `NativeCuaBrokerServer` 与 `BrowserBroker`）；GPUI 侧提供 `RustPluginHost`（`W3-08b`）且 `PluginRuntimeHost` 默认禁回退 `PATH` 上的 `node`。
+   - 遗留 Electron / TS / Node / pnpm 代码库已归档至 `NIBI-Client-archive` 并从本仓清除；仅保留 `scripts/rust-cli/npm/` 供 `@nibi-studio/cli` npm OIDC 全局启动器发布。
 5. **安全与数据**
    - 凭据/令牌/license/cookie 永不写入日志、对话或版本控制；日志导出必须脱敏。
    - 遥测端点遵守 2026-11-05 决定：只允许 NIBI 自有或空，禁止上游端点。
@@ -290,15 +290,15 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 
 | 编号  | 任务               | 交付与验收                                                                                                                           | 依赖        | 状态 |
 | ----- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ----------- | ---- |
-| W4-01 | 安装包流水线       | Windows NSIS（unsigned beta，预留签名钩子）；Linux 零 `curl` AppDir/deb/rpm/pacman + 自包含图标（`assets/icon.{ico,png}`）；纯 Rust Source Server 发行包（`package-source-server.mjs`）；CI 分平台打包（`push`/`pull_request`/`workflow_dispatch`） | W2-11       | [x]  |
+| W4-01 | 安装包流水线       | 纯 Rust `tools/nibi-xtask`：Windows NSIS（unsigned beta，预留签名钩子）；Linux 零 FUSE `.AppImage` + 零 `curl` deb/rpm/pacman + 自包含图标（`assets/icon.{ico,png}`）；多架构纯 Rust Source Server（`source-server-release.yml`）；纯 Rust CI 分平台打包（零 Node.js） | W2-11       | [x]  |
 | W4-02 | 更新器与发布服务   | manifest/渠道/灰度/强制更新/LKG、sha512/blockmap 完整性、Windows 安装交接、失败回滚/提示、更新后说明（待真实生产 CDN 联调）                                                                                                                            | W2-11/W4-01 | [~]  |
-| W4-03 | 安装/升级 E2E      | 云端 CI 自动化安装/覆盖升级/卸载 E2E 已落地（`verify-installer-e2e.mjs`：Windows NSIS 静默安装/快捷方式尊重/用户文件与 `~/.nibi/v2` 保留/同步卸载 + Linux `deb`/`rpm`/`pacman`/`dpkg` 实装升级卸载）；真机交互向导与生产 CDN 更新重启联调待实机完成 | W4-01       | [~]  |
+| W4-03 | 安装/升级 E2E      | 云端 CI 自动化安装/覆盖升级/卸载 E2E 已由 `nibi-xtask verify-installer-e2e` 落地（Windows NSIS 静默安装/快捷方式尊重/用户文件与 `~/.nibi/v2` 保留/同步卸载 + Linux `.AppImage` 验证与 `deb`/`rpm`/`pacman`/`dpkg` 实装升级卸载）；真机交互向导与生产 CDN 更新重启联调待实机完成 | W4-01       | [~]  |
 | W4-04 | 签名接入（可用时） | `NIBI_WINDOWS_SIGN_SCRIPT` 两段签与 `NIBI_WINDOWS_SIGN_VERIFY_SCRIPT` 验签钩子就绪；付费证书采购与 macOS 公证待触发条件到达后接入                                                                                                                      | W4-01       | [~]  |
-| W4-05 | 合规与产物门禁     | 产物哈希、CycloneDX 1.5 SBOM、顶层与内核统一 `THIRD-PARTY-NOTICES.txt`/`LICENSE`、fail-closed 零 Node 暂存门禁、发布说明三层同源门禁（`compliance.mjs` + CI）                                                                                           | W4-01       | [x]  |
-| W4-06 | 并行发布与回滚     | 规格、回滚 SLO 与演练规程已落盘 [`gpui-phase4-default-switchover.md`](./gpui-phase4-default-switchover.md)；Electron 4.3.0 保持可用；待前置签核后启动 Ring 1–3 灰度放量                                                                                 | W4-02       | [ ]  |
-| W4-07 | 默认切换与退役     | G4-A～G4-E 准入门禁与遗留 Electron/Node 退役/保留清单已落盘 [`gpui-phase4-default-switchover.md`](./gpui-phase4-default-switchover.md)；全部门禁签核完成后再执行切流与旧壳退役                                                                         | W4-03/05/06 | [ ]  |
+| W4-05 | 合规与产物门禁     | 产物哈希、CycloneDX 1.5 SBOM、顶层与内核统一 `THIRD-PARTY-NOTICES.txt`/`LICENSE`、fail-closed 零 Node 暂存门禁、`--smoke-kernel` 握手冒烟、发布说明三层同源与公开仓洁净度门禁（`tools/nibi-xtask` + CI）                                                | W4-01       | [x]  |
+| W4-06 | 并行发布与回滚     | 规格、回滚 SLO 与演练规程已落盘 [`gpui-phase4-default-switchover.md`](./gpui-phase4-default-switchover.md)；历史 Electron 4.3.0 归档于 `NIBI-Client-archive` 作为回滚基线；待前置真机签核后启动 Ring 1–3 线上放量                                         | W4-02       | [ ]  |
+| W4-07 | 默认切换与退役     | 100% 纯 Rust 仓库物理切流已完成：旧 `packages/*`/`apps/nibi-cli`/`apps/dev-docs`/Node/pnpm 资产归档至 `NIBI-Client-archive` 并清除；根 `VERSION`、`tools/nibi-xtask`、`nibi-rs __internal-host-mcp` + `qa8` 与全纯 Rust CI (`client-gates` 等) 落地 | W4-03/05    | [x]  |
 
-> **Phase 4 状态（2026-12-29）**：详见 [`gpui-phase4-release-compliance.md`](./gpui-phase4-release-compliance.md)、[`gpui-phase4-default-switchover.md`](./gpui-phase4-default-switchover.md) 与 [`gpui-local-handoff.md`](./gpui-local-handoff.md)。`W4-01`/`W4-05` 工具链与零 Node/零 `curl` 门禁、`W4-03` 云端 CI 自动化安装包 E2E、纯 Rust Source Server 打包、`real_kernel_e2e` 7 QA 域全栈集成测试及 `W4-06`/`W4-07` 切流退役规格已落地；`W4-02`（生产更新 CDN 在线联调）、`W4-03`（真机交互式安装向导与在线更新重启手验）、`W4-04`（付费 EV/OV 证书购买与 macOS 公证）、`W4-06`（并行灰度执行）与 `W4-07`（默认切流与旧壳退役执行）仍待后续推进。
+> **Phase 4 状态（2026-12-30）**：详见 [`gpui-phase4-release-compliance.md`](./gpui-phase4-release-compliance.md)、[`gpui-phase4-default-switchover.md`](./gpui-phase4-default-switchover.md) 与 [`gpui-local-handoff.md`](./gpui-local-handoff.md)。`W4-01`/`W4-05`/`W4-07`（100% 纯 Rust 仓库切流、`tools/nibi-xtask` 零依赖工具链、零 FUSE `.AppImage`、`nibi-rs __internal-host-mcp` 纯 Rust MCP 桥与 `real_kernel_e2e` 8 QA 域）均已完成；`W4-02`（生产更新 CDN 在线联调）、`W4-03`（真机交互式安装向导与在线更新重启手验）、`W4-04`（付费 EV/OV 证书购买与 macOS 公证）与 `W4-06`（线上 Ring 1–3 灰度放量）待真机与运营阶段推进。
 
 **Phase 4 退出门禁 G4**
 
@@ -312,9 +312,10 @@ nibi-rs Kernel（会话/turn/队列/交互/Projection/usage 权威）
 ## 6. 代码与工作流规范（实施约束）
 
 1. **分支**：在 `feat/gpui-desktop` 顺序推进，每个里程碑经独立审查至 ACCEPT 后提交推送并在 CI 验证通过，最终按既有流程合入 `main` 再发版。
-2. **本地验证**：不跑旧仓库全量/受影响测试（避免黑框控制台）；在 GitHub Actions 跑 CI。
-   GPUI 本地验证命令：`cd apps/nibi-desktop-gpui && cargo fmt && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked`。
-3. **提交前**：pre-push hook 会跑检查与 `test:unit:affected`；等待上一次 push 的 CI 完成后再 push。
+2. **验证与 CI**：在 GitHub Actions 跑全纯 Rust 门禁（`client-gates`、`gpui-desktop`、`gpui-desktop-package`、`rust-gates`、`source-server-release`）；本地各 workspace 按需执行：
+   - `cd tools/nibi-xtask && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo run --locked -- check-policy`
+   - `cd apps/nibi-desktop-gpui && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked`
+3. **提交规范**：遵循 Conventional Commits（可通过 `nibi-xtask check-commit-msg` 校验）；等待上一次 push 的 CI 完成后再 push。
 4. **GPUI 模式**：沿用现有 `cx.spawn`/`cx.listener`/`TextareaState`/`cx.notify()` 约定；新模块配单元测试。
 5. **数据兼容**：任何 `tasks-index.sqlite`/`setting.json`/数据目录迁移必须可回滚，先读后写，原子替换，失败不破坏旧数据。
 6. **错误处理**：取消/超时/重连路径必须清理 pending map、编辑锁、临时文件、子进程；禁止泄漏锁与监听器。
