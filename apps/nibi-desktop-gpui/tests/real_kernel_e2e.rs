@@ -1531,7 +1531,12 @@ fn qa6_real_nibi_rs_serve_source_server_remote_workspace_e2e() {
             Err(err) => panic!("probe_source_server failed: {err}"),
         }
     };
-    let expected_identity = "remote:source-server:e2e-ss-local:/remote/e2e-ws";
+    let expected_identity = build_remote_workspace_identity(
+        RemoteTransportKind::SourceServer,
+        "e2e-ss-local",
+        "/remote/e2e-ws",
+    )
+    .expect("expected source server identity");
     assert_eq!(probe.engine, "nibi-rs");
     assert!(!probe.node_required);
     assert_eq!(probe.workspace_identity, expected_identity);
@@ -1544,7 +1549,10 @@ fn qa6_real_nibi_rs_serve_source_server_remote_workspace_e2e() {
         Arc::new(ReverseRouter::new()),
     )
     .expect("connect_source_server");
-    assert_eq!(client.workspace_identity(), Some(expected_identity));
+    assert_eq!(
+        client.workspace_identity(),
+        Some(expected_identity.as_str())
+    );
 
     let caps = client
         .runtime_capabilities()
