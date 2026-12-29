@@ -586,13 +586,12 @@ pub struct NibiDesktopApp {
     pub(super) updater_ui: crate::app::update_view::UpdaterUi,
     // ── W3 远程工作区 / Relay V2 / Bot 与云场景 / 多工作区协调 / 启动遥测 ─
     pub(super) remote_ui: crate::app::remote_view::RemoteWorkspaceUi,
+    pub(super) active_remote_profile: Option<crate::remote_workspace::RemoteProfile>,
     pub(super) relay_v2: crate::app::relay_view::RelayV2Ui,
     pub(super) bots_cloud: Entity<crate::app::bots_view::BotsCloudUi>,
-    #[expect(
-        dead_code,
-        reason = "W3-06 多工作区标签协调注册表：已在启动时登记主工作区，待标签 UI 接入退出栅栏与未读聚合"
-    )]
     pub(super) workspace_tabs: crate::workspace_tabs::WorkspaceTabRegistry,
+    pub(super) workspace_tab_profiles: BTreeMap<String, crate::remote_workspace::RemoteProfile>,
+    pub(super) relay_kernel_slot: Arc<std::sync::Mutex<Option<Arc<KernelClient>>>>,
     pub(super) startup_timeline: crate::perf_telemetry::StartupTimeline,
     pub(super) self_weak: WeakEntity<Self>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -1250,7 +1249,9 @@ impl NibiDesktopApp {
         let bots_cloud_subscription = cx.observe(&bots_cloud, |_, _, cx| cx.notify());
         let mut workspace_tabs = crate::workspace_tabs::WorkspaceTabRegistry::new();
         let initial_ws_path = workspace.to_string_lossy().into_owned();
-        let _ = workspace_tabs.upsert_tab(None, &initial_ws_path, Some("main"));
+        if let Ok(initial_key) = workspace_tabs.upsert_tab(None, &initial_ws_path, Some("main")) {
+            let _ = workspace_tabs.set_active_tab("main", &initial_key);
+        }
         let mut app = Self {
             workspace,
             workspaces,
@@ -1821,9 +1822,12 @@ impl NibiDesktopApp {
             feedback_center,
             updater_ui,
             remote_ui,
+            active_remote_profile: None,
             relay_v2,
             bots_cloud,
             workspace_tabs,
+            workspace_tab_profiles: BTreeMap::new(),
+            relay_kernel_slot: Arc::new(std::sync::Mutex::new(None)),
             startup_timeline,
             self_weak,
             _subscriptions: vec![

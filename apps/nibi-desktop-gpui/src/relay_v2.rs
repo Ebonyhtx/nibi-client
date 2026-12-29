@@ -17,6 +17,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD};
@@ -24,7 +28,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::http::{HttpRequest, HttpTransport};
+use crate::http::{CurlTransport, HttpRequest, HttpTransport};
+use crate::ws_client::{WsClient, WsConnectOptions, WsInbound, WsSender};
 
 pub const PROFILE_DESKTOP_CONTINUOUS: &str = "desktop-continuous";
 pub const PROFILE_WEB_REMOTE_REPLAYABLE: &str = "web-remote-replayable";
@@ -1989,6 +1994,1300 @@ fn parse_device_record(value: &Value) -> Result<RelayDeviceRecord, RelayError> {
     })
 }
 
+/// 手机远控 RPC 转发回调：复用桌面窗口既有 `Arc<KernelClient>::call_rpc`，严禁另起内核进程。
+pub type RelayRpcHandler = Arc<dyn Fn(&str, Value) -> Result<Value, String> + Send + Sync>;
+
+/// 单条 WS2 连接内允许的最大并发 RPC 处理线程数，避免阻塞心跳与 watchdog。
+const MAX_IN_FLIGHT_RPCS: usize = 16;
+
+/// Relay V2 后台 WebSocket 泵启动配置。
+#[derive(Clone)]
+pub struct RelayPumpConfig {
+    pub endpoint_origin: String,
+    pub ws_override_url: Option<String>,
+    /// 当前账号 JWT（仅用于 HTTP 控制面重新申请一次性 `role=device` ws2 token，绝不进入 URL/日志）。
+    pub jwt: Option<RedactedToken>,
+    /// 首次连接复用已签发的一次性 `role=device` ws2 token；消费后重连会重新申请。
+    pub initial_token: Option<RedactedToken>,
+    pub device_sid: String,
+    pub device_mid: String,
+    pub device_name: String,
+    pub device_platform: String,
+    pub app_version: String,
+    /// `web-remote-replayable` 事件代际标识（随出站内核事件透传）。
+    pub log_epoch: String,
+    /// 强制约束为 `RelayLinkSemantics::WebRemoteReplayable`。
+    pub link_semantics: RelayLinkSemantics,
+    pub connect_timeout_secs: u64,
+    /// 仅用于测试加速心跳/watchdog/退避验证；生产保持 `None` 以使用协议常量。
+    pub heartbeat_interval_override: Option<Duration>,
+    pub ack_watchdog_override: Option<Duration>,
+    pub kicked_retry_override: Option<Duration>,
+    pub network_retry_override: Option<Duration>,
+}
+
+impl RelayPumpConfig {
+    pub fn new(
+        endpoint_origin: impl Into<String>,
+        device_sid: impl Into<String>,
+        device_mid: impl Into<String>,
+    ) -> Self {
+        Self {
+            endpoint_origin: endpoint_origin.into(),
+            ws_override_url: None,
+            jwt: None,
+            initial_token: None,
+            device_sid: device_sid.into(),
+            device_mid: device_mid.into(),
+            device_name: "NIBI Desktop".to_owned(),
+            device_platform: std::env::consts::OS.to_owned(),
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            log_epoch: "ep_default".to_owned(),
+            link_semantics: RelayLinkSemantics::WebRemoteReplayable,
+            connect_timeout_secs: 15,
+            heartbeat_interval_override: None,
+            ack_watchdog_override: None,
+            kicked_retry_override: None,
+            network_retry_override: None,
+        }
+    }
+}
+
+impl fmt::Debug for RelayPumpConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RelayPumpConfig")
+            .field("endpoint_origin", &self.endpoint_origin)
+            .field(
+                "ws_override_url",
+                &self.ws_override_url.as_deref().map(redact_ws2_url),
+            )
+            .field("jwt", &self.jwt.as_ref().map(|_| "***REDACTED***"))
+            .field(
+                "initial_token",
+                &self.initial_token.as_ref().map(|_| "***REDACTED***"),
+            )
+            .field("device_sid", &self.device_sid)
+            .field("device_mid", &self.device_mid)
+            .field("device_name", &self.device_name)
+            .field("device_platform", &self.device_platform)
+            .field("app_version", &self.app_version)
+            .field("log_epoch", &self.log_epoch)
+            .field("link_semantics", &self.link_semantics)
+            .field("connect_timeout_secs", &self.connect_timeout_secs)
+            .finish()
+    }
+}
+
+/// Relay V2 后台 WebSocket 泵向 UI/宿主发布的状态事件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayPumpEvent {
+    Connected,
+    Paired {
+        device_sid: String,
+        terminal_sid: Option<String>,
+    },
+    Reconnecting {
+        delay_ms: u64,
+        reason: String,
+    },
+    AuthRequired(String),
+    Kicked {
+        retry_after_ms: Option<u64>,
+    },
+    Error(String),
+    Disconnected,
+}
+
+struct PumpShared {
+    stop_flag: AtomicBool,
+    stop_tx: Mutex<Option<smol::channel::Sender<()>>>,
+    active_sender: Mutex<Option<WsSender>>,
+    stop_notify: (Mutex<bool>, Condvar),
+}
+
+struct RunningGuard(Arc<AtomicBool>);
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+struct InFlightGuard(Arc<AtomicUsize>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Relay V2 后台泵生命周期句柄（`stop()` 与 `Drop` 均幂等停止并回收后台线程）。
+pub struct RelayPumpHandle {
+    shared: Arc<PumpShared>,
+    running: Arc<AtomicBool>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl RelayPumpHandle {
+    fn stopped() -> Self {
+        let running = Arc::new(AtomicBool::new(false));
+        Self {
+            shared: Arc::new(PumpShared {
+                stop_flag: AtomicBool::new(true),
+                stop_tx: Mutex::new(None),
+                active_sender: Mutex::new(None),
+                stop_notify: (Mutex::new(true), Condvar::new()),
+            }),
+            running,
+            join: Mutex::new(None),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::Acquire)
+    }
+
+    pub fn stop(&self) {
+        self.shared.stop_flag.store(true, Ordering::Release);
+        // Dropping the sender closes `stop_rx`, waking the async wait loop immediately.
+        let _ = self
+            .shared
+            .stop_tx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(sender) = self
+            .shared
+            .active_sender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            sender.close();
+        }
+        {
+            let mut stopped = self
+                .shared
+                .stop_notify
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *stopped = true;
+            self.shared.stop_notify.1.notify_all();
+        }
+        if let Some(handle) = self
+            .join
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for RelayPumpHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// 纯 Rust Relay V2 `/api/v1/remote/ws2` 后台 WebSocket 客户端泵。
+///
+/// 严格遵守：
+/// - Zero-extra-runtime：仅经注入的 [`RelayRpcHandler`] 复用窗口既有 `Arc<KernelClient>`；
+/// - `web-remote-replayable` 隔离：1 MiB 外层 JSON 硬闸、CRC32/Base64 分片重组与编码、
+///   `logEpoch` + 单调 `seq` 事件流；
+/// - 4–6s CSPRNG 心跳 + 15s 独立 ACK watchdog；
+/// - HTTP 401 立即停机报 [`RelayPumpEvent::AuthRequired`]；`KICKED` 60s 内最多重试 1 次（2–5s）。
+pub struct RelayWsPump;
+
+impl RelayWsPump {
+    pub fn start(
+        mut config: RelayPumpConfig,
+        rpc_handler: RelayRpcHandler,
+        kernel_events: smol::channel::Receiver<Value>,
+    ) -> (RelayPumpHandle, smol::channel::Receiver<RelayPumpEvent>) {
+        let (event_tx, event_rx) = smol::channel::unbounded();
+
+        if config.link_semantics != RelayLinkSemantics::WebRemoteReplayable {
+            let err = RelayError::SemanticsMismatch {
+                expected: RelayLinkSemantics::WebRemoteReplayable,
+                actual: config.link_semantics,
+            };
+            let _ = event_tx.send_blocking(RelayPumpEvent::Error(err.to_string()));
+            return (RelayPumpHandle::stopped(), event_rx);
+        }
+
+        let trimmed_sid = config.device_sid.trim().to_owned();
+        if trimmed_sid.is_empty() || trimmed_sid.len() > MAX_RELAY_ID_BYTES {
+            let _ = event_tx.send_blocking(RelayPumpEvent::Error(
+                "Relay V2 device_sid 必须非空且不超过 128 UTF-8 字节".to_owned(),
+            ));
+            return (RelayPumpHandle::stopped(), event_rx);
+        }
+        config.device_sid = trimmed_sid;
+
+        if config.log_epoch.trim().is_empty() {
+            config.log_epoch = generate_device_sid()
+                .map(|id| format!("ep_{id}"))
+                .unwrap_or_else(|_| "ep_default".to_owned());
+        } else {
+            config.log_epoch = config.log_epoch.trim().to_owned();
+        }
+
+        let has_initial = config
+            .initial_token
+            .as_ref()
+            .is_some_and(|tok| !tok.is_empty());
+        let has_jwt = config.jwt.as_ref().is_some_and(|jwt| !jwt.is_empty());
+        if !has_initial && !has_jwt {
+            let _ = event_tx.send_blocking(RelayPumpEvent::AuthRequired(
+                "缺少登录 JWT 或一次性 ws2 token，无法建立 Relay V2 连接".to_owned(),
+            ));
+            return (RelayPumpHandle::stopped(), event_rx);
+        }
+
+        let (stop_tx, stop_rx) = smol::channel::bounded(1);
+        let running = Arc::new(AtomicBool::new(true));
+        let shared = Arc::new(PumpShared {
+            stop_flag: AtomicBool::new(false),
+            stop_tx: Mutex::new(Some(stop_tx)),
+            active_sender: Mutex::new(None),
+            stop_notify: (Mutex::new(false), Condvar::new()),
+        });
+
+        let thread_shared = Arc::clone(&shared);
+        let thread_running = Arc::clone(&running);
+        let thread_event_tx = event_tx.clone();
+        let spawn_res = thread::Builder::new()
+            .name("nibi-relay-v2-pump".to_owned())
+            .spawn(move || {
+                let _guard = RunningGuard(thread_running);
+                run_relay_ws_pump(
+                    config,
+                    rpc_handler,
+                    kernel_events,
+                    stop_rx,
+                    thread_shared,
+                    thread_event_tx,
+                );
+            });
+
+        match spawn_res {
+            Ok(join) => (
+                RelayPumpHandle {
+                    shared,
+                    running,
+                    join: Mutex::new(Some(join)),
+                },
+                event_rx,
+            ),
+            Err(error) => {
+                running.store(false, Ordering::Release);
+                let _ = event_tx.send_blocking(RelayPumpEvent::Error(format!(
+                    "启动 Relay V2 后台泵线程失败：{error}"
+                )));
+                (RelayPumpHandle::stopped(), event_rx)
+            }
+        }
+    }
+}
+
+enum PumpWake {
+    Stop,
+    Ws(Option<WsInbound>),
+    RpcDone(Option<Value>),
+    KernelEvent(Option<Value>),
+    Tick,
+}
+
+enum SessionExit {
+    Stopped,
+    AuthRequired(String),
+    FatalError(String),
+    Kicked {
+        retry_after_ms: Option<u64>,
+    },
+    Reconnect {
+        reason: String,
+        delay_override: Option<Duration>,
+    },
+}
+
+fn now_epoch_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .min(MAX_UNIX_SECONDS)
+}
+
+fn redact_pump_text(
+    text: &str,
+    token: Option<&RedactedToken>,
+    jwt: Option<&RedactedToken>,
+) -> String {
+    let mut out = redact_secret_in_text(text, token);
+    if let Some(account_jwt) = jwt {
+        out = redact_secret_in_text(&out, Some(account_jwt));
+    }
+    out
+}
+
+fn is_http_401_ws_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("http 401") || lower.contains("status=401") || lower.contains("401 unauthorized")
+}
+
+fn sample_heartbeat_duration(policy: &RelayReconnectPolicy, config: &RelayPumpConfig) -> Duration {
+    config
+        .heartbeat_interval_override
+        .unwrap_or_else(|| Duration::from_millis(policy.next_heartbeat_delay_ms()))
+}
+
+fn ack_watchdog_duration(config: &RelayPumpConfig) -> Duration {
+    config
+        .ack_watchdog_override
+        .unwrap_or_else(|| Duration::from_millis(ACK_WATCHDOG_MS))
+}
+
+fn sleep_interruptible(duration: Duration, shared: &PumpShared) -> bool {
+    if shared.stop_flag.load(Ordering::Acquire) {
+        return true;
+    }
+    if duration.is_zero() {
+        return shared.stop_flag.load(Ordering::Acquire);
+    }
+    let guard = shared
+        .stop_notify
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if *guard || shared.stop_flag.load(Ordering::Acquire) {
+        return true;
+    }
+    let (guard, _) = shared
+        .stop_notify
+        .1
+        .wait_timeout_while(guard, duration, |stopped| {
+            !*stopped && !shared.stop_flag.load(Ordering::Acquire)
+        })
+        .unwrap_or_else(PoisonError::into_inner);
+    *guard || shared.stop_flag.load(Ordering::Acquire)
+}
+
+fn send_json_frame(sender: &WsSender, value: &Value) -> Result<(), String> {
+    let text = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    sender.send_text(&text)
+}
+
+fn send_ws2_payload_fragments(
+    sender: &WsSender,
+    message_seq: &mut u64,
+    bytes: &[u8],
+) -> Result<(), RelayError> {
+    let seq = *message_seq;
+    *message_seq = message_seq.saturating_add(1);
+    let frames = encode_ws2_fragments(seq, bytes, MAX_WS_FRAME_BYTES)?;
+    for frame in frames {
+        let text = serde_json::to_string(&frame)
+            .map_err(|error| RelayError::Serialize(error.to_string()))?;
+        sender.send_text(&text).map_err(RelayError::InvalidFrame)?;
+    }
+    Ok(())
+}
+
+fn extract_rpc_request(value: &Value) -> Option<(Value, String, Value)> {
+    let obj = value.as_object()?;
+    let id = obj.get("id")?.clone();
+    if id.is_null() {
+        return None;
+    }
+    let method = obj
+        .get("method")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let params = obj
+        .get("params")
+        .cloned()
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    Some((id, method, params))
+}
+
+fn normalize_outbound_kernel_event(raw: Value) -> (String, Value) {
+    if let Some(obj) = raw.as_object()
+        && let Some(kind) = obj
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        && let Some(payload) = obj.get("payload")
+    {
+        return (kind.to_owned(), payload.clone());
+    }
+    ("kernel.event".to_owned(), raw)
+}
+
+struct RpcDispatchContext<'a> {
+    handler: &'a RelayRpcHandler,
+    in_flight: &'a Arc<AtomicUsize>,
+    done_tx: &'a smol::channel::Sender<Value>,
+    token: Option<&'a RedactedToken>,
+    jwt: Option<&'a RedactedToken>,
+}
+
+fn dispatch_rpc_request(id: Value, method: String, params: Value, ctx: &RpcDispatchContext<'_>) {
+    let prev = ctx.in_flight.fetch_add(1, Ordering::AcqRel);
+    if prev >= MAX_IN_FLIGHT_RPCS {
+        ctx.in_flight.fetch_sub(1, Ordering::AcqRel);
+        let _ = ctx.done_tx.try_send(json!({
+            "id": id,
+            "error": {
+                "code": -32000,
+                "message": "并发 RPC 请求已达上限，请稍后重试",
+            }
+        }));
+        return;
+    }
+
+    let handler = Arc::clone(ctx.handler);
+    let in_flight_clone = Arc::clone(ctx.in_flight);
+    let tx = ctx.done_tx.clone();
+    let token_cloned = ctx.token.cloned();
+    let jwt_cloned = ctx.jwt.cloned();
+    let worker_id = id.clone();
+    let spawn_res = thread::Builder::new()
+        .name("nibi-relay-v2-rpc".to_owned())
+        .spawn(move || {
+            let _slot = InFlightGuard(in_flight_clone);
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(&method, params)));
+            let response = match outcome {
+                Ok(Ok(result)) => json!({
+                    "id": worker_id,
+                    "result": result,
+                }),
+                Ok(Err(error)) => json!({
+                    "id": worker_id,
+                    "error": {
+                        "code": -32000,
+                        "message": redact_pump_text(
+                            &error,
+                            token_cloned.as_ref(),
+                            jwt_cloned.as_ref(),
+                        ),
+                    }
+                }),
+                Err(_) => json!({
+                    "id": worker_id,
+                    "error": {
+                        "code": -32603,
+                        "message": "RPC 处理异常中止",
+                    }
+                }),
+            };
+            let _ = tx.send_blocking(response);
+        });
+
+    if let Err(error) = spawn_res {
+        ctx.in_flight.fetch_sub(1, Ordering::AcqRel);
+        let _ = ctx.done_tx.try_send(json!({
+            "id": id,
+            "error": {
+                "code": -32603,
+                "message": format!("启动 RPC 分发线程失败：{error}"),
+            }
+        }));
+    }
+}
+
+async fn next_pump_wake(
+    stop_rx: &smol::channel::Receiver<()>,
+    ws_rx: &smol::channel::Receiver<WsInbound>,
+    rpc_done_rx: &smol::channel::Receiver<Value>,
+    kernel_events: &smol::channel::Receiver<Value>,
+    forward_kernel_events: bool,
+    deadline: Instant,
+) -> PumpWake {
+    let stop_fut = async {
+        let _ = stop_rx.recv().await;
+        PumpWake::Stop
+    };
+    let ws_fut = async { PumpWake::Ws(ws_rx.recv().await.ok()) };
+    let rpc_fut = async { PumpWake::RpcDone(rpc_done_rx.recv().await.ok()) };
+    let kernel_fut = async {
+        if forward_kernel_events {
+            PumpWake::KernelEvent(kernel_events.recv().await.ok())
+        } else {
+            smol::future::pending::<PumpWake>().await
+        }
+    };
+    let tick_fut = async {
+        let now = Instant::now();
+        if deadline > now {
+            smol::Timer::after(deadline.duration_since(now)).await;
+        }
+        PumpWake::Tick
+    };
+    smol::future::or(
+        smol::future::or(stop_fut, ws_fut),
+        smol::future::or(smol::future::or(rpc_fut, kernel_fut), tick_fut),
+    )
+    .await
+}
+
+fn close_active_sender(shared: &PumpShared) {
+    if let Some(old_sender) = shared
+        .active_sender
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        old_sender.close();
+    }
+}
+
+fn acquire_ws_token(
+    config: &RelayPumpConfig,
+    pending_initial: &mut Option<RedactedToken>,
+) -> Result<RedactedToken, Result<String, String>> {
+    if let Some(tok) = pending_initial.take()
+        && !tok.is_empty()
+    {
+        return Ok(tok);
+    }
+    let Some(jwt) = config.jwt.as_ref().filter(|j| !j.is_empty()) else {
+        // 一次性 token 已消费且无登录 JWT 时按 auth-required 停机，避免空转。
+        return Err(Ok("缺少登录 JWT，无法重新申请一次性 ws2 令牌".to_owned()));
+    };
+    let transport = CurlTransport;
+    let client = RelayHttpClient::new(&transport, &config.endpoint_origin);
+    match client.issue_token(jwt, "device") {
+        Ok(issued) => Ok(issued.token),
+        Err(RelayError::AuthRequired(reason)) => {
+            Err(Ok(redact_pump_text(&reason, None, Some(jwt))))
+        }
+        Err(other) => Err(Err(redact_pump_text(&other.to_string(), None, Some(jwt)))),
+    }
+}
+
+fn handle_kicked_transition(
+    policy: &mut RelayReconnectPolicy,
+    config: &RelayPumpConfig,
+    now_ms: u64,
+) -> SessionExit {
+    match policy.on_kicked(now_ms) {
+        RelayConnectionState::Reconnecting { delay_ms, .. } => {
+            let wait_ms = config
+                .kicked_retry_override
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(delay_ms);
+            SessionExit::Kicked {
+                retry_after_ms: Some(wait_ms),
+            }
+        }
+        _ => SessionExit::Kicked {
+            retry_after_ms: None,
+        },
+    }
+}
+
+fn run_relay_ws_pump(
+    config: RelayPumpConfig,
+    rpc_handler: RelayRpcHandler,
+    kernel_events: smol::channel::Receiver<Value>,
+    stop_rx: smol::channel::Receiver<()>,
+    shared: Arc<PumpShared>,
+    event_tx: smol::channel::Sender<RelayPumpEvent>,
+) {
+    let mut policy = RelayReconnectPolicy::new();
+    let mut cursor = ReplayCursor::new();
+    let mut reassembler = Ws2Reassembler::default();
+    let mut pending_initial = config.initial_token.clone();
+    let mut current_device_sid = config.device_sid.clone();
+    let mut has_connected_before = false;
+    let mut auth_failed_retried = false;
+    let mut next_outbound_msg_seq: u64 = 1;
+    let mut next_event_seq: u64 = 1;
+    let mut kernel_events_open = true;
+
+    'outer: loop {
+        if shared.stop_flag.load(Ordering::Acquire) {
+            let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+            break;
+        }
+
+        let token = match acquire_ws_token(&config, &mut pending_initial) {
+            Ok(tok) => tok,
+            Err(Ok(auth_msg)) => {
+                let _ = policy.on_http_401();
+                let _ = event_tx.send_blocking(RelayPumpEvent::AuthRequired(auth_msg));
+                break;
+            }
+            Err(Err(retry_msg)) => {
+                let wait_dur = next_retry_duration(&mut policy, &config, now_epoch_millis());
+                let wait_ms = wait_dur.as_millis() as u64;
+                crate::logging::warn(
+                    "relay-v2",
+                    &format!("申请 ws2 令牌失败，{wait_ms}ms 后重试：{retry_msg}"),
+                );
+                let _ = event_tx.send_blocking(RelayPumpEvent::Reconnecting {
+                    delay_ms: wait_ms,
+                    reason: retry_msg,
+                });
+                if sleep_interruptible(wait_dur, &shared) {
+                    let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                    break;
+                }
+                continue;
+            }
+        };
+
+        let ws_url = match build_ws2_url(
+            &config.endpoint_origin,
+            &token,
+            &config.device_mid,
+            config.ws_override_url.as_deref(),
+        ) {
+            Ok(url) => url,
+            Err(error) => {
+                let msg = redact_pump_text(&error.to_string(), Some(&token), config.jwt.as_ref());
+                let _ = event_tx.send_blocking(RelayPumpEvent::Error(msg));
+                break;
+            }
+        };
+        let redacted_url = redact_ws2_url(&ws_url);
+
+        if shared.stop_flag.load(Ordering::Acquire) {
+            let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+            break;
+        }
+
+        // 按 relay-v2-pairing.md 契约：ws2 升级不携带 X-Device-ID 或账号 JWT。
+        let options = WsConnectOptions {
+            url: ws_url,
+            headers: Vec::new(),
+            max_frame_bytes: MAX_WS_FRAME_BYTES,
+            connect_timeout_secs: config.connect_timeout_secs.max(1),
+        };
+        let (ws_sender, ws_rx) = match WsClient::connect(options) {
+            Ok(pair) => pair,
+            Err(error) => {
+                if shared.stop_flag.load(Ordering::Acquire) {
+                    let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                    break;
+                }
+                let redacted_err = redact_pump_text(&error, Some(&token), config.jwt.as_ref());
+                if is_http_401_ws_error(&error) {
+                    let _ = policy.on_http_401();
+                    crate::logging::warn(
+                        "relay-v2",
+                        &format!("ws2 升级返回 HTTP 401（{redacted_url}），停止自动重连"),
+                    );
+                    let _ = event_tx.send_blocking(RelayPumpEvent::AuthRequired(redacted_err));
+                    break;
+                }
+                let wait_dur = next_retry_duration(&mut policy, &config, now_epoch_millis());
+                let wait_ms = wait_dur.as_millis() as u64;
+                crate::logging::warn(
+                    "relay-v2",
+                    &format!("ws2 连接失败（{redacted_url}），{wait_ms}ms 后重试：{redacted_err}"),
+                );
+                let _ = event_tx.send_blocking(RelayPumpEvent::Reconnecting {
+                    delay_ms: wait_ms,
+                    reason: redacted_err,
+                });
+                if sleep_interruptible(wait_dur, &shared) {
+                    let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                    break;
+                }
+                continue;
+            }
+        };
+
+        {
+            let mut active = shared
+                .active_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if shared.stop_flag.load(Ordering::Acquire) {
+                drop(active);
+                ws_sender.close();
+                let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                break;
+            }
+            *active = Some(ws_sender.clone());
+        }
+
+        reassembler.reset();
+        let auth_init = match build_auth_init_frame(
+            &current_device_sid,
+            Some(&config.device_name),
+            Some(&config.device_platform),
+            Some(&config.app_version),
+            now_unix_secs(),
+        ) {
+            Ok(frame) => frame,
+            Err(error) => {
+                close_active_sender(&shared);
+                let msg = redact_pump_text(&error.to_string(), Some(&token), config.jwt.as_ref());
+                let _ = event_tx.send_blocking(RelayPumpEvent::Error(msg));
+                break;
+            }
+        };
+        if let Err(error) = send_json_frame(&ws_sender, &auth_init) {
+            close_active_sender(&shared);
+            let wait_dur = next_retry_duration(&mut policy, &config, now_epoch_millis());
+            let wait_ms = wait_dur.as_millis() as u64;
+            let redacted = redact_pump_text(&error, Some(&token), config.jwt.as_ref());
+            let _ = event_tx.send_blocking(RelayPumpEvent::Reconnecting {
+                delay_ms: wait_ms,
+                reason: redacted,
+            });
+            if sleep_interruptible(wait_dur, &shared) {
+                let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                break;
+            }
+            continue;
+        }
+        // 在 auth_init 入队后再通知 Connected，确保外部收到 Connected 后立刻 stop() 不会先于 auth_init 发 Close。
+        let _ = event_tx.send_blocking(RelayPumpEvent::Connected);
+        crate::logging::info(
+            "relay-v2",
+            &format!(
+                "ws2 已连接（profile={}，{}）",
+                RelayLinkSemantics::WebRemoteReplayable.as_str(),
+                redacted_url
+            ),
+        );
+
+        let exit = run_ws2_session_loop(
+            &config,
+            &rpc_handler,
+            &kernel_events,
+            &mut kernel_events_open,
+            &stop_rx,
+            &shared,
+            &event_tx,
+            &ws_sender,
+            &ws_rx,
+            &token,
+            &mut policy,
+            &mut cursor,
+            &mut reassembler,
+            &mut current_device_sid,
+            &mut has_connected_before,
+            &mut auth_failed_retried,
+            &mut next_outbound_msg_seq,
+            &mut next_event_seq,
+        );
+
+        close_active_sender(&shared);
+
+        match exit {
+            SessionExit::Stopped => {
+                let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                break 'outer;
+            }
+            SessionExit::AuthRequired(reason) => {
+                let _ = policy.on_http_401();
+                let _ = event_tx.send_blocking(RelayPumpEvent::AuthRequired(reason));
+                break 'outer;
+            }
+            SessionExit::FatalError(reason) => {
+                let _ = event_tx.send_blocking(RelayPumpEvent::Error(reason));
+                break 'outer;
+            }
+            SessionExit::Kicked {
+                retry_after_ms: None,
+            } => {
+                let _ = event_tx.send_blocking(RelayPumpEvent::Kicked {
+                    retry_after_ms: None,
+                });
+                break 'outer;
+            }
+            SessionExit::Kicked {
+                retry_after_ms: Some(wait_ms),
+            } => {
+                let _ = event_tx.send_blocking(RelayPumpEvent::Kicked {
+                    retry_after_ms: Some(wait_ms),
+                });
+                if sleep_interruptible(Duration::from_millis(wait_ms), &shared) {
+                    let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                    break 'outer;
+                }
+            }
+            SessionExit::Reconnect {
+                reason,
+                delay_override,
+            } => {
+                if shared.stop_flag.load(Ordering::Acquire) {
+                    let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                    break 'outer;
+                }
+                let wait_dur = delay_override.unwrap_or_else(|| {
+                    next_retry_duration(&mut policy, &config, now_epoch_millis())
+                });
+                let wait_ms = wait_dur.as_millis() as u64;
+                let _ = event_tx.send_blocking(RelayPumpEvent::Reconnecting {
+                    delay_ms: wait_ms,
+                    reason,
+                });
+                if sleep_interruptible(wait_dur, &shared) {
+                    let _ = event_tx.send_blocking(RelayPumpEvent::Disconnected);
+                    break 'outer;
+                }
+            }
+        }
+    }
+}
+
+fn next_retry_duration(
+    policy: &mut RelayReconnectPolicy,
+    config: &RelayPumpConfig,
+    now_ms: u64,
+) -> Duration {
+    let computed = policy.next_network_retry(now_ms);
+    if let Some(override_dur) = config.network_retry_override {
+        return override_dur;
+    }
+    match computed {
+        RelayConnectionState::Reconnecting { delay_ms, .. } => Duration::from_millis(delay_ms),
+        _ => Duration::from_millis(BACKOFF_BASE_MS),
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "单次 ws2 会话循环显式借用泵状态以保持所有权清晰且无全局锁"
+)]
+fn run_ws2_session_loop(
+    config: &RelayPumpConfig,
+    rpc_handler: &RelayRpcHandler,
+    kernel_events: &smol::channel::Receiver<Value>,
+    kernel_events_open: &mut bool,
+    stop_rx: &smol::channel::Receiver<()>,
+    shared: &PumpShared,
+    event_tx: &smol::channel::Sender<RelayPumpEvent>,
+    ws_sender: &WsSender,
+    ws_rx: &smol::channel::Receiver<WsInbound>,
+    token: &RedactedToken,
+    policy: &mut RelayReconnectPolicy,
+    cursor: &mut ReplayCursor,
+    reassembler: &mut Ws2Reassembler,
+    current_device_sid: &mut String,
+    has_connected_before: &mut bool,
+    auth_failed_retried: &mut bool,
+    next_outbound_msg_seq: &mut u64,
+    next_event_seq: &mut u64,
+) -> SessionExit {
+    let watchdog_dur = ack_watchdog_duration(config);
+    let mut last_ack_instant = Instant::now();
+    policy.last_ack_ms = Some(now_epoch_millis());
+    let mut next_heartbeat_at = Instant::now() + sample_heartbeat_duration(policy, config);
+    let mut paired = false;
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let (rpc_done_tx, rpc_done_rx) = smol::channel::unbounded::<Value>();
+
+    smol::block_on(async {
+        loop {
+            if shared.stop_flag.load(Ordering::Acquire) {
+                return SessionExit::Stopped;
+            }
+
+            let now_inst = Instant::now();
+            let ack_deadline = last_ack_instant + watchdog_dur;
+            if now_inst >= ack_deadline {
+                crate::logging::warn("relay-v2", "心跳 ACK watchdog 超时，主动断开重连");
+                return SessionExit::Reconnect {
+                    reason: "心跳 ACK 超时（watchdog）".to_owned(),
+                    delay_override: None,
+                };
+            }
+            if now_inst >= next_heartbeat_at {
+                match build_pair_status_query_frame(now_unix_secs()) {
+                    Ok(frame) => {
+                        if let Err(error) = send_json_frame(ws_sender, &frame) {
+                            return SessionExit::Reconnect {
+                                reason: redact_pump_text(&error, Some(token), config.jwt.as_ref()),
+                                delay_override: None,
+                            };
+                        }
+                    }
+                    Err(error) => {
+                        crate::logging::warn("relay-v2", &format!("构造心跳帧失败：{error}"));
+                    }
+                }
+                next_heartbeat_at = now_inst + sample_heartbeat_duration(policy, config);
+            }
+
+            let deadline = next_heartbeat_at.min(ack_deadline);
+            let wake = next_pump_wake(
+                stop_rx,
+                ws_rx,
+                &rpc_done_rx,
+                kernel_events,
+                paired && *kernel_events_open,
+                deadline,
+            )
+            .await;
+
+            match wake {
+                PumpWake::Stop => return SessionExit::Stopped,
+                PumpWake::Tick => {
+                    let now_ms = now_epoch_millis();
+                    let _ = reassembler.evict_expired(now_ms);
+                    // 心跳与 watchdog 判断集中在循环顶部执行，避免逻辑重复。
+                }
+                PumpWake::RpcDone(Some(resp)) => match serde_json::to_vec(&resp) {
+                    Ok(bytes) => {
+                        if let Err(error) =
+                            send_ws2_payload_fragments(ws_sender, next_outbound_msg_seq, &bytes)
+                        {
+                            let msg = redact_pump_text(
+                                &error.to_string(),
+                                Some(token),
+                                config.jwt.as_ref(),
+                            );
+                            crate::logging::warn(
+                                "relay-v2",
+                                &format!("发送分片 RPC 响应失败：{msg}"),
+                            );
+                            if let Some(id) = resp.get("id").cloned() {
+                                let fallback = json!({
+                                    "id": id,
+                                    "error": {
+                                        "code": -32000,
+                                        "message": msg,
+                                    }
+                                });
+                                if let Ok(fb_bytes) = serde_json::to_vec(&fallback) {
+                                    let _ = send_ws2_payload_fragments(
+                                        ws_sender,
+                                        next_outbound_msg_seq,
+                                        &fb_bytes,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        crate::logging::warn("relay-v2", &format!("序列化 RPC 响应失败：{error}"));
+                    }
+                },
+                PumpWake::RpcDone(None) => {}
+                PumpWake::KernelEvent(None) => {
+                    *kernel_events_open = false;
+                }
+                PumpWake::KernelEvent(Some(raw_event)) => {
+                    let (kind, payload) = normalize_outbound_kernel_event(raw_event);
+                    let payload_bytes = match serde_json::to_vec(&payload) {
+                        Ok(b) => b,
+                        Err(error) => {
+                            crate::logging::warn(
+                                "relay-v2",
+                                &format!("序列化出站内核事件失败：{error}"),
+                            );
+                            continue;
+                        }
+                    };
+                    let seq = *next_event_seq;
+                    *next_event_seq = next_event_seq.saturating_add(1);
+                    let envelope = json!({
+                        "type": "event",
+                        "profile": RelayLinkSemantics::WebRemoteReplayable.as_str(),
+                        "logEpoch": config.log_epoch,
+                        "seq": seq,
+                        "kind": kind,
+                        "payload": payload,
+                        "crc32": crc32_ieee(&payload_bytes),
+                    });
+                    if let Ok(bytes) = serde_json::to_vec(&envelope)
+                        && let Err(error) =
+                            send_ws2_payload_fragments(ws_sender, next_outbound_msg_seq, &bytes)
+                    {
+                        let msg =
+                            redact_pump_text(&error.to_string(), Some(token), config.jwt.as_ref());
+                        return SessionExit::Reconnect {
+                            reason: msg,
+                            delay_override: None,
+                        };
+                    }
+                }
+                PumpWake::Ws(None) => {
+                    if shared.stop_flag.load(Ordering::Acquire) {
+                        return SessionExit::Stopped;
+                    }
+                    return SessionExit::Reconnect {
+                        reason: "WebSocket 接收通道已关闭".to_owned(),
+                        delay_override: None,
+                    };
+                }
+                PumpWake::Ws(Some(inbound)) => match inbound {
+                    WsInbound::Text(text) => {
+                        let now_ms = now_epoch_millis();
+                        let _ = reassembler.evict_expired(now_ms);
+                        let frame = match parse_ws2_inbound_json(text.as_bytes()) {
+                            Ok(frame) => frame,
+                            Err(error) => {
+                                crate::logging::warn(
+                                    "relay-v2",
+                                    &format!(
+                                        "忽略非法 ws2 入站帧：{}",
+                                        redact_pump_text(
+                                            &error.to_string(),
+                                            Some(token),
+                                            config.jwt.as_ref(),
+                                        )
+                                    ),
+                                );
+                                continue;
+                            }
+                        };
+                        match frame {
+                            Ws2InboundFrame::AuthAck {
+                                device_sid,
+                                terminal_sid,
+                                pair_status,
+                                ..
+                            } => {
+                                last_ack_instant = Instant::now();
+                                policy.on_auth_or_pair_ack(now_ms);
+                                *auth_failed_retried = false;
+                                if *has_connected_before && cursor.log_epoch.is_some() {
+                                    let _ =
+                                        send_json_frame(ws_sender, &cursor.build_resume_frame());
+                                }
+                                *has_connected_before = true;
+                                if pair_status == "matched" {
+                                    paired = true;
+                                    let _ = event_tx.send_blocking(RelayPumpEvent::Paired {
+                                        device_sid,
+                                        terminal_sid,
+                                    });
+                                } else {
+                                    paired = false;
+                                }
+                            }
+                            Ws2InboundFrame::PairStatusAck {
+                                terminal_sid,
+                                pair_status,
+                                ..
+                            } => {
+                                last_ack_instant = Instant::now();
+                                policy.on_auth_or_pair_ack(now_ms);
+                                if pair_status == "matched" {
+                                    if !paired {
+                                        let _ = event_tx.send_blocking(RelayPumpEvent::Paired {
+                                            device_sid: current_device_sid.clone(),
+                                            terminal_sid,
+                                        });
+                                    }
+                                    paired = true;
+                                } else {
+                                    paired = false;
+                                }
+                            }
+                            Ws2InboundFrame::Pong { .. } => {
+                                last_ack_instant = Instant::now();
+                                policy.on_auth_or_pair_ack(now_ms);
+                            }
+                            Ws2InboundFrame::Welcome {
+                                log_epoch,
+                                reset,
+                                latest_seq,
+                                replayed_count,
+                            }
+                            | Ws2InboundFrame::ResumeAck {
+                                log_epoch,
+                                reset,
+                                latest_seq,
+                                replayed_count,
+                            } => {
+                                last_ack_instant = Instant::now();
+                                policy.on_auth_or_pair_ack(now_ms);
+                                cursor.on_replay_header(
+                                    &log_epoch,
+                                    reset,
+                                    latest_seq,
+                                    replayed_count,
+                                    reassembler,
+                                );
+                            }
+                            Ws2InboundFrame::ReplayReset { log_epoch, .. } => {
+                                cursor.on_replay_reset(&log_epoch, reassembler);
+                            }
+                            Ws2InboundFrame::Event { log_epoch, seq, .. } => {
+                                let _ = cursor.accept_event(&log_epoch, seq);
+                                if cursor.needs_gap_resume {
+                                    let _ =
+                                        send_json_frame(ws_sender, &cursor.build_resume_frame());
+                                }
+                            }
+                            Ws2InboundFrame::FragmentData(frag) => {
+                                let msg_seq = frag.message_seq;
+                                match reassembler.push(frag, now_ms) {
+                                    Ok(None) => {}
+                                    Ok(Some(bytes)) => {
+                                        cursor.record_ack(msg_seq);
+                                        let _ = send_json_frame(
+                                            ws_sender,
+                                            &cursor.build_ack_frame(msg_seq),
+                                        );
+                                        if let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+                                            && let Some((id, method, params)) =
+                                                extract_rpc_request(&value)
+                                        {
+                                            let ctx = RpcDispatchContext {
+                                                handler: rpc_handler,
+                                                in_flight: &in_flight,
+                                                done_tx: &rpc_done_tx,
+                                                token: Some(token),
+                                                jwt: config.jwt.as_ref(),
+                                            };
+                                            dispatch_rpc_request(id, method, params, &ctx);
+                                        }
+                                    }
+                                    Err(error) => {
+                                        crate::logging::warn(
+                                            "relay-v2",
+                                            &format!("分片重组失败，已丢弃：{error}"),
+                                        );
+                                    }
+                                }
+                            }
+                            Ws2InboundFrame::OpaqueRelayData { payload, .. } => {
+                                if let Some((id, method, params)) = extract_rpc_request(&payload) {
+                                    let ctx = RpcDispatchContext {
+                                        handler: rpc_handler,
+                                        in_flight: &in_flight,
+                                        done_tx: &rpc_done_tx,
+                                        token: Some(token),
+                                        jwt: config.jwt.as_ref(),
+                                    };
+                                    dispatch_rpc_request(id, method, params, &ctx);
+                                }
+                            }
+                            Ws2InboundFrame::Error { code, message } => {
+                                let redacted_msg = message
+                                    .as_deref()
+                                    .map(|m| redact_pump_text(m, Some(token), config.jwt.as_ref()));
+                                match code.as_deref() {
+                                    Some("KICKED") => {
+                                        return handle_kicked_transition(policy, config, now_ms);
+                                    }
+                                    Some("AUTH_FAILED") => {
+                                        if !*auth_failed_retried
+                                            && let Some(jwt) =
+                                                config.jwt.as_ref().filter(|j| !j.is_empty())
+                                        {
+                                            *auth_failed_retried = true;
+                                            let transport = CurlTransport;
+                                            let client = RelayHttpClient::new(
+                                                &transport,
+                                                &config.endpoint_origin,
+                                            );
+                                            match client.register_device(jwt, &config.device_mid) {
+                                                Ok(record) => {
+                                                    *current_device_sid = record.device_sid;
+                                                    return SessionExit::Reconnect {
+                                                        reason: "AUTH_FAILED，已重新注册设备"
+                                                            .to_owned(),
+                                                        delay_override: Some(Duration::ZERO),
+                                                    };
+                                                }
+                                                Err(RelayError::AuthRequired(reason)) => {
+                                                    return SessionExit::AuthRequired(
+                                                        redact_pump_text(
+                                                            &reason,
+                                                            Some(token),
+                                                            Some(jwt),
+                                                        ),
+                                                    );
+                                                }
+                                                Err(other) => {
+                                                    return SessionExit::Reconnect {
+                                                        reason: redact_pump_text(
+                                                            &other.to_string(),
+                                                            Some(token),
+                                                            Some(jwt),
+                                                        ),
+                                                        delay_override: None,
+                                                    };
+                                                }
+                                            }
+                                        }
+                                        return SessionExit::AuthRequired(
+                                            redacted_msg.unwrap_or_else(|| {
+                                                "Relay V2 拒绝设备认证（AUTH_FAILED）".to_owned()
+                                            }),
+                                        );
+                                    }
+                                    Some("WRONG_PARAM") => {
+                                        return SessionExit::FatalError(
+                                            redacted_msg.unwrap_or_else(|| {
+                                                "Relay V2 参数校验失败（WRONG_PARAM）".to_owned()
+                                            }),
+                                        );
+                                    }
+                                    other => {
+                                        crate::logging::warn(
+                                            "relay-v2",
+                                            &format!(
+                                                "收到 Relay 错误帧 code={other:?} msg={redacted_msg:?}"
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    WsInbound::Binary(_) => {
+                        crate::logging::warn("relay-v2", "收到非预期的二进制 ws2 帧，已按协议忽略");
+                    }
+                    WsInbound::Pong(_) => {
+                        last_ack_instant = Instant::now();
+                        policy.on_auth_or_pair_ack(now_epoch_millis());
+                    }
+                    WsInbound::Closed { code, reason } => {
+                        if shared.stop_flag.load(Ordering::Acquire) {
+                            return SessionExit::Stopped;
+                        }
+                        let redacted = redact_pump_text(&reason, Some(token), config.jwt.as_ref());
+                        return SessionExit::Reconnect {
+                            reason: format!("WebSocket 已断开（code={code:?}）：{redacted}"),
+                            delay_override: None,
+                        };
+                    }
+                    WsInbound::Error(error) => {
+                        if shared.stop_flag.load(Ordering::Acquire) {
+                            return SessionExit::Stopped;
+                        }
+                        let redacted = redact_pump_text(&error, Some(token), config.jwt.as_ref());
+                        if is_http_401_ws_error(&error) {
+                            return SessionExit::AuthRequired(redacted);
+                        }
+                        return SessionExit::Reconnect {
+                            reason: redacted,
+                            delay_override: None,
+                        };
+                    }
+                },
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -2511,5 +3810,671 @@ mod tests {
         .expect("auth init");
         assert!(frame.get("role").is_none());
         assert_eq!(frame["type"], "auth_init");
+    }
+
+    // ── RelayWsPump loopback WebSocket server helpers & tests ───────────────────
+
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
+
+    fn test_accept_ws_handshake(stream: &mut TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 1024];
+        let head = loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break String::from_utf8_lossy(&buf[..pos]).into_owned();
+            }
+            let n = stream.read(&mut tmp).expect("read ws handshake");
+            assert!(n > 0, "eof during ws handshake");
+            buf.extend_from_slice(&tmp[..n]);
+        };
+        let key = head
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("sec-websocket-key")
+                    .then(|| value.trim().to_owned())
+            })
+            .expect("missing Sec-WebSocket-Key");
+        let combined = format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        let accept = BASE64_STANDARD.encode(digest(&SHA1_FOR_LEGACY_USE_ONLY, combined.as_bytes()));
+        let resp = format!(
+            "HTTP/1.1 101 Switching Protocols\r\n\
+Upgrade: websocket\r\n\
+Connection: Upgrade\r\n\
+Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(resp.as_bytes()).expect("write 101");
+        stream.flush().expect("flush 101");
+        head
+    }
+
+    fn test_read_ws_frame(stream: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+        let mut head = [0u8; 2];
+        if stream.read_exact(&mut head).is_err() {
+            return None;
+        }
+        let opcode = head[0] & 0x0f;
+        let masked = (head[1] & 0x80) != 0;
+        let len_code = head[1] & 0x7f;
+        let len = match len_code {
+            0..=125 => len_code as usize,
+            126 => {
+                let mut ext = [0u8; 2];
+                stream.read_exact(&mut ext).ok()?;
+                u16::from_be_bytes(ext) as usize
+            }
+            127 => {
+                let mut ext = [0u8; 8];
+                stream.read_exact(&mut ext).ok()?;
+                u64::from_be_bytes(ext) as usize
+            }
+            _ => unreachable!(),
+        };
+        let mut mask = [0u8; 4];
+        if masked {
+            stream.read_exact(&mut mask).ok()?;
+        }
+        let mut payload = vec![0u8; len];
+        if len > 0 {
+            stream.read_exact(&mut payload).ok()?;
+        }
+        if masked {
+            for (i, byte) in payload.iter_mut().enumerate() {
+                *byte ^= mask[i % 4];
+            }
+        }
+        Some((opcode, payload))
+    }
+
+    fn test_read_ws_json(stream: &mut TcpStream) -> Value {
+        loop {
+            let (opcode, payload) = test_read_ws_frame(stream).expect("read client ws frame");
+            if opcode == 0x1 {
+                return serde_json::from_slice(&payload).expect("parse client ws json");
+            }
+            assert_ne!(opcode, 0x8, "unexpected client close before expected json");
+        }
+    }
+
+    fn encode_test_ws_text_frame(text: &str) -> Vec<u8> {
+        let payload = text.as_bytes();
+        let mut frame = Vec::with_capacity(10 + payload.len());
+        frame.push(0x81);
+        let len = payload.len();
+        if len <= 125 {
+            frame.push(len as u8);
+        } else if len <= u16::MAX as usize {
+            frame.push(126);
+            frame.extend_from_slice(&(len as u16).to_be_bytes());
+        } else {
+            frame.push(127);
+            frame.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+        frame.extend_from_slice(payload);
+        frame
+    }
+
+    fn test_write_ws_text(stream: &mut TcpStream, text: &str) {
+        let frame = encode_test_ws_text_frame(text);
+        stream.write_all(&frame).expect("write server text frame");
+        stream.flush().expect("flush server text frame");
+    }
+
+    /// 仅用于故意发送超限帧的测试：客户端在 `ws_client.rs` 读取帧头后发现
+    /// `payload_len > max_frame_bytes` 会立即报错并关闭 TCP 连接，而模拟服务端可能仍在
+    /// 执行 `write_all`（例如 `MAX_WS_FRAME_BYTES + 128` 字节），从而触发
+    /// `BrokenPipe` / `ConnectionReset` / `ConnectionAborted`。
+    /// 普通帧仍须调用严格断言的 `test_write_ws_text`。
+    fn test_write_ws_text_allow_disconnect(stream: &mut TcpStream, text: &str) {
+        let frame = encode_test_ws_text_frame(text);
+        if let Err(err) = stream.write_all(&frame).and_then(|()| stream.flush()) {
+            assert!(
+                matches!(
+                    err.kind(),
+                    std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                ),
+                "unexpected server write error for oversized frame: {err}"
+            );
+        }
+    }
+
+    fn test_bind_loopback() -> (TcpListener, u16) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local addr").port();
+        (listener, port)
+    }
+
+    fn test_recv_event_timeout(
+        rx: &smol::channel::Receiver<RelayPumpEvent>,
+        timeout: Duration,
+    ) -> RelayPumpEvent {
+        smol::block_on(async {
+            match smol::future::or(async { Some(rx.recv().await.expect("event")) }, async {
+                smol::Timer::after(timeout).await;
+                None
+            })
+            .await
+            {
+                Some(ev) => ev,
+                None => panic!("timed out waiting for RelayPumpEvent after {timeout:?}"),
+            }
+        })
+    }
+
+    fn test_noop_rpc() -> RelayRpcHandler {
+        Arc::new(|method, _params| Ok(json!({ "echoMethod": method })))
+    }
+
+    #[test]
+    fn pump_rejects_desktop_continuous_semantics_without_connecting() {
+        let mut config = RelayPumpConfig::new("http://127.0.0.1:1", "dev_1", "mid_1");
+        config.link_semantics = RelayLinkSemantics::DesktopContinuous;
+        config.initial_token = Some(RedactedToken::new("tok_123456789012345678"));
+        let (_ktx, krx) = smol::channel::unbounded();
+        let (handle, rx) = RelayWsPump::start(config, test_noop_rpc(), krx);
+        assert!(!handle.is_running());
+        match test_recv_event_timeout(&rx, Duration::from_secs(2)) {
+            RelayPumpEvent::Error(msg) => assert!(msg.contains("语义不匹配")),
+            other => panic!("expected semantics error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pump_handshake_enforces_no_device_id_and_1mib_frame_cap() {
+        let (listener, port) = test_bind_loopback();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("read timeout");
+            let head = test_accept_ws_handshake(&mut stream);
+            assert!(
+                head.lines()
+                    .all(|l| !l.to_ascii_lowercase().starts_with("x-device-id:")),
+                "ws2 upgrade must NOT include X-Device-ID header"
+            );
+            assert!(head.contains("token=tok_handshake_secret_12"));
+            let auth_init = test_read_ws_json(&mut stream);
+            assert_eq!(auth_init["type"], "auth_init");
+            assert_eq!(auth_init["device_sid"], "dev_hs_1");
+            assert!(auth_init.get("role").is_none());
+            test_write_ws_text(
+                &mut stream,
+                &json!({
+                    "type": "auth_ack",
+                    "device_sid": "dev_hs_1",
+                    "terminal_sid": "term_hs_1",
+                    "pair_status": "matched",
+                    "server_ts": 1_700_000_010u64,
+                })
+                .to_string(),
+            );
+            // Send a single WS text frame strictly larger than 1 MiB to confirm cap enforcement.
+            // 客户端读完帧头即按上限断开连接，这里仅对该超限帧容忍写端断连错误。
+            let oversized = "a".repeat(MAX_WS_FRAME_BYTES + 128);
+            test_write_ws_text_allow_disconnect(&mut stream, &oversized);
+        });
+
+        let mut config = RelayPumpConfig::new(format!("http://127.0.0.1:{port}"), "dev_hs_1", "m1");
+        config.initial_token = Some(RedactedToken::new("tok_handshake_secret_12"));
+        config.network_retry_override = Some(Duration::from_secs(5));
+        let (_ktx, krx) = smol::channel::unbounded();
+        let (handle, rx) = RelayWsPump::start(config, test_noop_rpc(), krx);
+
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Connected
+        );
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Paired {
+                device_sid: "dev_hs_1".to_owned(),
+                terminal_sid: Some("term_hs_1".to_owned()),
+            }
+        );
+        match test_recv_event_timeout(&rx, Duration::from_secs(5)) {
+            RelayPumpEvent::Reconnecting { reason, .. } => {
+                assert!(
+                    reason.contains("超过限制") || reason.contains("1048576"),
+                    "unexpected oversized error reason: {reason}"
+                );
+                assert!(!reason.contains("tok_handshake_secret_12"));
+            }
+            other => panic!("expected Reconnecting after >1MiB frame, got {other:?}"),
+        }
+        handle.stop();
+        assert!(!handle.is_running());
+        server.join().expect("server");
+    }
+
+    #[test]
+    fn pump_heartbeat_resets_watchdog_then_reconnects_on_ack_timeout() {
+        let (listener, port) = test_bind_loopback();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("read timeout");
+            test_accept_ws_handshake(&mut stream);
+            let auth_init = test_read_ws_json(&mut stream);
+            assert_eq!(auth_init["type"], "auth_init");
+            test_write_ws_text(
+                &mut stream,
+                &json!({
+                    "type": "auth_ack",
+                    "device_sid": "dev_hb_1",
+                    "pair_status": "waiting",
+                })
+                .to_string(),
+            );
+            // Answer 3 heartbeats to prove ACK keeps the watchdog alive beyond a single window.
+            for _ in 0..3 {
+                let hb = test_read_ws_json(&mut stream);
+                assert_eq!(hb["type"], "pair_status_query");
+                assert!(hb.get("device_sid").is_none());
+                test_write_ws_text(
+                    &mut stream,
+                    &json!({
+                        "type": "pair_status_ack",
+                        "pair_status": "waiting",
+                    })
+                    .to_string(),
+                );
+            }
+            // Then stop replying ACKs while keeping the socket open so the watchdog fires.
+            while let Some((opcode, _)) = test_read_ws_frame(&mut stream) {
+                if opcode == 0x8 {
+                    break;
+                }
+            }
+        });
+
+        let mut config = RelayPumpConfig::new(format!("http://127.0.0.1:{port}"), "dev_hb_1", "m1");
+        config.initial_token = Some(RedactedToken::new("tok_hb_1234567890123456"));
+        config.heartbeat_interval_override = Some(Duration::from_millis(60));
+        config.ack_watchdog_override = Some(Duration::from_millis(160));
+        config.network_retry_override = Some(Duration::from_secs(5));
+        let (_ktx, krx) = smol::channel::unbounded();
+        let (handle, rx) = RelayWsPump::start(config, test_noop_rpc(), krx);
+
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Connected
+        );
+        match test_recv_event_timeout(&rx, Duration::from_secs(5)) {
+            RelayPumpEvent::Reconnecting { reason, .. } => {
+                assert!(reason.contains("watchdog"), "unexpected reason: {reason}");
+            }
+            other => panic!("expected watchdog Reconnecting, got {other:?}"),
+        }
+        handle.stop();
+        assert!(!handle.is_running());
+        server.join().expect("server");
+    }
+
+    #[test]
+    fn pump_reassembles_fragmented_rpc_and_sends_fragmented_response() {
+        let (listener, port) = test_bind_loopback();
+        let expected_blob = "R".repeat(1_200_000);
+        let blob_for_handler = expected_blob.clone();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("read timeout");
+            test_accept_ws_handshake(&mut stream);
+            let _ = test_read_ws_json(&mut stream);
+            test_write_ws_text(
+                &mut stream,
+                &json!({
+                    "type": "auth_ack",
+                    "device_sid": "dev_rpc_1",
+                    "terminal_sid": "term_rpc_1",
+                    "pair_status": "matched",
+                })
+                .to_string(),
+            );
+
+            // Split the inbound RPC request across multiple fragments.
+            let rpc_req = json!({
+                "id": 99,
+                "method": "session/bigRead",
+                "params": { "note": "fragmented-input-ok", "pad": "p".repeat(1_200) },
+            });
+            let req_bytes = serde_json::to_vec(&rpc_req).expect("serialize req");
+            let req_frags =
+                encode_ws2_fragments_with_limits(7, &req_bytes, 700, MAX_MESSAGE_BYTES, 64)
+                    .expect("split req");
+            assert!(req_frags.len() >= 2);
+            for frag in &req_frags {
+                test_write_ws_text(&mut stream, &frag.to_string());
+            }
+
+            let mut saw_ack = false;
+            let mut reassembler = Ws2Reassembler::default();
+            let mut frag_count = 0usize;
+            let response_bytes = loop {
+                let msg = test_read_ws_json(&mut stream);
+                match msg.get("type").and_then(Value::as_str) {
+                    Some("rpc-frame-ack") => {
+                        assert_eq!(msg["ackMessageSeq"], 7);
+                        saw_ack = true;
+                    }
+                    Some("data") => {
+                        let raw = serde_json::to_vec(&msg).expect("wire len");
+                        assert!(raw.len() <= MAX_WS_FRAME_BYTES);
+                        let parsed = parse_ws2_fragment_json(&raw).expect("parse resp fragment");
+                        frag_count += 1;
+                        if let Some(done) = reassembler.push(parsed, 1_000).expect("push resp") {
+                            break done;
+                        }
+                    }
+                    Some("pair_status_query") => {}
+                    other => panic!("unexpected client frame: {other:?}"),
+                }
+            };
+            assert!(saw_ack, "expected rpc-frame-ack for messageSeq=7");
+            assert!(frag_count >= 2, "expected >1 MiB response to be fragmented");
+            let decoded: Value = serde_json::from_slice(&response_bytes).expect("decode resp");
+            assert_eq!(decoded["id"], 99);
+            assert_eq!(
+                decoded["result"]["blob"].as_str(),
+                Some(expected_blob.as_str())
+            );
+        });
+
+        let handler: RelayRpcHandler = Arc::new(move |method, params| {
+            assert_eq!(method, "session/bigRead");
+            assert_eq!(params["note"], "fragmented-input-ok");
+            Ok(json!({ "blob": blob_for_handler }))
+        });
+        let mut config =
+            RelayPumpConfig::new(format!("http://127.0.0.1:{port}"), "dev_rpc_1", "m1");
+        config.initial_token = Some(RedactedToken::new("tok_rpc_123456789012345"));
+        let (_ktx, krx) = smol::channel::unbounded();
+        let (handle, rx) = RelayWsPump::start(config, handler, krx);
+
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Connected
+        );
+        assert!(matches!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Paired { .. }
+        ));
+        server.join().expect("server");
+        handle.stop();
+        assert!(!handle.is_running());
+    }
+
+    #[test]
+    fn pump_streams_outbound_kernel_events_with_epoch_and_monotonic_seq() {
+        let (listener, port) = test_bind_loopback();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("read timeout");
+            test_accept_ws_handshake(&mut stream);
+            let _ = test_read_ws_json(&mut stream);
+            test_write_ws_text(
+                &mut stream,
+                &json!({
+                    "type": "auth_ack",
+                    "device_sid": "dev_ev_1",
+                    "terminal_sid": "term_ev_1",
+                    "pair_status": "matched",
+                })
+                .to_string(),
+            );
+
+            let mut reassembler = Ws2Reassembler::default();
+            let mut seen = Vec::new();
+            while seen.len() < 2 {
+                let msg = test_read_ws_json(&mut stream);
+                if msg.get("type").and_then(Value::as_str) != Some("data") {
+                    continue;
+                }
+                let raw = serde_json::to_vec(&msg).expect("raw");
+                let frag = parse_ws2_fragment_json(&raw).expect("frag");
+                if let Some(bytes) = reassembler.push(frag, 1_000).expect("push") {
+                    let inbound = parse_ws2_inbound_json(&bytes).expect("parse event envelope");
+                    match inbound {
+                        Ws2InboundFrame::Event {
+                            profile,
+                            log_epoch,
+                            seq,
+                            kind,
+                            payload,
+                            ..
+                        } => {
+                            assert_eq!(profile, RelayLinkSemantics::WebRemoteReplayable);
+                            assert_eq!(log_epoch, "ep_live_99");
+                            seen.push((seq, kind, payload));
+                        }
+                        other => panic!("expected Event envelope, got {other:?}"),
+                    }
+                }
+            }
+            assert_eq!(seen[0].0, 1);
+            assert_eq!(seen[0].1, "kernel.frame");
+            assert_eq!(seen[0].2["delta"], "hi");
+            assert_eq!(seen[1].0, 2);
+            assert_eq!(seen[1].1, "kernel.storage");
+            assert_eq!(seen[1].2["phase"], "ready");
+        });
+
+        let mut config = RelayPumpConfig::new(format!("http://127.0.0.1:{port}"), "dev_ev_1", "m1");
+        config.log_epoch = "ep_live_99".to_owned();
+        config.initial_token = Some(RedactedToken::new("tok_ev_1234567890123456"));
+        let (ktx, krx) = smol::channel::unbounded();
+        let (handle, rx) = RelayWsPump::start(config, test_noop_rpc(), krx);
+
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Connected
+        );
+        assert!(matches!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Paired { .. }
+        ));
+        ktx.send_blocking(json!({ "kind": "kernel.frame", "payload": { "delta": "hi" } }))
+            .expect("send event 1");
+        ktx.send_blocking(json!({ "kind": "kernel.storage", "payload": { "phase": "ready" } }))
+            .expect("send event 2");
+
+        server.join().expect("server");
+        handle.stop();
+        assert!(!handle.is_running());
+    }
+
+    #[test]
+    fn pump_honors_kicked_single_retry_cooldown_then_stops() {
+        let (listener, port) = test_bind_loopback();
+        let server = thread::spawn(move || {
+            for conn_idx in 0..2 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .expect("read timeout");
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 1024];
+                let head = loop {
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break String::from_utf8_lossy(&buf[..pos]).into_owned();
+                    }
+                    let n = stream.read(&mut tmp).expect("read req");
+                    assert!(n > 0);
+                    buf.extend_from_slice(&tmp[..n]);
+                };
+                if head.starts_with("POST /api/v1/remote/token ") {
+                    let body = r#"{"code":0,"msg":"ok","data":{"token":"tok_kicked_second_12345","expires_in":60}}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(resp.as_bytes()).expect("write token");
+                    stream.flush().expect("flush token");
+                    // Accept the subsequent WS upgrade for the retry.
+                    let (mut ws_stream, _) = listener.accept().expect("accept retry ws");
+                    ws_stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .expect("read timeout");
+                    test_accept_ws_handshake(&mut ws_stream);
+                    let _ = test_read_ws_json(&mut ws_stream);
+                    test_write_ws_text(
+                        &mut ws_stream,
+                        &json!({ "type": "error", "code": "KICKED", "message": "replaced again" })
+                            .to_string(),
+                    );
+                    return;
+                }
+                assert_eq!(conn_idx, 0);
+                // First connection is directly upgraded using initial_token.
+                let key = head
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.trim()
+                            .eq_ignore_ascii_case("sec-websocket-key")
+                            .then(|| value.trim().to_owned())
+                    })
+                    .expect("missing key");
+                let combined = format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+                let accept =
+                    BASE64_STANDARD.encode(digest(&SHA1_FOR_LEGACY_USE_ONLY, combined.as_bytes()));
+                let resp = format!(
+                    "HTTP/1.1 101 Switching Protocols\r\n\
+Upgrade: websocket\r\n\
+Connection: Upgrade\r\n\
+Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                );
+                stream.write_all(resp.as_bytes()).expect("write 101");
+                stream.flush().expect("flush 101");
+                let _ = test_read_ws_json(&mut stream);
+                test_write_ws_text(
+                    &mut stream,
+                    &json!({ "type": "error", "code": "KICKED", "message": "replaced once" })
+                        .to_string(),
+                );
+            }
+        });
+
+        let mut config =
+            RelayPumpConfig::new(format!("http://127.0.0.1:{port}"), "dev_kick_1", "m1");
+        config.jwt = Some(RedactedToken::new("jwt_kicked_secret_value"));
+        config.initial_token = Some(RedactedToken::new("tok_kicked_first_123456"));
+        config.kicked_retry_override = Some(Duration::from_millis(20));
+        let (_ktx, krx) = smol::channel::unbounded();
+        let (handle, rx) = RelayWsPump::start(config, test_noop_rpc(), krx);
+
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Connected
+        );
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Kicked {
+                retry_after_ms: Some(20)
+            }
+        );
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Connected
+        );
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Kicked {
+                retry_after_ms: None
+            }
+        );
+        server.join().expect("server");
+        handle.stop();
+        assert!(!handle.is_running());
+    }
+
+    #[test]
+    fn pump_stops_immediately_on_http_401_and_redacts_token() {
+        let (listener, port) = test_bind_loopback();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = Arc::clone(&hits);
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            hits_srv.fetch_add(1, Ordering::AcqRel);
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let resp =
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream.write_all(resp.as_bytes()).expect("write 401");
+            stream.flush().expect("flush 401");
+        });
+
+        let secret = "tok_401_must_not_leak_99";
+        let mut config = RelayPumpConfig::new(format!("http://127.0.0.1:{port}"), "dev_401", "m1");
+        config.initial_token = Some(RedactedToken::new(secret));
+        let (_ktx, krx) = smol::channel::unbounded();
+        let (handle, rx) = RelayWsPump::start(config, test_noop_rpc(), krx);
+
+        match test_recv_event_timeout(&rx, Duration::from_secs(5)) {
+            RelayPumpEvent::AuthRequired(msg) => {
+                assert!(msg.contains("401"), "expected 401 mention: {msg}");
+                assert!(!msg.contains(secret), "secret leaked in error: {msg}");
+            }
+            other => panic!("expected AuthRequired, got {other:?}"),
+        }
+        server.join().expect("server");
+        handle.stop();
+        assert!(!handle.is_running());
+        assert_eq!(hits.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn pump_handle_stop_terminates_cleanly() {
+        let (listener, port) = test_bind_loopback();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("read timeout");
+            test_accept_ws_handshake(&mut stream);
+            let _ = test_read_ws_json(&mut stream);
+            test_write_ws_text(
+                &mut stream,
+                &json!({
+                    "type": "auth_ack",
+                    "device_sid": "dev_stop_1",
+                    "pair_status": "waiting",
+                })
+                .to_string(),
+            );
+            // Expect close frame from client when stop() is called.
+            let frame = test_read_ws_frame(&mut stream);
+            assert!(matches!(frame, Some((0x8, _)) | None));
+        });
+
+        let mut config =
+            RelayPumpConfig::new(format!("http://127.0.0.1:{port}"), "dev_stop_1", "m1");
+        config.initial_token = Some(RedactedToken::new("tok_stop_12345678901234"));
+        let (_ktx, krx) = smol::channel::unbounded();
+        let (handle, rx) = RelayWsPump::start(config, test_noop_rpc(), krx);
+        assert!(handle.is_running());
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Connected
+        );
+        handle.stop();
+        assert!(!handle.is_running());
+        assert_eq!(
+            test_recv_event_timeout(&rx, Duration::from_secs(5)),
+            RelayPumpEvent::Disconnected
+        );
+        server.join().expect("server");
     }
 }

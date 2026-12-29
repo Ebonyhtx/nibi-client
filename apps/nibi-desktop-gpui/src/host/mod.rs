@@ -18,8 +18,12 @@ use smol::channel::Receiver;
 
 use crate::app_control::AppControlDispatcher;
 use crate::host::bus::EventBus;
+use crate::http::ReqwestTransport;
 use crate::kernel::{KernelClient, KernelEvent};
 use crate::paths::ShellPaths;
+use crate::remote_workspace::{
+    RemoteProfile, RemoteTransportKind, redact_remote_text, resolve_profile_bearer_token,
+};
 
 /// Host 向窗口层发布的事件。`generation` 与窗口的 `kernel_generation` 对齐，
 /// 旧内核进程的迟到事件会被窗口层丢弃。
@@ -32,6 +36,7 @@ pub enum HostEvent {
 pub struct Host {
     paths: Option<ShellPaths>,
     workspace: PathBuf,
+    remote_profile: Option<RemoteProfile>,
     kernel: Option<Arc<KernelClient>>,
     events: EventBus<HostEvent>,
     app_control: Option<Arc<dyn AppControlDispatcher>>,
@@ -47,6 +52,7 @@ impl Host {
         Self {
             paths,
             workspace,
+            remote_profile: None,
             kernel: None,
             events: EventBus::new(),
             app_control: None,
@@ -66,6 +72,16 @@ impl Host {
 
     pub fn automation_service(&self) -> Option<&Arc<crate::automation::AutomationService>> {
         self.automation.as_ref()
+    }
+
+    /// 设置当前窗口绑定的远程工作区档案（`None` 表示本地工作区）。
+    pub fn set_remote_profile(&mut self, profile: Option<RemoteProfile>) {
+        self.remote_profile = profile;
+    }
+
+    #[allow(dead_code, reason = "Host 门面访问器：供远端诊断与测试使用")]
+    pub fn remote_profile(&self) -> Option<&RemoteProfile> {
+        self.remote_profile.as_ref()
     }
 
     #[allow(dead_code, reason = "Host 门面访问器：供后续 Host 模块与测试使用")]
@@ -93,7 +109,8 @@ impl Host {
         self.events.subscribe()
     }
 
-    /// 替换当前内核进程并把它的出站事件转发到事件总线。
+    /// 替换当前内核传输（本地 `nibi-rs` / 远端 SSH·WSL·Docker stdio / Source Server）
+    /// 并把出站事件按 `generation` 转发到事件总线；远端失败严禁静默回落到本地。
     pub fn spawn_kernel(&mut self, generation: u64) -> Result<Arc<KernelClient>, String> {
         self.shutdown_kernel();
         let router = std::sync::Arc::new(
@@ -102,7 +119,29 @@ impl Host {
                 self.automation.clone(),
             ),
         );
-        let client = KernelClient::spawn_with_dispatcher_and_router(&self.workspace, router)?;
+        let client = if let Some(profile) = self.remote_profile.clone() {
+            match profile.kind {
+                RemoteTransportKind::SourceServer => {
+                    let bearer_token = resolve_profile_bearer_token(&profile)
+                        .map_err(|error| redact_remote_text(&error))?;
+                    KernelClient::connect_source_server(
+                        &profile,
+                        bearer_token,
+                        Arc::new(ReqwestTransport),
+                        router,
+                    )
+                    .map_err(|error| redact_remote_text(&error))?
+                }
+                RemoteTransportKind::Ssh
+                | RemoteTransportKind::Wsl
+                | RemoteTransportKind::Docker => {
+                    KernelClient::spawn_remote_process(&profile, router)
+                        .map_err(|error| redact_remote_text(&error))?
+                }
+            }
+        } else {
+            KernelClient::spawn_with_dispatcher_and_router(&self.workspace, router)?
+        };
         let kernel_events = client.events();
         let bus = self.events.clone();
         let forwarder = thread::Builder::new()
@@ -126,7 +165,7 @@ impl Host {
         }
     }
 
-    /// 退出路径：关闭内核 stdin 等它自行退出，超时后强杀。
+    /// 退出路径：关闭内核 stdin 等它自行退出，超时后强杀（SourceServer 关闭 WS 连接）。
     pub fn shutdown_kernel_gracefully(&mut self, grace: Duration) {
         if let Some(kernel) = self.kernel.take() {
             kernel.shutdown_gracefully(grace);
@@ -138,6 +177,7 @@ impl Host {
 mod tests {
     use super::*;
     use crate::paths::PathEnv;
+    use crate::remote_workspace::{DESKTOP_LINK_PROFILE, RemoteConnectionStatus};
 
     #[test]
     fn host_tracks_workspace_and_paths() {
@@ -152,10 +192,43 @@ mod tests {
         let mut host = Host::with_paths(Some(paths.clone()), PathBuf::from("/ws/one"));
         assert_eq!(host.workspace(), Path::new("/ws/one"));
         assert_eq!(host.paths(), Some(&paths));
+        assert!(host.remote_profile().is_none());
         assert!(host.kernel().is_none());
 
         host.set_workspace(PathBuf::from("/ws/two"));
         assert_eq!(host.workspace(), Path::new("/ws/two"));
+    }
+
+    #[test]
+    fn host_remote_profile_fails_closed_without_local_fallback() {
+        let mut host = Host::with_paths(None, PathBuf::from("/ws/local"));
+        let bad_profile = RemoteProfile {
+            id: "bad-ss".to_owned(),
+            label: "Bad SS".to_owned(),
+            kind: RemoteTransportKind::SourceServer,
+            host: "file:///tmp/not-a-server".to_owned(),
+            port: None,
+            user: None,
+            remote_path: "/srv/app".to_owned(),
+            auth_ref_key: None,
+            tls_enabled: false,
+            last_connected_at_ms: None,
+            status: RemoteConnectionStatus::Disconnected,
+            last_error: None,
+            last_server_version: None,
+            last_min_compatible_version: None,
+            lifecycle_control_supported: false,
+            host_fingerprint: None,
+            link_profile: DESKTOP_LINK_PROFILE.to_owned(),
+            remote_session_id: None,
+        };
+        host.set_remote_profile(Some(bad_profile));
+        assert_eq!(host.remote_profile().map(|p| p.id.as_str()), Some("bad-ss"));
+        assert!(host.spawn_kernel(1).is_err());
+        assert!(host.kernel().is_none());
+
+        host.set_remote_profile(None);
+        assert!(host.remote_profile().is_none());
     }
 
     #[test]

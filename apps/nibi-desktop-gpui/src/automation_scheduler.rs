@@ -9,7 +9,7 @@
 //!   `botDeliveryTarget` 与 `toolDisallowlist: [CronCreate, CronUpdate, CronDelete]`。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -20,6 +20,8 @@ use crate::automation::service::{AutomationRun, AutomationService, ClaimedManual
 use crate::automation::{
     AutomationRecord, compute_automation_next_run_at, is_one_shot_automation, schedule_run_id,
 };
+use crate::bots::BotCredentialResolver;
+use crate::http::HttpTransport;
 use crate::kernel::{KernelClient, SendTextExtras};
 
 pub const POLL_INTERVAL_MS: u64 = 20_000;
@@ -50,6 +52,9 @@ struct SchedulerInner {
     kernel_slot: Mutex<Option<Arc<KernelClient>>>,
     control: (Mutex<ControlState>, Condvar),
     in_flight: Mutex<HashMap<String, InFlight>>,
+    http_transport: Arc<dyn HttpTransport>,
+    bot_config_dir: PathBuf,
+    bot_credential_resolver: BotCredentialResolver,
 }
 
 impl SchedulerInner {
@@ -265,6 +270,15 @@ impl SchedulerInner {
                         ),
                     );
                 }
+                self.deliver_bot_target_guarded(
+                    &automation.automation_id,
+                    &workspace_key,
+                    &automation.title,
+                    &format!("定时任务已派发（run={run_id}，session={session_id}）。"),
+                    true,
+                    &format!("{run_id}:dispatched"),
+                    now,
+                );
             }
             Err(error) => {
                 if let Err(write_error) = self.service.mark_run_dispatch(
@@ -310,6 +324,16 @@ impl SchedulerInner {
                         automation.automation_id
                     ),
                 );
+                let brief = crate::bots::truncate_utf8_chars(&error, 500);
+                self.deliver_bot_target_guarded(
+                    &automation.automation_id,
+                    &workspace_key,
+                    &automation.title,
+                    &format!("定时任务派发失败（run={run_id}）：{brief}"),
+                    false,
+                    &format!("{run_id}:dispatch-failed"),
+                    now,
+                );
             }
         }
     }
@@ -318,6 +342,7 @@ impl SchedulerInner {
         let run_id = claimed.run.run_id.clone();
         let automation_id = claimed.automation.automation_id.clone();
         let workspace_key = claimed.automation.workspace_key.clone();
+        let title = claimed.automation.title.clone();
         self.add_in_flight(
             &run_id,
             InFlight {
@@ -333,14 +358,22 @@ impl SchedulerInner {
             return;
         }
         self.remove_in_flight(&run_id);
+        let now = self.service.now();
         match result {
             Ok(session_id) => {
-                let _ = self.service.mark_manual_run_dispatched(
-                    &run_id,
-                    Some(&session_id),
-                    self.service.now(),
-                );
+                let _ = self
+                    .service
+                    .mark_manual_run_dispatched(&run_id, Some(&session_id), now);
                 let _ = self.service.mark_run_outcome(&run_id, "running", None);
+                self.deliver_bot_target_guarded(
+                    &automation_id,
+                    &workspace_key,
+                    &title,
+                    &format!("立即运行已派发（run={run_id}，session={session_id}）。"),
+                    true,
+                    &format!("{run_id}:dispatched"),
+                    now,
+                );
             }
             Err(error) => {
                 let _ = self.service.mark_run_dispatch(
@@ -356,7 +389,72 @@ impl SchedulerInner {
                     "automation",
                     &format!("立即运行派发失败 automation={automation_id} run={run_id}：{error}"),
                 );
+                let brief = crate::bots::truncate_utf8_chars(&error, 500);
+                self.deliver_bot_target_guarded(
+                    &automation_id,
+                    &workspace_key,
+                    &title,
+                    &format!("立即运行派发失败（run={run_id}）：{brief}"),
+                    false,
+                    &format!("{run_id}:dispatch-failed"),
+                    now,
+                );
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_bot_target_guarded(
+        &self,
+        automation_id: &str,
+        workspace_key: &str,
+        title: &str,
+        summary: &str,
+        succeeded: bool,
+        run_id: &str,
+        now_ms: i64,
+    ) {
+        let target = match self
+            .service
+            .get_bot_delivery_target(automation_id, Some(workspace_key))
+        {
+            Ok(Some(target)) => target,
+            Ok(None) => return,
+            Err(error) => {
+                crate::logging::warn(
+                    "automation",
+                    &format!(
+                        "读取 Bot 投递目标失败 automation={automation_id} run={run_id}：{error}"
+                    ),
+                );
+                return;
+            }
+        };
+        match crate::bots::deliver_automation_bot_target(
+            &self.bot_config_dir,
+            self.http_transport.as_ref(),
+            &self.bot_credential_resolver,
+            &target,
+            title,
+            summary,
+            succeeded,
+            run_id,
+            now_ms,
+        ) {
+            Ok(outcome) => crate::logging::info(
+                "automation",
+                &format!(
+                    "Bot 投递成功 automation={automation_id} run={run_id} status={} profile={}",
+                    outcome.status, outcome.link_profile
+                ),
+            ),
+            Err(error) => crate::logging::warn(
+                "automation",
+                &format!(
+                    "Bot 投递失败 automation={automation_id} run={run_id}：{}",
+                    error.message
+                ),
+            ),
         }
     }
 }
@@ -368,11 +466,32 @@ pub struct AutomationScheduler {
 
 impl AutomationScheduler {
     pub fn start(service: Arc<AutomationService>) -> Arc<Self> {
+        let bot_config_dir = crate::paths::ShellPaths::resolve()
+            .map(|p| p.config_dir().to_path_buf())
+            .unwrap_or_default();
+        Self::start_with_bot_delivery(
+            service,
+            Arc::new(crate::http::CurlTransport),
+            bot_config_dir,
+            crate::bots::default_bot_credential_resolver(),
+        )
+    }
+
+    /// 显式注入 HTTP 传输、Bot 配置目录与凭据解析器（供宿主装配或测试 mock）。
+    pub fn start_with_bot_delivery(
+        service: Arc<AutomationService>,
+        http_transport: Arc<dyn HttpTransport>,
+        bot_config_dir: PathBuf,
+        bot_credential_resolver: BotCredentialResolver,
+    ) -> Arc<Self> {
         let inner = Arc::new(SchedulerInner {
             service,
             kernel_slot: Mutex::new(None),
             control: (Mutex::new(ControlState::default()), Condvar::new()),
             in_flight: Mutex::new(HashMap::new()),
+            http_transport,
+            bot_config_dir,
+            bot_credential_resolver,
         });
         let thread_inner = inner.clone();
         let handle = thread::Builder::new()
@@ -383,6 +502,29 @@ impl AutomationScheduler {
             inner,
             thread: Mutex::new(handle),
         })
+    }
+
+    /// 供会话终态回调通知 `botDeliveryTarget`；投递失败仅记录脱敏告警，不影响 SQLite 终态。
+    #[allow(clippy::too_many_arguments)]
+    pub fn notify_terminal_outcome(
+        &self,
+        automation_id: &str,
+        workspace_key: &str,
+        title: &str,
+        summary: &str,
+        succeeded: bool,
+        run_id: &str,
+    ) {
+        let now = self.inner.service.now();
+        self.inner.deliver_bot_target_guarded(
+            automation_id,
+            workspace_key,
+            title,
+            summary,
+            succeeded,
+            run_id,
+            now,
+        );
     }
 
     /// 更新当前内核连接；内核就绪后立即 wake 一次，及时派发到期任务。
@@ -441,6 +583,7 @@ impl AutomationScheduler {
         let run_id = claimed.run.run_id.clone();
         let automation_id = claimed.automation.automation_id.clone();
         let workspace_key = claimed.automation.workspace_key.clone();
+        let title = claimed.automation.title.clone();
         self.inner.add_in_flight(
             &run_id,
             InFlight {
@@ -483,6 +626,31 @@ impl AutomationScheduler {
                         &format!("标记立即运行 running 失败 run={run_id}：{error}"),
                     );
                 }
+                if self
+                    .inner
+                    .service
+                    .get_bot_delivery_target(&automation_id, Some(&workspace_key))
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    let inner = self.inner.clone();
+                    let delivery_run_id = format!("{run_id}:dispatched");
+                    let summary = format!("立即运行已派发（run={run_id}，session={session_id}）。");
+                    let _ = thread::Builder::new()
+                        .name("nibi-automation-bot-delivery".to_owned())
+                        .spawn(move || {
+                            inner.deliver_bot_target_guarded(
+                                &automation_id,
+                                &workspace_key,
+                                &title,
+                                &summary,
+                                true,
+                                &delivery_run_id,
+                                now,
+                            );
+                        });
+                }
                 Ok(RunNowOutcome::Queued(session_id))
             }
             Err(error) => {
@@ -496,6 +664,32 @@ impl AutomationScheduler {
                     .inner
                     .service
                     .release_manual_claim(&automation_id, &workspace_key);
+                if self
+                    .inner
+                    .service
+                    .get_bot_delivery_target(&automation_id, Some(&workspace_key))
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    let inner = self.inner.clone();
+                    let delivery_run_id = format!("{run_id}:dispatch-failed");
+                    let brief = crate::bots::truncate_utf8_chars(&error, 500);
+                    let summary = format!("立即运行派发失败（run={run_id}）：{brief}");
+                    let _ = thread::Builder::new()
+                        .name("nibi-automation-bot-delivery".to_owned())
+                        .spawn(move || {
+                            inner.deliver_bot_target_guarded(
+                                &automation_id,
+                                &workspace_key,
+                                &title,
+                                &summary,
+                                false,
+                                &delivery_run_id,
+                                now,
+                            );
+                        });
+                }
                 Err(error)
             }
         }
@@ -692,5 +886,303 @@ mod tests {
         assert_eq!(outcome_from_session_phase("running"), None);
         assert_eq!(error_from_session_phase("error"), Some("会话运行失败"));
         assert_eq!(error_from_session_phase("completedSuccess"), None);
+    }
+
+    struct NoRedirectMockTransport {
+        requests: Arc<Mutex<Vec<crate::http::HttpRequest>>>,
+        response: Result<crate::http::HttpResponse, String>,
+    }
+
+    impl HttpTransport for NoRedirectMockTransport {
+        fn execute(
+            &self,
+            _request: &crate::http::HttpRequest,
+        ) -> Result<crate::http::HttpResponse, String> {
+            panic!("Automation Bot delivery MUST call execute_no_redirect");
+        }
+
+        fn execute_no_redirect(
+            &self,
+            request: &crate::http::HttpRequest,
+        ) -> Result<crate::http::HttpResponse, String> {
+            self.requests.lock().unwrap().push(request.clone());
+            self.response.clone()
+        }
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "nibi-gpui-auto-sched-{label}-{}-{nanos}",
+            std::process::id()
+        ))
+    }
+
+    fn write_feishu_webhook_channel(config_dir: &Path) {
+        let channel = crate::bots::BotChannelConfig {
+            id: "fs-auto".to_owned(),
+            name: "Automation Feishu".to_owned(),
+            kind: crate::bots::BotChannelKind::FeishuLark,
+            enabled: true,
+            region: crate::bots::FeishuRegion::Feishu,
+            app_id: None,
+            default_chat_id: Some("oc_auto".to_owned()),
+            webhook_url: Some("http://127.0.0.1:18082/hook?token=AUTO_URL_SECRET".to_owned()),
+            auth_header_name: None,
+            credential_ref: None,
+            signing_secret_ref: Some(crate::bots::build_bot_signing_secret_ref("fs-auto")),
+            secret_hint: Some(crate::bots::mask_secret("AUTO_SIGN_SECRET")),
+            allow_group_threads: true,
+            allow_loopback_http: true,
+            updated_at_ms: 1_760_000_000_000,
+        };
+        crate::bots::save_bot_channels(config_dir, &[channel]).expect("save bot channel");
+    }
+
+    fn test_resolver() -> BotCredentialResolver {
+        Arc::new(|cred_ref| {
+            (cred_ref == "bot:fs-auto:webhook-secret").then(|| "AUTO_SIGN_SECRET".to_owned())
+        })
+    }
+
+    #[test]
+    fn terminal_outcome_skips_when_unbound_and_survives_http_error() {
+        let dir = temp_dir("terminal");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        write_feishu_webhook_channel(&dir);
+        let service = Arc::new(
+            AutomationService::open(&dir.join("tasks-index.sqlite")).expect("open sqlite"),
+        );
+
+        let unbound = service
+            .create(crate::automation::AutomationCreateParams {
+                title: "NoBot".to_owned(),
+                cron_expr: "0 9 * * *".to_owned(),
+                relative_delay_minutes: Some(60),
+                prompt: "ping".to_owned(),
+                workspace_path: dir.to_string_lossy().into_owned(),
+                ..Default::default()
+            })
+            .expect("create unbound");
+        let bound = service
+            .create(crate::automation::AutomationCreateParams {
+                title: "WithBot".to_owned(),
+                cron_expr: "0 9 * * *".to_owned(),
+                relative_delay_minutes: Some(60),
+                prompt: "report".to_owned(),
+                workspace_path: dir.to_string_lossy().into_owned(),
+                bot_delivery_target: Some(json!({
+                    "provider": "feishu",
+                    "botId": "fs-auto",
+                    "providerUserId": "ou_owner",
+                    "chatType": "private"
+                })),
+                ..Default::default()
+            })
+            .expect("create bound");
+        service
+            .upsert_run_claimed(
+                "run-term-1",
+                &bound.automation_id,
+                &bound.workspace_key,
+                bound.next_run_at,
+                "schedule",
+                None,
+            )
+            .expect("insert run");
+        service
+            .mark_run_outcome("run-term-1", "succeeded", None)
+            .expect("mark succeeded");
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transport = Arc::new(NoRedirectMockTransport {
+            requests: requests.clone(),
+            response: Ok(crate::http::HttpResponse {
+                status: 500,
+                headers: Vec::new(),
+                body: b"server error".to_vec(),
+            }),
+        });
+        let scheduler = AutomationScheduler::start_with_bot_delivery(
+            service.clone(),
+            transport,
+            dir.clone(),
+            test_resolver(),
+        );
+
+        // 未绑定 botDeliveryTarget 不发起任何出站请求
+        scheduler.notify_terminal_outcome(
+            &unbound.automation_id,
+            &unbound.workspace_key,
+            "NoBot",
+            "done",
+            true,
+            "run-unbound",
+        );
+        assert!(requests.lock().unwrap().is_empty());
+
+        // HTTP 500 不篡改 SQLite 中已落库的 run outcome
+        scheduler.notify_terminal_outcome(
+            &bound.automation_id,
+            &bound.workspace_key,
+            "WithBot",
+            "日报完成",
+            true,
+            "run-term-1",
+        );
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        let run = service.get_run("run-term-1").unwrap().unwrap();
+        assert_eq!(run.outcome.as_deref(), Some("succeeded"));
+        assert_eq!(run.error, None);
+
+        scheduler.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scheduled_automation_delivers_bot_card_and_survives_delivery_failure() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = temp_dir("scheduled");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        write_feishu_webhook_channel(&dir);
+
+        let fake_kernel = dir.join("fake-kernel.sh");
+        let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+  if [ -n "$id" ]; then
+    printf '{"id":%s,"result":{"status":"accepted","result":{"sessionId":"s-auto-1"}}}\n' "$id"
+  fi
+done
+"#;
+        std::fs::write(&fake_kernel, script).expect("write fake kernel");
+        std::fs::set_permissions(&fake_kernel, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake kernel");
+
+        let kernel =
+            KernelClient::spawn_with_binary(&fake_kernel, &dir).expect("spawn fake kernel");
+        let service = Arc::new(
+            AutomationService::open(&dir.join("tasks-index.sqlite")).expect("open sqlite"),
+        );
+
+        let ok_auto = service
+            .create(crate::automation::AutomationCreateParams {
+                title: "Daily Digest".to_owned(),
+                cron_expr: "0 9 * * *".to_owned(),
+                relative_delay_minutes: Some(60),
+                prompt: "生成日报".to_owned(),
+                model_selection: Some(json!({
+                    "providerId": "nibi-agent",
+                    "modelId": "GLM-5.4",
+                    "options": {"reasoningLevel": "high"}
+                })),
+                workspace_path: dir.to_string_lossy().into_owned(),
+                bot_delivery_target: Some(json!({
+                    "provider": "feishu",
+                    "botId": "fs-auto",
+                    "providerUserId": "oc_team",
+                    "chatType": "group",
+                    "threadId": "om_thread_1"
+                })),
+                ..Default::default()
+            })
+            .expect("create ok automation");
+        let due_at = ok_auto.next_run_at.expect("next_run_at") + 1_000;
+
+        let ok_requests = Arc::new(Mutex::new(Vec::new()));
+        let ok_scheduler = AutomationScheduler::start_with_bot_delivery(
+            service.clone(),
+            Arc::new(NoRedirectMockTransport {
+                requests: ok_requests.clone(),
+                response: Ok(crate::http::HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: br#"{"code":0,"data":{"message_id":"om_auto_1"}}"#.to_vec(),
+                }),
+            }),
+            dir.clone(),
+            test_resolver(),
+        );
+        ok_scheduler.set_kernel(Some(kernel.clone()));
+        ok_scheduler.tick_once(due_at).expect("tick ok");
+
+        let sent = ok_requests.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        let payload: Value = serde_json::from_slice(sent[0].body.as_deref().unwrap()).unwrap();
+        assert_eq!(payload["msg_type"], "interactive");
+        assert_eq!(
+            payload["card"]["header"]["title"]["content"],
+            "Daily Digest"
+        );
+        assert!(payload.get("sign").is_some());
+        drop(sent);
+
+        let ok_run_id = schedule_run_id(&ok_auto.automation_id, ok_auto.next_run_at.unwrap());
+        let ok_run = service.get_run(&ok_run_id).unwrap().expect("ok run");
+        assert_eq!(ok_run.dispatch_status, "dispatched");
+        assert_eq!(ok_run.session_id.as_deref(), Some("s-auto-1"));
+        ok_scheduler.dispose();
+
+        // 投递返回 302 失败时，SQLite run 仍保持 dispatched，不被破坏
+        let fail_auto = service
+            .create(crate::automation::AutomationCreateParams {
+                title: "Redirect Fail Digest".to_owned(),
+                cron_expr: "0 9 * * *".to_owned(),
+                relative_delay_minutes: Some(60),
+                prompt: "生成周报".to_owned(),
+                model_selection: Some(json!({
+                    "providerId": "nibi-agent",
+                    "modelId": "GLM-5.4",
+                    "options": {"reasoningLevel": "high"}
+                })),
+                workspace_path: dir.to_string_lossy().into_owned(),
+                bot_delivery_target: Some(json!({
+                    "provider": "feishu",
+                    "botId": "fs-auto",
+                    "providerUserId": "ou_owner",
+                    "chatType": "private"
+                })),
+                ..Default::default()
+            })
+            .expect("create fail automation");
+        let fail_due_at = fail_auto.next_run_at.expect("next_run_at") + 1_000;
+        let fail_requests = Arc::new(Mutex::new(Vec::new()));
+        let fail_scheduler = AutomationScheduler::start_with_bot_delivery(
+            service.clone(),
+            Arc::new(NoRedirectMockTransport {
+                requests: fail_requests.clone(),
+                response: Ok(crate::http::HttpResponse {
+                    status: 302,
+                    headers: vec![("Location".to_owned(), "http://169.254.169.254/".to_owned())],
+                    body: Vec::new(),
+                }),
+            }),
+            dir.clone(),
+            test_resolver(),
+        );
+        fail_scheduler.set_kernel(Some(kernel.clone()));
+        fail_scheduler.tick_once(fail_due_at).expect("tick fail");
+
+        assert_eq!(fail_requests.lock().unwrap().len(), 1);
+        let fail_run_id = schedule_run_id(&fail_auto.automation_id, fail_auto.next_run_at.unwrap());
+        let fail_run = service.get_run(&fail_run_id).unwrap().expect("fail run");
+        assert_eq!(fail_run.dispatch_status, "dispatched");
+        assert_eq!(fail_run.session_id.as_deref(), Some("s-auto-1"));
+        assert_eq!(fail_run.error, None);
+        let fresh_auto = service
+            .get(&fail_auto.automation_id, None)
+            .unwrap()
+            .expect("automation");
+        assert_eq!(fresh_auto.run_count, 1);
+        assert_eq!(fresh_auto.dispatch_status, "dispatched");
+
+        fail_scheduler.dispose();
+        kernel.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

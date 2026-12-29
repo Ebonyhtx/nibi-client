@@ -290,7 +290,7 @@ impl NibiDesktopApp {
                 rows.push(
                     div()
                         .text_size(ui_px(12.))
-                        .child("正在预检永久删除…")
+                        .child(self.tr("modal.deletion.loading"))
                         .into_any_element(),
                 );
             }
@@ -313,7 +313,7 @@ impl NibiDesktopApp {
                     div()
                         .font_bold()
                         .text_size(ui_px(12.))
-                        .child(format!("永久删除预检 · {title}"))
+                        .child(self.trf("modal.deletion.heading", &[("title", &title)]))
                         .into_any_element(),
                 );
                 if let Some(label) = preview.blocked_label() {
@@ -321,7 +321,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(12.))
                             .text_color(rgb(palette.error))
-                            .child(format!("无法删除：{label}"))
+                            .child(self.trf("modal.deletion.blocked", &[("label", label)]))
                             .into_any_element(),
                     );
                 }
@@ -330,7 +330,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("上次删除未完成，将继续完成删除。")
+                            .child(self.tr("modal.deletion.incomplete"))
                             .into_any_element(),
                     );
                 }
@@ -339,19 +339,21 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("删除已完成。")
+                            .child(self.tr("modal.deletion.completed"))
                             .into_any_element(),
                     );
                 }
                 rows.push(
                     div()
                         .text_size(ui_px(12.))
-                        .child(format!(
-                            "会话 {} 个（含分支 {} 个）· 删除文件 {} 个 · 保留附件引用 {} 个",
-                            preview.session_ids.len(),
-                            preview.forks.len(),
-                            preview.deleted_files,
-                            preview.retained_artifacts.len()
+                        .child(self.trf(
+                            "modal.deletion.summary",
+                            &[
+                                ("sessions", &preview.session_ids.len().to_string()),
+                                ("forks", &preview.forks.len().to_string()),
+                                ("files", &preview.deleted_files.to_string()),
+                                ("retained", &preview.retained_artifacts.len().to_string()),
+                            ],
                         ))
                         .into_any_element(),
                 );
@@ -360,7 +362,10 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child(format!("分支 · {} · {}", fork.title, fork.session_id))
+                            .child(self.trf(
+                                "modal.deletion.fork_row",
+                                &[("title", &fork.title), ("id", &fork.session_id)],
+                            ))
                             .into_any_element(),
                     );
                 }
@@ -374,18 +379,26 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child(format!(
-                                "保留附件 · {}（引用方 {}）",
-                                if retained.file_name.is_empty() {
-                                    &retained.artifact_id
-                                } else {
-                                    &retained.file_name
-                                },
-                                if referrers.is_empty() {
-                                    "无".to_owned()
-                                } else {
-                                    referrers.join("、")
-                                }
+                            .child(self.trf(
+                                "modal.deletion.retained_row",
+                                &[
+                                    (
+                                        "name",
+                                        if retained.file_name.is_empty() {
+                                            &retained.artifact_id
+                                        } else {
+                                            &retained.file_name
+                                        },
+                                    ),
+                                    (
+                                        "referrers",
+                                        &if referrers.is_empty() {
+                                            self.tr("modal.common.none").to_owned()
+                                        } else {
+                                            referrers.join(", ")
+                                        },
+                                    ),
+                                ],
                             ))
                             .into_any_element(),
                     );
@@ -400,7 +413,7 @@ impl NibiDesktopApp {
                             Button::new("deletion-cancel")
                                 .secondary()
                                 .compact()
-                                .label("取消")
+                                .label(self.tr("common.cancel"))
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.clear_deletion_state();
@@ -411,7 +424,7 @@ impl NibiDesktopApp {
                             Button::new("deletion-refresh")
                                 .ghost()
                                 .compact()
-                                .label("重新预检")
+                                .label(self.tr("modal.deletion.recheck"))
                                 .disabled(busy || self.deletion_loading)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.preview_session_deletion(cx);
@@ -422,9 +435,9 @@ impl NibiDesktopApp {
                                 .secondary()
                                 .compact()
                                 .label(if busy {
-                                    "删除中…"
+                                    self.tr("topbar.menu.deleting")
                                 } else {
-                                    "确认永久删除"
+                                    self.tr("modal.deletion.confirm")
                                 })
                                 .disabled(!can_execute)
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -473,7 +486,10 @@ impl NibiDesktopApp {
                 div()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!("MCP 服务器 · {}", self.resources.mcp_servers.len()))
+                    .child(self.trf(
+                        "modal.resources.mcp_heading",
+                        &[("count", &self.resources.mcp_servers.len().to_string())],
+                    ))
                     .into_any_element(),
             );
             if self.resources.mcp_servers.is_empty() {
@@ -481,7 +497,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("当前工作区尚未发现 MCP 服务器。")
+                        .child(self.tr("modal.resources.mcp_empty"))
                         .into_any_element(),
                 );
             }
@@ -492,7 +508,7 @@ impl NibiDesktopApp {
                     _ => palette.ink_subtle,
                 };
                 let transport = if server.transport.is_empty() {
-                    "未知传输"
+                    self.tr("modal.resources.unknown_transport")
                 } else {
                     server.transport.as_str()
                 };
@@ -519,7 +535,13 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child(format!("{transport} · {} 个工具", server.tool_count)),
+                            .child(self.trf(
+                                "modal.resources.mcp_tools",
+                                &[
+                                    ("transport", transport),
+                                    ("count", &server.tool_count.to_string()),
+                                ],
+                            )),
                     );
                 if let Some(error) = &server.error {
                     row = row.child(
@@ -534,7 +556,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child(format!("失败类型：{kind}")),
+                            .child(self.trf("modal.resources.failure_kind", &[("kind", kind)])),
                     );
                 }
                 sections.push(row.into_any_element());
@@ -544,10 +566,15 @@ impl NibiDesktopApp {
                     .pt_1()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!(
-                        "插件 · {} / {}",
-                        self.resources.enabled_plugin_count(),
-                        self.resources.plugins.len()
+                    .child(self.trf(
+                        "modal.resources.plugins_heading",
+                        &[
+                            (
+                                "enabled",
+                                &self.resources.enabled_plugin_count().to_string(),
+                            ),
+                            ("total", &self.resources.plugins.len().to_string()),
+                        ],
                     ))
                     .into_any_element(),
             );
@@ -556,7 +583,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("当前工作区没有发现插件。")
+                        .child(self.tr("modal.resources.plugins_empty"))
                         .into_any_element(),
                 );
             }
@@ -565,9 +592,15 @@ impl NibiDesktopApp {
                 if !plugin.category.is_empty() {
                     meta.push(plugin.category.clone());
                 }
-                meta.push(format!("技能 {}", plugin.skill_names.len()));
+                meta.push(self.trf(
+                    "modal.resources.skill_count",
+                    &[("count", &plugin.skill_names.len().to_string())],
+                ));
                 meta.push(format!("MCP {}", plugin.mcp_servers.len()));
-                meta.push(format!("子代理 {}", plugin.subagent_names.len()));
+                meta.push(self.trf(
+                    "modal.resources.subagent_count",
+                    &[("count", &plugin.subagent_names.len().to_string())],
+                ));
                 let mut row = v_flex()
                     .gap_1()
                     .p_2()
@@ -589,9 +622,9 @@ impl NibiDesktopApp {
                                         palette.ink_subtle
                                     }))
                                     .child(if plugin.enabled {
-                                        "已启用"
+                                        self.tr("modal.common.enabled")
                                     } else {
-                                        "已停用"
+                                        self.tr("modal.common.disabled")
                                     }),
                             ),
                     )
@@ -613,7 +646,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.error))
-                            .child("存在同名插件冲突"),
+                            .child(self.tr("modal.resources.plugin_conflict")),
                     );
                 }
                 sections.push(row.into_any_element());
@@ -623,10 +656,12 @@ impl NibiDesktopApp {
                     .pt_1()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!(
-                        "技能 · {} / {}",
-                        self.resources.enabled_skill_count(),
-                        self.resources.skills.len()
+                    .child(self.trf(
+                        "modal.resources.skills_heading",
+                        &[
+                            ("enabled", &self.resources.enabled_skill_count().to_string()),
+                            ("total", &self.resources.skills.len().to_string()),
+                        ],
                     ))
                     .into_any_element(),
             );
@@ -635,14 +670,14 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("当前工作区没有发现技能。")
+                        .child(self.tr("modal.resources.skills_empty"))
                         .into_any_element(),
                 );
             }
             for skill in &self.resources.skills {
                 let mut meta = vec![skill.scope_label().to_owned()];
                 if let Some(plugin) = &skill.plugin_name {
-                    meta.push(format!("来自插件 {plugin}"));
+                    meta.push(self.trf("modal.resources.from_plugin", &[("plugin", plugin)]));
                 }
                 let mut row = v_flex()
                     .gap_1()
@@ -665,9 +700,9 @@ impl NibiDesktopApp {
                                         palette.ink_subtle
                                     }))
                                     .child(if skill.enabled {
-                                        "已启用"
+                                        self.tr("modal.common.enabled")
                                     } else {
-                                        "已停用"
+                                        self.tr("modal.common.disabled")
                                     }),
                             ),
                     )
@@ -694,16 +729,16 @@ impl NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(div().font_bold().child("插件与 MCP"))
+                            .child(div().font_bold().child(self.tr("modal.resources.title")))
                             .child(div().flex_1())
                             .child(
                                 Button::new("resource-refresh")
                                     .secondary()
                                     .compact()
                                     .label(if loading {
-                                        "读取中…"
+                                        self.tr("modal.common.reading_short")
                                     } else {
-                                        "刷新状态"
+                                        self.tr("modal.resources.refresh_status")
                                     })
                                     .disabled(loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -714,7 +749,7 @@ impl NibiDesktopApp {
                                 Button::new("resource-connect-mcp")
                                     .secondary()
                                     .compact()
-                                    .label("连接 MCP")
+                                    .label(self.tr("modal.resources.connect_mcp"))
                                     .disabled(loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_resources(true, cx);
@@ -724,7 +759,7 @@ impl NibiDesktopApp {
                                 Button::new("resource-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.resource_panel_open = false;
                                         cx.notify();
@@ -768,7 +803,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("正在读取用量…")
+                        .child(self.tr("modal.usage.loading"))
                         .into_any_element(),
                 );
             }
@@ -816,7 +851,7 @@ impl NibiDesktopApp {
                             .pt_1()
                             .font_bold()
                             .text_size(ui_px(12.))
-                            .child("模型")
+                            .child(self.tr("modal.usage.models"))
                             .into_any_element(),
                     );
                     let rows: Vec<AnyElement> = view
@@ -852,7 +887,7 @@ impl NibiDesktopApp {
                             .pt_1()
                             .font_bold()
                             .text_size(ui_px(12.))
-                            .child("工具")
+                            .child(self.tr("modal.usage.tools"))
                             .into_any_element(),
                     );
                     let rows: Vec<AnyElement> = view
@@ -895,13 +930,16 @@ impl NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(div().font_bold().child("用量"))
+                            .child(div().font_bold().child(self.tr("topbar.usage")))
                             .child(div().flex_1())
                             .child(
                                 Button::new("usage-cycle-range")
                                     .secondary()
                                     .compact()
-                                    .label(format!("范围：{}", self.usage_range.label()))
+                                    .label(self.trf(
+                                        "modal.common.scope_label",
+                                        &[("scope", self.usage_range.label())],
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cycle_usage_range(cx);
                                     })),
@@ -910,7 +948,7 @@ impl NibiDesktopApp {
                                 Button::new("usage-refresh")
                                     .secondary()
                                     .compact()
-                                    .label("刷新")
+                                    .label(self.tr("modal.common.refresh"))
                                     .disabled(loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_usage(cx);
@@ -920,7 +958,7 @@ impl NibiDesktopApp {
                                 Button::new("usage-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.usage_panel_open = false;
                                         cx.notify();
@@ -975,7 +1013,10 @@ impl NibiDesktopApp {
                 div()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!("已配置 Provider · {}", self.providers.len()))
+                    .child(self.trf(
+                        "modal.provider.configured_heading",
+                        &[("count", &self.providers.len().to_string())],
+                    ))
                     .into_any_element(),
             );
             if loading {
@@ -983,7 +1024,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("正在读取 Provider 列表…")
+                        .child(self.tr("modal.provider.loading"))
                         .into_any_element(),
                 );
             }
@@ -992,7 +1033,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("尚未配置 Provider，可从下方内置模板添加。")
+                        .child(self.tr("modal.provider.empty"))
                         .into_any_element(),
                 );
             }
@@ -1014,15 +1055,15 @@ impl NibiDesktopApp {
                 let meta = format!(
                     "{} · {} · {}",
                     if provider.enabled {
-                        "已启用"
+                        self.tr("modal.common.enabled")
                     } else {
-                        "已停用"
+                        self.tr("modal.common.disabled")
                     },
                     provider.key_label(),
                     provider.protocol_label()
                 );
                 let models_preview = if provider.models.is_empty() {
-                    "未配置模型".to_owned()
+                    self.tr("modal.provider.no_models").to_owned()
                 } else {
                     let joined = provider
                         .models
@@ -1032,7 +1073,13 @@ impl NibiDesktopApp {
                         .collect::<Vec<_>>()
                         .join(", ");
                     if provider.models.len() > 3 {
-                        format!("{joined} 等 {} 个模型", provider.models.len())
+                        self.trf(
+                            "modal.provider.more_models",
+                            &[
+                                ("joined", &joined),
+                                ("count", &provider.models.len().to_string()),
+                            ],
+                        )
                     } else {
                         joined
                     }
@@ -1079,7 +1126,7 @@ impl NibiDesktopApp {
                                             Button::new(format!("provider-use-{}", provider.id))
                                                 .ghost()
                                                 .compact()
-                                                .label("设为默认")
+                                                .label(self.tr("modal.provider.set_default"))
                                                 .disabled(busy)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.set_default_provider(use_id.clone(), cx);
@@ -1089,8 +1136,12 @@ impl NibiDesktopApp {
                                             Button::new(format!("provider-test-{}", provider.id))
                                                 .ghost()
                                                 .compact()
-                                                .label(if testing { "测试中…" } else { "测试" })
-                                                .tooltip("向该 Provider 的首个模型发送一次 1 token 探测请求")
+                                                .label(if testing {
+                                                    self.tr("modal.provider.testing")
+                                                } else {
+                                                    self.tr("modal.provider.test")
+                                                })
+                                                .tooltip(self.tr("modal.provider.test_tooltip"))
                                                 .disabled(busy || testing || !can_test)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     if let Some(model_id) = test_model.clone() {
@@ -1106,7 +1157,7 @@ impl NibiDesktopApp {
                                             Button::new(format!("provider-key-{}", provider.id))
                                                 .ghost()
                                                 .compact()
-                                                .label("更新密钥")
+                                                .label(self.tr("modal.provider.update_key"))
                                                 .disabled(busy)
                                                 .on_click(cx.listener(
                                                     move |this, _, window, cx| {
@@ -1123,9 +1174,9 @@ impl NibiDesktopApp {
                                                 .ghost()
                                                 .compact()
                                                 .label(if confirming {
-                                                    "确认删除"
+                                                    self.tr("modal.common.confirm_delete")
                                                 } else {
-                                                    "删除"
+                                                    self.tr("topbar.menu.delete")
                                                 })
                                                 .disabled(busy)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1145,12 +1196,16 @@ impl NibiDesktopApp {
                             .child(models_preview),
                     );
                 if let Some(template) = &provider.template {
-                    row = row.child(
-                        div()
-                            .text_size(ui_px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child(format!("模板：{template}")),
-                    );
+                    row =
+                        row.child(
+                            div()
+                                .text_size(ui_px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(self.trf(
+                                    "modal.provider.template_label",
+                                    &[("template", template)],
+                                )),
+                        );
                 }
                 sections.push(row.into_any_element());
             }
@@ -1159,7 +1214,7 @@ impl NibiDesktopApp {
                     .pt_1()
                     .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
-                    .child("API Key（仅经 stdin 传给 provider CLI，不进入命令行参数）")
+                    .child(self.tr("modal.provider.api_key_note"))
                     .into_any_element(),
             );
             sections.push(
@@ -1184,14 +1239,16 @@ impl NibiDesktopApp {
                     .find(|template| template.id == id)
             });
             if let Some(template) = selected_template {
-                let mut info = format!(
-                    "{} · {} · {} 个模型",
-                    template.id,
-                    template.protocol_label(),
-                    template.models.len()
+                let mut info = self.trf(
+                    "modal.provider.template_meta",
+                    &[
+                        ("id", &template.id),
+                        ("protocol", template.protocol_label()),
+                        ("count", &template.models.len().to_string()),
+                    ],
                 );
                 if let Some(url) = &template.api_key_url {
-                    info.push_str(&format!(" · 密钥页：{url}"));
+                    info.push_str(&self.trf("modal.provider.key_page", &[("url", url)]));
                 }
                 sections.push(
                     v_flex()
@@ -1206,11 +1263,10 @@ impl NibiDesktopApp {
                                 .items_center()
                                 .justify_between()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .font_bold()
-                                        .child(format!("已选模板：{}", template.name)),
-                                )
+                                .child(div().font_bold().child(self.trf(
+                                    "modal.provider.selected_template",
+                                    &[("name", &template.name)],
+                                )))
                                 .child(
                                     Button::new("provider-add-template")
                                         .primary()
@@ -1218,9 +1274,9 @@ impl NibiDesktopApp {
                                         .bg(rgb(palette.primary))
                                         .text_color(rgb(palette.primary_foreground))
                                         .label(if mutating {
-                                            "处理中…"
+                                            self.tr("modal.common.processing")
                                         } else {
-                                            "添加所选模板"
+                                            self.tr("modal.provider.add_template")
                                         })
                                         .disabled(busy)
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -1238,7 +1294,10 @@ impl NibiDesktopApp {
                             div()
                                 .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink))
-                                .child(format!("默认地址：{}", template.base_url)),
+                                .child(self.trf(
+                                    "modal.provider.default_url",
+                                    &[("url", &template.base_url)],
+                                )),
                         )
                         .into_any_element(),
                 );
@@ -1248,7 +1307,10 @@ impl NibiDesktopApp {
                     .pt_1()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!("内置模板 · {}", self.provider_templates.len()))
+                    .child(self.trf(
+                        "modal.provider.templates_heading",
+                        &[("count", &self.provider_templates.len().to_string())],
+                    ))
                     .into_any_element(),
             );
             for template in &self.provider_templates {
@@ -1273,10 +1335,12 @@ impl NibiDesktopApp {
                                     div()
                                         .text_size(ui_px(11.))
                                         .text_color(rgb(palette.ink_subtle))
-                                        .child(format!(
-                                            "{} · {} 个模型",
-                                            template.protocol_label(),
-                                            template.models.len()
+                                        .child(self.trf(
+                                            "modal.provider.template_models",
+                                            &[
+                                                ("id", template.protocol_label()),
+                                                ("count", &template.models.len().to_string()),
+                                            ],
                                         )),
                                 ),
                         )
@@ -1284,7 +1348,11 @@ impl NibiDesktopApp {
                             Button::new(format!("provider-template-{}", template.id))
                                 .ghost()
                                 .compact()
-                                .label(if selected_here { "已选" } else { "选择" })
+                                .label(if selected_here {
+                                    self.tr("modal.common.selected")
+                                } else {
+                                    self.tr("modal.common.select")
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_provider_template(select_id.clone(), cx);
                                 })),
@@ -1310,7 +1378,11 @@ impl NibiDesktopApp {
                                 Button::new("provider-refresh")
                                     .secondary()
                                     .compact()
-                                    .label(if loading { "读取中…" } else { "刷新" })
+                                    .label(if loading {
+                                        self.tr("modal.common.reading_short")
+                                    } else {
+                                        self.tr("modal.common.refresh")
+                                    })
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_providers(cx);
@@ -1320,7 +1392,7 @@ impl NibiDesktopApp {
                                 Button::new("provider-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.provider_panel_open = false;
                                         this.provider_confirm_remove = None;
@@ -1369,7 +1441,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("当前会话暂无上下文占用数据。")
+                        .child(self.tr("modal.context.empty"))
                         .into_any_element(),
                 );
             }
@@ -1399,7 +1471,11 @@ impl NibiDesktopApp {
                         .gap_2()
                         .items_center()
                         .justify_between()
-                        .child(div().text_size(ui_px(12.)).child("缓存命中率"))
+                        .child(
+                            div()
+                                .text_size(ui_px(12.))
+                                .child(self.tr("modal.context.cache_hit_rate")),
+                        )
                         .child(
                             div()
                                 .text_size(ui_px(11.))
@@ -1421,13 +1497,13 @@ impl NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(div().font_bold().child("上下文"))
+                            .child(div().font_bold().child(self.tr("modal.context.title")))
                             .child(div().flex_1())
                             .child(
                                 Button::new("context-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.context_panel_open = false;
                                         cx.notify();
@@ -1510,7 +1586,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.error))
-                            .child(format!("提示：{warning}"))
+                            .child(self.trf("modal.common.notice_prefix", &[("warning", warning)]))
                             .into_any_element(),
                     );
                 }
@@ -1529,9 +1605,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child(
-                            "本机检测到已保存的 NIBI 账号凭据（加密）。点击「登录 NIBI 账号」可刷新账号资料与会员状态。",
-                        )
+                        .child(self.tr("modal.account.credentials_found"))
                         .into_any_element(),
                 );
             } else {
@@ -1539,7 +1613,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("尚未登录 NIBI 账号。")
+                        .child(self.tr("modal.account.not_signed_in"))
                         .into_any_element(),
                 );
             }
@@ -1553,14 +1627,14 @@ impl NibiDesktopApp {
                         div()
                             .font_bold()
                             .text_size(ui_px(12.))
-                            .child("设备码登录")
+                            .child(self.tr("modal.account.device_login"))
                             .into_any_element(),
                     );
                     rows.push(
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("在浏览器中打开以下链接，并输入设备码：")
+                            .child(self.tr("modal.account.device_instructions"))
                             .into_any_element(),
                     );
                     rows.push(
@@ -1580,12 +1654,13 @@ impl NibiDesktopApp {
                                 Button::new("login-copy-code")
                                     .ghost()
                                     .compact()
-                                    .label("复制设备码")
+                                    .label(self.tr("modal.account.copy_code"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             code_for_copy.clone(),
                                         ));
-                                        this.login_notice = Some("已复制设备码。".to_owned());
+                                        this.login_notice =
+                                            Some(this.tr("modal.account.copied_code").to_owned());
                                         cx.notify();
                                     })),
                             )
@@ -1606,7 +1681,7 @@ impl NibiDesktopApp {
                                 Button::new("login-open-browser")
                                     .secondary()
                                     .compact()
-                                    .label("打开浏览器")
+                                    .label(self.tr("modal.account.open_browser"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Err(error) = account::open_url(&url_for_open) {
                                             this.login_error = Some(error);
@@ -1618,12 +1693,13 @@ impl NibiDesktopApp {
                                 Button::new("login-copy-url")
                                     .ghost()
                                     .compact()
-                                    .label("复制链接")
+                                    .label(self.tr("modal.account.copy_link"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             url_for_copy.clone(),
                                         ));
-                                        this.login_notice = Some("已复制登录链接。".to_owned());
+                                        this.login_notice =
+                                            Some(this.tr("modal.account.copied_link").to_owned());
                                         cx.notify();
                                     })),
                             )
@@ -1631,7 +1707,7 @@ impl NibiDesktopApp {
                                 Button::new("login-cancel")
                                     .ghost()
                                     .compact()
-                                    .label("取消登录")
+                                    .label(self.tr("modal.account.cancel_login"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cancel_nibi_login(cx);
                                     })),
@@ -1657,13 +1733,13 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("正在请求设备码…"),
+                                    .child(self.tr("modal.account.requesting_code")),
                             )
                             .child(
                                 Button::new("login-cancel-pending")
                                     .ghost()
                                     .compact()
-                                    .label("取消登录")
+                                    .label(self.tr("modal.account.cancel_login"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cancel_nibi_login(cx);
                                     })),
@@ -1684,9 +1760,9 @@ impl NibiDesktopApp {
                                 .secondary()
                                 .compact()
                                 .label(if signed_in {
-                                    "重新登录"
+                                    self.tr("modal.account.relogin")
                                 } else {
-                                    "登录 NIBI 账号"
+                                    self.tr("modal.account.sign_in")
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.start_nibi_login(cx);
@@ -1698,9 +1774,9 @@ impl NibiDesktopApp {
                                     .ghost()
                                     .compact()
                                     .label(if logging_out {
-                                        "退出中…"
+                                        self.tr("modal.account.signing_out")
                                     } else {
-                                        "退出登录"
+                                        self.tr("modal.account.sign_out")
                                     })
                                     .disabled(logging_out)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1723,13 +1799,13 @@ impl NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(div().font_bold().child("NIBI 账号"))
+                            .child(div().font_bold().child(self.tr("modal.account.title")))
                             .child(div().flex_1())
                             .child(
                                 Button::new("account-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.account_panel_open = false;
                                         cx.notify();
@@ -1751,371 +1827,386 @@ impl NibiDesktopApp {
         _draft_mode: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let subagent_panel: Option<AnyElement> = if self.subagent_panel_open {
-            let loading = self.subagent_loading;
-            let loading_more = self.subagent_loading_more;
-            let now = now_millis();
-            let directory = self.subagent_directory.clone();
-            let mut sections: Vec<AnyElement> = Vec::new();
-            if self.subagent_return_session.is_some() {
-                sections.push(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            Button::new("subagent-return")
-                                .secondary()
-                                .compact()
-                                .label("返回上一个会话")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.return_from_subagent(cx);
-                                })),
-                        )
-                        .child(
+        let subagent_panel: Option<AnyElement> =
+            if self.subagent_panel_open {
+                let loading = self.subagent_loading;
+                let loading_more = self.subagent_loading_more;
+                let now = now_millis();
+                let directory = self.subagent_directory.clone();
+                let mut sections: Vec<AnyElement> = Vec::new();
+                if self.subagent_return_session.is_some() {
+                    sections.push(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("subagent-return")
+                                    .secondary()
+                                    .compact()
+                                    .label(self.tr("modal.subagents.return_prev"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.return_from_subagent(cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_size(ui_px(11.))
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(self.tr("modal.subagents.viewing_subagent")),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                if let Some(error) = self.subagent_error.clone() {
+                    sections.push(
+                        div()
+                            .text_size(ui_px(12.))
+                            .text_color(rgb(palette.error))
+                            .child(error)
+                            .into_any_element(),
+                    );
+                }
+                if self.draft_mode || self.selected_session.is_none() {
+                    sections.push(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(self.tr("modal.subagents.open_session_first"))
+                            .into_any_element(),
+                    );
+                } else if loading
+                    && directory.running.is_empty()
+                    && directory.ended.is_empty()
+                    && directory.ended_total == 0
+                {
+                    sections.push(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(self.tr("modal.subagents.loading"))
+                            .into_any_element(),
+                    );
+                } else if directory.running.is_empty()
+                    && directory.ended.is_empty()
+                    && directory.ended_total == 0
+                {
+                    sections.push(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(self.tr("modal.subagents.empty"))
+                            .into_any_element(),
+                    );
+                } else {
+                    sections.push(
+                        div()
+                            .font_bold()
+                            .text_size(ui_px(12.))
+                            .child(self.trf(
+                                "modal.subagents.running_heading",
+                                &[("count", &directory.running.len().to_string())],
+                            ))
+                            .into_any_element(),
+                    );
+                    if directory.running.is_empty() {
+                        sections.push(
                             div()
                                 .text_size(ui_px(11.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child("当前查看的是子代理会话"),
+                                .child(self.tr("modal.subagents.running_empty"))
+                                .into_any_element(),
+                        );
+                    } else {
+                        for entry in &directory.running {
+                            let title = entry.display_title().to_owned();
+                            let kind = match (
+                                entry.subagent_type.trim().is_empty(),
+                                entry.agent_id.trim().is_empty(),
+                            ) {
+                                (false, false) => {
+                                    format!("{} · {}", entry.subagent_type, entry.agent_id)
+                                }
+                                (false, true) => entry.subagent_type.clone(),
+                                (true, false) => entry.agent_id.clone(),
+                                (true, true) => String::new(),
+                            };
+                            let status_color = match entry.status.as_str() {
+                                "running" | "waiting" => palette.brand,
+                                "failed" => palette.error,
+                                "success" => palette.success,
+                                _ => palette.ink_subtle,
+                            };
+                            let child_id = entry.child_session_id.clone();
+                            let mut rows: Vec<AnyElement> =
+                                vec![
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(ui_px(12.))
+                                                .font_bold()
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(11.))
+                                                .text_color(rgb(status_color))
+                                                .child(entry.status_label().to_owned()),
+                                        )
+                                        .child(
+                                            Button::new(format!(
+                                                "subagent-open-{}",
+                                                entry.child_session_id
+                                            ))
+                                            .ghost()
+                                            .compact()
+                                            .label(self.tr("modal.common.open"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_subagent_session(child_id.clone(), cx);
+                                            })),
+                                        )
+                                        .into_any_element(),
+                                ];
+                            let mut meta: Vec<String> = Vec::new();
+                            if !kind.is_empty() {
+                                meta.push(kind);
+                            }
+                            if entry.started_at > 0 {
+                                meta.push(self.trf(
+                                    "modal.subagents.started_at",
+                                    &[("time", &format_relative_time(entry.started_at, now))],
+                                ));
+                            }
+                            if !meta.is_empty() {
+                                rows.push(
+                                    div()
+                                        .text_size(ui_px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(meta.join(" · "))
+                                        .into_any_element(),
+                                );
+                            }
+                            if let Some(summary) = &entry.summary {
+                                rows.push(
+                                    div()
+                                        .text_size(ui_px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(summary.clone())
+                                        .into_any_element(),
+                                );
+                            }
+                            sections.push(
+                                v_flex()
+                                    .gap_1()
+                                    .p_2()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .children(rows)
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                    sections.push(
+                        div()
+                            .font_bold()
+                            .text_size(ui_px(12.))
+                            .child(
+                                self.trf(
+                                    "modal.subagents.finished_heading",
+                                    &[
+                                        ("shown", &directory.ended.len().to_string()),
+                                        (
+                                            "total",
+                                            &directory
+                                                .ended_total
+                                                .max(directory.ended.len() as u64)
+                                                .to_string(),
+                                        ),
+                                    ],
+                                ),
+                            )
+                            .into_any_element(),
+                    );
+                    if directory.ended.is_empty() {
+                        sections.push(
+                            div()
+                                .text_size(ui_px(11.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(self.tr("modal.subagents.finished_empty"))
+                                .into_any_element(),
+                        );
+                    } else {
+                        for entry in &directory.ended {
+                            let title = entry.display_title().to_owned();
+                            let kind = match (
+                                entry.subagent_type.trim().is_empty(),
+                                entry.agent_id.trim().is_empty(),
+                            ) {
+                                (false, false) => {
+                                    format!("{} · {}", entry.subagent_type, entry.agent_id)
+                                }
+                                (false, true) => entry.subagent_type.clone(),
+                                (true, false) => entry.agent_id.clone(),
+                                (true, true) => String::new(),
+                            };
+                            let status_color = match entry.status.as_str() {
+                                "success" => palette.success,
+                                "failed" => palette.error,
+                                "cancelled" => palette.ink_subtle,
+                                _ => palette.brand,
+                            };
+                            let child_id = entry.child_session_id.clone();
+                            let mut rows: Vec<AnyElement> =
+                                vec![
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .text_size(ui_px(12.))
+                                                .font_bold()
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(11.))
+                                                .text_color(rgb(status_color))
+                                                .child(entry.status_label().to_owned()),
+                                        )
+                                        .child(
+                                            Button::new(format!(
+                                                "subagent-open-{}",
+                                                entry.child_session_id
+                                            ))
+                                            .ghost()
+                                            .compact()
+                                            .label(self.tr("modal.common.open"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_subagent_session(child_id.clone(), cx);
+                                            })),
+                                        )
+                                        .into_any_element(),
+                                ];
+                            let mut meta: Vec<String> = Vec::new();
+                            if !kind.is_empty() {
+                                meta.push(kind);
+                            }
+                            if let Some(ended_at) = entry.ended_at {
+                                meta.push(self.trf(
+                                    "modal.subagents.ended_at",
+                                    &[("time", &format_relative_time(ended_at, now))],
+                                ));
+                            }
+                            if !meta.is_empty() {
+                                rows.push(
+                                    div()
+                                        .text_size(ui_px(10.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(meta.join(" · "))
+                                        .into_any_element(),
+                                );
+                            }
+                            if let Some(summary) = &entry.summary {
+                                rows.push(
+                                    div()
+                                        .text_size(ui_px(11.))
+                                        .text_color(rgb(palette.ink_subtle))
+                                        .child(summary.clone())
+                                        .into_any_element(),
+                                );
+                            }
+                            sections.push(
+                                v_flex()
+                                    .gap_1()
+                                    .p_2()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .children(rows)
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                    if directory.next_cursor.is_some() {
+                        sections.push(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new("subagent-load-more")
+                                        .secondary()
+                                        .compact()
+                                        .label(if loading_more {
+                                            self.tr("modal.common.loading")
+                                        } else {
+                                            self.tr("modal.subagents.load_more")
+                                        })
+                                        .disabled(loading || loading_more)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.load_more_subagents(cx);
+                                        })),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                }
+                Some(
+                    v_flex()
+                        .gap_2()
+                        .p_3()
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.card))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().font_bold().child(self.tr("modal.subagents.title")))
+                                .child(div().flex_1())
+                                .child(
+                                    Button::new("subagent-refresh")
+                                        .secondary()
+                                        .compact()
+                                        .label(self.tr("modal.common.refresh"))
+                                        .disabled(loading)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.refresh_subagents(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("subagent-close")
+                                        .ghost()
+                                        .compact()
+                                        .label(self.tr("common.close"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.subagent_panel_open = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("subagent-panel-scroll")
+                                .max_h(px(320.))
+                                .overflow_y_scroll()
+                                .child(v_flex().gap_2().children(sections)),
                         )
                         .into_any_element(),
-                );
-            }
-            if let Some(error) = self.subagent_error.clone() {
-                sections.push(
-                    div()
-                        .text_size(ui_px(12.))
-                        .text_color(rgb(palette.error))
-                        .child(error)
-                        .into_any_element(),
-                );
-            }
-            if self.draft_mode || self.selected_session.is_none() {
-                sections.push(
-                    div()
-                        .text_size(ui_px(11.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .child("请先打开一个会话查看子代理。")
-                        .into_any_element(),
-                );
-            } else if loading
-                && directory.running.is_empty()
-                && directory.ended.is_empty()
-                && directory.ended_total == 0
-            {
-                sections.push(
-                    div()
-                        .text_size(ui_px(11.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .child("正在读取子代理…")
-                        .into_any_element(),
-                );
-            } else if directory.running.is_empty()
-                && directory.ended.is_empty()
-                && directory.ended_total == 0
-            {
-                sections.push(
-                    div()
-                        .text_size(ui_px(11.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .child("当前会话还没有子代理。")
-                        .into_any_element(),
-                );
+                )
             } else {
-                sections.push(
-                    div()
-                        .font_bold()
-                        .text_size(ui_px(12.))
-                        .child(format!("运行中 · {}", directory.running.len()))
-                        .into_any_element(),
-                );
-                if directory.running.is_empty() {
-                    sections.push(
-                        div()
-                            .text_size(ui_px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child("没有运行中的子代理。")
-                            .into_any_element(),
-                    );
-                } else {
-                    for entry in &directory.running {
-                        let title = entry.display_title().to_owned();
-                        let kind = match (
-                            entry.subagent_type.trim().is_empty(),
-                            entry.agent_id.trim().is_empty(),
-                        ) {
-                            (false, false) => {
-                                format!("{} · {}", entry.subagent_type, entry.agent_id)
-                            }
-                            (false, true) => entry.subagent_type.clone(),
-                            (true, false) => entry.agent_id.clone(),
-                            (true, true) => String::new(),
-                        };
-                        let status_color = match entry.status.as_str() {
-                            "running" | "waiting" => palette.brand,
-                            "failed" => palette.error,
-                            "success" => palette.success,
-                            _ => palette.ink_subtle,
-                        };
-                        let child_id = entry.child_session_id.clone();
-                        let mut rows: Vec<AnyElement> = vec![
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .text_size(ui_px(12.))
-                                        .font_bold()
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(ui_px(11.))
-                                        .text_color(rgb(status_color))
-                                        .child(entry.status_label().to_owned()),
-                                )
-                                .child(
-                                    Button::new(format!(
-                                        "subagent-open-{}",
-                                        entry.child_session_id
-                                    ))
-                                    .ghost()
-                                    .compact()
-                                    .label("打开")
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.open_subagent_session(child_id.clone(), cx);
-                                        },
-                                    )),
-                                )
-                                .into_any_element(),
-                        ];
-                        let mut meta: Vec<String> = Vec::new();
-                        if !kind.is_empty() {
-                            meta.push(kind);
-                        }
-                        if entry.started_at > 0 {
-                            meta.push(format!(
-                                "开始于 {}",
-                                format_relative_time(entry.started_at, now)
-                            ));
-                        }
-                        if !meta.is_empty() {
-                            rows.push(
-                                div()
-                                    .text_size(ui_px(10.))
-                                    .text_color(rgb(palette.ink_subtle))
-                                    .child(meta.join(" · "))
-                                    .into_any_element(),
-                            );
-                        }
-                        if let Some(summary) = &entry.summary {
-                            rows.push(
-                                div()
-                                    .text_size(ui_px(11.))
-                                    .text_color(rgb(palette.ink_subtle))
-                                    .child(summary.clone())
-                                    .into_any_element(),
-                            );
-                        }
-                        sections.push(
-                            v_flex()
-                                .gap_1()
-                                .p_2()
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(rgb(palette.border))
-                                .children(rows)
-                                .into_any_element(),
-                        );
-                    }
-                }
-                sections.push(
-                    div()
-                        .font_bold()
-                        .text_size(ui_px(12.))
-                        .child(format!(
-                            "已结束 · {}/{}",
-                            directory.ended.len(),
-                            directory.ended_total.max(directory.ended.len() as u64)
-                        ))
-                        .into_any_element(),
-                );
-                if directory.ended.is_empty() {
-                    sections.push(
-                        div()
-                            .text_size(ui_px(11.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child("没有已结束的子代理。")
-                            .into_any_element(),
-                    );
-                } else {
-                    for entry in &directory.ended {
-                        let title = entry.display_title().to_owned();
-                        let kind = match (
-                            entry.subagent_type.trim().is_empty(),
-                            entry.agent_id.trim().is_empty(),
-                        ) {
-                            (false, false) => {
-                                format!("{} · {}", entry.subagent_type, entry.agent_id)
-                            }
-                            (false, true) => entry.subagent_type.clone(),
-                            (true, false) => entry.agent_id.clone(),
-                            (true, true) => String::new(),
-                        };
-                        let status_color = match entry.status.as_str() {
-                            "success" => palette.success,
-                            "failed" => palette.error,
-                            "cancelled" => palette.ink_subtle,
-                            _ => palette.brand,
-                        };
-                        let child_id = entry.child_session_id.clone();
-                        let mut rows: Vec<AnyElement> = vec![
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .text_size(ui_px(12.))
-                                        .font_bold()
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(ui_px(11.))
-                                        .text_color(rgb(status_color))
-                                        .child(entry.status_label().to_owned()),
-                                )
-                                .child(
-                                    Button::new(format!(
-                                        "subagent-open-{}",
-                                        entry.child_session_id
-                                    ))
-                                    .ghost()
-                                    .compact()
-                                    .label("打开")
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.open_subagent_session(child_id.clone(), cx);
-                                        },
-                                    )),
-                                )
-                                .into_any_element(),
-                        ];
-                        let mut meta: Vec<String> = Vec::new();
-                        if !kind.is_empty() {
-                            meta.push(kind);
-                        }
-                        if let Some(ended_at) = entry.ended_at {
-                            meta.push(format!("结束于 {}", format_relative_time(ended_at, now)));
-                        }
-                        if !meta.is_empty() {
-                            rows.push(
-                                div()
-                                    .text_size(ui_px(10.))
-                                    .text_color(rgb(palette.ink_subtle))
-                                    .child(meta.join(" · "))
-                                    .into_any_element(),
-                            );
-                        }
-                        if let Some(summary) = &entry.summary {
-                            rows.push(
-                                div()
-                                    .text_size(ui_px(11.))
-                                    .text_color(rgb(palette.ink_subtle))
-                                    .child(summary.clone())
-                                    .into_any_element(),
-                            );
-                        }
-                        sections.push(
-                            v_flex()
-                                .gap_1()
-                                .p_2()
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(rgb(palette.border))
-                                .children(rows)
-                                .into_any_element(),
-                        );
-                    }
-                }
-                if directory.next_cursor.is_some() {
-                    sections.push(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                Button::new("subagent-load-more")
-                                    .secondary()
-                                    .compact()
-                                    .label(if loading_more {
-                                        "加载中…"
-                                    } else {
-                                        "加载更多已结束"
-                                    })
-                                    .disabled(loading || loading_more)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.load_more_subagents(cx);
-                                    })),
-                            )
-                            .into_any_element(),
-                    );
-                }
-            }
-            Some(
-                v_flex()
-                    .gap_2()
-                    .p_3()
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(rgb(palette.border))
-                    .bg(rgb(palette.card))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().font_bold().child("子代理"))
-                            .child(div().flex_1())
-                            .child(
-                                Button::new("subagent-refresh")
-                                    .secondary()
-                                    .compact()
-                                    .label("刷新")
-                                    .disabled(loading)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.refresh_subagents(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("subagent-close")
-                                    .ghost()
-                                    .compact()
-                                    .label("收起")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.subagent_panel_open = false;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("subagent-panel-scroll")
-                            .max_h(px(320.))
-                            .overflow_y_scroll()
-                            .child(v_flex().gap_2().children(sections)),
-                    )
-                    .into_any_element(),
-            )
-        } else {
-            None
-        };
+                None
+            };
         subagent_panel
     }
 
@@ -2133,7 +2224,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("当前会话还没有用户附件。")
+                        .child(self.tr("modal.attachments.empty"))
                         .into_any_element(),
                 );
             } else {
@@ -2185,7 +2276,11 @@ impl NibiDesktopApp {
                                 ))
                                 .ghost()
                                 .compact()
-                                .label(if is_selected { "已选" } else { "预览" })
+                                .label(if is_selected {
+                                    self.tr("modal.common.selected")
+                                } else {
+                                    self.tr("modal.attachments.preview")
+                                })
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.select_attachment(key, cx);
@@ -2202,7 +2297,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("正在读取附件…")
+                        .child(self.tr("modal.attachments.loading"))
                         .into_any_element(),
                 );
             }
@@ -2246,17 +2341,16 @@ impl NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .font_bold()
-                                    .child(format!("附件 · {}", attachments.len())),
-                            )
+                            .child(div().font_bold().child(self.trf(
+                                "modal.attachments.heading",
+                                &[("count", &attachments.len().to_string())],
+                            )))
                             .child(div().flex_1())
                             .child(
                                 Button::new("attachment-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.attachment_panel_open = false;
                                         cx.notify();
@@ -2316,33 +2410,33 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("正在读取会话诊断…")
+                        .child(self.tr("modal.debug.loading"))
                         .into_any_element(),
                 );
             }
             let cache = snapshot.cache.as_ref();
             let metrics = [
                 (
-                    "请求轮次",
+                    self.tr("modal.debug.request_rounds"),
                     cache
                         .map(|cache| cache.request_count.to_string())
                         .unwrap_or_else(|| "-".to_owned()),
                 ),
                 (
-                    "平均缓存命中",
+                    self.tr("modal.debug.avg_cache_hit"),
                     cache
                         .and_then(|cache| cache.hit_rate)
                         .map(format_rate)
                         .unwrap_or_else(|| "-".to_owned()),
                 ),
                 (
-                    "输入 Token",
+                    self.tr("modal.debug.input_tokens"),
                     cache
                         .map(|cache| compact_tokens(cache.total_input_tokens))
                         .unwrap_or_else(|| "-".to_owned()),
                 ),
                 (
-                    "缓存读取 Token",
+                    self.tr("modal.debug.cache_read_tokens"),
                     cache
                         .map(|cache| compact_tokens(cache.total_cache_read_tokens))
                         .unwrap_or_else(|| "-".to_owned()),
@@ -2369,7 +2463,7 @@ impl NibiDesktopApp {
                 .session_lifecycle
                 .as_ref()
                 .map(LifecycleSnapshot::label)
-                .unwrap_or_else(|| "未收到生命周期通知".to_owned());
+                .unwrap_or_else(|| self.tr("modal.debug.lifecycle_none").to_owned());
             sections.push(
                 v_flex()
                     .gap_1()
@@ -2377,7 +2471,7 @@ impl NibiDesktopApp {
                         div()
                             .font_bold()
                             .text_size(ui_px(12.))
-                            .child("会话生命周期"),
+                            .child(self.tr("modal.debug.lifecycle_heading")),
                     )
                     .child(
                         h_flex()
@@ -2395,9 +2489,9 @@ impl NibiDesktopApp {
                                     .ghost()
                                     .compact()
                                     .label(if self.session_lifecycle_loading {
-                                        "读取中…"
+                                        self.tr("modal.common.reading_short")
                                     } else {
-                                        "刷新"
+                                        self.tr("modal.common.refresh")
                                     })
                                     .disabled(self.session_lifecycle_loading || self.draft_mode)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2411,7 +2505,10 @@ impl NibiDesktopApp {
                 div()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!("遥测通知 · {}", self.telemetry_notices.len()))
+                    .child(self.trf(
+                        "modal.debug.telemetry_heading",
+                        &[("count", &self.telemetry_notices.len().to_string())],
+                    ))
                     .into_any_element(),
             );
             if self.telemetry_notices.is_empty() {
@@ -2419,7 +2516,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("暂无遥测通知。")
+                        .child(self.tr("modal.debug.telemetry_empty"))
                         .into_any_element(),
                 );
             } else {
@@ -2456,7 +2553,10 @@ impl NibiDesktopApp {
                 div()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!("轮次 · {}", snapshot.rounds.len()))
+                    .child(self.trf(
+                        "modal.debug.rounds_heading",
+                        &[("count", &snapshot.rounds.len().to_string())],
+                    ))
                     .into_any_element(),
             );
             if snapshot.rounds.is_empty() {
@@ -2464,7 +2564,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("暂无轮次记录。")
+                        .child(self.tr("modal.debug.rounds_empty"))
                         .into_any_element(),
                 );
             } else {
@@ -2475,39 +2575,59 @@ impl NibiDesktopApp {
                     .map(|round| {
                         let usage = &round.usage;
                         let mut parts = vec![
-                            format!(
-                                "输入 {}",
-                                usage
-                                    .input_tokens
-                                    .map(compact_tokens)
-                                    .unwrap_or_else(|| "-".to_owned())
+                            self.trf(
+                                "modal.debug.tok_in",
+                                &[(
+                                    "val",
+                                    &usage
+                                        .input_tokens
+                                        .map(compact_tokens)
+                                        .unwrap_or_else(|| "-".to_owned()),
+                                )],
                             ),
-                            format!(
-                                "输出 {}",
-                                usage
-                                    .output_tokens
-                                    .map(compact_tokens)
-                                    .unwrap_or_else(|| "-".to_owned())
+                            self.trf(
+                                "modal.debug.tok_out",
+                                &[(
+                                    "val",
+                                    &usage
+                                        .output_tokens
+                                        .map(compact_tokens)
+                                        .unwrap_or_else(|| "-".to_owned()),
+                                )],
                             ),
-                            format!(
-                                "总 {}",
-                                usage
-                                    .total_tokens
-                                    .map(compact_tokens)
-                                    .unwrap_or_else(|| "-".to_owned())
+                            self.trf(
+                                "modal.debug.tok_total",
+                                &[(
+                                    "val",
+                                    &usage
+                                        .total_tokens
+                                        .map(compact_tokens)
+                                        .unwrap_or_else(|| "-".to_owned()),
+                                )],
                             ),
                         ];
                         if let Some(reasoning) = usage.reasoning_tokens {
-                            parts.push(format!("思考 {}", compact_tokens(reasoning)));
+                            parts.push(self.trf(
+                                "modal.debug.tok_reasoning",
+                                &[("val", &compact_tokens(reasoning))],
+                            ));
                         }
                         if let Some(cached) = usage.cached_input_tokens {
-                            parts.push(format!("缓存读 {}", compact_tokens(cached)));
+                            parts.push(self.trf(
+                                "modal.debug.tok_cache_read",
+                                &[("val", &compact_tokens(cached))],
+                            ));
                         }
                         if let Some(write) = usage.cached_write_input_tokens {
-                            parts.push(format!("缓存写 {}", compact_tokens(write)));
+                            parts.push(self.trf(
+                                "modal.debug.tok_cache_write",
+                                &[("val", &compact_tokens(write))],
+                            ));
                         }
                         if let Some(rate) = round.hit_rate {
-                            parts.push(format!("命中 {}", format_rate(rate)));
+                            parts.push(
+                                self.trf("modal.debug.tok_hit", &[("val", &format_rate(rate))]),
+                            );
                         }
                         if let Some(tps) = round.tokens_per_second {
                             parts.push(format!("{tps:.1} t/s"));
@@ -2534,7 +2654,10 @@ impl NibiDesktopApp {
                 div()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!("网络事件 · {}", snapshot.network_entries.len()))
+                    .child(self.trf(
+                        "modal.debug.network_heading",
+                        &[("count", &snapshot.network_entries.len().to_string())],
+                    ))
                     .into_any_element(),
             );
             if snapshot.network_entries.is_empty() {
@@ -2542,7 +2665,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("暂无模型请求事件。")
+                        .child(self.tr("modal.debug.network_empty"))
                         .into_any_element(),
                 );
             } else {
@@ -2553,34 +2676,57 @@ impl NibiDesktopApp {
                     .map(|entry| {
                         let mut detail = Vec::new();
                         if let Some(model) = &entry.model_id {
-                            detail.push(format!("模型 {model}"));
+                            detail.push(self.trf("modal.debug.net_model", &[("model", model)]));
                         }
                         if let Some(provider) = entry.provider() {
                             detail.push(format!("Provider {provider}"));
                         }
                         if let Some(transport) = &entry.transport {
-                            detail.push(format!("传输 {transport}"));
+                            detail.push(
+                                self.trf("modal.debug.net_transport", &[("transport", transport)]),
+                            );
                         }
                         if let Some(attempt) = entry.attempt_label() {
-                            detail.push(format!("尝试 {attempt}"));
+                            detail.push(
+                                self.trf("modal.debug.net_attempt", &[("attempt", &attempt)]),
+                            );
                         }
                         if let Some(code) = entry.status_code {
                             detail.push(format!("HTTP {code}"));
                         }
                         if let Some(duration) = entry.duration_ms() {
-                            detail.push(format!("耗时 {}", format_duration_ms(duration)));
+                            detail.push(self.trf(
+                                "modal.debug.net_duration",
+                                &[("val", &format_duration_ms(duration))],
+                            ));
                         }
                         if let Some(delay) = entry.delay_ms {
-                            detail.push(format!("重试延迟 {}", format_duration_ms(delay)));
+                            detail.push(self.trf(
+                                "modal.debug.net_retry_delay",
+                                &[("val", &format_duration_ms(delay))],
+                            ));
                         }
                         if let Some(timeout) = entry.timeout_ms {
-                            detail.push(format!("超时 {}", format_duration_ms(timeout)));
+                            detail.push(self.trf(
+                                "modal.debug.net_timeout",
+                                &[("val", &format_duration_ms(timeout))],
+                            ));
                         }
                         if let Some(retryable) = entry.retryable {
-                            detail.push(format!("可重试 {}", if retryable { "是" } else { "否" }));
+                            detail.push(self.trf(
+                                "modal.debug.net_retryable",
+                                &[(
+                                    "val",
+                                    if retryable {
+                                        self.tr("modal.common.yes")
+                                    } else {
+                                        self.tr("modal.common.no")
+                                    },
+                                )],
+                            ));
                         }
                         if let Some(source) = &entry.query_source {
-                            detail.push(format!("来源 {source}"));
+                            detail.push(self.trf("modal.debug.net_source", &[("source", source)]));
                         }
                         let mut lines: Vec<AnyElement> = vec![
                             h_flex()
@@ -2624,7 +2770,9 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child(format!("原因：{reason}"))
+                                    .child(
+                                        self.trf("modal.debug.net_reason", &[("reason", reason)]),
+                                    )
                                     .into_any_element(),
                             );
                         }
@@ -2638,19 +2786,32 @@ impl NibiDesktopApp {
                         }
                         let mut header_lines: Vec<String> = Vec::new();
                         for (key, value) in &entry.request_headers {
-                            header_lines.push(format!("请求头 {key}: {value}"));
+                            header_lines.push(
+                                self.trf(
+                                    "modal.debug.req_header",
+                                    &[("key", key), ("value", value)],
+                                ),
+                            );
                         }
                         for (key, value) in &entry.response_headers {
-                            header_lines.push(format!("响应头 {key}: {value}"));
+                            header_lines.push(
+                                self.trf(
+                                    "modal.debug.resp_header",
+                                    &[("key", key), ("value", value)],
+                                ),
+                            );
                         }
                         if header_lines.is_empty() {
                             lines.push(
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child(format!(
-                                        "请求头 {} · 响应头 {}",
-                                        entry.request_header_count, entry.response_header_count
+                                    .child(self.trf(
+                                        "modal.debug.header_counts",
+                                        &[
+                                            ("req", &entry.request_header_count.to_string()),
+                                            ("res", &entry.response_header_count.to_string()),
+                                        ],
                                     ))
                                     .into_any_element(),
                             );
@@ -2681,7 +2842,10 @@ impl NibiDesktopApp {
                 div()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!("MCP 子进程 · {}", self.debug_processes.len()))
+                    .child(self.trf(
+                        "modal.debug.mcp_procs_heading",
+                        &[("count", &self.debug_processes.len().to_string())],
+                    ))
                     .into_any_element(),
             );
             if self.debug_processes.is_empty() {
@@ -2689,7 +2853,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("暂无运行中的 MCP 子进程。")
+                        .child(self.tr("modal.debug.mcp_procs_empty"))
                         .into_any_element(),
                 );
             } else {
@@ -2730,7 +2894,10 @@ impl NibiDesktopApp {
                 div()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!("崩溃留档 · {}", crash_dumps.len()))
+                    .child(self.trf(
+                        "modal.debug.crash_dumps_heading",
+                        &[("count", &crash_dumps.len().to_string())],
+                    ))
                     .into_any_element(),
             );
             if crash_dumps.is_empty() {
@@ -2738,7 +2905,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("暂无本地崩溃留档。")
+                        .child(self.tr("modal.debug.crash_dumps_empty"))
                         .into_any_element(),
                 );
             } else {
@@ -2767,16 +2934,16 @@ impl NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(div().font_bold().child("会话诊断"))
+                            .child(div().font_bold().child(self.tr("modal.debug.title")))
                             .child(div().flex_1())
                             .child(
                                 Button::new("debug-refresh")
                                     .ghost()
                                     .compact()
                                     .label(if self.debug_loading {
-                                        "刷新中…"
+                                        self.tr("modal.common.refreshing")
                                     } else {
-                                        "刷新"
+                                        self.tr("modal.common.refresh")
                                     })
                                     .disabled(self.debug_loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2787,7 +2954,7 @@ impl NibiDesktopApp {
                                 Button::new("debug-model-trajectory")
                                     .ghost()
                                     .compact()
-                                    .label("模型轨迹")
+                                    .label(self.tr("modal.debug.trajectory"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_model_trajectory(cx);
                                     })),
@@ -2796,7 +2963,7 @@ impl NibiDesktopApp {
                                 Button::new("debug-resource-manager")
                                     .ghost()
                                     .compact()
-                                    .label("资源管理器")
+                                    .label(self.tr("modal.debug.resource_manager"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_resource_manager(cx);
                                     })),
@@ -2805,7 +2972,7 @@ impl NibiDesktopApp {
                                 Button::new("debug-feedback")
                                     .ghost()
                                     .compact()
-                                    .label("反馈")
+                                    .label(self.tr("modal.debug.feedback"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_feedback_center(cx);
                                     })),
@@ -2814,7 +2981,7 @@ impl NibiDesktopApp {
                                 Button::new("debug-export-logs")
                                     .ghost()
                                     .compact()
-                                    .label("导出日志")
+                                    .label(self.tr("modal.debug.export_logs"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.export_logs(cx);
                                     })),
@@ -2823,7 +2990,7 @@ impl NibiDesktopApp {
                                 Button::new("debug-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.debug_panel_open = false;
                                         cx.notify();
@@ -2867,42 +3034,54 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("正在测量存储占用…")
+                        .child(self.tr("modal.storage.measuring"))
                         .into_any_element(),
                 );
             }
             if let Some(result) = self.storage_result.clone() {
-                let mut detail_lines = vec![format!(
-                    "已释放 {} · 删除 {} 个会话 · 清理 {} 个目录",
-                    result.freed_label(),
-                    result.deleted.len(),
-                    result.memory.len()
+                let mut detail_lines = vec![self.trf(
+                    "modal.storage.result_summary",
+                    &[
+                        ("freed", &result.freed_label()),
+                        ("sessions", &result.deleted.len().to_string()),
+                        ("dirs", &result.memory.len().to_string()),
+                    ],
                 )];
                 if !result.kept.is_empty() {
-                    detail_lines.push(format!(
-                        "保留：{}",
-                        result
-                            .kept
-                            .iter()
-                            .map(|entry| format!(
-                                "{}（{}）",
-                                entry.session_id,
-                                entry.reason_label()
-                            ))
-                            .collect::<Vec<_>>()
-                            .join("；")
-                    ));
+                    detail_lines.push(
+                        self.trf(
+                            "modal.storage.retained",
+                            &[(
+                                "items",
+                                &result
+                                    .kept
+                                    .iter()
+                                    .map(|entry| {
+                                        format!("{} ({})", entry.session_id, entry.reason_label())
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("; "),
+                            )],
+                        ),
+                    );
                 }
                 if !result.failed.is_empty() {
-                    detail_lines.push(format!(
-                        "失败：{}",
-                        result
-                            .failed
-                            .iter()
-                            .map(|entry| format!("{}（{}）", entry.target_label(), entry.code))
-                            .collect::<Vec<_>>()
-                            .join("；")
-                    ));
+                    detail_lines.push(
+                        self.trf(
+                            "modal.storage.failed",
+                            &[(
+                                "items",
+                                &result
+                                    .failed
+                                    .iter()
+                                    .map(|entry| {
+                                        format!("{} ({})", entry.target_label(), entry.code)
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("; "),
+                            )],
+                        ),
+                    );
                 }
                 sections.push(
                     v_flex()
@@ -2925,7 +3104,10 @@ impl NibiDesktopApp {
                     div()
                         .font_bold()
                         .text_size(ui_px(12.))
-                        .child(format!("会话存储 · {}", measure.sessions.len()))
+                        .child(self.trf(
+                            "modal.storage.sessions_heading",
+                            &[("count", &measure.sessions.len().to_string())],
+                        ))
                         .into_any_element(),
                 );
                 if measure.sessions.is_empty() {
@@ -2933,7 +3115,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("未发现可清理的会话存储。")
+                            .child(self.tr("modal.storage.sessions_empty"))
                             .into_any_element(),
                     );
                 } else {
@@ -3011,7 +3193,7 @@ impl NibiDesktopApp {
                                         div()
                                             .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
-                                            .child("运行中，不可清理"),
+                                            .child(self.tr("modal.storage.running_locked")),
                                     )
                                 })
                                 .into_any_element(),
@@ -3030,7 +3212,10 @@ impl NibiDesktopApp {
                     div()
                         .font_bold()
                         .text_size(ui_px(12.))
-                        .child(format!("工作区记忆 · {}", measure.memory.len()))
+                        .child(self.trf(
+                            "modal.storage.memory_heading",
+                            &[("count", &measure.memory.len().to_string())],
+                        ))
                         .into_any_element(),
                 );
                 if measure.memory.is_empty() {
@@ -3038,7 +3223,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("未发现可清理的工作区记忆文件。")
+                            .child(self.tr("modal.storage.memory_empty"))
                             .into_any_element(),
                     );
                 } else {
@@ -3123,7 +3308,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("正在清理所选数据…")
+                            .child(self.tr("modal.storage.purging"))
                             .into_any_element(),
                     );
                 } else if self.storage_confirm {
@@ -3139,9 +3324,12 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(12.))
                                     .text_color(rgb(palette.error))
-                                    .child(format!(
-                                        "确认永久删除所选数据？共 {selected_count} 项、{}；此操作不可恢复。",
-                                        format_attachment_bytes(selected_bytes)
+                                    .child(self.trf(
+                                        "modal.storage.confirm_prompt",
+                                        &[
+                                            ("count", &selected_count.to_string()),
+                                            ("size", &format_attachment_bytes(selected_bytes)),
+                                        ],
                                     )),
                             )
                             .child(
@@ -3151,7 +3339,7 @@ impl NibiDesktopApp {
                                         Button::new("storage-confirm-execute")
                                             .secondary()
                                             .compact()
-                                            .label("确认清理")
+                                            .label(self.tr("modal.storage.confirm_purge"))
                                             .disabled(busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.execute_storage_purge(cx);
@@ -3161,7 +3349,7 @@ impl NibiDesktopApp {
                                         Button::new("storage-confirm-cancel")
                                             .ghost()
                                             .compact()
-                                            .label("取消")
+                                            .label(self.tr("common.cancel"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.storage_confirm = false;
                                                 cx.notify();
@@ -3179,9 +3367,12 @@ impl NibiDesktopApp {
                                 Button::new("storage-purge-request")
                                     .secondary()
                                     .compact()
-                                    .label(format!(
-                                        "清理所选（{selected_count} 项 · {}）",
-                                        format_attachment_bytes(selected_bytes)
+                                    .label(self.trf(
+                                        "modal.storage.purge_selected",
+                                        &[
+                                            ("count", &selected_count.to_string()),
+                                            ("size", &format_attachment_bytes(selected_bytes)),
+                                        ],
                                     ))
                                     .disabled(busy || !has_selection)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3198,7 +3389,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("运行中或被引用的会话由内核保留；清理不可恢复。"),
+                                    .child(self.tr("modal.storage.retention_note")),
                             )
                             .into_any_element(),
                     );
@@ -3220,11 +3411,14 @@ impl NibiDesktopApp {
                                 div()
                                     .font_bold()
                                     .child(match self.storage_measure.as_ref() {
-                                        Some(measure) => format!(
-                                            "存储清理 · {}",
-                                            format_attachment_bytes(measure.total_bytes())
+                                        Some(measure) => self.trf(
+                                            "modal.storage.title_with_size",
+                                            &[(
+                                                "size",
+                                                &format_attachment_bytes(measure.total_bytes()),
+                                            )],
                                         ),
-                                        None => "存储清理".to_owned(),
+                                        None => self.tr("modal.storage.title").to_owned(),
                                     }),
                             )
                             .child(div().flex_1())
@@ -3233,9 +3427,9 @@ impl NibiDesktopApp {
                                     .ghost()
                                     .compact()
                                     .label(if self.storage_loading {
-                                        "测量中…"
+                                        self.tr("modal.storage.measure_busy")
                                     } else {
-                                        "重新测量"
+                                        self.tr("modal.storage.remeasure")
                                     })
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3246,7 +3440,7 @@ impl NibiDesktopApp {
                                 Button::new("storage-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .disabled(self.storage_purging)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.storage_panel_open = false;
@@ -3295,7 +3489,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("正在读取历史计划…")
+                        .child(self.tr("modal.plans.loading"))
                         .into_any_element(),
                 );
             } else if plans.plans.is_empty() && self.plans_error.is_none() {
@@ -3303,7 +3497,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("当前会话还没有终态的计划。")
+                        .child(self.tr("modal.plans.empty"))
                         .into_any_element(),
                 );
             }
@@ -3340,11 +3534,13 @@ impl NibiDesktopApp {
                                     div()
                                         .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
-                                        .child(format!(
-                                            "计划 {} · {} · {} 行",
-                                            index + 1,
-                                            entry.status_label(),
-                                            entry.line_count()
+                                        .child(self.trf(
+                                            "modal.plans.row_meta",
+                                            &[
+                                                ("index", &(index + 1).to_string()),
+                                                ("status", entry.status_label()),
+                                                ("lines", &entry.line_count().to_string()),
+                                            ],
                                         )),
                                 ),
                         )
@@ -3352,7 +3548,11 @@ impl NibiDesktopApp {
                             Button::new(format!("plan-history-select-{row_id}"))
                                 .ghost()
                                 .compact()
-                                .label(if is_selected { "当前" } else { "查看" })
+                                .label(if is_selected {
+                                    self.tr("modal.common.current")
+                                } else {
+                                    self.tr("modal.common.view")
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_plan_history(row_id, cx);
                                 })),
@@ -3372,20 +3572,19 @@ impl NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .font_bold()
-                                    .child(format!("历史计划 · {}", plans.plans.len())),
-                            )
+                            .child(div().font_bold().child(self.trf(
+                                "modal.plans.heading",
+                                &[("count", &plans.plans.len().to_string())],
+                            )))
                             .child(div().flex_1())
                             .child(
                                 Button::new("plans-refresh")
                                     .ghost()
                                     .compact()
                                     .label(if self.plans_loading {
-                                        "刷新中…"
+                                        self.tr("modal.common.refreshing")
                                     } else {
-                                        "刷新"
+                                        self.tr("modal.common.refresh")
                                     })
                                     .disabled(self.plans_loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3396,7 +3595,7 @@ impl NibiDesktopApp {
                                 Button::new("plans-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.plans_panel_open = false;
                                         cx.notify();
@@ -3421,7 +3620,7 @@ impl NibiDesktopApp {
                                     div()
                                         .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
-                                        .child("计划正文"),
+                                        .child(self.tr("modal.plans.body")),
                                 )
                                 .child(
                                     div()
@@ -3469,7 +3668,7 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(10.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child(format!("目录：{}", self.workflow_list.dir))
+                        .child(self.trf("modal.workflows.dir", &[("dir", &self.workflow_list.dir)]))
                         .into_any_element(),
                 );
             }
@@ -3477,9 +3676,9 @@ impl NibiDesktopApp {
                 div()
                     .font_bold()
                     .text_size(ui_px(12.))
-                    .child(format!(
-                        "已保存工作流 · {}",
-                        self.workflow_list.workflows.len()
+                    .child(self.trf(
+                        "modal.workflows.saved_heading",
+                        &[("count", &self.workflow_list.workflows.len().to_string())],
                     ))
                     .into_any_element(),
             );
@@ -3489,9 +3688,9 @@ impl NibiDesktopApp {
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(if loading {
-                            "正在读取…"
+                            self.tr("modal.common.reading")
                         } else {
-                            "当前范围还没有已保存的工作流。"
+                            self.tr("modal.workflows.saved_empty")
                         })
                         .into_any_element(),
                 );
@@ -3523,7 +3722,11 @@ impl NibiDesktopApp {
                                 Button::new(format!("workflow-detail-open-{index}"))
                                     .ghost()
                                     .compact()
-                                    .label(if detail_open { "收起" } else { "详情" })
+                                    .label(if detail_open {
+                                        self.tr("common.close")
+                                    } else {
+                                        self.tr("modal.workflows.details")
+                                    })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.open_workflow_detail(name_for_detail.clone(), cx);
                                     })),
@@ -3533,7 +3736,7 @@ impl NibiDesktopApp {
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(if item.description.is_empty() {
-                                "（无描述）".to_owned()
+                                self.tr("modal.workflows.no_desc").to_owned()
                             } else {
                                 item.description.clone()
                             })
@@ -3544,7 +3747,7 @@ impl NibiDesktopApp {
                             div()
                                 .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child(format!("适用：{when}"))
+                                .child(self.trf("modal.workflows.when", &[("when", when)]))
                                 .into_any_element(),
                         );
                     }
@@ -3591,7 +3794,7 @@ impl NibiDesktopApp {
                                     Button::new("workflow-meta-edit")
                                         .ghost()
                                         .compact()
-                                        .label("编辑")
+                                        .label(self.tr("modal.common.edit"))
                                         .disabled(detail_busy || self.workflow_launching)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.begin_edit_workflow_meta(window, cx);
@@ -3603,7 +3806,7 @@ impl NibiDesktopApp {
                             Button::new("workflow-detail-run")
                                 .secondary()
                                 .compact()
-                                .label("运行")
+                                .label(self.tr("modal.workflows.run"))
                                 .disabled(
                                     self.workflow_detail.is_none()
                                         || self.workflow_detail_loading
@@ -3618,7 +3821,7 @@ impl NibiDesktopApp {
                             Button::new("workflow-detail-close")
                                 .ghost()
                                 .compact()
-                                .label("收起")
+                                .label(self.tr("common.close"))
                                 .disabled(self.workflow_launching)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.reset_workflow_detail();
@@ -3650,7 +3853,7 @@ impl NibiDesktopApp {
                         div()
                             .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child("正在读取工作流详情…")
+                            .child(self.tr("modal.workflows.detail_loading"))
                             .into_any_element(),
                     );
                 }
@@ -3676,7 +3879,11 @@ impl NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_1()
-                                        .child(div().text_size(ui_px(10.)).child("说明"))
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.))
+                                                .child(self.tr("modal.common.description")),
+                                        )
                                         .child(
                                             div()
                                                 .rounded(px(6.))
@@ -3694,7 +3901,11 @@ impl NibiDesktopApp {
                                 .child(
                                     v_flex()
                                         .gap_1()
-                                        .child(div().text_size(ui_px(10.)).child("何时使用"))
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.))
+                                                .child(self.tr("modal.workflows.when_to_use")),
+                                        )
                                         .child(
                                             div()
                                                 .rounded(px(6.))
@@ -3713,7 +3924,9 @@ impl NibiDesktopApp {
                                     v_flex()
                                         .gap_1()
                                         .child(
-                                            div().text_size(ui_px(10.)).child("实参声明（JSON）"),
+                                            div()
+                                                .text_size(ui_px(10.))
+                                                .child(self.tr("modal.workflows.args_json")),
                                         )
                                         .child(
                                             div()
@@ -3738,9 +3951,9 @@ impl NibiDesktopApp {
                                                 .secondary()
                                                 .compact()
                                                 .label(if detail_busy {
-                                                    "保存中…"
+                                                    self.tr("modal.common.saving")
                                                 } else {
-                                                    "保存"
+                                                    self.tr("common.save")
                                                 })
                                                 .disabled(detail_busy)
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -3751,7 +3964,7 @@ impl NibiDesktopApp {
                                             Button::new("workflow-meta-cancel")
                                                 .ghost()
                                                 .compact()
-                                                .label("取消")
+                                                .label(self.tr("common.cancel"))
                                                 .disabled(detail_busy)
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.workflow_meta_editing = false;
@@ -3775,7 +3988,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child(format!("适用：{when}"))
+                                    .child(self.trf("modal.workflows.when", &[("when", &when)]))
                                     .into_any_element(),
                             );
                         }
@@ -3785,12 +3998,13 @@ impl NibiDesktopApp {
                         for (name, decl) in &detail.meta.args {
                             let mut parts = vec![name.clone(), decl.arg_type.label().to_owned()];
                             if decl.required {
-                                parts.push("必填".to_owned());
+                                parts.push(self.tr("modal.workflows.required").to_owned());
                             }
                             if decl.default.is_some() {
-                                parts.push("有默认值".to_owned());
+                                parts.push(self.tr("modal.workflows.has_default").to_owned());
                             }
-                            let mut line = format!("实参 · {}", parts.join(" · "));
+                            let mut line = self
+                                .trf("modal.workflows.arg_line", &[("parts", &parts.join(" · "))]);
                             if let Some(description) = &decl.description
                                 && !description.trim().is_empty()
                             {
@@ -3812,7 +4026,7 @@ impl NibiDesktopApp {
                             div()
                                 .text_size(ui_px(11.))
                                 .font_bold()
-                                .child("脚本")
+                                .child(self.tr("modal.workflows.script"))
                                 .into_any_element(),
                         );
                         detail_children.push(
@@ -3835,7 +4049,7 @@ impl NibiDesktopApp {
                             div()
                                 .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child("正在处理…")
+                                .child(self.tr("modal.common.processing"))
                                 .into_any_element(),
                         );
                     } else if self.workflow_delete_confirm {
@@ -3843,14 +4057,14 @@ impl NibiDesktopApp {
                             div()
                                 .text_size(ui_px(11.))
                                 .text_color(rgb(palette.error))
-                                .child("确认删除这个工作流？此操作不可恢复。")
+                                .child(self.tr("modal.workflows.confirm_delete_prompt"))
                                 .into_any_element(),
                         );
                         actions.push(
                             Button::new("workflow-delete-confirm")
                                 .secondary()
                                 .compact()
-                                .label("确认删除")
+                                .label(self.tr("modal.common.confirm_delete"))
                                 .disabled(detail_busy || self.workflow_launching)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.delete_saved_workflow(cx);
@@ -3861,7 +4075,7 @@ impl NibiDesktopApp {
                             Button::new("workflow-delete-cancel")
                                 .ghost()
                                 .compact()
-                                .label("取消")
+                                .label(self.tr("common.cancel"))
                                 .disabled(self.workflow_launching)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.workflow_delete_confirm = false;
@@ -3874,7 +4088,7 @@ impl NibiDesktopApp {
                             Button::new("workflow-delete-request")
                                 .ghost()
                                 .compact()
-                                .label("删除")
+                                .label(self.tr("topbar.menu.delete"))
                                 .disabled(detail_busy || self.workflow_launching)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.workflow_delete_confirm = true;
@@ -3887,7 +4101,7 @@ impl NibiDesktopApp {
                                 Button::new("workflow-move-request")
                                     .ghost()
                                     .compact()
-                                    .label("移到当前项目")
+                                    .label(self.tr("modal.workflows.move_to_project"))
                                     .disabled(detail_busy || self.workflow_launching)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.move_saved_workflow(cx);
@@ -3910,18 +4124,18 @@ impl NibiDesktopApp {
                             h_flex()
                                 .gap_2()
                                 .items_center()
-                                .child(
-                                    div()
-                                        .font_bold()
-                                        .text_size(ui_px(11.))
-                                        .child(format!("运行 · {}", detail.name)),
-                                )
+                                .child(div().font_bold().text_size(ui_px(11.)).child(
+                                    self.trf(
+                                        "modal.workflows.run_title",
+                                        &[("name", &detail.name)],
+                                    ),
+                                ))
                                 .child(div().flex_1())
                                 .child(
                                     Button::new("workflow-launch-cancel-header")
                                         .ghost()
                                         .compact()
-                                        .label("关闭")
+                                        .label(self.tr("modal.common.dismiss_close"))
                                         .disabled(self.workflow_launching)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.workflow_launch_open = false;
@@ -3967,7 +4181,7 @@ impl NibiDesktopApp {
                                         div()
                                             .text_size(ui_px(10.))
                                             .text_color(rgb(palette.ink_subtle))
-                                            .child("运行于"),
+                                            .child(self.tr("modal.workflows.run_on")),
                                     )
                                     .child(h_flex().gap_1().flex_wrap().children(target_buttons))
                                     .into_any_element(),
@@ -3977,7 +4191,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("将在当前工作区的新会话中运行。")
+                                    .child(self.tr("modal.workflows.run_in_new_session"))
                                     .into_any_element(),
                             );
                         }
@@ -3986,7 +4200,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("该工作流没有声明实参。")
+                                    .child(self.tr("modal.workflows.no_args"))
                                     .into_any_element(),
                             );
                         }
@@ -3995,10 +4209,10 @@ impl NibiDesktopApp {
                             let mut parts =
                                 vec![input.name.clone(), input.arg_type.label().to_owned()];
                             if input.required {
-                                parts.push("必填".to_owned());
+                                parts.push(self.tr("modal.workflows.required").to_owned());
                             }
                             if input.has_default {
-                                parts.push("有默认值".to_owned());
+                                parts.push(self.tr("modal.workflows.has_default").to_owned());
                             }
                             let mut field_children: Vec<AnyElement> = vec![
                                 div()
@@ -4088,9 +4302,9 @@ impl NibiDesktopApp {
                                         .secondary()
                                         .compact()
                                         .label(if self.workflow_launching {
-                                            "启动中…"
+                                            self.tr("modal.workflows.launching")
                                         } else {
-                                            "启动工作流"
+                                            self.tr("modal.workflows.launch")
                                         })
                                         .disabled(self.workflow_launching)
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -4101,7 +4315,7 @@ impl NibiDesktopApp {
                                     Button::new("workflow-launch-cancel")
                                         .ghost()
                                         .compact()
-                                        .label("取消")
+                                        .label(self.tr("common.cancel"))
                                         .disabled(self.workflow_launching)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.workflow_launch_open = false;
@@ -4142,7 +4356,10 @@ impl NibiDesktopApp {
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.error))
-                        .child(format!("无法解析 · {}", self.workflow_list.invalid.len()))
+                        .child(self.trf(
+                            "modal.workflows.invalid_heading",
+                            &[("count", &self.workflow_list.invalid.len().to_string())],
+                        ))
                         .into_any_element(),
                 );
                 for item in &self.workflow_list.invalid {
@@ -4156,13 +4373,18 @@ impl NibiDesktopApp {
                 }
             }
             let run_heading = if self.workflow_runs.truncated {
-                format!(
-                    "运行历史 · {}（仅显示最近 {} 条）",
-                    self.workflow_runs.runs.len(),
-                    self.workflow_runs.runs.len()
+                self.trf(
+                    "modal.workflows.runs_truncated",
+                    &[
+                        ("count", &self.workflow_runs.runs.len().to_string()),
+                        ("shown", &self.workflow_runs.runs.len().to_string()),
+                    ],
                 )
             } else {
-                format!("运行历史 · {}", self.workflow_runs.runs.len())
+                self.trf(
+                    "modal.workflows.runs_heading",
+                    &[("count", &self.workflow_runs.runs.len().to_string())],
+                )
             };
             sections.push(
                 div()
@@ -4191,9 +4413,9 @@ impl NibiDesktopApp {
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(if loading {
-                            "正在读取…"
+                            self.tr("modal.common.reading")
                         } else {
-                            "当前范围还没有运行记录。"
+                            self.tr("modal.workflows.runs_empty")
                         })
                         .into_any_element(),
                 );
@@ -4213,7 +4435,10 @@ impl NibiDesktopApp {
                         meta_parts.push(format!("{} tokens", run.spent_tokens));
                     }
                     if run.artifact_count > 0 {
-                        meta_parts.push(format!("{} 件产物", run.artifact_count));
+                        meta_parts.push(self.trf(
+                            "modal.workflows.artifacts_count",
+                            &[("count", &run.artifact_count.to_string())],
+                        ));
                     }
                     if let Some(stop) = run.stop_label() {
                         meta_parts.push(stop.to_owned());
@@ -4252,11 +4477,16 @@ impl NibiDesktopApp {
                         && live_debugger.is_some();
                     if let Some(debug) = &live_debugger {
                         if debug.pending_question_count() > 0 {
-                            meta_parts
-                                .push(format!("{} 个待答问题", debug.pending_question_count()));
+                            meta_parts.push(self.trf(
+                                "modal.workflows.pending_questions",
+                                &[("count", &debug.pending_question_count().to_string())],
+                            ));
                         }
                         if debug.waiting_hole_count() > 0 {
-                            meta_parts.push(format!("{} 处留白待补全", debug.waiting_hole_count()));
+                            meta_parts.push(self.trf(
+                                "modal.workflows.waiting_holes",
+                                &[("count", &debug.waiting_hole_count().to_string())],
+                            ));
                         }
                     }
                     let configurable = live_run.as_ref().is_some_and(|live| {
@@ -4295,9 +4525,9 @@ impl NibiDesktopApp {
                                 .ghost()
                                 .compact()
                                 .label(if self.workflow_run_busy {
-                                    "恢复中…"
+                                    self.tr("modal.workflows.resuming")
                                 } else {
-                                    "恢复"
+                                    self.tr("modal.workflows.resume")
                                 })
                                 .disabled(self.workflow_run_busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -4316,9 +4546,9 @@ impl NibiDesktopApp {
                                 .ghost()
                                 .compact()
                                 .label(if showing_save {
-                                    "收起保存"
+                                    self.tr("modal.workflows.hide_save")
                                 } else {
-                                    "保存"
+                                    self.tr("common.save")
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_workflow_save(&save_run.clone(), window, cx);
@@ -4333,9 +4563,9 @@ impl NibiDesktopApp {
                                 .ghost()
                                 .compact()
                                 .label(if showing_debugger {
-                                    "收起调试"
+                                    self.tr("modal.workflows.hide_debug")
                                 } else {
-                                    "调试"
+                                    self.tr("modal.workflows.debug")
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_workflow_debugger(debug_id.clone(), cx);
@@ -4349,9 +4579,9 @@ impl NibiDesktopApp {
                                 .ghost()
                                 .compact()
                                 .label(if showing_amend {
-                                    "收起配置"
+                                    self.tr("modal.workflows.hide_config")
                                 } else {
-                                    "配置"
+                                    self.tr("modal.workflows.config")
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_workflow_amend(
@@ -4373,7 +4603,7 @@ impl NibiDesktopApp {
                             Button::new(format!("workflow-run-open-{}", run.run_id))
                                 .ghost()
                                 .compact()
-                                .label("打开会话")
+                                .label(self.tr("modal.common.open_session"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.workflow_panel_open = false;
                                     this.activate_session(session_id.clone(), cx);
@@ -4387,9 +4617,9 @@ impl NibiDesktopApp {
                                 .ghost()
                                 .compact()
                                 .label(if showing_artifacts {
-                                    "收起产物"
+                                    self.tr("modal.workflows.hide_artifacts")
                                 } else {
-                                    "产物"
+                                    self.tr("modal.workflows.artifacts")
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_workflow_run_artifacts(
@@ -4404,9 +4634,9 @@ impl NibiDesktopApp {
                                 .ghost()
                                 .compact()
                                 .label(if showing_workspace {
-                                    "收起步骤"
+                                    self.tr("modal.workflows.hide_steps")
                                 } else {
-                                    "脚本步骤"
+                                    self.tr("modal.workflows.steps")
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_workflow_run_workspace(
@@ -4421,9 +4651,9 @@ impl NibiDesktopApp {
                                 .ghost()
                                 .compact()
                                 .label(if showing_events {
-                                    "收起事件"
+                                    self.tr("modal.workflows.hide_events")
                                 } else {
-                                    "查看事件"
+                                    self.tr("modal.workflows.view_events")
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_workflow_run_events(run_for_events.clone(), cx);
@@ -4469,13 +4699,13 @@ impl NibiDesktopApp {
                                 div()
                                     .font_bold()
                                     .text_size(ui_px(11.))
-                                    .child("保存为已保存工作流"),
+                                    .child(self.tr("modal.workflows.save_as_title")),
                             )
                             .child(
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("名称"),
+                                    .child(self.tr("modal.common.name")),
                             )
                             .child(
                                 div()
@@ -4496,7 +4726,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("说明"),
+                                    .child(self.tr("modal.common.description")),
                             )
                             .child(
                                 div()
@@ -4520,7 +4750,7 @@ impl NibiDesktopApp {
                                     .child(
                                         Button::new("workflow-save-scope-project")
                                             .compact()
-                                            .label("项目")
+                                            .label(self.tr("modal.common.project"))
                                             .when(project_scope, |button| {
                                                 button.secondary().bg(rgb(palette.accent))
                                             })
@@ -4533,7 +4763,7 @@ impl NibiDesktopApp {
                                     .child(
                                         Button::new("workflow-save-scope-global")
                                             .compact()
-                                            .label("全局")
+                                            .label(self.tr("modal.common.global"))
                                             .when(!project_scope, |button| {
                                                 button.secondary().bg(rgb(palette.accent))
                                             })
@@ -4561,11 +4791,11 @@ impl NibiDesktopApp {
                                         .primary()
                                         .compact()
                                         .label(if self.workflow_save_busy {
-                                            "保存中…"
+                                            self.tr("modal.common.saving")
                                         } else if self.workflow_save_overwrite {
-                                            "覆盖并保存"
+                                            self.tr("modal.workflows.overwrite_save")
                                         } else {
-                                            "保存"
+                                            self.tr("common.save")
                                         })
                                         .disabled(self.workflow_save_busy)
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -4576,7 +4806,7 @@ impl NibiDesktopApp {
                                     Button::new("workflow-save-cancel")
                                         .ghost()
                                         .compact()
-                                        .label("取消")
+                                        .label(self.tr("common.cancel"))
                                         .disabled(self.workflow_save_busy)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.reset_workflow_save();
@@ -4598,15 +4828,13 @@ impl NibiDesktopApp {
                                 div()
                                     .font_bold()
                                     .text_size(ui_px(11.))
-                                    .child("配置工作流运行"),
+                                    .child(self.tr("modal.workflows.configure_run")),
                             )
                             .child(
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child(
-                                        "子代理模型（provider/model[$level]，留空回到会话模型）",
-                                    ),
+                                    .child(self.tr("modal.workflows.subagent_model_label")),
                             )
                             .child(
                                 div()
@@ -4627,7 +4855,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("并发上限（留空回到默认）"),
+                                    .child(self.tr("modal.workflows.concurrency_label")),
                             )
                             .child(
                                 div()
@@ -4661,9 +4889,9 @@ impl NibiDesktopApp {
                                         .primary()
                                         .compact()
                                         .label(if self.workflow_amend_busy {
-                                            "应用中…"
+                                            self.tr("modal.common.applying")
                                         } else {
-                                            "应用"
+                                            self.tr("modal.common.apply")
                                         })
                                         .disabled(self.workflow_amend_busy)
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -4674,7 +4902,7 @@ impl NibiDesktopApp {
                                     Button::new("workflow-amend-cancel")
                                         .ghost()
                                         .compact()
-                                        .label("取消")
+                                        .label(self.tr("common.cancel"))
                                         .disabled(self.workflow_amend_busy)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.reset_workflow_amend();
@@ -4700,7 +4928,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("正在读取运行产物…")
+                                    .child(self.tr("modal.workflows.artifacts_loading"))
                                     .into_any_element(),
                             );
                         } else if self.workflow_artifacts.is_empty()
@@ -4710,7 +4938,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("这个运行还没有用户面产物。")
+                                    .child(self.tr("modal.workflows.artifacts_empty"))
                                     .into_any_element(),
                             );
                         }
@@ -4778,9 +5006,9 @@ impl NibiDesktopApp {
                                     .ghost()
                                     .compact()
                                     .label(if selected {
-                                        "收起预览"
+                                        self.tr("modal.workflows.hide_preview")
                                     } else {
-                                        "预览内容"
+                                        self.tr("modal.workflows.preview_content")
                                     })
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -4807,7 +5035,11 @@ impl NibiDesktopApp {
                                             div()
                                                 .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.ink_subtle))
-                                                .child("正在读取产物内容…")
+                                                .child(
+                                                    self.tr(
+                                                        "modal.workflows.artifact_content_loading",
+                                                    ),
+                                                )
                                                 .into_any_element(),
                                         );
                                     }
@@ -4847,9 +5079,9 @@ impl NibiDesktopApp {
                                     .ghost()
                                     .compact()
                                     .label(if selected {
-                                        "收起看板"
+                                        self.tr("modal.workflows.hide_board")
                                     } else {
-                                        "查看看板"
+                                        self.tr("modal.workflows.view_board")
                                     })
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -4876,7 +5108,7 @@ impl NibiDesktopApp {
                                             div()
                                                 .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.ink_subtle))
-                                                .child("正在读取看板数据…")
+                                                .child(self.tr("modal.workflows.board_loading"))
                                                 .into_any_element(),
                                         );
                                     }
@@ -4903,12 +5135,10 @@ impl NibiDesktopApp {
                                 .border_1()
                                 .border_color(rgb(palette.border))
                                 .bg(rgb(palette.card))
-                                .child(
-                                    div().text_size(ui_px(11.)).font_bold().child(format!(
-                                        "运行产物 · {}",
-                                        self.workflow_artifacts.len()
-                                    )),
-                                )
+                                .child(div().text_size(ui_px(11.)).font_bold().child(self.trf(
+                                    "modal.workflows.artifacts_heading",
+                                    &[("count", &self.workflow_artifacts.len().to_string())],
+                                )))
                                 .children(artifact_lines)
                                 .into_any_element(),
                         );
@@ -4929,7 +5159,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("正在读取运行事件…")
+                                    .child(self.tr("modal.workflows.events_loading"))
                                     .into_any_element(),
                             );
                         } else if self.workflow_events.events.is_empty()
@@ -4939,7 +5169,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("这个运行还没有事件日志。")
+                                    .child(self.tr("modal.workflows.events_empty"))
                                     .into_any_element(),
                             );
                         }
@@ -4988,9 +5218,9 @@ impl NibiDesktopApp {
                                         .secondary()
                                         .compact()
                                         .label(if self.workflow_events_more_loading {
-                                            "加载中…"
+                                            self.tr("modal.common.loading")
                                         } else {
-                                            "加载更多事件"
+                                            self.tr("modal.workflows.load_more_events")
                                         })
                                         .disabled(self.workflow_events_more_loading)
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -5013,9 +5243,9 @@ impl NibiDesktopApp {
                                 .border_1()
                                 .border_color(rgb(palette.border))
                                 .bg(rgb(palette.card))
-                                .child(div().text_size(ui_px(11.)).font_bold().child(format!(
-                                    "运行事件 · {}",
-                                    self.workflow_events.events.len()
+                                .child(div().text_size(ui_px(11.)).font_bold().child(self.trf(
+                                    "modal.workflows.events_heading",
+                                    &[("count", &self.workflow_events.events.len().to_string())],
                                 )))
                                 .children(event_lines)
                                 .into_any_element(),
@@ -5037,7 +5267,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("正在读取脚本步骤…")
+                                    .child(self.tr("modal.workflows.steps_loading"))
                                     .into_any_element(),
                             );
                         } else if self.workflow_workspace.nodes.is_empty()
@@ -5047,7 +5277,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("这个运行还没有脚本步骤记录（或当前内核不支持读取）。")
+                                    .child(self.tr("modal.workflows.steps_empty"))
                                     .into_any_element(),
                             );
                         }
@@ -5056,7 +5286,7 @@ impl NibiDesktopApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child("步骤列表过长，仅显示前 2000 条。")
+                                    .child(self.tr("modal.workflows.steps_truncated"))
                                     .into_any_element(),
                             );
                         }
@@ -5108,19 +5338,26 @@ impl NibiDesktopApp {
                                 );
                             let args = node.args_label();
                             if !args.is_empty() {
-                                card = card.child(
-                                    div()
-                                        .text_size(ui_px(10.))
-                                        .text_color(rgb(palette.ink_subtle))
-                                        .child(format!("参数：{args}")),
-                                );
+                                card =
+                                    card.child(
+                                        div()
+                                            .text_size(ui_px(10.))
+                                            .text_color(rgb(palette.ink_subtle))
+                                            .child(self.trf(
+                                                "modal.workflows.step_args",
+                                                &[("args", &args)],
+                                            )),
+                                    );
                             }
                             if let Some(summary) = &node.summary {
                                 card = card.child(
                                     div()
                                         .text_size(ui_px(10.))
                                         .text_color(rgb(palette.ink_subtle))
-                                        .child(format!("摘要：{}", summary.label())),
+                                        .child(self.trf(
+                                            "modal.workflows.step_summary",
+                                            &[("summary", &summary.label())],
+                                        )),
                                 );
                             }
                             if let Some(error) = &node.error {
@@ -5144,9 +5381,9 @@ impl NibiDesktopApp {
                                         .ghost()
                                         .compact()
                                         .label(if selected {
-                                            "收起正文"
+                                            self.tr("modal.workflows.hide_node_body")
                                         } else {
-                                            "查看正文"
+                                            self.tr("modal.workflows.view_node_body")
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.toggle_workflow_node_result(
@@ -5172,7 +5409,7 @@ impl NibiDesktopApp {
                                             div()
                                                 .text_size(ui_px(11.))
                                                 .text_color(rgb(palette.ink_subtle))
-                                                .child("正在读取节点正文…")
+                                                .child(self.tr("modal.workflows.node_body_loading"))
                                                 .into_any_element(),
                                         );
                                     }
@@ -5221,9 +5458,9 @@ impl NibiDesktopApp {
                                 .border_1()
                                 .border_color(rgb(palette.border))
                                 .bg(rgb(palette.card))
-                                .child(div().text_size(ui_px(11.)).font_bold().child(format!(
-                                    "脚本步骤 · {}",
-                                    self.workflow_workspace.nodes.len()
+                                .child(div().text_size(ui_px(11.)).font_bold().child(self.trf(
+                                    "modal.workflows.steps_heading",
+                                    &[("count", &self.workflow_workspace.nodes.len().to_string())],
                                 )))
                                 .children(workspace_lines)
                                 .into_any_element(),
@@ -5243,13 +5480,16 @@ impl NibiDesktopApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(div().font_bold().child("工作流"))
+                            .child(div().font_bold().child(self.tr("modal.workflows.title")))
                             .child(div().flex_1())
                             .child(
                                 Button::new("workflow-cycle-scope")
                                     .secondary()
                                     .compact()
-                                    .label(format!("范围：{}", self.workflow_scope.label()))
+                                    .label(self.trf(
+                                        "modal.common.scope_label",
+                                        &[("scope", self.workflow_scope.label())],
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cycle_workflow_scope(cx);
                                     })),
@@ -5258,7 +5498,7 @@ impl NibiDesktopApp {
                                 Button::new("workflow-refresh")
                                     .secondary()
                                     .compact()
-                                    .label("刷新")
+                                    .label(self.tr("modal.common.refresh"))
                                     .disabled(loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_workflows(cx);
@@ -5268,7 +5508,7 @@ impl NibiDesktopApp {
                                 Button::new("workflow-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.workflow_panel_open = false;
                                         cx.notify();
@@ -5669,13 +5909,13 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
         h_flex()
             .items_center()
             .gap_2()
-            .child(div().font_bold().child("项目与分组"))
+            .child(div().font_bold().child(app.tr("modal.projects.title")))
             .child(div().flex_1())
             .child(
                 Button::new("org-panel-close")
                     .ghost()
                     .compact()
-                    .label("收起")
+                    .label(app.tr("common.close"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.projects_panel_open = false;
                         cx.notify();
@@ -5711,13 +5951,13 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 div()
                     .font_bold()
                     .text_size(ui_px(13.))
-                    .child("项目（多根工作区）"),
+                    .child(app.tr("modal.projects.section")),
             )
             .child(
                 Button::new("org-add-current-workspace")
                     .secondary()
                     .compact()
-                    .label("添加当前工作区")
+                    .label(app.tr("modal.projects.add_current"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.add_current_workspace_as_project(cx);
                     })),
@@ -5726,7 +5966,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 Button::new("org-new-project")
                     .ghost()
                     .compact()
-                    .label("新建项目")
+                    .label(app.tr("modal.projects.new_project"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.begin_new_project(window, cx);
                     })),
@@ -5741,7 +5981,11 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 v_flex()
                     .w(px(220.))
                     .gap_1()
-                    .child(div().text_size(ui_px(11.)).child("项目名称"))
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .child(app.tr("modal.projects.name_label")),
+                    )
                     .child(
                         Textarea::new(&app.project_name_input)
                             .appearance(false)
@@ -5756,7 +6000,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     .child(
                         div()
                             .text_size(ui_px(11.))
-                            .child("根目录（每行一个，第一行为主根）"),
+                            .child(app.tr("modal.projects.roots_label")),
                     )
                     .child(
                         Textarea::new(&app.project_roots_input)
@@ -5770,9 +6014,9 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     .secondary()
                     .compact()
                     .label(if editing_project {
-                        "保存修改"
+                        app.tr("modal.common.save_changes")
                     } else {
-                        "保存项目"
+                        app.tr("modal.projects.save_project")
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.save_project_form(window, cx);
@@ -5782,7 +6026,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 Button::new("org-clear-project")
                     .ghost()
                     .compact()
-                    .label("清空")
+                    .label(app.tr("modal.common.clear"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.clear_project_form(window, cx);
                     })),
@@ -5794,7 +6038,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             div()
                 .text_size(ui_px(11.))
                 .text_color(rgb(palette.ink_subtle))
-                .child("暂无项目；可把当前工作区添加为项目，或新建多根项目。")
+                .child(app.tr("modal.projects.empty"))
                 .into_any_element(),
         );
     } else {
@@ -5809,9 +6053,9 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 .collect();
             let is_editing = app.project_editing_id.as_deref() == Some(project_id.as_str());
             let pin_label = if project.pinned {
-                "取消置顶"
+                app.tr("topbar.menu.unpin")
             } else {
-                "置顶"
+                app.tr("topbar.menu.pin")
             };
             let edit_id = project_id.clone();
             let pin_id = project_id.clone();
@@ -5845,7 +6089,10 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                             div()
                                 .text_size(ui_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
-                                .child(format!("{} 个根", roots.len())),
+                                .child(app.trf(
+                                    "modal.projects.roots_count",
+                                    &[("count", &roots.len().to_string())],
+                                )),
                         )
                         .child(div().flex_1())
                         .when(index > 0, |this| {
@@ -5874,7 +6121,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                             Button::new(format!("org-project-edit-{project_id}"))
                                 .ghost()
                                 .compact()
-                                .label("编辑")
+                                .label(app.tr("modal.common.edit"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.begin_edit_project(edit_id.clone(), window, cx);
                                 })),
@@ -5905,7 +6152,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                             Button::new(format!("org-project-open-{project_id}"))
                                 .ghost()
                                 .compact()
-                                .label("打开")
+                                .label(app.tr("modal.common.open"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_project_root(open_id.clone(), cx);
                                 })),
@@ -5914,7 +6161,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                             Button::new(format!("org-project-delete-{project_id}"))
                                 .ghost()
                                 .compact()
-                                .label("删除")
+                                .label(app.tr("topbar.menu.delete"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.delete_project_by_id(delete_id.clone(), cx);
                                 })),
@@ -5925,7 +6172,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("（无根目录）"),
+                        .child(app.tr("modal.projects.no_roots")),
                 )
             } else {
                 row.children(roots.into_iter().map(|root| {
@@ -5950,13 +6197,13 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 div()
                     .font_bold()
                     .text_size(ui_px(13.))
-                    .child("分组（拖拽任务或分组调整顺序）"),
+                    .child(app.tr("modal.projects.groups_section")),
             )
             .child(
                 Button::new("org-new-group")
                     .ghost()
                     .compact()
-                    .label("新建分组")
+                    .label(app.tr("modal.projects.new_group"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.begin_new_group(window, cx);
                     })),
@@ -5971,7 +6218,11 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 v_flex()
                     .w(px(220.))
                     .gap_1()
-                    .child(div().text_size(ui_px(11.)).child("分组名称"))
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .child(app.tr("modal.projects.group_name_label")),
+                    )
                     .child(
                         Textarea::new(&app.group_title_input)
                             .appearance(false)
@@ -5983,7 +6234,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                 Button::new("org-group-color")
                     .secondary()
                     .compact()
-                    .label(format!("颜色：{}", app.group_color))
+                    .label(app.trf("modal.projects.group_color", &[("color", &app.group_color)]))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.cycle_group_color(cx);
                     })),
@@ -5993,9 +6244,9 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     .secondary()
                     .compact()
                     .label(if editing_group {
-                        "保存修改"
+                        app.tr("modal.common.save_changes")
                     } else {
-                        "保存分组"
+                        app.tr("modal.projects.save_group")
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.save_group_form(cx);
@@ -6014,7 +6265,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             node: crate::task_groups::GroupNode::Group {
                 group_id: group.id.clone(),
             },
-            label: format!("分组：{}", group.title),
+            label: app.trf("modal.projects.group_drag", &[("title", &group.title)]),
         };
         let drop_group_id = group.id.clone();
         let edit_group_id = group.id.clone();
@@ -6068,7 +6319,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     Button::new(format!("org-group-edit-{}", group.id))
                         .ghost()
                         .compact()
-                        .label("改")
+                        .label(app.tr("modal.projects.rename_short"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.begin_edit_group(edit_group_id.clone(), window, cx);
                         })),
@@ -6077,7 +6328,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     Button::new(format!("org-group-ungroup-{}", group.id))
                         .ghost()
                         .compact()
-                        .label("解除")
+                        .label(app.tr("modal.projects.ungroup"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.ungroup_tasks(ungroup_id.clone(), cx);
                         })),
@@ -6090,7 +6341,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     .p_2()
                     .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
-                    .child("（空分组，可把任务拖到这里）")
+                    .child(app.tr("modal.projects.group_empty"))
                     .into_any_element(),
             );
         }
@@ -6110,7 +6361,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                         task_id: member.task_id.clone(),
                     },
                 },
-                label: format!("任务：{title}"),
+                label: app.trf("modal.projects.task_drag", &[("title", &title)]),
             };
             let drop_task_id = member.task_id.clone();
             let drop_task_group_id = group.id.clone();
@@ -6135,7 +6386,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                         Button::new(format!("org-group-remove-{}-{}", group.id, member.task_id))
                             .ghost()
                             .compact()
-                            .label("移出")
+                            .label(app.tr("modal.projects.remove_from_group"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.move_task_to_group(remove_task_id.clone(), None, cx);
                             })),
@@ -6179,7 +6430,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
             div()
                 .text_size(ui_px(11.))
                 .text_color(rgb(palette.ink_subtle))
-                .child("暂无分组；新建分组后可把会话拖入分组，或使用“移到分组”。")
+                .child(app.tr("modal.projects.groups_empty"))
                 .into_any_element(),
         );
     } else {
@@ -6201,7 +6452,10 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
         div()
             .font_bold()
             .text_size(ui_px(13.))
-            .child(format!("未分组任务（{}）", ungrouped.len()))
+            .child(app.trf(
+                "modal.projects.ungrouped_heading",
+                &[("count", &ungrouped.len().to_string())],
+            ))
             .into_any_element(),
     );
     children.push(
@@ -6221,7 +6475,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("（没有未分组任务；把任务拖到这里可移出分组）"),
+                        .child(app.tr("modal.projects.ungrouped_empty")),
                 )
             })
             .children(ungrouped.into_iter().map(|(task_id, title)| {
@@ -6234,7 +6488,7 @@ fn render_organization_panel(app: &NibiDesktopApp, cx: &mut Context<NibiDesktopA
                             task_id: task_id.clone(),
                         },
                     },
-                    label: format!("任务：{title}"),
+                    label: app.trf("modal.projects.task_drag", &[("title", &title)]),
                 };
                 let drop_task_id = task_id.clone();
                 h_flex()

@@ -11,8 +11,9 @@
 //!   解析凭据后回包；`interaction/providerRuntimeHeadersCancelled` 或超时会移除 pending，
 //!   迟到结果不会回传；
 //! - `appControl/*` 交给 [`AppControlDispatcher`]（GPUI Host 的 `AppControlBridge` 把请求
-//!   投递到 UI 线程；未装配 dispatcher 时保留最小协议应答）；Automation / Topic / Bot /
-//!   Browser 在本阶段给出最小协议应答，不伪造成功。
+//!   投递到 UI 线程；未装配 dispatcher 时保留最小协议应答）；Topic / Bot 反向请求交给
+//!   [`crate::bots::BotReverseBridge`]（出站固定 `execute_no_redirect`）；Automation 按需委托
+//!   `AutomationService`；Browser 保留最小协议应答，不伪造成功。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -150,6 +151,7 @@ struct RouterInner {
     provider_headers: ProviderHeadersState,
     app_control: Option<Arc<dyn AppControlDispatcher>>,
     automation: Option<Arc<crate::automation::AutomationService>>,
+    bot_bridge: Arc<crate::bots::BotReverseBridge>,
 }
 
 #[derive(Clone)]
@@ -187,6 +189,7 @@ impl ReverseRouter {
             PROVIDER_HEADERS_TIMEOUT,
             None,
             None,
+            Arc::new(crate::bots::BotReverseBridge::with_defaults()),
         )
     }
 
@@ -207,6 +210,19 @@ impl ReverseRouter {
             PROVIDER_HEADERS_TIMEOUT,
             app_control,
             automation,
+            Arc::new(crate::bots::BotReverseBridge::with_defaults()),
+        )
+    }
+
+    /// 构造期链式注入自定义 `BotReverseBridge`（用于宿主装配或测试 mock）。
+    pub fn with_bot_bridge(self, bot_bridge: Arc<crate::bots::BotReverseBridge>) -> Self {
+        Self::with_parts_inner(
+            self.inner.settings_loader.clone(),
+            self.inner.provider_headers.resolver.clone(),
+            self.inner.provider_headers.timeout,
+            self.inner.app_control.clone(),
+            self.inner.automation.clone(),
+            bot_bridge,
         )
     }
 
@@ -216,7 +232,14 @@ impl ReverseRouter {
         resolver: ProviderResolver,
         timeout: Duration,
     ) -> Self {
-        Self::with_parts_inner(settings_loader, resolver, timeout, None, None)
+        Self::with_parts_inner(
+            settings_loader,
+            resolver,
+            timeout,
+            None,
+            None,
+            Arc::new(crate::bots::BotReverseBridge::with_defaults()),
+        )
     }
 
     fn with_parts_inner(
@@ -225,6 +248,7 @@ impl ReverseRouter {
         timeout: Duration,
         app_control: Option<Arc<dyn AppControlDispatcher>>,
         automation: Option<Arc<crate::automation::AutomationService>>,
+        bot_bridge: Arc<crate::bots::BotReverseBridge>,
     ) -> Self {
         Self {
             inner: Arc::new(RouterInner {
@@ -236,6 +260,7 @@ impl ReverseRouter {
                 },
                 app_control,
                 automation,
+                bot_bridge,
             }),
         }
     }
@@ -291,7 +316,29 @@ impl ReverseRouter {
                 }
                 true
             }
-            METHOD_TOPIC_CANCEL => true,
+            METHOD_TOPIC_CANCEL => {
+                if let Some(request_id) = params
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let task_id = params
+                        .get("taskId")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let cancelled = self
+                        .inner
+                        .bot_bridge
+                        .handle_topic_cancel(request_id, task_id);
+                    crate::logging::debug(
+                        "reverse",
+                        &format!("topic resource cancelled (pending={cancelled})"),
+                    );
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -588,21 +635,52 @@ impl ReverseRouter {
                 }
             }
             METHOD_TOPIC_READ => {
-                if let Err(err) = crate::bots::parse_topic_resource_read_request(params) {
-                    return invalid(err.message);
+                let req = match crate::bots::parse_topic_resource_read_request(params) {
+                    Ok(req) => req,
+                    Err(err) => return invalid(err.message),
+                };
+                match self.inner.bot_bridge.handle_topic_read(&req) {
+                    Ok(value) => result(value),
+                    Err(err) => ReverseResponse::error(
+                        id.clone(),
+                        INTERNAL_ERROR_CODE,
+                        format!("Topic resource read failed: {}", err.message),
+                    ),
                 }
-                ReverseResponse::error(
-                    id.clone(),
-                    INTERNAL_ERROR_CODE,
-                    "Topic resource read failed: topic resources are unavailable in this host",
-                )
             }
-            METHOD_TOPIC_CANCEL => result(json!({"cancelled": false})),
+            METHOD_TOPIC_CANCEL => {
+                let Some(request_id) = params
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return invalid("requestId must be a non-empty string".to_owned());
+                };
+                let task_id = params
+                    .get("taskId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let cancelled = self
+                    .inner
+                    .bot_bridge
+                    .handle_topic_cancel(request_id, task_id);
+                result(json!({"cancelled": cancelled}))
+            }
             METHOD_CHANNEL_REPLY => {
-                if let Err(err) = crate::bots::parse_channel_reply_request(params) {
-                    return invalid(err.message);
+                let req = match crate::bots::parse_channel_reply_request(params) {
+                    Ok(req) => req,
+                    Err(err) => return invalid(err.message),
+                };
+                match self.inner.bot_bridge.handle_channel_reply(&req) {
+                    Ok(value) => result(value),
+                    Err(err) => ReverseResponse::error(
+                        id.clone(),
+                        INTERNAL_ERROR_CODE,
+                        format!("Channel reply failed: {}", err.message),
+                    ),
                 }
-                ReverseResponse::error(id.clone(), INTERNAL_ERROR_CODE, "Channel reply unavailable")
             }
             _ => ReverseResponse::error(
                 id.clone(),
@@ -1548,6 +1626,333 @@ mod tests {
         assert_eq!(
             missing.message,
             "Scheduled task not found in the current workspace."
+        );
+    }
+
+    struct NoRedirectMockTransport {
+        requests: Arc<Mutex<Vec<crate::http::HttpRequest>>>,
+        response: Result<crate::http::HttpResponse, String>,
+    }
+
+    impl crate::http::HttpTransport for NoRedirectMockTransport {
+        fn execute(
+            &self,
+            _request: &crate::http::HttpRequest,
+        ) -> Result<crate::http::HttpResponse, String> {
+            panic!("Bot/Webhook outbound requests MUST call execute_no_redirect");
+        }
+
+        fn execute_no_redirect(
+            &self,
+            request: &crate::http::HttpRequest,
+        ) -> Result<crate::http::HttpResponse, String> {
+            self.requests.lock().unwrap().push(request.clone());
+            self.response.clone()
+        }
+    }
+
+    fn temp_bot_dir(label: &str) -> std::path::PathBuf {
+        let suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "nibi-gpui-reverse-bot-{label}-{}-{suffix}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn channel_reply_routes_to_bot_bridge_using_no_redirect_and_redacts_errors() {
+        let dir = temp_bot_dir("reply");
+        let channel = crate::bots::BotChannelConfig {
+            id: "wh-rev".to_owned(),
+            name: "Reverse Webhook".to_owned(),
+            kind: crate::bots::BotChannelKind::Webhook,
+            enabled: true,
+            region: crate::bots::FeishuRegion::Feishu,
+            app_id: None,
+            default_chat_id: Some("chat-1".to_owned()),
+            webhook_url: Some("http://127.0.0.1:18081/hook?token=WH_URL_SECRET".to_owned()),
+            auth_header_name: None,
+            credential_ref: None,
+            signing_secret_ref: Some(crate::bots::build_bot_signing_secret_ref("wh-rev")),
+            secret_hint: Some(crate::bots::mask_secret("REV_SECRET_12345")),
+            allow_group_threads: true,
+            allow_loopback_http: true,
+            updated_at_ms: 1_760_000_000_000,
+        };
+        crate::bots::save_bot_channels(&dir, &[channel]).expect("save channels");
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transport = Arc::new(NoRedirectMockTransport {
+            requests: requests.clone(),
+            response: Ok(crate::http::HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: br#"{"id":"wh-msg-42"}"#.to_vec(),
+            }),
+        });
+        let resolver: crate::bots::BotCredentialResolver = Arc::new(|cred_ref| {
+            (cred_ref == "bot:wh-rev:webhook-secret").then(|| "REV_SECRET_12345".to_owned())
+        });
+        let bridge = Arc::new(crate::bots::BotReverseBridge::new(
+            dir.clone(),
+            transport,
+            resolver.clone(),
+            Arc::new(crate::bots::TopicResourceStore::default()),
+        ));
+        bridge
+            .register_reply_target(
+                "task-r1",
+                Some("in-r1"),
+                crate::bots::BotDeliveryTarget {
+                    provider: "webhook".to_owned(),
+                    bot_id: "wh-rev".to_owned(),
+                    provider_user_id: "chat-1".to_owned(),
+                    chat_type: "group".to_owned(),
+                    thread_id: Some("th-1".to_owned()),
+                    root_message_id: Some("msg-1".to_owned()),
+                },
+            )
+            .expect("register target");
+
+        let router = ReverseRouter::new().with_bot_bridge(bridge);
+        let (respond, receiver) = test_responder();
+
+        // 未绑定会话拒绝发送
+        router.dispatch(
+            json!(1),
+            METHOD_CHANNEL_REPLY,
+            &json!({
+                "taskId": "task-unbound",
+                "inputId": "in-x",
+                "toolCallId": "c1",
+                "parts": [{"type": "text", "text": "hello"}]
+            }),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().unwrap().result.unwrap_err().code,
+            INTERNAL_ERROR_CODE
+        );
+        assert!(requests.lock().unwrap().is_empty());
+
+        // 已绑定目标经 execute_no_redirect 发送
+        router.dispatch(
+            json!(2),
+            METHOD_CHANNEL_REPLY,
+            &json!({
+                "taskId": "task-r1",
+                "inputId": "in-r1",
+                "toolCallId": "c2",
+                "parts": [
+                    {"type": "text", "text": "结果已就绪"},
+                    {"type": "mentionName", "name": "Bob"}
+                ]
+            }),
+            respond.clone(),
+        );
+        let ok = receiver.try_recv().unwrap().result.expect("reply ok");
+        assert_eq!(ok["delivered"], true);
+        assert_eq!(ok["channelId"], "wh-rev");
+        assert_eq!(ok["providerMessageId"], "wh-msg-42");
+        assert_eq!(ok["linkProfile"], crate::bots::BOT_LINK_PROFILE);
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert!(captured[0].headers.iter().any(|(k, v)| {
+            k.eq_ignore_ascii_case("X-Nibi-Link-Profile") && v == crate::bots::BOT_LINK_PROFILE
+        }));
+        let body: Value = serde_json::from_slice(captured[0].body.as_deref().unwrap()).unwrap();
+        assert!(body["text"].as_str().unwrap_or("").contains("@Bob"));
+        assert!(body["text"].as_str().unwrap_or("").contains("结果已就绪"));
+        drop(captured);
+
+        // 出站错误脱敏
+        let fail_bridge = Arc::new(crate::bots::BotReverseBridge::new(
+            dir.clone(),
+            Arc::new(NoRedirectMockTransport {
+                requests: Arc::new(Mutex::new(Vec::new())),
+                response: Err(
+                    "timeout http://127.0.0.1:18081/hook?token=WH_URL_SECRET secret=REV_SECRET_12345"
+                        .to_owned(),
+                ),
+            }),
+            resolver,
+            Arc::new(crate::bots::TopicResourceStore::default()),
+        ));
+        fail_bridge
+            .register_reply_target(
+                "task-r1",
+                Some("in-r1"),
+                crate::bots::BotDeliveryTarget {
+                    provider: "webhook".to_owned(),
+                    bot_id: "wh-rev".to_owned(),
+                    provider_user_id: "chat-1".to_owned(),
+                    chat_type: "private".to_owned(),
+                    thread_id: None,
+                    root_message_id: None,
+                },
+            )
+            .expect("bind fail");
+        let fail_router = ReverseRouter::new().with_bot_bridge(fail_bridge);
+        fail_router.dispatch(
+            json!(3),
+            METHOD_CHANNEL_REPLY,
+            &json!({
+                "taskId": "task-r1",
+                "inputId": "in-r1",
+                "toolCallId": "c3",
+                "parts": [{"type": "text", "text": "retry"}]
+            }),
+            respond,
+        );
+        let err = receiver.try_recv().unwrap().result.unwrap_err();
+        assert_eq!(err.code, INTERNAL_ERROR_CODE);
+        assert!(!err.message.contains("WH_URL_SECRET"));
+        assert!(!err.message.contains("REV_SECRET_12345"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn topic_resource_read_and_cancel_enforce_workspace_isolation() {
+        let topics = Arc::new(crate::bots::TopicResourceStore::default());
+        topics
+            .insert(
+                Some("/same"),
+                Some("remote://node/app"),
+                "task-t1",
+                "msg-t1",
+                0,
+                crate::bots::TopicResourceEntry {
+                    reference: "artifact:t1".to_owned(),
+                    file_name: "report.txt".to_owned(),
+                    mime: "text/plain".to_owned(),
+                    data: b"ok-bytes".to_vec(),
+                },
+            )
+            .expect("insert");
+        let bridge = Arc::new(crate::bots::BotReverseBridge::new(
+            temp_bot_dir("unused"),
+            Arc::new(NoRedirectMockTransport {
+                requests: Arc::new(Mutex::new(Vec::new())),
+                response: Err("unused".to_owned()),
+            }),
+            Arc::new(|_| None),
+            topics.clone(),
+        ));
+        let router = ReverseRouter::new().with_bot_bridge(bridge);
+        let (respond, receiver) = test_responder();
+
+        // 仅传相同 workspacePath（缺 workspaceIdentity）必须拒绝
+        router.dispatch(
+            json!(1),
+            METHOD_TOPIC_READ,
+            &json!({
+                "requestId": "req-mismatch",
+                "taskId": "task-t1",
+                "inputId": "in-1",
+                "authorizationId": "auth-1",
+                "messageId": "msg-t1",
+                "resourceIndex": 0,
+                "workspacePath": "/same"
+            }),
+            respond.clone(),
+        );
+        let err = receiver.try_recv().unwrap().result.unwrap_err();
+        assert_eq!(err.code, INTERNAL_ERROR_CODE);
+        assert!(err.message.contains("workspace mismatch"));
+
+        // 匹配 workspaceIdentity 读取成功
+        router.dispatch(
+            json!(2),
+            METHOD_TOPIC_READ,
+            &json!({
+                "requestId": "req-ok",
+                "taskId": "task-t1",
+                "inputId": "in-1",
+                "authorizationId": "auth-1",
+                "messageId": "msg-t1",
+                "resourceIndex": 0,
+                "workspacePath": "/same",
+                "workspaceIdentity": "remote://node/app"
+            }),
+            respond.clone(),
+        );
+        let ok = receiver.try_recv().unwrap().result.expect("read ok");
+        assert_eq!(ok["ref"], "artifact:t1");
+        assert_eq!(ok["fileName"], "report.txt");
+        assert_eq!(ok["bytes"], 8);
+        assert_eq!(ok["workspaceKey"], "remote://node/app");
+        assert_eq!(ok["linkProfile"], crate::bots::BOT_LINK_PROFILE);
+
+        // cancel RPC 取消进行中读取
+        topics.register_pending("req-c1", "task-t1");
+        router.dispatch(
+            json!(3),
+            METHOD_TOPIC_CANCEL,
+            &json!({"requestId": "req-c1", "taskId": "task-t1"}),
+            respond.clone(),
+        );
+        assert_eq!(
+            receiver.try_recv().unwrap().result.unwrap(),
+            json!({"cancelled": true})
+        );
+        router.dispatch(
+            json!(4),
+            METHOD_TOPIC_READ,
+            &json!({
+                "requestId": "req-c1",
+                "taskId": "task-t1",
+                "inputId": "in-1",
+                "authorizationId": "auth-1",
+                "messageId": "msg-t1",
+                "resourceIndex": 0,
+                "workspacePath": "/same",
+                "workspaceIdentity": "remote://node/app"
+            }),
+            respond.clone(),
+        );
+        assert!(
+            receiver
+                .try_recv()
+                .unwrap()
+                .result
+                .unwrap_err()
+                .message
+                .contains("cancelled")
+        );
+
+        // cancel 通知同样生效
+        topics.register_pending("req-c2", "task-t1");
+        assert!(router.handle_notification(
+            METHOD_TOPIC_CANCEL,
+            &json!({"requestId": "req-c2", "taskId": "task-t1"})
+        ));
+        router.dispatch(
+            json!(5),
+            METHOD_TOPIC_READ,
+            &json!({
+                "requestId": "req-c2",
+                "taskId": "task-t1",
+                "inputId": "in-1",
+                "authorizationId": "auth-1",
+                "messageId": "msg-t1",
+                "resourceIndex": 0,
+                "workspacePath": "/same",
+                "workspaceIdentity": "remote://node/app"
+            }),
+            respond,
+        );
+        assert!(
+            receiver
+                .try_recv()
+                .unwrap()
+                .result
+                .unwrap_err()
+                .message
+                .contains("cancelled")
         );
     }
 }

@@ -464,7 +464,7 @@ impl NibiDesktopApp {
             }))
         };
 
-        h_flex()
+        let toolbar = h_flex()
             .id("topbar-region")
             .role(Role::Toolbar)
             .aria_label(self.tr("a11y.topbar"))
@@ -581,8 +581,199 @@ impl NibiDesktopApp {
                                 .child(short_status_label),
                         )
                     }),
-            )
-            .into_any_element()
+            );
+
+        if self.should_show_workspace_tab_strip() {
+            v_flex()
+                .w_full()
+                .flex_shrink_0()
+                .child(toolbar)
+                .child(self.render_workspace_tab_strip(palette, cx))
+                .into_any_element()
+        } else {
+            toolbar.into_any_element()
+        }
+    }
+
+    pub(super) fn should_show_workspace_tab_strip(&self) -> bool {
+        self.workspace_tabs.tab_count() > 1 || self.active_remote_profile.is_some()
+    }
+
+    /// 渐进式披露多工作区标签条：单本地工作区时隐藏，多工作区或远程会话时以宣纸语义色渲染。
+    fn render_workspace_tab_strip(
+        &self,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let projection = self.workspace_tabs.projection();
+        let active_key = projection.active_tabs_by_window.get("main").cloned();
+        let tab_count = projection.tabs.len();
+
+        let mut row = h_flex()
+            .id("workspace-tab-strip")
+            .role(Role::TabList)
+            .aria_label(self.tr("tabs.strip_label"))
+            .h(px(32.))
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(4.))
+            .px_4()
+            .border_b_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.surface))
+            .overflow_x_scroll();
+
+        for (index, tab) in projection.tabs.iter().enumerate() {
+            let tab_key = tab.workspace_key.clone();
+            let is_active = active_key.as_deref() == Some(tab.workspace_key.as_str());
+            let is_remote = tab.workspace_identity.is_some();
+            let label = self
+                .workspace_tab_profiles
+                .get(&tab.workspace_key)
+                .map(|profile| profile.label.clone())
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or_else(|| {
+                    Path::new(&tab.workspace_path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(&tab.workspace_path)
+                        .to_owned()
+                });
+            let short_label = truncate_chars(&label, 24);
+            let select_key = tab_key.clone();
+            let close_key = tab_key.clone();
+            let unread = tab.unread_count;
+            let creating_worktree = tab.creating_worktree;
+
+            let mut item = h_flex()
+                .id(format!("workspace-tab-{index}"))
+                .role(Role::Tab)
+                .aria_label(label)
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(6.))
+                .h(px(24.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(rgb(if is_active {
+                    palette.border_strong
+                } else {
+                    palette.border
+                }))
+                .bg(rgb(if is_active {
+                    palette.card
+                } else {
+                    palette.surface
+                }))
+                .text_color(rgb(if is_active {
+                    palette.ink
+                } else {
+                    palette.ink_subtle
+                }))
+                .cursor_pointer()
+                .hover(move |style| style.bg(rgb(palette.hover)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_topbar_menus();
+                    this.select_workspace_tab(select_key.clone(), cx);
+                }))
+                .child(
+                    div()
+                        .text_size(ui_px(11.))
+                        .when(is_active, |this| this.font_bold())
+                        .child(short_label),
+                );
+
+            if is_remote {
+                item = item.child(
+                    div()
+                        .px(px(4.))
+                        .py(px(1.))
+                        .rounded(px(999.))
+                        .bg(rgb(palette.selected))
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .text_size(ui_px(9.))
+                        .text_color(rgb(palette.primary))
+                        .child(self.tr("tabs.remote_badge")),
+                );
+            }
+
+            if creating_worktree {
+                item = item.child(
+                    div()
+                        .px(px(4.))
+                        .py(px(1.))
+                        .rounded(px(999.))
+                        .bg(rgb(palette.selected))
+                        .text_size(ui_px(9.))
+                        .text_color(rgb(palette.brand))
+                        .child(self.tr("tabs.worktree_creating")),
+                );
+            }
+
+            if unread > 0 {
+                let badge_text = if unread > 9 {
+                    "9+".to_owned()
+                } else {
+                    unread.to_string()
+                };
+                item = item.child(
+                    div()
+                        .px(px(4.))
+                        .py(px(1.))
+                        .rounded(px(999.))
+                        .bg(rgb(palette.primary))
+                        .text_size(ui_px(9.))
+                        .text_color(rgb(palette.primary_foreground))
+                        .child(badge_text),
+                );
+            }
+
+            if tab_count > 1 {
+                item = item.child(
+                    div()
+                        .id(format!("workspace-tab-close-{index}"))
+                        .role(Role::Button)
+                        .aria_label(self.tr("tabs.close"))
+                        .px(px(3.))
+                        .rounded(px(4.))
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.ink_subtle))
+                        .cursor_pointer()
+                        .hover(move |style| {
+                            style.bg(rgb(palette.hover)).text_color(rgb(palette.ink))
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_topbar_menus();
+                            this.close_workspace_tab(close_key.clone(), cx);
+                        }))
+                        .child("×"),
+                );
+            }
+
+            row = row.child(item);
+        }
+
+        row = row.child(
+            Button::new("workspace-tab-add")
+                .ghost()
+                .compact()
+                .label("+")
+                .tooltip(self.tr("tabs.new_workspace"))
+                .accessibility_label(self.tr("tabs.new_workspace"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_topbar_menus();
+                    this.pick_workspace_directory(cx);
+                })),
+        );
+
+        row.into_any_element()
     }
 
     fn menu_section_label(label: &'static str, palette: theme::Palette) -> AnyElement {
@@ -649,7 +840,7 @@ impl NibiDesktopApp {
                     palette,
                 ))
                 .child(
-                    Self::menu_row_button("compact-session", "压缩上下文")
+                    Self::menu_row_button("compact-session", self.tr("topbar.menu.compact"))
                         .disabled(!state.can_compact_session)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.session_actions_menu_open = false;
@@ -660,11 +851,11 @@ impl NibiDesktopApp {
                     Self::menu_row_button(
                         "retry-last-turn",
                         if state.retrying_turn {
-                            "重试中…"
+                            self.tr("topbar.menu.retrying")
                         } else if state.retry_confirm {
-                            "确认重试"
+                            self.tr("topbar.menu.confirm_retry")
                         } else {
-                            "重试"
+                            self.tr("topbar.menu.retry")
                         },
                     )
                     .disabled(!state.can_retry_turn)
@@ -674,23 +865,29 @@ impl NibiDesktopApp {
                     })),
                 )
                 .child(
-                    Self::menu_row_button("edit-last-query", "编辑上一条")
-                        .disabled(!state.can_edit_query)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.session_actions_menu_open = false;
-                            this.begin_edit_last_query(window, cx);
-                        })),
+                    Self::menu_row_button(
+                        "edit-last-query",
+                        self.tr("topbar.menu.edit_last_query"),
+                    )
+                    .disabled(!state.can_edit_query)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.session_actions_menu_open = false;
+                        this.begin_edit_last_query(window, cx);
+                    })),
                 )
                 .child(
-                    Self::menu_row_button("quote-selection", "引用选区")
-                        .disabled(!state.can_quote_selection)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.session_actions_menu_open = false;
-                            this.quote_selection(window, cx);
-                        })),
+                    Self::menu_row_button(
+                        "quote-selection",
+                        self.tr("topbar.menu.quote_selection"),
+                    )
+                    .disabled(!state.can_quote_selection)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.session_actions_menu_open = false;
+                        this.quote_selection(window, cx);
+                    })),
                 )
                 .child(
-                    Self::menu_row_button("copy-latest-reply", "复制回复")
+                    Self::menu_row_button("copy-latest-reply", self.tr("topbar.menu.copy_reply"))
                         .disabled(!state.can_copy_reply)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.session_actions_menu_open = false;
@@ -700,12 +897,15 @@ impl NibiDesktopApp {
                         })),
                 )
                 .child(
-                    Self::menu_row_button("export-conversation", "导出 Markdown")
-                        .disabled(!state.can_edit_session || state.sending)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.session_actions_menu_open = false;
-                            this.export_conversation_markdown(cx);
-                        })),
+                    Self::menu_row_button(
+                        "export-conversation",
+                        self.tr("topbar.menu.export_markdown"),
+                    )
+                    .disabled(!state.can_edit_session || state.sending)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.session_actions_menu_open = false;
+                        this.export_conversation_markdown(cx);
+                    })),
                 );
 
             if state.has_feedback_target {
@@ -713,7 +913,11 @@ impl NibiDesktopApp {
                     .child(
                         Self::menu_row_button(
                             "assistant-feedback-like",
-                            if liked { "已赞" } else { "赞" },
+                            if liked {
+                                self.tr("topbar.menu.liked")
+                            } else {
+                                self.tr("topbar.menu.like")
+                            },
                         )
                         .disabled(!state.can_feedback)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -724,7 +928,11 @@ impl NibiDesktopApp {
                     .child(
                         Self::menu_row_button(
                             "assistant-feedback-dislike",
-                            if disliked { "已踩" } else { "踩" },
+                            if disliked {
+                                self.tr("topbar.menu.disliked")
+                            } else {
+                                self.tr("topbar.menu.dislike")
+                            },
                         )
                         .disabled(!state.can_feedback)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -764,11 +972,11 @@ impl NibiDesktopApp {
                     Self::menu_row_button(
                         "restart-session",
                         if state.restarting {
-                            "重启中…"
+                            self.tr("topbar.menu.restarting")
                         } else if state.restart_confirm {
-                            "确认重启"
+                            self.tr("topbar.menu.confirm_restart")
                         } else {
-                            "重启会话"
+                            self.tr("topbar.menu.restart_session")
                         },
                     )
                     .disabled(!state.can_restart_session)
@@ -781,9 +989,9 @@ impl NibiDesktopApp {
                     Self::menu_row_button(
                         "fork-assistant",
                         if state.forking {
-                            "分叉中…"
+                            self.tr("topbar.menu.forking")
                         } else {
-                            "分叉"
+                            self.tr("topbar.menu.fork")
                         },
                     )
                     .disabled(!state.can_fork)
@@ -798,9 +1006,9 @@ impl NibiDesktopApp {
                     Self::menu_row_button(
                         "fork-assistant-worktree",
                         if state.forking {
-                            "分叉中…"
+                            self.tr("topbar.menu.forking")
                         } else {
-                            "分叉到 worktree"
+                            self.tr("topbar.menu.fork_worktree")
                         },
                     )
                     .disabled(!state.can_fork)
@@ -821,9 +1029,9 @@ impl NibiDesktopApp {
                     Self::menu_row_button(
                         "pin-session",
                         if state.selected_pinned {
-                            "取消置顶"
+                            self.tr("topbar.menu.unpin")
                         } else {
-                            "置顶"
+                            self.tr("topbar.menu.pin")
                         },
                     )
                     .disabled(!state.can_edit_session || state.sending || state.stopping)
@@ -836,9 +1044,9 @@ impl NibiDesktopApp {
                     Self::menu_row_button(
                         "unread-session",
                         if state.selected_unread {
-                            "标记已读"
+                            self.tr("topbar.menu.mark_read")
                         } else {
-                            "标记未读"
+                            self.tr("topbar.menu.mark_unread")
                         },
                     )
                     .disabled(!state.can_edit_session || state.sending || state.stopping)
@@ -851,9 +1059,9 @@ impl NibiDesktopApp {
                     Self::menu_row_button(
                         "archive-session",
                         if state.selected_archived {
-                            "取消归档"
+                            self.tr("topbar.menu.unarchive")
                         } else {
-                            "归档"
+                            self.tr("topbar.menu.archive")
                         },
                     )
                     .disabled(!state.can_edit_session || state.sending || state.stopping)
@@ -863,7 +1071,7 @@ impl NibiDesktopApp {
                     })),
                 )
                 .child(
-                    Self::menu_row_button("rename-session", "重命名")
+                    Self::menu_row_button("rename-session", self.tr("topbar.menu.rename"))
                         .disabled(!state.can_edit_session)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.session_actions_menu_open = false;
@@ -874,9 +1082,9 @@ impl NibiDesktopApp {
                     Self::menu_row_button(
                         "delete-session",
                         if state.deleting {
-                            "删除中…"
+                            self.tr("topbar.menu.deleting")
                         } else {
-                            "删除"
+                            self.tr("topbar.menu.delete")
                         },
                     )
                     .text_color(rgb(palette.error))
@@ -1064,10 +1272,15 @@ impl NibiDesktopApp {
             return None;
         };
 
-        let top_offset = if cfg!(target_os = "macos") {
-            px(56.)
+        let tab_strip_extra = if self.should_show_workspace_tab_strip() {
+            32.0
         } else {
-            px(84.)
+            0.0
+        };
+        let top_offset = if cfg!(target_os = "macos") {
+            px(56. + tab_strip_extra)
+        } else {
+            px(84. + tab_strip_extra)
         };
 
         Some(

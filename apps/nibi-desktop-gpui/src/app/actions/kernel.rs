@@ -211,6 +211,11 @@ impl NibiDesktopApp {
     ) {
         self.window_active = active;
         self.window_visible = visible;
+        let (_, needs_flush) = self.workspace_tabs.set_window_hidden("main", !visible);
+        if needs_flush {
+            let _ = self.workspace_tabs.take_pending_flush("main");
+            cx.notify();
+        }
         let effects = self.unread_tracker.window_state_changed(
             active,
             visible,
@@ -229,6 +234,8 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) {
         use crate::session_lifecycle::UnreadEffect;
+        let (ws_path, ws_identity) = self.active_workspace_scope();
+        let ws_key = crate::workspace_tabs::resolve_workspace_key(ws_identity.as_deref(), &ws_path);
         for effect in effects {
             match effect {
                 UnreadEffect::MarkUnread {
@@ -238,6 +245,9 @@ impl NibiDesktopApp {
                     Ok(Some(marker)) => {
                         self.unread_tracker
                             .record_marker(&session_id, marker, clear_on_return);
+                        let _ = self
+                            .workspace_tabs
+                            .set_session_unread(&ws_key, &session_id, 1);
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -259,10 +269,13 @@ impl NibiDesktopApp {
                             "task-unread",
                             &format!("自动清除未读失败（{session_id}）：{error}"),
                         );
+                    } else {
+                        self.workspace_tabs.mark_session_read(&ws_key, &session_id);
                     }
                 }
             }
         }
+        self.push_global_unread_badge(cx);
         cx.notify();
     }
 
@@ -612,22 +625,26 @@ impl NibiDesktopApp {
             scheduler.set_kernel(None);
         }
         if let Some(service) = &self.automation_service {
-            service.set_active_workspace(self.workspace.to_string_lossy().into_owned(), None);
+            let (ws_path, ws_identity) = self.active_workspace_scope();
+            service.set_active_workspace(ws_path, ws_identity);
         }
         self.host.shutdown_kernel();
         self.kernel = None;
+        self.sync_relay_kernel_slot();
         self.worktree_service.kernel_slot().set(None);
         self.slash_commands.clear();
         self.kernel_generation = self.kernel_generation.wrapping_add(1);
         let generation = self.kernel_generation;
         self.clear_cua_runtime_state();
         let workspace = self.workspace.clone();
+        let active_remote = self.active_remote_profile.clone();
         let dynamic_workflow_mode = self.settings.dynamic_workflow_mode.clone();
         let events = self.host.subscribe_events();
         match self.host.spawn_kernel(generation) {
             Ok(client) => {
                 client.set_dynamic_workflow_mode(&dynamic_workflow_mode);
                 self.kernel = Some(client.clone());
+                self.sync_relay_kernel_slot();
                 if let Some(scheduler) = &self.automation_scheduler {
                     scheduler.set_kernel(Some(client.clone()));
                 }
@@ -715,65 +732,80 @@ impl NibiDesktopApp {
                 })
                 .detach();
 
-                // 启动后异步加载启用插件的 runtime 声明并对账扩展宿主（不阻塞首屏）。
-                let runtime_workspace = workspace.clone();
-                cx.spawn(async move |this, cx| {
-                    let task_workspace = runtime_workspace.clone();
-                    let plugins = cx
-                        .background_executor()
-                        .spawn(async move {
-                            let paths =
-                                crate::extensions::ExtensionPaths::resolve(&task_workspace)?;
-                            crate::extensions::load_plugin_list(&paths, &[]).ok()
-                        })
-                        .await;
-                    if let (Some(plugins), Some(entity)) = (plugins, this.upgrade()) {
-                        entity.update(cx, |app, cx| {
-                            if app.workspace != runtime_workspace
-                                || app.kernel_generation != generation
-                            {
-                                return;
-                            }
-                            app.extension_snapshot.plugins = plugins;
-                            app.sync_plugin_runtime(cx);
-                            cx.notify();
-                        });
-                    }
-                })
-                .detach();
+                // 仅本地工作区扫描磁盘插件目录；远程 POSIX 路径绝不在本地磁盘上探测。
+                if active_remote.is_none() {
+                    let runtime_workspace = workspace.clone();
+                    cx.spawn(async move |this, cx| {
+                        let task_workspace = runtime_workspace.clone();
+                        let plugins = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let paths =
+                                    crate::extensions::ExtensionPaths::resolve(&task_workspace)?;
+                                crate::extensions::load_plugin_list(&paths, &[]).ok()
+                            })
+                            .await;
+                        if let (Some(plugins), Some(entity)) = (plugins, this.upgrade()) {
+                            entity.update(cx, |app, cx| {
+                                if app.active_remote_profile.is_some()
+                                    || app.workspace != runtime_workspace
+                                    || app.kernel_generation != generation
+                                {
+                                    return;
+                                }
+                                app.extension_snapshot.plugins = plugins;
+                                app.sync_plugin_runtime(cx);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                }
             }
-            Err(error) => {
+            Err(raw_error) => {
+                let error = if active_remote.is_some() {
+                    crate::remote_workspace::redact_remote_text(&raw_error)
+                } else {
+                    raw_error
+                };
                 self.kernel_status = KernelStatus::Error(error.clone());
-                let markdown = format!(
-                    "# 无法启动 Rust 内核\n\n{error}\n\n请先在 `kernel/` 目录构建内核二进制（`cargo build -p nibi-kernel-cli --bin nibi-rs --release`），或设置 `NIBI_KERNEL_BIN` 与 `NIBI_WORKSPACE`；发布包应随包提供 `resources/rust-kernel/nibi-rs` 与 `resources/rust-kernel/nibi-rs.exe`。\n\n当前工作区：`{}`",
-                    workspace.display()
-                );
+                let markdown = if let Some(profile) = active_remote {
+                    format!(
+                        "# 无法连接远程工作区\n\n{error}\n\n已按安全策略停止连接，不会静默回落到本地内核。\n\n- 档案：`{}`（`{}`）\n- 身份：`{}`\n- 目标：`{}`",
+                        profile.label,
+                        profile.kind.display_label(true),
+                        profile.identity_key(),
+                        profile.endpoint_summary(),
+                    )
+                } else {
+                    format!(
+                        "# 无法启动 Rust 内核\n\n{error}\n\n请先在 `kernel/` 目录构建内核二进制（`cargo build -p nibi-kernel-cli --bin nibi-rs --release`），或设置 `NIBI_KERNEL_BIN` 与 `NIBI_WORKSPACE`；发布包应随包提供 `resources/rust-kernel/nibi-rs` 与 `resources/rust-kernel/nibi-rs.exe`。\n\n当前工作区：`{}`",
+                        workspace.display()
+                    )
+                };
                 self.set_markdown(&markdown, cx);
             }
         }
     }
 
-    pub(in crate::app) fn switch_workspace(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
-        self.workspace_menu_open = false;
-        self.model_menu_open = false;
-        if workspace == self.workspace {
-            cx.notify();
-            return;
+    /// 返回当前活动工作区的 `(workspacePath, workspaceIdentity)`，严格遵守身份隔离不变式。
+    pub(in crate::app) fn active_workspace_scope(&self) -> (String, Option<String>) {
+        match &self.active_remote_profile {
+            Some(profile) => (
+                profile.remote_path.clone(),
+                profile.workspace_identity().ok(),
+            ),
+            None => (self.workspace.to_string_lossy().into_owned(), None),
         }
-        let Some(workspace) = crate::workspace::valid_workspace(&workspace) else {
-            self.status_notice = Some(format!(
-                "无法打开工作区（需要本机存在的绝对目录）：{}",
-                workspace.display()
-            ));
-            cx.notify();
-            return;
-        };
-        self.workspace = workspace;
+    }
+
+    /// 切换本地或远程工作区时统一重置会话、面板与运行态（避免重复状态清理逻辑）。
+    pub(in crate::app) fn reset_workspace_session_and_panels(
+        &mut self,
+        status_notice: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.clear_cua_runtime_state();
-        self.reload_prompt_history();
-        self.workspace_onboarding = false;
-        self.task_index = crate::task_index::load_task_index(&self.workspace);
-        self.refresh_task_views();
         self.delete_archived_confirm = false;
         self.delete_archived_busy = false;
         self.file_current_dir = self.workspace.clone();
@@ -784,18 +816,6 @@ impl NibiDesktopApp {
         self.file_search_request = self.file_search_request.wrapping_add(1);
         self.file_rename_path = None;
         self.file_delete_confirm_path = None;
-        let persistence_error = match crate::workspace::record_workspace_opened(&self.workspace) {
-            Ok(_) => None,
-            Err(error) => {
-                crate::logging::warn("workspace", &format!("保存工作区历史失败：{error}"));
-                Some(error)
-            }
-        };
-        self.workspaces = crate::workspace::recent_workspaces(
-            &self.workspace,
-            crate::settings::raw_json().as_ref(),
-        );
-        self.models = load_model_catalog();
         self.draft_model = None;
         self.deleting = false;
         self.clear_deletion_state();
@@ -858,7 +878,7 @@ impl NibiDesktopApp {
         self.feedback_busy = false;
         self.conversation_state = ConversationState::default();
         self.reset_conversation_render_queue(true);
-        self.status_notice = persistence_error.map(|error| format!("保存工作区历史失败：{error}"));
+        self.status_notice = status_notice;
         self.resource_panel_open = false;
         self.resource_loading = false;
         self.resource_error = None;
@@ -911,22 +931,83 @@ impl NibiDesktopApp {
         self.provider_testing = None;
         self.cancel_inflight_prompt_enhance(cx);
         self.cancel_inflight_git_generation(cx);
+    }
+
+    pub(in crate::app) fn switch_workspace(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
+        self.workspace_menu_open = false;
+        self.model_menu_open = false;
+        // 若当前处于远程工作区，即使远端 POSIX 路径与本地路径同名也必须允许切回本地（按 workspaceIdentity 隔离）。
+        if self.active_remote_profile.is_none() && workspace == self.workspace {
+            cx.notify();
+            return;
+        }
+        let Some(workspace) = crate::workspace::valid_workspace(&workspace) else {
+            self.status_notice = Some(format!(
+                "无法打开工作区（需要本机存在的绝对目录）：{}",
+                workspace.display()
+            ));
+            cx.notify();
+            return;
+        };
+        self.active_remote_profile = None;
+        self.host.set_remote_profile(None);
+        self.workspace = workspace;
+        let local_ws_path = self.workspace.to_string_lossy().into_owned();
+        if let Ok(tab_key) = self
+            .workspace_tabs
+            .upsert_tab(None, &local_ws_path, Some("main"))
+        {
+            let _ = self.workspace_tabs.set_active_tab("main", &tab_key);
+        }
+        self.reload_prompt_history();
+        self.workspace_onboarding = false;
+        self.task_index = crate::task_index::load_task_index(&self.workspace);
+        self.refresh_task_views();
+        let persistence_error = match crate::workspace::record_workspace_opened(&self.workspace) {
+            Ok(_) => None,
+            Err(error) => {
+                crate::logging::warn("workspace", &format!("保存工作区历史失败：{error}"));
+                Some(error)
+            }
+        };
+        self.workspaces = crate::workspace::recent_workspaces(
+            &self.workspace,
+            crate::settings::raw_json().as_ref(),
+        );
+        self.models = load_model_catalog();
+        self.reset_workspace_session_and_panels(
+            persistence_error.map(|error| format!("保存工作区历史失败：{error}")),
+            cx,
+        );
         self.kernel_status = KernelStatus::Starting;
         self.set_markdown("正在连接 Rust 内核…", cx);
         self.start_kernel(cx);
+        self.push_global_unread_badge(cx);
         cx.notify();
     }
 
     /// 会话列表变化后把可见会话的基础元数据同步进 `tasks-index.sqlite`（W1-04）。
     pub(in crate::app) fn sync_task_index(&mut self) {
-        if let Err(error) = self.task_index.sync_sessions(&self.sessions) {
+        // 远程工作区不写入以纯 workspacePath 为键的本地 task_index，避免同名路径串台。
+        if self.active_remote_profile.is_none()
+            && let Err(error) = self.task_index.sync_sessions(&self.sessions)
+        {
             crate::logging::warn("task-index", &format!("同步任务索引失败：{error}"));
         }
+        if self.active_remote_profile.is_none() {
+            let ws_path = self.workspace.to_string_lossy().into_owned();
+            if let Ok(ws_key) = self.workspace_tabs.upsert_tab(None, &ws_path, Some("main")) {
+                for session in &self.sessions {
+                    let unread = usize::from(self.task_index.unread_at(&session.id).is_some());
+                    let _ = self
+                        .workspace_tabs
+                        .set_session_unread(&ws_key, &session.id, unread);
+                }
+            }
+        }
         if let Some(service) = &self.automation_service {
-            let scope = crate::automation::service::WorkspaceScope::new(
-                self.workspace.to_string_lossy().into_owned(),
-                None,
-            );
+            let (ws_path, ws_identity) = self.active_workspace_scope();
+            let scope = crate::automation::service::WorkspaceScope::new(ws_path, ws_identity);
             if let Err(error) = service.sync_task_bindings(Some(&scope)) {
                 crate::logging::warn("automation", &format!("同步任务 cron 绑定失败：{error}"));
             }
@@ -1046,6 +1127,16 @@ impl NibiDesktopApp {
         self.retrying_turn = false;
         self.selected_session = Some(session_id.clone());
         self.clear_session_unread(&session_id);
+        {
+            let (ws_path, ws_identity) = self.active_workspace_scope();
+            let ws_key =
+                crate::workspace_tabs::resolve_workspace_key(ws_identity.as_deref(), &ws_path);
+            let _ = self
+                .workspace_tabs
+                .set_active_session(&ws_key, Some(&session_id));
+            self.workspace_tabs.mark_session_read(&ws_key, &session_id);
+        }
+        self.push_global_unread_badge(cx);
         self.conversation_state.reset_for(&session_id);
         self.reset_conversation_render_queue(true);
         self.config_busy = false;
@@ -1223,6 +1314,10 @@ impl NibiDesktopApp {
                 if let Some(scheduler) = &self.automation_scheduler {
                     scheduler.set_kernel(None);
                 }
+                *self
+                    .relay_kernel_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                 self.kernel_status = KernelStatus::Error(reason.clone());
                 self.status_notice = Some(reason);
                 cx.notify();
@@ -1286,6 +1381,9 @@ impl NibiDesktopApp {
         payload: &Value,
         cx: &mut Context<Self>,
     ) {
+        let (ws_path, ws_identity) = self.active_workspace_scope();
+        let ws_key = crate::workspace_tabs::resolve_workspace_key(ws_identity.as_deref(), &ws_path);
+        let mut terminal_transitions: Vec<(String, String, u64)> = Vec::new();
         match payload["kind"].as_str().unwrap_or_default() {
             "snapshot" => {
                 let Some(items) = payload["snapshot"]["sessions"].as_array() else {
@@ -1305,9 +1403,11 @@ impl NibiDesktopApp {
                 for session_id in previous_ids {
                     if !self.sessions.iter().any(|session| session.id == session_id) {
                         self.unread_tracker.remove_session(&session_id);
+                        self.workspace_tabs.mark_session_read(&ws_key, &session_id);
                     }
                 }
                 self.sync_task_index();
+                self.push_global_unread_badge(cx);
                 if !self.draft_mode && self.selected_session.is_some() {
                     self.refresh_markdown(cx);
                 }
@@ -1338,6 +1438,23 @@ impl NibiDesktopApp {
                                     &summary,
                                 ) {
                                     completions.push(summary.id.clone());
+                                }
+                                if crate::automation_scheduler::outcome_from_session_phase(
+                                    &summary.phase,
+                                )
+                                .is_some()
+                                    && previous.as_ref().is_some_and(|prev| {
+                                        crate::automation_scheduler::outcome_from_session_phase(
+                                            &prev.phase,
+                                        )
+                                        .is_none()
+                                    })
+                                {
+                                    terminal_transitions.push((
+                                        summary.id.clone(),
+                                        summary.phase.clone(),
+                                        summary.last_activity_at,
+                                    ));
                                 }
                                 if previous
                                     .as_ref()
@@ -1383,6 +1500,7 @@ impl NibiDesktopApp {
                     self.sync_task_index();
                     for session_id in &removed_ids {
                         self.unread_tracker.remove_session(session_id);
+                        self.workspace_tabs.mark_session_read(&ws_key, session_id);
                     }
                     if titles_changed && !self.draft_mode && self.selected_session.is_some() {
                         self.refresh_markdown(cx);
@@ -1399,13 +1517,102 @@ impl NibiDesktopApp {
                             self.apply_unread_effects(effects, cx);
                         }
                     }
+                    self.push_global_unread_badge(cx);
                     cx.notify();
                 }
                 self.emit_terminal_notifications(cx);
             }
             _ => {}
         }
+        // 在 SQLite 结算之前抓取仍处于未终态且匹配本轮终态跃迁的自动化运行，异步触发 Bot 投递。
+        if !terminal_transitions.is_empty() {
+            self.notify_automation_terminal_outcomes(&terminal_transitions, cx);
+        }
         self.settle_automation_outcomes_from_sessions();
+    }
+
+    fn notify_automation_terminal_outcomes(
+        &self,
+        transitions: &[(String, String, u64)],
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(service), Some(scheduler)) = (
+            self.automation_service.clone(),
+            self.automation_scheduler.clone(),
+        ) else {
+            return;
+        };
+        let (ws_path, ws_identity) = self.active_workspace_scope();
+        let scope = crate::automation::service::WorkspaceScope::new(ws_path, ws_identity);
+        let Ok(automations) = service.list(Some(&scope)) else {
+            return;
+        };
+        let mut pending_deliveries: Vec<(String, String, String, String, bool, String)> =
+            Vec::new();
+        for auto in automations {
+            if auto.bot_delivery_target.is_none() {
+                continue;
+            }
+            let Ok(runs) = service.list_runs(&auto.automation_id, Some(&scope)) else {
+                continue;
+            };
+            for (session_id, phase, last_activity_at) in transitions {
+                let Some(outcome) = crate::automation_scheduler::outcome_from_session_phase(phase)
+                else {
+                    continue;
+                };
+                let activity_ms = (*last_activity_at).min(i64::MAX as u64) as i64;
+                for run in &runs {
+                    if run.session_id.as_deref() != Some(session_id.as_str())
+                        || run.dispatch_status == "skipped"
+                        || !matches!(run.outcome.as_deref(), None | Some("running"))
+                        || run.updated_at > activity_ms
+                    {
+                        continue;
+                    }
+                    let succeeded = outcome == "succeeded";
+                    let summary = if succeeded {
+                        "已完成".to_owned()
+                    } else if outcome == "stopped" {
+                        "已停止".to_owned()
+                    } else {
+                        crate::automation_scheduler::error_from_session_phase(phase)
+                            .unwrap_or("执行失败")
+                            .to_owned()
+                    };
+                    pending_deliveries.push((
+                        auto.automation_id.clone(),
+                        auto.workspace_key.clone(),
+                        auto.title.clone(),
+                        summary,
+                        succeeded,
+                        run.run_id.clone(),
+                    ));
+                }
+            }
+        }
+        if pending_deliveries.is_empty() {
+            return;
+        }
+        cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    for (automation_id, workspace_key, title, summary, succeeded, run_id) in
+                        pending_deliveries
+                    {
+                        scheduler.notify_terminal_outcome(
+                            &automation_id,
+                            &workspace_key,
+                            &title,
+                            &summary,
+                            succeeded,
+                            &run_id,
+                        );
+                    }
+                })
+                .await;
+        })
+        .detach();
     }
 
     pub(in crate::app) fn reconcile_selected_session_after_removal(

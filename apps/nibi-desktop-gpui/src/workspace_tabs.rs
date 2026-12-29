@@ -212,6 +212,30 @@ impl WorkspaceTabRegistry {
         self.tabs.len()
     }
 
+    pub fn active_tab_key(&self, window_id: &str) -> Option<&str> {
+        self.windows
+            .get(window_id.trim())
+            .and_then(|window| window.active_tab_key.as_deref())
+    }
+
+    pub fn can_close_tab(&self, workspace_key: &str) -> bool {
+        self.tabs.len() > 1 && self.tabs.contains_key(workspace_key)
+    }
+
+    /// 关闭目标标签时挑选相邻标签（优先前一个，否则后一个）；仅剩一个标签或不存在时返回 `None`。
+    pub fn adjacent_tab_key(&self, closing_key: &str) -> Option<String> {
+        if self.tabs.len() <= 1 || !self.tabs.contains_key(closing_key) {
+            return None;
+        }
+        let keys: Vec<&String> = self.tabs.keys().collect();
+        let idx = keys.iter().position(|key| key.as_str() == closing_key)?;
+        if idx > 0 {
+            Some(keys[idx - 1].clone())
+        } else {
+            keys.get(idx + 1).cloned().cloned()
+        }
+    }
+
     pub fn set_active_tab(&mut self, window_id: &str, workspace_key: &str) -> Result<(), String> {
         if !self.tabs.contains_key(workspace_key) {
             return Err("目标工作区标签不存在".to_owned());
@@ -851,5 +875,47 @@ mod tests {
                 window_crashes: 1,
             }
         );
+    }
+
+    #[test]
+    fn tab_navigation_helpers_select_adjacent_and_clean_removed_unread() {
+        let mut registry = WorkspaceTabRegistry::new();
+        let ws_a = registry
+            .upsert_tab(None, "/ws/a", Some("main"))
+            .expect("ws a");
+        assert!(!registry.can_close_tab(&ws_a));
+        assert_eq!(registry.adjacent_tab_key(&ws_a), None);
+
+        registry
+            .set_active_tab("main", &ws_a)
+            .expect("activate ws a");
+        assert_eq!(registry.active_tab_key("main"), Some(ws_a.as_str()));
+
+        let ws_b = registry
+            .upsert_tab(Some("ssh:dev:/ws/a"), "/ws/a", Some("main"))
+            .expect("ws b");
+        let ws_c = registry
+            .upsert_tab(None, "/ws/c", Some("main"))
+            .expect("ws c");
+        assert!(registry.can_close_tab(&ws_a));
+        assert!(registry.can_close_tab(&ws_b));
+        assert!(!registry.can_close_tab("missing"));
+
+        // BTreeMap key order: "/ws/a" < "/ws/c" < "ssh:dev:/ws/a"
+        assert_eq!(registry.adjacent_tab_key(&ws_a), Some(ws_c.clone()));
+        assert_eq!(registry.adjacent_tab_key(&ws_c), Some(ws_a.clone()));
+        assert_eq!(registry.adjacent_tab_key(&ws_b), Some(ws_c.clone()));
+
+        registry.set_session_unread(&ws_b, "s1", 5).expect("unread");
+        assert_eq!(registry.global_unread_badge(), 5);
+        registry
+            .set_active_tab("main", &ws_b)
+            .expect("activate ws b");
+        assert_eq!(
+            registry.remove_tab(&ws_b).map(|t| t.workspace_key),
+            Some(ws_b)
+        );
+        assert_eq!(registry.active_tab_key("main"), None);
+        assert_eq!(registry.global_unread_badge(), 0);
     }
 }

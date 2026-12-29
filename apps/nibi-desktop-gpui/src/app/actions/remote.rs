@@ -408,6 +408,26 @@ impl NibiDesktopApp {
         {
             self.remote_ui.migration_report = None;
         }
+        if self
+            .active_remote_profile
+            .as_ref()
+            .is_some_and(|profile| profile.id == profile_id)
+        {
+            self.deactivate_remote_profile(cx);
+        }
+        let removed_keys: Vec<String> = self
+            .workspace_tab_profiles
+            .iter()
+            .filter(|(_, profile)| profile.id == profile_id)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in removed_keys {
+            self.workspace_tab_profiles.remove(&key);
+            if self.workspace_tabs.tab_count() > 1 {
+                self.workspace_tabs.remove_tab(&key);
+            }
+        }
+        self.push_global_unread_badge(cx);
         self.remote_ui.notice = Some(if self.locale == crate::i18n::Locale::ZhCn {
             "已删除远程设备档案。".to_owned()
         } else {
@@ -639,6 +659,22 @@ impl NibiDesktopApp {
             slot.status = RemoteConnectionStatus::Disconnected;
             slot.last_error = None;
         }
+        if self
+            .active_remote_profile
+            .as_ref()
+            .is_some_and(|profile| profile.id == profile_id)
+        {
+            // 严禁静默回退本地：断开当前活动远程传输后进入错误态，需用户显式切回本地或重连。
+            self.host.shutdown_kernel();
+            self.kernel = None;
+            self.sync_relay_kernel_slot();
+            if let Some(scheduler) = &self.automation_scheduler {
+                scheduler.set_kernel(None);
+            }
+            self.worktree_service.kernel_slot().set(None);
+            self.kernel_status =
+                KernelStatus::Error("已断开远程工作区连接（未回落到本地）".to_owned());
+        }
         if let Err(error) = save_remote_profiles(&self.remote_ui.profiles) {
             self.remote_ui.error = Some(redact_remote_text(&error));
         } else {
@@ -648,6 +684,123 @@ impl NibiDesktopApp {
                 "Disconnected remote device and cancelled auto-reconnect.".to_owned()
             });
         }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn activate_remote_profile(
+        &mut self,
+        profile_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(profile) = self
+            .remote_ui
+            .profiles
+            .iter()
+            .find(|item| item.id == profile_id)
+            .cloned()
+        else {
+            return;
+        };
+        let workspace_identity = match profile.workspace_identity() {
+            Ok(identity) => identity,
+            Err(error) => {
+                self.remote_ui.error = Some(redact_remote_text(&error));
+                cx.notify();
+                return;
+            }
+        };
+        self.bump_reconnect_generation(profile_id);
+        self.remote_ui.selected_profile_id = Some(profile.id.clone());
+        self.workspace_menu_open = false;
+        self.model_menu_open = false;
+        self.workspace_onboarding = false;
+        self.active_remote_profile = Some(profile.clone());
+        self.host.set_remote_profile(Some(profile.clone()));
+        self.workspace = PathBuf::from(&profile.remote_path);
+        if let Ok(tab_key) = self.workspace_tabs.upsert_tab(
+            Some(&workspace_identity),
+            &profile.remote_path,
+            Some("main"),
+        ) {
+            self.workspace_tab_profiles
+                .insert(tab_key.clone(), profile.clone());
+            let _ = self.workspace_tabs.set_active_tab("main", &tab_key);
+        }
+        if let Some(service) = &self.automation_service {
+            service.set_active_workspace(
+                profile.remote_path.clone(),
+                Some(workspace_identity.clone()),
+            );
+        }
+        self.reset_workspace_session_and_panels(None, cx);
+        self.kernel_status = KernelStatus::Starting;
+        self.remote_ui.error = None;
+        let zh = self.locale == crate::i18n::Locale::ZhCn;
+        self.remote_ui.notice = Some(if zh {
+            format!(
+                "正在连接远程工作区「{}」（{workspace_identity}）。",
+                profile.label
+            )
+        } else {
+            format!(
+                "Connecting to remote workspace \"{}\" ({workspace_identity}).",
+                profile.label
+            )
+        });
+        let markdown = format!(
+            "# 正在连接远程工作区\n\n- 档案：`{}`（`{}`）\n- 身份：`{workspace_identity}`\n- 目标：`{}`\n- 路径：`{}`\n- 链路：`{DESKTOP_LINK_PROFILE}`",
+            profile.label,
+            profile.kind.display_label(zh),
+            profile.endpoint_summary(),
+            profile.remote_path,
+        );
+        self.set_markdown(&markdown, cx);
+        self.start_kernel(cx);
+        self.push_global_unread_badge(cx);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn deactivate_remote_profile(&mut self, cx: &mut Context<Self>) {
+        if self.active_remote_profile.is_none() {
+            return;
+        }
+        let local_workspace = self
+            .workspaces
+            .iter()
+            .find(|path| crate::workspace::valid_workspace(path).is_some())
+            .cloned()
+            .unwrap_or_else(crate::kernel::default_workspace);
+        self.active_remote_profile = None;
+        self.host.set_remote_profile(None);
+        self.workspace = local_workspace;
+        let local_ws_path = self.workspace.to_string_lossy().into_owned();
+        if let Ok(tab_key) = self
+            .workspace_tabs
+            .upsert_tab(None, &local_ws_path, Some("main"))
+        {
+            let _ = self.workspace_tabs.set_active_tab("main", &tab_key);
+        }
+        self.workspace_menu_open = false;
+        self.model_menu_open = false;
+        self.workspace_onboarding = false;
+        self.reload_prompt_history();
+        self.task_index = crate::task_index::load_task_index(&self.workspace);
+        self.refresh_task_views();
+        self.models = load_model_catalog();
+        if let Some(service) = &self.automation_service {
+            service.set_active_workspace(self.workspace.to_string_lossy().into_owned(), None);
+        }
+        self.reset_workspace_session_and_panels(None, cx);
+        self.kernel_status = KernelStatus::Starting;
+        self.remote_ui.error = None;
+        self.remote_ui.notice = Some(if self.locale == crate::i18n::Locale::ZhCn {
+            "已切回本地工作区。".to_owned()
+        } else {
+            "Switched back to local workspace.".to_owned()
+        });
+        self.set_markdown("正在连接 Rust 内核…", cx);
+        self.start_kernel(cx);
+        self.push_global_unread_badge(cx);
         cx.notify();
     }
 

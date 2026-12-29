@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
@@ -953,8 +953,21 @@ struct RuntimeChild {
     plugin_ids: Vec<String>,
 }
 
-/// 已启动的扩展宿主进程组；Drop 时尝试优雅退出并在超时后强杀。
+const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
+const MANIFEST_CANDIDATES: &[&str] = &[
+    ".nibi-plugin/plugin.json",
+    "plugin.json",
+    ".claude-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    ".zcode-plugin/plugin.json",
+    "package.json",
+];
+
+/// 已启动的扩展宿主进程组（纯 Rust [`crate::plugin_host_rust::RustPluginHost`] + 可选遗留 Node 组）。
+///
+/// Drop 时先优雅关停纯 Rust 宿主，再关闭遗留 Node 子进程组，超时后强杀。
 pub struct PluginRuntimeHost {
+    rust_host: Option<crate::plugin_host_rust::RustPluginHost>,
     children: Mutex<Vec<RuntimeChild>>,
     statuses: Vec<RuntimePluginStatus>,
     logs: Arc<Mutex<VecDeque<RuntimeLogEntry>>>,
@@ -968,23 +981,138 @@ impl PluginRuntimeHost {
         handlers: RuntimeHandlers,
         options: RuntimeOptions,
     ) -> Self {
-        let specs = runtime_plugin_specs(plugin_root, plugins);
         let logs: Arc<Mutex<VecDeque<RuntimeLogEntry>>> =
             Arc::new(Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)));
         let notification_times: NotificationTimes = Arc::new(Mutex::new(HashMap::new()));
         let mut host = Self {
+            rust_host: None,
             children: Mutex::new(Vec::new()),
             statuses: Vec::new(),
             logs: logs.clone(),
         };
-        if specs.is_empty() {
+
+        let mut rust_plugins = Vec::new();
+        let mut rust_manifests: HashMap<String, Value> = HashMap::new();
+        let mut legacy_plugins: Vec<(PluginRecord, crate::plugin_host_rust::HostBackendSelection)> =
+            Vec::new();
+
+        for plugin in plugins {
+            if !plugin.enabled {
+                continue;
+            }
+            let Some(root_path) = plugin.root_path.as_ref() else {
+                continue;
+            };
+            let manifest =
+                match load_plugin_manifest_safe(root_path, plugin.runtime_entry.as_deref()) {
+                    Ok(Some(manifest)) => manifest,
+                    Ok(None) => continue,
+                    Err(code) => {
+                        push_log(
+                            &logs,
+                            "warn",
+                            format!("blocked {}: manifest rejected ({code})", plugin.id),
+                        );
+                        host.statuses.push(RuntimePluginStatus {
+                            plugin_id: plugin.id.clone(),
+                            tier: runtime_tier(&plugin.trust).as_str().to_owned(),
+                            state: "blocked".to_owned(),
+                            detail: Some(format!("{code}: 插件清单安全校验失败（fail-closed）")),
+                        });
+                        continue;
+                    }
+                };
+            let selection = crate::plugin_host_rust::select_host_backend(false, &manifest);
+            match selection {
+                crate::plugin_host_rust::HostBackendSelection::RustNative { .. } => {
+                    rust_manifests.insert(plugin.id.clone(), manifest);
+                    rust_plugins.push(plugin.clone());
+                }
+                crate::plugin_host_rust::HostBackendSelection::UnsupportedLegacyJs { .. }
+                | crate::plugin_host_rust::HostBackendSelection::LegacyNode { .. } => {
+                    legacy_plugins.push((plugin.clone(), selection));
+                }
+                crate::plugin_host_rust::HostBackendSelection::NoExecutableRuntime => {}
+            }
+        }
+
+        if !rust_plugins.is_empty() {
+            let paid_facts = crate::paths::ShellPaths::resolve()
+                .map(|shell| {
+                    crate::plugin_security::load_paid_plugin_facts(
+                        &shell.credentials_file(),
+                        shell.home(),
+                    )
+                })
+                .unwrap_or_default();
+            let rust_options = crate::plugin_host_rust::RustHostOptions {
+                has_node: false,
+                workspace: workspace.to_path_buf(),
+                handlers: handlers.clone(),
+                paid_facts,
+                ..crate::plugin_host_rust::RustHostOptions::default()
+            };
+            let rust_host = crate::plugin_host_rust::RustPluginHost::start(
+                plugin_root,
+                &rust_plugins,
+                &rust_manifests,
+                rust_options,
+            );
+            for status in rust_host.statuses() {
+                host.statuses.push(runtime_status_from_rust(status));
+            }
+            host.rust_host = Some(rust_host);
+        }
+
+        if legacy_plugins.is_empty() {
             return host;
         }
+
         let node_binary = options.node_binary.clone().unwrap_or_else(|| {
             env::var_os("NIBI_NODE_BINARY")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("node"))
         });
+        if !node_binary_available(&node_binary) {
+            for (plugin, selection) in legacy_plugins {
+                let detail = legacy_unsupported_detail(&selection, None);
+                push_log(&logs, "warn", format!("skipped {}: {detail}", plugin.id));
+                host.statuses.push(RuntimePluginStatus {
+                    plugin_id: plugin.id,
+                    tier: runtime_tier(&plugin.trust).as_str().to_owned(),
+                    state: "unsupported".to_owned(),
+                    detail: Some(detail),
+                });
+            }
+            return host;
+        }
+
+        let selections_by_id: HashMap<String, crate::plugin_host_rust::HostBackendSelection> =
+            legacy_plugins
+                .iter()
+                .map(|(plugin, selection)| (plugin.id.clone(), selection.clone()))
+                .collect();
+        let legacy_records: Vec<PluginRecord> = legacy_plugins
+            .into_iter()
+            .map(|(mut plugin, selection)| {
+                if plugin.runtime_entry.is_none()
+                    && let crate::plugin_host_rust::HostBackendSelection::UnsupportedLegacyJs {
+                        entry: Some(entry),
+                        ..
+                    }
+                    | crate::plugin_host_rust::HostBackendSelection::LegacyNode { entry } =
+                        selection
+                {
+                    plugin.runtime_entry = Some(entry);
+                }
+                plugin
+            })
+            .collect();
+        let specs = runtime_plugin_specs(plugin_root, &legacy_records);
+        if specs.is_empty() {
+            return host;
+        }
+
         let permission_support = options
             .force_permission_model
             .unwrap_or_else(|| node_supports_permission(&node_binary));
@@ -1053,31 +1181,15 @@ impl PluginRuntimeHost {
                         format!("failed to spawn {} extension host: {error}", tier.as_str()),
                     );
                     for spec in &group_specs {
-                        let manifest = load_plugin_manifest_for_fallback(spec);
-                        let selection =
-                            crate::plugin_host_rust::select_host_backend(false, &manifest);
-                        let (state, detail) = match selection {
-                            crate::plugin_host_rust::HostBackendSelection::RustNative {
-                                execution,
-                                ..
-                            } => (
-                                "rust-fallback".to_owned(),
-                                Some(format!(
-                                    "Node 不可用（{error}），可切换纯 Rust 宿主后端：{execution:?}"
-                                )),
-                            ),
-                            crate::plugin_host_rust::HostBackendSelection::UnsupportedLegacyJs {
-                                code,
-                                message,
-                                ..
-                            } => ("failed".to_owned(), Some(format!("{code}: {message}"))),
-                            _ => ("failed".to_owned(), Some(error.clone())),
+                        let detail = match selections_by_id.get(&spec.id) {
+                            Some(selection) => legacy_unsupported_detail(selection, Some(&error)),
+                            None => format!("legacy_js_runtime_unavailable: {error}"),
                         };
                         host.statuses.push(RuntimePluginStatus {
                             plugin_id: spec.id.clone(),
                             tier: tier.as_str().to_owned(),
-                            state,
-                            detail,
+                            state: "unsupported".to_owned(),
+                            detail: Some(detail),
                         });
                     }
                 }
@@ -1096,6 +1208,12 @@ impl PluginRuntimeHost {
             .find(|status| status.plugin_id == plugin_id)
     }
 
+    pub fn surfaces(&self) -> &[crate::plugin_ui_bridge::PluginUiSurface] {
+        self.rust_host
+            .as_ref()
+            .map_or(&[], crate::plugin_host_rust::RustPluginHost::surfaces)
+    }
+
     pub fn active_count(&self) -> usize {
         self.statuses
             .iter()
@@ -1104,22 +1222,49 @@ impl PluginRuntimeHost {
     }
 
     pub fn process_count(&self) -> usize {
-        self.children
+        let rust_count = self
+            .rust_host
+            .as_ref()
+            .map_or(0, crate::plugin_host_rust::RustPluginHost::process_count);
+        let node_count = self
+            .children
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .len()
+            .len();
+        rust_count + node_count
     }
 
     pub fn logs(&self) -> Vec<RuntimeLogEntry> {
-        self.logs
+        let mut combined = self
+            .logs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .cloned()
-            .collect()
+            .collect::<Vec<_>>();
+        if let Some(rust_host) = self.rust_host.as_ref() {
+            combined.extend(rust_host.logs());
+        }
+        combined
+    }
+
+    pub fn call_mcp_tool(
+        &self,
+        plugin_id: &str,
+        tool_name: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let Some(rust_host) = self.rust_host.as_ref() else {
+            return Err("mcp_plugin_not_active".to_owned());
+        };
+        rust_host.call_mcp_tool(plugin_id, tool_name, arguments, timeout)
     }
 
     pub fn shutdown(&self) {
+        if let Some(rust_host) = self.rust_host.as_ref() {
+            rust_host.shutdown();
+        }
         let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
         for child in children.iter_mut() {
             if let Ok(mut stdin) = child.stdin.lock() {
@@ -1154,24 +1299,183 @@ impl Drop for PluginRuntimeHost {
     }
 }
 
-fn load_plugin_manifest_for_fallback(spec: &RuntimePluginSpec) -> Value {
-    for rel in [".nibi-plugin/plugin.json", "plugin.json", "package.json"] {
-        let candidate = spec.root_path.join(rel);
-        let Ok(meta) = fs::symlink_metadata(&candidate) else {
+fn runtime_status_from_rust(
+    status: &crate::plugin_host_rust::RustPluginStatus,
+) -> RuntimePluginStatus {
+    let detail = match (status.code, status.detail.as_deref()) {
+        (Some(code), Some(message)) => Some(format!("{code}: {message}")),
+        (Some(code), None) => Some(code.to_owned()),
+        (None, Some(message)) => Some(message.to_owned()),
+        (None, None) => None,
+    };
+    RuntimePluginStatus {
+        plugin_id: status.plugin_id.clone(),
+        tier: status.tier.clone(),
+        state: status.state.clone(),
+        detail,
+    }
+}
+
+fn legacy_unsupported_detail(
+    selection: &crate::plugin_host_rust::HostBackendSelection,
+    spawn_error: Option<&str>,
+) -> String {
+    match (selection, spawn_error) {
+        (
+            crate::plugin_host_rust::HostBackendSelection::UnsupportedLegacyJs {
+                code,
+                message,
+                ..
+            },
+            Some(error),
+        ) => format!("{code}: {message} ({error})"),
+        (
+            crate::plugin_host_rust::HostBackendSelection::UnsupportedLegacyJs {
+                code,
+                message,
+                ..
+            },
+            None,
+        ) => format!("{code}: {message}"),
+        (_, Some(error)) => format!("legacy_js_runtime_unavailable: {error}"),
+        (_, None) => "legacy_js_runtime_unavailable: 当前环境未提供可用 Node 运行时".to_owned(),
+    }
+}
+
+fn read_manifest_file_no_follow(root: &Path, rel: &str) -> Result<Option<Vec<u8>>, &'static str> {
+    let mut current = root.to_path_buf();
+    let segments: Vec<&str> = rel.split('/').collect();
+    if let Some((last, dirs)) = segments.split_last() {
+        for dir in dirs {
+            current.push(dir);
+            match fs::symlink_metadata(&current) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err("manifest_symlink_denied");
+                    }
+                    if !meta.is_dir() {
+                        return Ok(None);
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(_) => return Err("manifest_read_failed"),
+            }
+        }
+        current.push(last);
+    }
+    match fs::symlink_metadata(&current) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("manifest_symlink_denied");
+            }
+            if !meta.file_type().is_file() {
+                return Ok(None);
+            }
+            if meta.len() > MAX_MANIFEST_BYTES {
+                return Err("manifest_too_large");
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("manifest_read_failed"),
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // 原因：symlink_metadata 与 open 之间存在 TOCTOU 窗口；叠加 O_NOFOLLOW 防止打开符号链接。
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = match opts.open(&current) {
+        Ok(file) => file,
+        Err(error) => {
+            #[cfg(unix)]
+            if error.raw_os_error() == Some(libc::ELOOP) {
+                return Err("manifest_symlink_denied");
+            }
+            let _ = error;
+            return Err("manifest_read_failed");
+        }
+    };
+    let meta = file.metadata().map_err(|_| "manifest_read_failed")?;
+    if !meta.is_file() {
+        return Err("manifest_invalid_type");
+    }
+    let mut buf = Vec::new();
+    file.take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| "manifest_read_failed")?;
+    if (buf.len() as u64) > MAX_MANIFEST_BYTES {
+        return Err("manifest_too_large");
+    }
+    Ok(Some(buf))
+}
+
+fn manifest_declares_runtime_or_surface(manifest: &Value) -> bool {
+    let view = manifest
+        .get("extensions")
+        .and_then(Value::as_object)
+        .and_then(|ext| ext.get("com.nibistudio.nibi"))
+        .and_then(Value::as_object)
+        .or_else(|| manifest.as_object());
+    let Some(view) = view else {
+        return false;
+    };
+    let has_non_empty = |map: &Map<String, Value>, keys: &[&str]| {
+        keys.iter().any(|key| {
+            map.get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        })
+    };
+    let has_entry = has_non_empty(view, &["runtimeEntry", "main", "nativeBinary"])
+        || view
+            .get("runtime")
+            .and_then(Value::as_object)
+            .is_some_and(|rt| {
+                has_non_empty(
+                    rt,
+                    &["entry", "nativeBinary", "mcpCommand", "kind", "engine"],
+                )
+            });
+    let has_mcp = view.get("mcpServers").is_some() || manifest.get("mcpServers").is_some();
+    let has_surfaces = view
+        .get("ui")
+        .and_then(Value::as_object)
+        .and_then(|ui| ui.get("surfaces"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let explicit_js = ["js_runtime", "jsRuntime", "requiresJsRuntime"]
+        .iter()
+        .any(|key| {
+            view.get(*key).and_then(Value::as_bool).unwrap_or(false)
+                || manifest.get(*key).and_then(Value::as_bool).unwrap_or(false)
+        });
+    has_entry || has_mcp || has_surfaces || explicit_js
+}
+
+fn load_plugin_manifest_safe(
+    root_path: &Path,
+    fallback_entry: Option<&str>,
+) -> Result<Option<Value>, &'static str> {
+    let fallback_entry = fallback_entry
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    for rel in MANIFEST_CANDIDATES {
+        let Some(bytes) = read_manifest_file_no_follow(root_path, rel)? else {
             continue;
         };
-        if !meta.file_type().is_file() || meta.len() > 256 * 1024 {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&candidate)
-            && let Ok(parsed) = serde_json::from_str::<Value>(&text)
+        let mut parsed =
+            serde_json::from_slice::<Value>(&bytes).map_err(|_| "manifest_invalid_json")?;
+        if let Some(entry) = fallback_entry
+            && !manifest_declares_runtime_or_surface(&parsed)
+            && let Some(obj) = parsed.as_object_mut()
         {
-            return parsed;
+            obj.insert("runtimeEntry".to_owned(), Value::String(entry.to_owned()));
         }
+        return Ok(Some(parsed));
     }
-    json!({
-        "entry": spec.entry.file_name().and_then(|name| name.to_str()).unwrap_or_default(),
-    })
+    Ok(fallback_entry.map(|entry| json!({ "runtimeEntry": entry })))
 }
 
 fn push_log(logs: &Arc<Mutex<VecDeque<RuntimeLogEntry>>>, level: &str, message: String) {
@@ -1184,6 +1488,19 @@ fn push_log(logs: &Arc<Mutex<VecDeque<RuntimeLogEntry>>>, level: &str, message: 
         level: level.to_owned(),
         message,
     });
+}
+
+fn node_binary_available(binary: &Path) -> bool {
+    if binary.components().count() > 1 || binary.is_absolute() {
+        return binary.is_file();
+    }
+    Command::new(binary)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 fn node_supports_permission(binary: &Path) -> bool {
@@ -2064,6 +2381,478 @@ export async function deactivate() {}
         let types = audit_types(&plugin_root);
         assert!(types.iter().any(|kind| kind == "grants_updated"));
         assert!(types.iter().any(|kind| kind == "capability_invoked"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn make_record(
+        id: &str,
+        trust: &str,
+        root: PathBuf,
+        capabilities: &[&str],
+        runtime_entry: Option<&str>,
+    ) -> PluginRecord {
+        let name = id.split('@').next().unwrap_or(id).to_owned();
+        let marketplace = id.split('@').nth(1).unwrap_or("local").to_owned();
+        PluginRecord {
+            id: id.to_owned(),
+            name,
+            title: id.to_owned(),
+            description: String::new(),
+            version: "1.0.0".to_owned(),
+            marketplace,
+            category: "tools".to_owned(),
+            source: "local".to_owned(),
+            trust: trust.to_owned(),
+            enabled: true,
+            installed: true,
+            builtin: trust == "builtin",
+            suppressed: false,
+            restorable: false,
+            conflicting: false,
+            root_path: Some(root),
+            permissions: Vec::new(),
+            capabilities: capabilities.iter().map(|cap| (*cap).to_owned()).collect(),
+            consent_granted: true,
+            sensitive_capabilities: capabilities
+                .iter()
+                .filter(|cap| is_sensitive_capability(cap))
+                .map(|cap| (*cap).to_owned())
+                .collect(),
+            capability_consent_granted: true,
+            package_hash: None,
+            paid: false,
+            license_allowed: true,
+            license_error: None,
+            revoked_action: None,
+            revoked_reason: None,
+            runtime_entry: runtime_entry.map(str::to_owned),
+            skills: Vec::new(),
+            mcp_servers: vec!["ui-server".to_owned()],
+            subagents: Vec::new(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn write_executable_script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("script parent");
+        }
+        fs::write(path, body).expect("write script");
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod script");
+    }
+
+    #[test]
+    fn runtime_host_activates_declarative_surface_and_rejects_legacy_js_without_node() {
+        let dir = temp_dir("rust-declarative-and-legacy");
+        let plugin_root = dir.join("plugins");
+        let workspace = dir.join("ws");
+        let decl_dir = plugin_root.join("decl-ui");
+        let legacy_dir = plugin_root.join("legacy-js");
+        fs::create_dir_all(&decl_dir).expect("decl dir");
+        fs::create_dir_all(&legacy_dir).expect("legacy dir");
+        fs::create_dir_all(&workspace).expect("ws dir");
+
+        fs::write(
+            decl_dir.join("plugin.json"),
+            serde_json::to_vec(&json!({
+                "name": "decl-ui",
+                "extensions": {
+                    "com.nibistudio.nibi": {
+                        "ui": {
+                            "surfaces": [{
+                                "id": "panel",
+                                "title": "Panel",
+                                "server": "ui-server",
+                                "resourceUri": "ui://panel/index.html",
+                                "availability": "session"
+                            }]
+                        }
+                    }
+                }
+            }))
+            .expect("decl json"),
+        )
+        .expect("write decl manifest");
+        fs::write(legacy_dir.join("index.js"), "export function activate() {}")
+            .expect("write legacy js");
+        fs::write(
+            legacy_dir.join("plugin.json"),
+            serde_json::to_vec(&json!({
+                "name": "legacy-js",
+                "js_runtime": true,
+                "runtimeEntry": "index.js"
+            }))
+            .expect("legacy json"),
+        )
+        .expect("write legacy manifest");
+
+        let decl_record = make_record(
+            "decl-ui@official",
+            "official",
+            decl_dir,
+            &["nibi.ui.view"],
+            None,
+        );
+        let legacy_record = make_record(
+            "legacy-js@local",
+            "local",
+            legacy_dir,
+            &[],
+            Some("index.js"),
+        );
+
+        let host = PluginRuntimeHost::start(
+            &plugin_root,
+            &workspace,
+            &[decl_record, legacy_record],
+            RuntimeHandlers::default(),
+            RuntimeOptions {
+                node_binary: Some(PathBuf::from("/nonexistent/node")),
+                force_permission_model: None,
+            },
+        );
+        let decl_status = host.status_for("decl-ui@official").expect("decl status");
+        assert_eq!(decl_status.state, "active");
+        assert_eq!(host.process_count(), 0);
+        assert_eq!(host.surfaces().len(), 1);
+        assert_eq!(host.surfaces()[0].id, "panel");
+
+        let legacy_status = host.status_for("legacy-js@local").expect("legacy status");
+        assert_eq!(legacy_status.state, "unsupported");
+        let detail = legacy_status.detail.as_deref().unwrap_or_default();
+        assert!(detail.contains("legacy_js_runtime_unavailable"), "{detail}");
+        assert!(!detail.contains("rust-fallback"), "{detail}");
+
+        host.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_host_runs_native_binary_and_mcp_stdio_directly_via_rust_host_without_node() {
+        let dir = temp_dir("rust-native-and-mcp");
+        let plugin_root = dir.join("plugins");
+        let workspace = dir.join("ws");
+        let native_dir = plugin_root.join("native-demo");
+        let mcp_dir = plugin_root.join("mcp-demo");
+        fs::create_dir_all(&native_dir).expect("native dir");
+        fs::create_dir_all(&mcp_dir).expect("mcp dir");
+        fs::create_dir_all(&workspace).expect("ws dir");
+
+        write_executable_script(
+            &native_dir.join("bin/native.sh"),
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"activate"'*)
+      printf '{"type":"log","level":"info","message":"backend=%s"}\n' "$NIBI_PLUGIN_HOST_BACKEND"
+      printf '{"type":"activated"}\n'
+      ;;
+    *'"type":"shutdown"'*)
+      exit 0
+      ;;
+  esac
+done
+"#,
+        );
+        fs::write(
+            native_dir.join("plugin.json"),
+            serde_json::to_vec(&json!({
+                "name": "native-demo",
+                "nativeBinary": "bin/native.sh",
+                "runtimeEntry": "legacy.js"
+            }))
+            .expect("native json"),
+        )
+        .expect("write native manifest");
+
+        write_executable_script(
+            &mcp_dir.join("bin/mcp.sh"),
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fake-mcp","version":"1.0.0"}}}\n'
+      ;;
+    *'"method":"tools/call"'*)
+      printf '{"jsonrpc":"2.0","id":2,"result":{"ok":true,"echo":"rust-mcp"}}\n'
+      ;;
+    *'"method":"notifications/cancelled"'*)
+      exit 0
+      ;;
+  esac
+done
+"#,
+        );
+        fs::write(
+            mcp_dir.join("plugin.json"),
+            serde_json::to_vec(&json!({
+                "name": "mcp-demo",
+                "mcpServers": {
+                    "srv": { "command": "bin/mcp.sh", "args": [] }
+                }
+            }))
+            .expect("mcp json"),
+        )
+        .expect("write mcp manifest");
+
+        let native_record = make_record(
+            "native-demo@official",
+            "official",
+            native_dir,
+            &["nibi.settings.own"],
+            Some("legacy.js"),
+        );
+        let mcp_record = make_record("mcp-demo@official", "official", mcp_dir, &[], None);
+
+        // Force an unavailable node binary to prove NativeBinary and McpStdio run strictly via RustPluginHost.
+        let host = PluginRuntimeHost::start(
+            &plugin_root,
+            &workspace,
+            &[native_record, mcp_record],
+            RuntimeHandlers::default(),
+            RuntimeOptions {
+                node_binary: Some(PathBuf::from("/nonexistent/node")),
+                force_permission_model: None,
+            },
+        );
+        assert_eq!(
+            host.status_for("native-demo@official")
+                .expect("native status")
+                .state,
+            "active",
+            "{:?}",
+            host.statuses()
+        );
+        assert_eq!(
+            host.status_for("mcp-demo@official")
+                .expect("mcp status")
+                .state,
+            "active",
+            "{:?}",
+            host.statuses()
+        );
+        assert_eq!(host.process_count(), 2);
+        assert!(
+            host.logs()
+                .iter()
+                .any(|entry| entry.message.contains("backend=rust")),
+            "expected backend=rust log, got {:?}",
+            host.logs()
+        );
+
+        let result = host
+            .call_mcp_tool(
+                "mcp-demo@official",
+                "ping",
+                json!({}),
+                Duration::from_secs(3),
+            )
+            .expect("mcp tool call");
+        assert_eq!(result["echo"], json!("rust-mcp"));
+
+        host.shutdown();
+        assert_eq!(host.process_count(), 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_host_blocks_symlink_manifest_oversized_manifest_and_tampered_declarative_plugin() {
+        let dir = temp_dir("rust-security-blocks");
+        let plugin_root = dir.join("plugins");
+        let workspace = dir.join("ws");
+        let symlink_dir = plugin_root.join("symlink-plugin");
+        let large_dir = plugin_root.join("large-plugin");
+        let tampered_dir = plugin_root.join("tampered-plugin");
+        let revoked_dir = plugin_root.join("revoked-plugin");
+        fs::create_dir_all(symlink_dir.join(".nibi-plugin")).expect("sym dir");
+        fs::create_dir_all(&large_dir).expect("large dir");
+        fs::create_dir_all(&tampered_dir).expect("tampered dir");
+        fs::create_dir_all(&revoked_dir).expect("revoked dir");
+        fs::create_dir_all(&workspace).expect("ws dir");
+
+        let external = dir.join("outside.json");
+        let decl_manifest = serde_json::to_vec(&json!({
+            "name": "surface",
+            "extensions": {
+                "com.nibistudio.nibi": {
+                    "ui": {
+                        "surfaces": [{
+                            "id": "evil",
+                            "title": "Evil",
+                            "server": "ui-server",
+                            "resourceUri": "ui://evil/index.html",
+                            "availability": "session"
+                        }]
+                    }
+                }
+            }
+        }))
+        .expect("decl manifest");
+        fs::write(&external, &decl_manifest).expect("outside manifest");
+        std::os::unix::fs::symlink(&external, symlink_dir.join(".nibi-plugin/plugin.json"))
+            .expect("symlink manifest");
+
+        fs::write(
+            large_dir.join("plugin.json"),
+            vec![b' '; (MAX_MANIFEST_BYTES as usize) + 16],
+        )
+        .expect("oversized manifest");
+        fs::write(tampered_dir.join("plugin.json"), &decl_manifest).expect("tampered manifest");
+        fs::write(revoked_dir.join("plugin.json"), &decl_manifest).expect("revoked manifest");
+
+        let mut tampered_record = make_record(
+            "tampered@official",
+            "official",
+            tampered_dir,
+            &["nibi.ui.view"],
+            None,
+        );
+        tampered_record.package_hash = Some(
+            "sha256:0000000000000000000000000000000000000000000000000000000000000000".to_owned(),
+        );
+
+        let mut revoked_record = make_record(
+            "revoked@official",
+            "official",
+            revoked_dir,
+            &["nibi.ui.view"],
+            None,
+        );
+        revoked_record.revoked_action = Some("block".to_owned());
+        revoked_record.revoked_reason = Some("compromised".to_owned());
+
+        let host = PluginRuntimeHost::start(
+            &plugin_root,
+            &workspace,
+            &[
+                make_record("symlink@official", "official", symlink_dir, &[], None),
+                make_record("large@official", "official", large_dir, &[], None),
+                tampered_record,
+                revoked_record,
+            ],
+            RuntimeHandlers::default(),
+            RuntimeOptions {
+                node_binary: Some(PathBuf::from("/nonexistent/node")),
+                force_permission_model: None,
+            },
+        );
+        assert_eq!(host.active_count(), 0);
+        assert!(host.surfaces().is_empty());
+
+        let sym_status = host.status_for("symlink@official").expect("sym status");
+        assert_eq!(sym_status.state, "blocked");
+        assert!(
+            sym_status
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("manifest_symlink_denied"))
+        );
+
+        let large_status = host.status_for("large@official").expect("large status");
+        assert_eq!(large_status.state, "blocked");
+        assert!(
+            large_status
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("manifest_too_large"))
+        );
+
+        let tampered_status = host.status_for("tampered@official").expect("tampered");
+        assert_eq!(tampered_status.state, "blocked");
+        assert!(
+            tampered_status
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("package_hash_mismatch"))
+        );
+
+        let revoked_status = host.status_for("revoked@official").expect("revoked");
+        assert_eq!(revoked_status.state, "blocked");
+        assert!(
+            revoked_status
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("plugin_revoked"))
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_host_prefers_rust_host_even_when_node_is_configured() {
+        let dir = temp_dir("rust-preferred-over-node");
+        let plugin_root = dir.join("plugins");
+        let workspace = dir.join("ws");
+        let native_dir = plugin_root.join("native-pref");
+        fs::create_dir_all(&native_dir).expect("native dir");
+        fs::create_dir_all(&workspace).expect("ws dir");
+
+        write_executable_script(
+            &native_dir.join("bin/native.sh"),
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"activate"'*)
+      printf '{"type":"log","level":"info","message":"backend=%s"}\n' "$NIBI_PLUGIN_HOST_BACKEND"
+      printf '{"type":"activated"}\n'
+      ;;
+    *'"type":"shutdown"'*)
+      exit 0
+      ;;
+  esac
+done
+"#,
+        );
+        fs::write(
+            native_dir.join("plugin.json"),
+            serde_json::to_vec(&json!({
+                "name": "native-pref",
+                "nativeBinary": "bin/native.sh",
+                "runtimeEntry": "index.js"
+            }))
+            .expect("json"),
+        )
+        .expect("write manifest");
+
+        let host = PluginRuntimeHost::start(
+            &plugin_root,
+            &workspace,
+            &[make_record(
+                "native-pref@official",
+                "official",
+                native_dir,
+                &[],
+                Some("index.js"),
+            )],
+            RuntimeHandlers::default(),
+            RuntimeOptions {
+                node_binary: Some(PathBuf::from("node")),
+                force_permission_model: None,
+            },
+        );
+        assert_eq!(
+            host.status_for("native-pref@official")
+                .expect("status")
+                .state,
+            "active"
+        );
+        assert!(
+            host.logs()
+                .iter()
+                .any(|entry| entry.message.contains("backend=rust"))
+        );
+        assert_eq!(
+            host.children
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+            0
+        );
+        host.shutdown();
         let _ = fs::remove_dir_all(dir);
     }
 }

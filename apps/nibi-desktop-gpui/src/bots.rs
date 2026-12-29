@@ -14,11 +14,13 @@
 //! - 提供可挂接 `reverse.rs`（`bot/channel/reply`、`topic/resource/read`）与
 //!   `automation_scheduler.rs`（`botDeliveryTarget` 终态投递）的纯函数及 `BotDeliveryClient`。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::io::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -50,6 +52,13 @@ pub const WECOM_MAX_TEXT_BYTES: usize = 2048;
 pub const WEBHOOK_MAX_TEXT_CHARS: usize = 8000;
 pub const MAX_CHANNEL_REPLY_TEXT_CHARS: usize = 2000;
 pub const MAX_CHANNEL_REPLY_PARTS: usize = 50;
+pub const DEFAULT_TOPIC_STORE_MAX_ENTRIES: usize = 256;
+pub const DEFAULT_TOPIC_STORE_MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const DEFAULT_REPLY_TARGETS_MAX_ENTRIES: usize = 512;
+const DEFAULT_TOPIC_CANCEL_MAX_ENTRIES: usize = 512;
+const MAX_TOPIC_FILE_NAME_BYTES: usize = 255;
+const MAX_TOPIC_REFERENCE_BYTES: usize = 512;
+const MAX_TOPIC_MIME_BYTES: usize = 128;
 
 const MAX_CHANNEL_ID_LEN: usize = 64;
 const MAX_CHANNEL_NAME_CHARS: usize = 80;
@@ -510,6 +519,20 @@ fn redact_secret_in_text(text: &str, secret: Option<&str>) -> String {
         return text.to_owned();
     };
     text.replace(secret, "***REDACTED***")
+}
+
+/// 脱敏 Bot 错误文本中的明文密钥与带查询参数/凭据的 Webhook URL。
+pub(crate) fn redact_bot_error_text(
+    text: &str,
+    secret: Option<&str>,
+    webhook_url: Option<&str>,
+) -> String {
+    let mut scrubbed = redact_secret_in_text(text, secret);
+    if let Some(raw_url) = webhook_url.map(str::trim).filter(|s| !s.is_empty()) {
+        let safe_url = redact_url_for_log(raw_url);
+        scrubbed = scrubbed.replace(raw_url, &safe_url);
+    }
+    scrubbed
 }
 
 /// Webhook SSRF 基础静态校验：
@@ -1829,21 +1852,27 @@ pub struct TopicResourceReadRequest {
     pub remote_session_id: Option<String>,
 }
 
+/// 解析话题资源工作区隔离键：`workspaceIdentity.trim() || workspacePath`。
+pub fn resolve_topic_workspace_key(
+    workspace_path: Option<&str>,
+    workspace_identity: Option<&str>,
+) -> Option<String> {
+    let identity = workspace_identity.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(id) = identity {
+        return Some(id.to_owned());
+    }
+    workspace_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 impl TopicResourceReadRequest {
     pub fn workspace_key(&self) -> Option<String> {
-        let identity = self
-            .workspace_identity
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(id) = identity {
-            return Some(id.to_owned());
-        }
-        self.workspace_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+        resolve_topic_workspace_key(
+            self.workspace_path.as_deref(),
+            self.workspace_identity.as_deref(),
+        )
     }
 }
 
@@ -2000,7 +2029,7 @@ impl<'a> BotDeliveryClient<'a> {
                         "Bot 渠道 '{}'（{}）投递失败：{}",
                         cfg.id,
                         cfg.kind.key(),
-                        redact_secret_in_text(&err, secret_trimmed)
+                        redact_bot_error_text(&err, secret_trimmed, cfg.webhook_url.as_deref())
                     ),
                 )
             })?;
@@ -2246,10 +2275,767 @@ fn parse_provider_delivery_response(
     }
 }
 
+/// 凭据解析器：按 `credentialRef` / `signingSecretRef` 返回运行期明文凭据（不落盘、不写日志）。
+pub type BotCredentialResolver = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+fn current_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+fn bot_credential_ref_to_env_key(cred_ref: &str) -> Option<String> {
+    let trimmed = cred_ref.trim();
+    if !trimmed.starts_with("bot:") {
+        return None;
+    }
+    let mut normalized = String::with_capacity(trimmed.len() + 5);
+    normalized.push_str("NIBI_");
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() {
+            normalized.push(ch.to_ascii_uppercase());
+        } else if matches!(ch, ':' | '-' | '_' | '.') {
+            normalized.push('_');
+        } else {
+            return None;
+        }
+    }
+    Some(normalized)
+}
+
+/// 默认凭据解析器：优先读取 `credentials.json`（AES-GCM 解密），仅对 `bot:` 引用键回退 `NIBI_BOT_*` 环境变量。
+pub fn default_bot_credential_resolver() -> BotCredentialResolver {
+    Arc::new(|cred_ref: &str| {
+        let key = cred_ref.trim();
+        if key.is_empty() {
+            return None;
+        }
+        if let Ok(Some(value)) = crate::credentials::load_credential(key)
+            && !value.trim().is_empty()
+        {
+            return Some(value);
+        }
+        let env_key = bot_credential_ref_to_env_key(key)?;
+        std::env::var(env_key)
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    })
+}
+
+/// 按 `bot/channel/reply` 绑定目标匹配已启用渠道（支持全四类协议，严格 fail-closed，禁止跨协议静默回退）。
+pub fn resolve_channel_for_reply<'a>(
+    channels: &'a [BotChannelConfig],
+    target: &BotDeliveryTarget,
+) -> Result<&'a BotChannelConfig, BotError> {
+    let channel = channels
+        .iter()
+        .find(|item| item.id == target.bot_id)
+        .ok_or_else(|| {
+            BotError::new(
+                BotErrorKind::InvalidConfig,
+                format!("未找到回复目标渠道：{}", target.bot_id),
+            )
+        })?;
+    if !channel.enabled {
+        return Err(BotError::new(
+            BotErrorKind::InvalidConfig,
+            format!("回复目标渠道已停用：{}", channel.id),
+        ));
+    }
+    let provider = target.provider.trim().to_ascii_lowercase();
+    match provider.as_str() {
+        "feishu"
+            if channel.kind == BotChannelKind::FeishuLark
+                && channel.region == FeishuRegion::Feishu =>
+        {
+            Ok(channel)
+        }
+        "lark"
+            if channel.kind == BotChannelKind::FeishuLark
+                && channel.region == FeishuRegion::Lark =>
+        {
+            Ok(channel)
+        }
+        "telegram" if channel.kind == BotChannelKind::Telegram => Ok(channel),
+        "wecom" if channel.kind == BotChannelKind::WeCom => Ok(channel),
+        "webhook" if channel.kind == BotChannelKind::Webhook => Ok(channel),
+        "weixin" => Err(BotError::new(
+            BotErrorKind::InvalidConfig,
+            "个人微信 iLink 协议尚未在 GPUI 壳实现，禁止静默回退至企业微信 WeCom",
+        )),
+        other => Err(BotError::new(
+            BotErrorKind::InvalidConfig,
+            format!(
+                "渠道 '{}'（{}）与回复目标 provider '{other}' 不匹配",
+                channel.id,
+                channel.kind.key()
+            ),
+        )),
+    }
+}
+
+fn resolve_channel_secret(
+    channel: &BotChannelConfig,
+    credential_resolver: &BotCredentialResolver,
+) -> Result<Option<String>, BotError> {
+    let load_required = |ref_key: &str, label: &str| -> Result<String, BotError> {
+        credential_resolver(ref_key)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                BotError::new(
+                    BotErrorKind::MissingCredential,
+                    format!("渠道 '{}' 缺少{label}（ref={ref_key}）", channel.id),
+                )
+            })
+    };
+    match channel.kind {
+        BotChannelKind::FeishuLark => {
+            if channel.webhook_url.is_some() {
+                if let Some(secret_ref) = channel.signing_secret_ref.as_deref() {
+                    load_required(secret_ref, "签名密钥").map(Some)
+                } else {
+                    Ok(None)
+                }
+            } else {
+                let cred_ref = channel.credential_ref.as_deref().ok_or_else(|| {
+                    BotError::new(
+                        BotErrorKind::MissingCredential,
+                        format!("渠道 '{}' 未配置 credentialRef", channel.id),
+                    )
+                })?;
+                load_required(cred_ref, "访问令牌").map(Some)
+            }
+        }
+        BotChannelKind::Telegram => {
+            let cred_ref = channel.credential_ref.as_deref().ok_or_else(|| {
+                BotError::new(
+                    BotErrorKind::MissingCredential,
+                    format!("渠道 '{}' 未配置 credentialRef", channel.id),
+                )
+            })?;
+            load_required(cred_ref, "Bot Token").map(Some)
+        }
+        BotChannelKind::WeCom => Ok(None),
+        BotChannelKind::Webhook => {
+            if let Some(secret_ref) = channel.signing_secret_ref.as_deref() {
+                load_required(secret_ref, "签名密钥").map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// 话题资源唯一键，严格按 `(workspace_key, task_id, message_id, resource_index)` 隔离。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TopicResourceKey {
+    pub workspace_key: String,
+    pub task_id: String,
+    pub message_id: String,
+    pub resource_index: usize,
+}
+
+/// 话题资源条目（内存有界缓存，不接受未校验本地路径）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopicResourceEntry {
+    pub reference: String,
+    pub file_name: String,
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+impl TopicResourceEntry {
+    fn accounted_bytes(&self) -> usize {
+        self.data
+            .len()
+            .saturating_add(self.reference.len())
+            .saturating_add(self.file_name.len())
+            .saturating_add(self.mime.len())
+    }
+}
+
+fn validate_topic_field(label: &str, value: &str) -> Result<String, BotError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err(BotError::new(
+            BotErrorKind::InvalidPayload,
+            format!("{label} 不能为空或包含控制字符"),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn validate_topic_entry(entry: &TopicResourceEntry) -> Result<TopicResourceEntry, BotError> {
+    let reference = validate_topic_field("reference", &entry.reference)?;
+    if reference.len() > MAX_TOPIC_REFERENCE_BYTES {
+        return Err(BotError::new(
+            BotErrorKind::InvalidPayload,
+            "topic resource reference 超出长度上限",
+        ));
+    }
+    let lower_ref = reference.to_ascii_lowercase();
+    if lower_ref.starts_with("file://")
+        || reference.contains('\\')
+        || reference.split('/').any(|seg| seg == "..")
+    {
+        return Err(BotError::new(
+            BotErrorKind::InvalidPayload,
+            "topic resource reference 包含非法路径或协议",
+        ));
+    }
+    let file_name = validate_topic_field("fileName", &entry.file_name)?;
+    if file_name.len() > MAX_TOPIC_FILE_NAME_BYTES
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name == ".."
+        || file_name == "."
+    {
+        return Err(BotError::new(
+            BotErrorKind::InvalidPayload,
+            "topic resource fileName 非法",
+        ));
+    }
+    let mime = validate_topic_field("mime", &entry.mime)?;
+    if mime.len() > MAX_TOPIC_MIME_BYTES {
+        return Err(BotError::new(
+            BotErrorKind::InvalidPayload,
+            "topic resource mime 超出长度上限",
+        ));
+    }
+    Ok(TopicResourceEntry {
+        reference,
+        file_name,
+        mime,
+        data: entry.data.clone(),
+    })
+}
+
+fn validate_topic_key_segment(label: &str, value: &str) -> Result<String, BotError> {
+    let cleaned = validate_topic_field(label, value)?;
+    if cleaned.contains('\\') || cleaned.split('/').any(|seg| seg == "..") {
+        return Err(BotError::new(
+            BotErrorKind::InvalidPayload,
+            format!("{label} 包含非法路径穿越片段"),
+        ));
+    }
+    Ok(cleaned)
+}
+
+fn bounded_map_insert<K: Clone + Eq + std::hash::Hash, V>(
+    map: &mut HashMap<K, V>,
+    order: &mut VecDeque<K>,
+    max_entries: usize,
+    key: K,
+    value: V,
+) {
+    if max_entries == 0 {
+        return;
+    }
+    if map.contains_key(&key) {
+        order.retain(|item| item != &key);
+    }
+    map.insert(key.clone(), value);
+    order.push_back(key);
+    while map.len() > max_entries {
+        if let Some(oldest) = order.pop_front() {
+            map.remove(&oldest);
+        } else {
+            break;
+        }
+    }
+}
+
+struct TopicResourceStoreInner {
+    max_entries: usize,
+    max_total_bytes: usize,
+    total_bytes: usize,
+    entries: HashMap<TopicResourceKey, TopicResourceEntry>,
+    order: VecDeque<TopicResourceKey>,
+    pending: HashMap<String, String>,
+    pending_order: VecDeque<String>,
+    cancelled: HashMap<String, String>,
+    cancelled_order: VecDeque<String>,
+}
+
+/// 线程安全、有界且严格按 `workspace_key` 隔离的话题资源存储（支持 `topic/resource/cancel`）。
+pub struct TopicResourceStore {
+    inner: Mutex<TopicResourceStoreInner>,
+}
+
+impl Default for TopicResourceStore {
+    fn default() -> Self {
+        Self::new(
+            DEFAULT_TOPIC_STORE_MAX_ENTRIES,
+            DEFAULT_TOPIC_STORE_MAX_BYTES,
+        )
+    }
+}
+
+impl TopicResourceStore {
+    pub fn new(max_entries: usize, max_total_bytes: usize) -> Self {
+        Self {
+            inner: Mutex::new(TopicResourceStoreInner {
+                max_entries,
+                max_total_bytes,
+                total_bytes: 0,
+                entries: HashMap::new(),
+                order: VecDeque::new(),
+                pending: HashMap::new(),
+                pending_order: VecDeque::new(),
+                cancelled: HashMap::new(),
+                cancelled_order: VecDeque::new(),
+            }),
+        }
+    }
+
+    pub fn insert(
+        &self,
+        workspace_path: Option<&str>,
+        workspace_identity: Option<&str>,
+        task_id: &str,
+        message_id: &str,
+        resource_index: usize,
+        entry: TopicResourceEntry,
+    ) -> Result<(), BotError> {
+        let workspace_key = resolve_topic_workspace_key(workspace_path, workspace_identity)
+            .ok_or_else(|| {
+                BotError::new(
+                    BotErrorKind::InvalidPayload,
+                    "topic resource 缺少 workspaceIdentity 或 workspacePath",
+                )
+            })?;
+        let key = TopicResourceKey {
+            workspace_key,
+            task_id: validate_topic_key_segment("taskId", task_id)?,
+            message_id: validate_topic_key_segment("messageId", message_id)?,
+            resource_index,
+        };
+        let entry = validate_topic_entry(&entry)?;
+        let entry_bytes = entry.accounted_bytes();
+
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.max_entries == 0 || entry_bytes > guard.max_total_bytes {
+            return Err(BotError::new(
+                BotErrorKind::InvalidPayload,
+                "topic resource 超出缓存容量上限",
+            ));
+        }
+        if let Some(prev) = guard.entries.remove(&key) {
+            guard.total_bytes = guard.total_bytes.saturating_sub(prev.accounted_bytes());
+            guard.order.retain(|item| item != &key);
+        }
+        guard.total_bytes = guard.total_bytes.saturating_add(entry_bytes);
+        guard.entries.insert(key.clone(), entry);
+        guard.order.push_back(key);
+        while guard.entries.len() > guard.max_entries || guard.total_bytes > guard.max_total_bytes {
+            let Some(oldest_key) = guard.order.pop_front() else {
+                break;
+            };
+            if let Some(removed) = guard.entries.remove(&oldest_key) {
+                guard.total_bytes = guard.total_bytes.saturating_sub(removed.accounted_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn register_pending(&self, request_id: &str, task_id: &str) {
+        let request_id = request_id.trim();
+        let task_id = task_id.trim();
+        if request_id.is_empty() || task_id.is_empty() {
+            return;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let inner = &mut *guard;
+        bounded_map_insert(
+            &mut inner.pending,
+            &mut inner.pending_order,
+            DEFAULT_TOPIC_CANCEL_MAX_ENTRIES,
+            request_id.to_owned(),
+            task_id.to_owned(),
+        );
+    }
+
+    pub fn cancel(&self, request_id: &str, task_id: Option<&str>) -> bool {
+        let request_id = request_id.trim();
+        if request_id.is_empty() {
+            return false;
+        }
+        let expected_task = task_id.map(str::trim).filter(|s| !s.is_empty());
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let inner = &mut *guard;
+        if let Some(pending_task) = inner.pending.get(request_id).cloned() {
+            if let Some(expected) = expected_task
+                && pending_task != expected
+            {
+                return false;
+            }
+            inner.pending.remove(request_id);
+            inner.pending_order.retain(|item| item != request_id);
+            bounded_map_insert(
+                &mut inner.cancelled,
+                &mut inner.cancelled_order,
+                DEFAULT_TOPIC_CANCEL_MAX_ENTRIES,
+                request_id.to_owned(),
+                pending_task,
+            );
+            return true;
+        }
+        if let Some(expected) = expected_task {
+            bounded_map_insert(
+                &mut inner.cancelled,
+                &mut inner.cancelled_order,
+                DEFAULT_TOPIC_CANCEL_MAX_ENTRIES,
+                request_id.to_owned(),
+                expected.to_owned(),
+            );
+        }
+        false
+    }
+
+    pub fn read_for_request(
+        &self,
+        req: &TopicResourceReadRequest,
+    ) -> Result<(String, TopicResourceEntry), BotError> {
+        let workspace_key = req.workspace_key().ok_or_else(|| {
+            BotError::new(
+                BotErrorKind::InvalidPayload,
+                "workspaceIdentity or workspacePath is required",
+            )
+        })?;
+        let task_id = validate_topic_key_segment("taskId", &req.task_id)?;
+        let message_id = validate_topic_key_segment("messageId", &req.message_id)?;
+        let key = TopicResourceKey {
+            workspace_key: workspace_key.clone(),
+            task_id,
+            message_id,
+            resource_index: req.resource_index,
+        };
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard
+            .cancelled
+            .get(&req.request_id)
+            .is_some_and(|cancelled_task| cancelled_task == &req.task_id)
+        {
+            return Err(BotError::new(
+                BotErrorKind::InvalidPayload,
+                "Topic resource read was cancelled",
+            ));
+        }
+        if guard
+            .pending
+            .get(&req.request_id)
+            .is_some_and(|pending_task| pending_task == &req.task_id)
+        {
+            guard.pending.remove(&req.request_id);
+            guard.pending_order.retain(|item| item != &req.request_id);
+        }
+        if let Some(entry) = guard.entries.get(&key) {
+            return Ok((workspace_key, entry.clone()));
+        }
+        let exists_in_other_workspace = guard.entries.keys().any(|existing| {
+            existing.task_id == key.task_id
+                && existing.message_id == key.message_id
+                && existing.resource_index == key.resource_index
+                && existing.workspace_key != key.workspace_key
+        });
+        if exists_in_other_workspace {
+            Err(BotError::new(
+                BotErrorKind::InvalidConfig,
+                "Topic resource denied: workspace mismatch",
+            ))
+        } else {
+            Err(BotError::new(
+                BotErrorKind::InvalidPayload,
+                "Topic resource not found",
+            ))
+        }
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries
+            .len()
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[cfg(test)]
+    pub fn total_bytes(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .total_bytes
+    }
+}
+
+struct ReplyTargetRegistry {
+    max_entries: usize,
+    by_task_input: HashMap<(String, String), BotDeliveryTarget>,
+    task_input_order: VecDeque<(String, String)>,
+    by_task: HashMap<String, BotDeliveryTarget>,
+    task_order: VecDeque<String>,
+}
+
+impl Default for ReplyTargetRegistry {
+    fn default() -> Self {
+        Self {
+            max_entries: DEFAULT_REPLY_TARGETS_MAX_ENTRIES,
+            by_task_input: HashMap::new(),
+            task_input_order: VecDeque::new(),
+            by_task: HashMap::new(),
+            task_order: VecDeque::new(),
+        }
+    }
+}
+
+/// 挂接至 `ReverseRouter` 的 Bot 反向桥接器（`bot/channel/reply` 与 `topic/resource/read|cancel`）。
+pub struct BotReverseBridge {
+    config_dir: PathBuf,
+    transport: Arc<dyn HttpTransport>,
+    credential_resolver: BotCredentialResolver,
+    topics: Arc<TopicResourceStore>,
+    reply_targets: Mutex<ReplyTargetRegistry>,
+}
+
+impl BotReverseBridge {
+    pub fn with_defaults() -> Self {
+        let config_dir = crate::paths::ShellPaths::resolve()
+            .map(|p| p.config_dir().to_path_buf())
+            .unwrap_or_default();
+        Self::new(
+            config_dir,
+            Arc::new(crate::http::CurlTransport),
+            default_bot_credential_resolver(),
+            Arc::new(TopicResourceStore::default()),
+        )
+    }
+
+    pub fn new(
+        config_dir: PathBuf,
+        transport: Arc<dyn HttpTransport>,
+        credential_resolver: BotCredentialResolver,
+        topics: Arc<TopicResourceStore>,
+    ) -> Self {
+        Self {
+            config_dir,
+            transport,
+            credential_resolver,
+            topics,
+            reply_targets: Mutex::new(ReplyTargetRegistry::default()),
+        }
+    }
+
+    pub fn topics(&self) -> &Arc<TopicResourceStore> {
+        &self.topics
+    }
+
+    /// 显式绑定会话或单次输入的回复目标；未绑定时 `handle_channel_reply` 严格 fail-closed。
+    pub fn register_reply_target(
+        &self,
+        task_id: &str,
+        input_id: Option<&str>,
+        target: BotDeliveryTarget,
+    ) -> Result<(), BotError> {
+        let task_id = validate_topic_field("taskId", task_id)?;
+        let bot_id = validate_topic_field("botId", &target.bot_id)?;
+        let provider = validate_topic_field("provider", &target.provider)?;
+        let provider_user_id = validate_topic_field("providerUserId", &target.provider_user_id)?;
+        let chat_type = validate_topic_field("chatType", &target.chat_type)?;
+        let normalized = BotDeliveryTarget {
+            provider,
+            bot_id,
+            provider_user_id,
+            chat_type,
+            thread_id: target
+                .thread_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            root_message_id: target
+                .root_message_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        };
+        let mut guard = self
+            .reply_targets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let registry = &mut *guard;
+        let max_entries = registry.max_entries;
+        if let Some(input_id) = input_id.map(str::trim).filter(|s| !s.is_empty()) {
+            bounded_map_insert(
+                &mut registry.by_task_input,
+                &mut registry.task_input_order,
+                max_entries,
+                (task_id, input_id.to_owned()),
+                normalized,
+            );
+        } else {
+            bounded_map_insert(
+                &mut registry.by_task,
+                &mut registry.task_order,
+                max_entries,
+                task_id,
+                normalized,
+            );
+        }
+        Ok(())
+    }
+
+    fn resolve_reply_target(
+        &self,
+        task_id: &str,
+        input_id: &str,
+    ) -> Result<BotDeliveryTarget, BotError> {
+        let guard = self
+            .reply_targets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(target) = guard
+            .by_task_input
+            .get(&(task_id.to_owned(), input_id.to_owned()))
+        {
+            return Ok(target.clone());
+        }
+        if let Some(target) = guard.by_task.get(task_id) {
+            return Ok(target.clone());
+        }
+        Err(BotError::new(
+            BotErrorKind::InvalidConfig,
+            "未找到该会话绑定的 Bot 回复目标，拒绝盲发至无关渠道",
+        ))
+    }
+
+    pub fn handle_channel_reply(&self, req: &ChannelReplyRequest) -> Result<Value, BotError> {
+        let target = self.resolve_reply_target(&req.task_id, &req.input_id)?;
+        if self.config_dir.as_os_str().is_empty() {
+            return Err(BotError::new(
+                BotErrorKind::StorageError,
+                "Bot 配置目录未配置",
+            ));
+        }
+        let channels = load_bot_channels(&self.config_dir)?;
+        let channel = resolve_channel_for_reply(&channels, &target)?;
+        let secret = resolve_channel_secret(channel, &self.credential_resolver)?;
+        let card = build_card_for_channel_reply(req, &target);
+        let outcome = BotDeliveryClient::new(self.transport.as_ref()).deliver_card(
+            channel,
+            secret.as_deref(),
+            &card,
+            current_unix_ms(),
+        )?;
+        Ok(json!({
+            "delivered": true,
+            "channelId": channel.id,
+            "providerMessageId": outcome.provider_message_id,
+            "linkProfile": BOT_LINK_PROFILE,
+        }))
+    }
+
+    pub fn handle_topic_read(&self, req: &TopicResourceReadRequest) -> Result<Value, BotError> {
+        let (workspace_key, entry) = self.topics.read_for_request(req)?;
+        let mut value = json!({
+            "ref": entry.reference,
+            "fileName": entry.file_name,
+            "mime": entry.mime,
+            "bytes": entry.data.len() as u64,
+            "workspaceKey": workspace_key,
+            "linkProfile": BOT_LINK_PROFILE,
+        });
+        if !entry.data.is_empty() {
+            value["contentBase64"] = json!(BASE64_STANDARD.encode(&entry.data));
+        }
+        Ok(value)
+    }
+
+    pub fn handle_topic_cancel(&self, request_id: &str, task_id: Option<&str>) -> bool {
+        self.topics.cancel(request_id, task_id)
+    }
+}
+
+fn build_card_for_channel_reply(
+    req: &ChannelReplyRequest,
+    target: &BotDeliveryTarget,
+) -> BotOutboundCard {
+    let mut body = String::new();
+    let mut mentions = Vec::new();
+    for part in &req.parts {
+        match part {
+            ChannelReplyPart::Text(text) => body.push_str(text),
+            ChannelReplyPart::Mention { ref_id } => {
+                mentions.push(BotMention {
+                    name: ref_id.clone(),
+                    user_id: Some(ref_id.clone()),
+                });
+            }
+            ChannelReplyPart::MentionName {
+                name,
+                candidate_ref,
+            } => {
+                mentions.push(BotMention {
+                    name: name.clone(),
+                    user_id: candidate_ref.clone(),
+                });
+            }
+        }
+    }
+    let topic = BotTopicTarget {
+        chat_id: target.provider_user_id.clone(),
+        thread_id: target.thread_id.clone(),
+        reply_to_message_id: target.root_message_id.clone(),
+        reply_in_thread: target.chat_type == "group" && target.thread_id.is_some(),
+    };
+    let mut card = BotOutboundCard::new("NIBI 回复", body, topic);
+    card.mentions = mentions;
+    card.idempotency_key = Some(format!(
+        "{}:{}:{}",
+        req.task_id, req.input_id, req.tool_call_id
+    ));
+    card
+}
+
+/// 供 `AutomationScheduler` 投递 `botDeliveryTarget` 卡片（全程 `execute_no_redirect`，错误脱敏）。
+#[allow(clippy::too_many_arguments)]
+pub fn deliver_automation_bot_target(
+    config_dir: &Path,
+    transport: &dyn HttpTransport,
+    credential_resolver: &BotCredentialResolver,
+    raw_target: &Value,
+    title: &str,
+    summary: &str,
+    succeeded: bool,
+    run_id: &str,
+    now_ms: i64,
+) -> Result<BotDeliveryOutcome, BotError> {
+    if config_dir.as_os_str().is_empty() {
+        return Err(BotError::new(
+            BotErrorKind::StorageError,
+            "Bot 配置目录未配置",
+        ));
+    }
+    let target = parse_bot_delivery_target(raw_target)?;
+    let channels = load_bot_channels(config_dir)?;
+    let channel = resolve_channel_for_delivery(&channels, &target)?;
+    let secret = resolve_channel_secret(channel, credential_resolver)?;
+    let card =
+        build_delivery_card_for_automation_result(&target, title, summary, succeeded, run_id);
+    BotDeliveryClient::new(transport).deliver_card(channel, secret.as_deref(), &card, now_ms)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
     use super::*;
     use crate::http::HttpResponse;
 
@@ -2803,6 +3589,362 @@ mod tests {
             let _ = fs::remove_file(&target);
             assert!(load_bot_channels(&dir).is_err());
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    struct NoRedirectMockTransport {
+        requests: Arc<Mutex<Vec<HttpRequest>>>,
+        response: Result<HttpResponse, String>,
+    }
+
+    impl HttpTransport for NoRedirectMockTransport {
+        fn execute(&self, _request: &HttpRequest) -> Result<HttpResponse, String> {
+            panic!("Bot/Webhook outbound requests MUST call execute_no_redirect");
+        }
+
+        fn execute_no_redirect(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+            self.requests.lock().unwrap().push(request.clone());
+            self.response.clone()
+        }
+    }
+
+    #[test]
+    fn topic_resource_store_enforces_workspace_isolation_eviction_and_cancel() {
+        let store = TopicResourceStore::new(2, 60);
+        assert!(store.is_empty());
+        let entry = |reference: &str, file_name: &str, data: &[u8]| TopicResourceEntry {
+            reference: reference.to_owned(),
+            file_name: file_name.to_owned(),
+            mime: "text/plain".to_owned(),
+            data: data.to_vec(),
+        };
+
+        // 拒绝路径穿越与 file:// 协议
+        assert!(
+            store
+                .insert(
+                    Some("/ws"),
+                    None,
+                    "t1",
+                    "m1",
+                    0,
+                    entry("file:///etc/passwd", "a.txt", b"x"),
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .insert(
+                    Some("/ws"),
+                    None,
+                    "t1",
+                    "m1",
+                    0,
+                    entry("artifact:1", "../evil.txt", b"x"),
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .insert(
+                    Some("/ws"),
+                    None,
+                    "../t1",
+                    "m1",
+                    0,
+                    entry("artifact:1", "a.txt", b"x"),
+                )
+                .is_err()
+        );
+
+        // 同路径不同 workspaceIdentity 严格隔离
+        store
+            .insert(
+                Some("/same/path"),
+                Some("remote://host/proj"),
+                "task-1",
+                "msg-1",
+                0,
+                entry("art:1", "a.txt", b"hello"),
+            )
+            .expect("insert remote");
+        let mismatch = store
+            .read_for_request(&TopicResourceReadRequest {
+                request_id: "req-1".to_owned(),
+                task_id: "task-1".to_owned(),
+                input_id: "in-1".to_owned(),
+                authorization_id: "auth-1".to_owned(),
+                message_id: "msg-1".to_owned(),
+                resource_index: 0,
+                workspace_path: Some("/same/path".to_owned()),
+                workspace_identity: None,
+                remote_session_id: None,
+            })
+            .unwrap_err();
+        assert_eq!(mismatch.kind, BotErrorKind::InvalidConfig);
+        assert!(mismatch.message.contains("workspace mismatch"));
+
+        let missing = store
+            .read_for_request(&TopicResourceReadRequest {
+                request_id: "req-2".to_owned(),
+                task_id: "task-999".to_owned(),
+                input_id: "in-1".to_owned(),
+                authorization_id: "auth-1".to_owned(),
+                message_id: "msg-1".to_owned(),
+                resource_index: 0,
+                workspace_path: Some("/same/path".to_owned()),
+                workspace_identity: None,
+                remote_session_id: None,
+            })
+            .unwrap_err();
+        assert_eq!(missing.kind, BotErrorKind::InvalidPayload);
+        assert!(missing.message.contains("not found"));
+
+        // count cap = 2，插入第 3 条驱逐最早条目
+        store
+            .insert(
+                Some("/same/path"),
+                None,
+                "task-1",
+                "msg-2",
+                0,
+                entry("art:2", "b.txt", b"world"),
+            )
+            .expect("insert local");
+        store
+            .insert(
+                Some("/same/path"),
+                None,
+                "task-1",
+                "msg-3",
+                0,
+                entry("art:3", "c.txt", b"12345"),
+            )
+            .expect("insert third");
+        assert_eq!(store.len(), 2);
+        assert!(
+            store
+                .read_for_request(&TopicResourceReadRequest {
+                    request_id: "req-old".to_owned(),
+                    task_id: "task-1".to_owned(),
+                    input_id: "in-1".to_owned(),
+                    authorization_id: "auth-1".to_owned(),
+                    message_id: "msg-1".to_owned(),
+                    resource_index: 0,
+                    workspace_path: Some("/same/path".to_owned()),
+                    workspace_identity: Some("remote://host/proj".to_owned()),
+                    remote_session_id: None,
+                })
+                .is_err()
+        );
+
+        // 单条超字节上限拒绝且不清空已有条目
+        assert!(
+            store
+                .insert(
+                    Some("/same/path"),
+                    None,
+                    "task-1",
+                    "msg-huge",
+                    0,
+                    entry("art:h", "h.txt", &[b'x'; 80]),
+                )
+                .is_err()
+        );
+        assert_eq!(store.len(), 2);
+        assert!(store.total_bytes() <= 60);
+
+        // 字节上限驱逐最旧条目
+        let before_bytes = store.total_bytes();
+        store
+            .insert(
+                Some("/same/path"),
+                None,
+                "task-1",
+                "msg-4",
+                0,
+                entry("art:4", "d.txt", &[b'y'; 20]),
+            )
+            .expect("insert triggers byte eviction");
+        assert!(store.total_bytes() <= 60);
+        assert!(before_bytes > 0);
+        assert!(
+            store
+                .read_for_request(&TopicResourceReadRequest {
+                    request_id: "req-evicted".to_owned(),
+                    task_id: "task-1".to_owned(),
+                    input_id: "in-1".to_owned(),
+                    authorization_id: "auth-1".to_owned(),
+                    message_id: "msg-2".to_owned(),
+                    resource_index: 0,
+                    workspace_path: Some("/same/path".to_owned()),
+                    workspace_identity: None,
+                    remote_session_id: None,
+                })
+                .is_err()
+        );
+
+        // cancel 校验 task_id，取消后拒绝读取
+        store.register_pending("req-cancel", "task-1");
+        assert!(!store.cancel("req-cancel", Some("other-task")));
+        assert!(store.cancel("req-cancel", Some("task-1")));
+        let cancelled = store
+            .read_for_request(&TopicResourceReadRequest {
+                request_id: "req-cancel".to_owned(),
+                task_id: "task-1".to_owned(),
+                input_id: "in-1".to_owned(),
+                authorization_id: "auth-1".to_owned(),
+                message_id: "msg-4".to_owned(),
+                resource_index: 0,
+                workspace_path: Some("/same/path".to_owned()),
+                workspace_identity: None,
+                remote_session_id: None,
+            })
+            .unwrap_err();
+        assert!(cancelled.message.contains("cancelled"));
+    }
+
+    #[test]
+    fn bot_reverse_bridge_delivers_with_no_redirect_and_fails_closed() {
+        let dir = temp_config_dir("bridge");
+        let mut feishu = sample_channel("fs-hook", BotChannelKind::FeishuLark);
+        feishu.region = FeishuRegion::Feishu;
+        feishu.credential_ref = None;
+        feishu.webhook_url = Some("http://127.0.0.1:18080/hook?token=URL_SECRET_99".to_owned());
+        feishu.signing_secret_ref = Some(build_bot_signing_secret_ref("fs-hook"));
+        feishu.allow_loopback_http = true;
+        save_bot_channels(&dir, &[feishu]).expect("save channels");
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transport = Arc::new(NoRedirectMockTransport {
+            requests: requests.clone(),
+            response: Ok(HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: br#"{"code":0,"data":{"message_id":"om_reply_1"}}"#.to_vec(),
+            }),
+        });
+        let resolver: BotCredentialResolver = Arc::new(|cred_ref| {
+            (cred_ref == "bot:fs-hook:webhook-secret").then(|| "SIGNING_SECRET_XYZ".to_owned())
+        });
+        let topics = Arc::new(TopicResourceStore::default());
+        let bridge = BotReverseBridge::new(dir.clone(), transport, resolver.clone(), topics);
+
+        let req = ChannelReplyRequest {
+            task_id: "task-1".to_owned(),
+            input_id: "in-1".to_owned(),
+            authorization_id: None,
+            tool_call_id: "call-1".to_owned(),
+            parts: vec![
+                ChannelReplyPart::Text("已完成检查".to_owned()),
+                ChannelReplyPart::Mention {
+                    ref_id: "ou_user123".to_owned(),
+                },
+                ChannelReplyPart::MentionName {
+                    name: "Alice".to_owned(),
+                    candidate_ref: None,
+                },
+            ],
+        };
+
+        // 未绑定会话回复目标时严禁盲发
+        let err = bridge.handle_channel_reply(&req).unwrap_err();
+        assert_eq!(err.kind, BotErrorKind::InvalidConfig);
+        assert!(requests.lock().unwrap().is_empty());
+
+        // 显式绑定后经 execute_no_redirect 发送
+        bridge
+            .register_reply_target(
+                "task-1",
+                Some("in-1"),
+                BotDeliveryTarget {
+                    provider: "feishu".to_owned(),
+                    bot_id: "fs-hook".to_owned(),
+                    provider_user_id: "oc_chat_1".to_owned(),
+                    chat_type: "group".to_owned(),
+                    thread_id: Some("om_thread".to_owned()),
+                    root_message_id: Some("om_root".to_owned()),
+                },
+            )
+            .expect("bind");
+        let reply = bridge.handle_channel_reply(&req).expect("reply ok");
+        assert_eq!(reply["delivered"], true);
+        assert_eq!(reply["channelId"], "fs-hook");
+        assert_eq!(reply["providerMessageId"], "om_reply_1");
+        assert_eq!(reply["linkProfile"], BOT_LINK_PROFILE);
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        let body_json: Value = serde_json::from_slice(sent[0].body.as_deref().unwrap()).unwrap();
+        let md = body_json["card"]["body"]["elements"][0]["content"]
+            .as_str()
+            .unwrap_or("");
+        assert!(md.contains("<at id=ou_user123></at>"));
+        assert!(md.contains("@Alice"));
+        assert!(md.contains("已完成检查"));
+        drop(sent);
+
+        // 传输错误时脱敏 secret 与 webhook URL query token
+        let fail_transport = Arc::new(NoRedirectMockTransport {
+            requests: Arc::new(Mutex::new(Vec::new())),
+            response: Err(
+                "send error for http://127.0.0.1:18080/hook?token=URL_SECRET_99 with SIGNING_SECRET_XYZ"
+                    .to_owned(),
+            ),
+        });
+        let fail_bridge = BotReverseBridge::new(
+            dir.clone(),
+            fail_transport,
+            resolver.clone(),
+            Arc::new(TopicResourceStore::default()),
+        );
+        fail_bridge
+            .register_reply_target(
+                "task-1",
+                None,
+                BotDeliveryTarget {
+                    provider: "feishu".to_owned(),
+                    bot_id: "fs-hook".to_owned(),
+                    provider_user_id: "oc_chat_1".to_owned(),
+                    chat_type: "private".to_owned(),
+                    thread_id: None,
+                    root_message_id: None,
+                },
+            )
+            .expect("bind");
+        let redacted_err = fail_bridge.handle_channel_reply(&req).unwrap_err();
+        assert!(!redacted_err.message.contains("URL_SECRET_99"));
+        assert!(!redacted_err.message.contains("SIGNING_SECRET_XYZ"));
+
+        // deliver_automation_bot_target: HTTP 302 不跟随并返回 DeliveryFailed
+        let redirect_transport = NoRedirectMockTransport {
+            requests: Arc::new(Mutex::new(Vec::new())),
+            response: Ok(HttpResponse {
+                status: 302,
+                headers: vec![("Location".to_owned(), "http://169.254.169.254/".to_owned())],
+                body: Vec::new(),
+            }),
+        };
+        let target_json = json!({
+            "provider": "feishu",
+            "botId": "fs-hook",
+            "providerUserId": "ou_owner",
+            "chatType": "private"
+        });
+        let redir_err = deliver_automation_bot_target(
+            &dir,
+            &redirect_transport,
+            &resolver,
+            &target_json,
+            "日报",
+            "完成",
+            true,
+            "run-1",
+            1_760_000_000_000,
+        )
+        .unwrap_err();
+        assert_eq!(redir_err.kind, BotErrorKind::DeliveryFailed);
+        assert!(redir_err.message.contains("HTTP 302"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

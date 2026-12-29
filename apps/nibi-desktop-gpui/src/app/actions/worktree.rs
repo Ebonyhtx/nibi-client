@@ -153,6 +153,62 @@ impl NibiDesktopApp {
     ) {
         match event {
             WorktreeServiceEvent::Creations(list) => {
+                // 把进行中的 worktree 创建同步进 WorkspaceTabRegistry，确保退出屏障按工作区准确拦阻。
+                let previous_ids: Vec<(String, String)> = self
+                    .worktree_creations
+                    .iter()
+                    .map(|c| {
+                        (
+                            crate::workspace_tabs::resolve_workspace_key(None, &c.workspace_path),
+                            c.id.clone(),
+                        )
+                    })
+                    .collect();
+                for (ws_key, op_id) in previous_ids {
+                    if !list.iter().any(|c| {
+                        c.id == op_id
+                            && matches!(
+                                c.phase,
+                                CreationPhase::Creating | CreationPhase::StartingSession
+                            )
+                    }) {
+                        self.workspace_tabs
+                            .finish_worktree_creation(&ws_key, &op_id);
+                    }
+                }
+                for creation in &list {
+                    let ws_key = crate::workspace_tabs::resolve_workspace_key(
+                        None,
+                        &creation.workspace_path,
+                    );
+                    let target_key = if self.workspace_tabs.get(&ws_key).is_some() {
+                        Some(ws_key)
+                    } else if self.active_remote_profile.is_none()
+                        && same_path_resolved(Path::new(&creation.workspace_path), &self.workspace)
+                    {
+                        let (ws_path, ws_identity) = self.active_workspace_scope();
+                        let fallback_key = crate::workspace_tabs::resolve_workspace_key(
+                            ws_identity.as_deref(),
+                            &ws_path,
+                        );
+                        self.workspace_tabs.get(&fallback_key).map(|_| fallback_key)
+                    } else {
+                        None
+                    };
+                    if let Some(key) = target_key {
+                        if matches!(
+                            creation.phase,
+                            CreationPhase::Creating | CreationPhase::StartingSession
+                        ) {
+                            let _ = self
+                                .workspace_tabs
+                                .begin_worktree_creation(&key, &creation.id);
+                        } else {
+                            self.workspace_tabs
+                                .finish_worktree_creation(&key, &creation.id);
+                        }
+                    }
+                }
                 self.worktree_creations = list;
                 cx.notify();
             }
@@ -162,6 +218,10 @@ impl NibiDesktopApp {
                     workspace_path,
                     session_id,
                 } => {
+                    let ws_key =
+                        crate::workspace_tabs::resolve_workspace_key(None, &workspace_path);
+                    self.workspace_tabs
+                        .finish_worktree_creation(&ws_key, &creation_id);
                     let record = self
                         .worktree_creations
                         .iter()
@@ -213,6 +273,10 @@ impl NibiDesktopApp {
                     workspace_path,
                     prompt_text,
                 } => {
+                    let ws_key =
+                        crate::workspace_tabs::resolve_workspace_key(None, &workspace_path);
+                    self.workspace_tabs
+                        .finish_worktree_creation(&ws_key, &creation_id);
                     let active_matches =
                         self.worktree_active_creation.as_deref() == Some(creation_id.as_str());
                     if active_matches {
@@ -488,7 +552,14 @@ impl NibiDesktopApp {
                             app.worktree_action_busy = None;
                             app.worktree_creation_action_error = None;
                             app.worktree_output_expanded = false;
-                            app.worktree_active_creation = Some(creation_id);
+                            app.worktree_active_creation = Some(creation_id.clone());
+                            let ws_key = crate::workspace_tabs::resolve_workspace_key(
+                                None,
+                                &workspace_for_history.to_string_lossy(),
+                            );
+                            let _ = app
+                                .workspace_tabs
+                                .begin_worktree_creation(&ws_key, &creation_id);
                             app.worktree_creations = app.worktree_service.list_creations();
                             app.draft_worktree_enabled = false;
                             app.draft_worktree_ref = None;
@@ -592,7 +663,14 @@ impl NibiDesktopApp {
                     match result {
                         Ok(creation_id) => {
                             app.status_notice = None;
-                            app.worktree_active_creation = Some(creation_id);
+                            app.worktree_active_creation = Some(creation_id.clone());
+                            let ws_key = crate::workspace_tabs::resolve_workspace_key(
+                                None,
+                                &app.workspace.to_string_lossy(),
+                            );
+                            let _ = app
+                                .workspace_tabs
+                                .begin_worktree_creation(&ws_key, &creation_id);
                             app.worktree_creations = app.worktree_service.list_creations();
                             app.worktree_creation_action_error = None;
                             app.worktree_output_expanded = false;

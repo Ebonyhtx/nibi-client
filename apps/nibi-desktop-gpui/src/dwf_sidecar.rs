@@ -1,21 +1,19 @@
-//! DWF（动态工作流）Node sidecar 的启动配置（W2-05）。
+//! DWF（动态工作流）内核环境配置（W2-05，Wave 5B 收口为纯 Rust 默认引擎）。
 //!
-//! 运行时的 TS 编译器/沙箱/journal 仍住在 Node 侧车（路线 C），由 Rust 内核
-//! `SidecarEngine` 按 `NIBI_DWF_ENGINE_CMD`（JSON `{command,args,env}`）惰性拉起并监督。
-//! 原生壳没有 Electron 自带 Node，因此要在拉起内核子进程前把可用的 Node + `nibi.cjs`
-//! 打包成同一条命令注入；同时把随包 `dynamic-workflows` 技能目录经
-//! `NIBI_BUNDLED_SKILLS_DIR` 交给内核，`/workflow` 展开后模型才加载得到技能。
+//! 内核 `nibi-rs` 已内置纯 Rust [`RustWorkflowEngine`] 并作为缺省工作流引擎，因此原生壳
+//! 默认**不再**自动扫描 `node` / `nibi.cjs` 或注入 `NIBI_DWF_ENGINE_CMD`；同时仍会无条件
+//! 解析随包 `dynamic-workflows` 技能目录并经 `NIBI_BUNDLED_SKILLS_DIR` 交给内核，确保
+//! `/workflow` 展开后模型仍可加载内置技能。
 //!
-//! 优先级与 fail-closed：
-//! - 用户/宿主已设 `NIBI_DWF_ENGINE_CMD` 时原样保留（不覆盖显式配置）；
-//! - 否则依次解析显式 `NIBI_DWF_ENGINE_BUNDLE`、随包 `resources/nibi/nibi.cjs`（macOS 额外
-//!   `../Resources/nibi/nibi.cjs`）、源码树 `apps/nibi-cli/packages/cli/dist/nibi.cjs`；
-//! - Node 可执行文件依次取 `NIBI_NODE_BINARY`、随包 `node-runtime/node[.exe]`、PATH 上的
-//!   `node`/`node.exe`；找不到任何可用组合时不注入变量（内核侧 DWF 命令按
-//!   `capabilityUnsupported` 降级，不阻断 App 启动）。
+//! 遗留 Node sidecar 仅在显式 opt-in 时启用：
+//! - 用户/宿主已设 `NIBI_DWF_ENGINE_CMD`（非空）时原样保留（不覆盖显式配置）；
+//! - 否则仅当 `NIBI_DWF_LEGACY_NODE_SIDECAR` 为真值（`1` 或 `true`，去空白、大小写不敏感）时，
+//!   才解析 `NIBI_DWF_ENGINE_BUNDLE` / 随包 `nibi.cjs` / 源码树 `apps/nibi-cli/packages/cli/dist/nibi.cjs`
+//!   与 `NIBI_NODE_BINARY` / 随包 Node / PATH 上的 `node` 并注入 `NIBI_DWF_ENGINE_CMD`；
+//! - 默认或非真值时直接留空，不扫描 Node、也不因缺少 Node 打印误报警。
 //!
 //! 监督仍归内核：`dwf_engine_client.rs` 独占 sidecar 进程的读线程/stdin 锁/退出回收，
-//! 进程异常退出后下一次调用自动重启。原生壳只负责启动配置与日志，不另起第二份 sidecar。
+//! 原生壳只负责启动配置与日志，不另起第二份 sidecar。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,6 +22,8 @@ use serde_json::json;
 
 /// 内核识别的 sidecar 启动命令环境变量（JSON `{command,args,env}`）。
 pub const DWF_ENGINE_CMD_ENV: &str = "NIBI_DWF_ENGINE_CMD";
+/// 显式开启遗留 Node DWF sidecar 自动探测的 opt-in 开关（仅 `1` 或 `true` 生效）。
+pub const DWF_LEGACY_NODE_SIDECAR_ENV: &str = "NIBI_DWF_LEGACY_NODE_SIDECAR";
 /// 随包内置技能根目录（`packages/bundled-skills/skills`）。
 pub const BUNDLED_SKILLS_DIR_ENV: &str = "NIBI_BUNDLED_SKILLS_DIR";
 /// 显式指定 `nibi.cjs` 路径（开发/测试用）。
@@ -37,7 +37,7 @@ const BUNDLE_NAME: &str = "nibi.cjs";
 /// 解析后的注入值。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DwfChildEnv {
-    /// `NIBI_DWF_ENGINE_CMD` 的 JSON 文本（仅当需要由本端构造时）。
+    /// `NIBI_DWF_ENGINE_CMD` 的 JSON 文本（仅在显式开启遗留 Node sidecar 且找到完整组合时）。
     pub engine_cmd_json: Option<String>,
     /// `NIBI_BUNDLED_SKILLS_DIR` 的绝对路径。
     pub bundled_skills_dir: Option<PathBuf>,
@@ -47,6 +47,7 @@ pub struct DwfChildEnv {
 #[derive(Debug, Clone, Default)]
 pub struct SidecarEnvInputs {
     pub configured_engine_cmd: Option<String>,
+    pub legacy_node_sidecar: Option<String>,
     pub configured_bundle: Option<String>,
     pub configured_node: Option<String>,
     pub path_env: Option<String>,
@@ -59,7 +60,11 @@ pub struct ResolvedSidecar {
     pub bundle: PathBuf,
 }
 
-/// 为内核子进程追加 DWF 相关环境变量；仅在找到完整组合时写入，不覆盖既有显式配置。
+/// 为内核子进程追加 DWF 相关环境变量。
+///
+/// 默认不注入 `NIBI_DWF_ENGINE_CMD`（走内核内置纯 Rust `RustWorkflowEngine`），仅在
+/// `NIBI_DWF_LEGACY_NODE_SIDECAR` 显式为真值且未设置 `NIBI_DWF_ENGINE_CMD` 时构造 sidecar 命令；
+/// `NIBI_BUNDLED_SKILLS_DIR` 始终独立解析并写入。
 pub fn apply_child_env(command: &mut Command) {
     let exe_dir = std::env::current_exe()
         .ok()
@@ -67,18 +72,31 @@ pub fn apply_child_env(command: &mut Command) {
     let cwd = std::env::current_dir().ok();
     let inputs = SidecarEnvInputs {
         configured_engine_cmd: std::env::var(DWF_ENGINE_CMD_ENV).ok(),
+        legacy_node_sidecar: std::env::var(DWF_LEGACY_NODE_SIDECAR_ENV).ok(),
         configured_bundle: std::env::var(DWF_ENGINE_BUNDLE_ENV).ok(),
         configured_node: std::env::var(NODE_BINARY_ENV).ok(),
         path_env: std::env::var("PATH").ok(),
     };
     let env = resolve_child_env(&inputs, exe_dir.as_deref(), cwd.as_deref());
     if let Some(engine_cmd) = env.engine_cmd_json {
-        crate::logging::info("dwf", &format!("已为内核配置 DWF sidecar：{engine_cmd}"));
+        crate::logging::info(
+            "dwf",
+            &format!(
+                "已按 {DWF_LEGACY_NODE_SIDECAR_ENV} 显式启用遗留 DWF Node sidecar：{engine_cmd}"
+            ),
+        );
         command.env(DWF_ENGINE_CMD_ENV, engine_cmd);
-    } else if !has_text(inputs.configured_engine_cmd.as_deref()) {
+    } else if has_text(inputs.configured_engine_cmd.as_deref()) {
+        crate::logging::info("dwf", "保留显式配置的 NIBI_DWF_ENGINE_CMD");
+    } else if is_truthy_env(inputs.legacy_node_sidecar.as_deref()) {
         crate::logging::warn(
             "dwf",
-            "未找到可用的 Node/nibi.cjs，工作流引擎能力将以 capabilityUnsupported 降级",
+            "已显式开启 NIBI_DWF_LEGACY_NODE_SIDECAR，但未找到可用的 Node/nibi.cjs，将回退内核内置纯 Rust DWF 引擎",
+        );
+    } else {
+        crate::logging::info(
+            "dwf",
+            "默认使用内核内置纯 Rust DWF 引擎（RustWorkflowEngine），未注入 NIBI_DWF_ENGINE_CMD",
         );
     }
     if let Some(dir) = env.bundled_skills_dir {
@@ -95,7 +113,8 @@ pub fn resolve_child_env(
 ) -> DwfChildEnv {
     let bundle = resolve_bundle(inputs.configured_bundle.as_deref(), exe_dir, cwd);
     let bundled_skills_dir = resolve_bundled_skills_dir(bundle.as_deref(), exe_dir, cwd);
-    let engine_cmd_json = if has_text(inputs.configured_engine_cmd.as_deref()) {
+    let legacy_enabled = is_truthy_env(inputs.legacy_node_sidecar.as_deref());
+    let engine_cmd_json = if has_text(inputs.configured_engine_cmd.as_deref()) || !legacy_enabled {
         None
     } else {
         bundle
@@ -130,6 +149,13 @@ pub fn sidecar_command_json(node: &Path, bundle: &Path) -> String {
 
 fn has_text(value: Option<&str>) -> bool {
     value.is_some_and(|text| !text.trim().is_empty())
+}
+
+fn is_truthy_env(value: Option<&str>) -> bool {
+    value.is_some_and(|text| {
+        let trimmed = text.trim();
+        trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+    })
 }
 
 fn strip_verbatim_prefix(path: &Path) -> PathBuf {
@@ -346,7 +372,29 @@ mod tests {
     }
 
     #[test]
-    fn packaged_layout_resolves_node_bundle_and_skills() {
+    fn default_mode_skips_auto_injecting_node_sidecar_and_keeps_skills() {
+        let root = temp_dir("default-rust");
+        let exe_dir = root.join("bin");
+        let nibi_dir = exe_dir.join("resources").join("nibi");
+        fs::create_dir_all(&nibi_dir).expect("nibi dir");
+        fs::write(nibi_dir.join("nibi.cjs"), "// bundle").expect("bundle");
+        let node = nibi_dir.join("node-runtime").join(node_executable_name());
+        fs::create_dir_all(node.parent().expect("node parent")).expect("node dir");
+        fs::write(&node, "").expect("node");
+        let skills = nibi_dir
+            .join("packages")
+            .join("bundled-skills")
+            .join("skills");
+        fs::create_dir_all(&skills).expect("skills");
+
+        let env = resolve_child_env(&SidecarEnvInputs::default(), Some(&exe_dir), None);
+        assert!(env.engine_cmd_json.is_none());
+        assert_eq!(env.bundled_skills_dir, Some(skills));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn packaged_layout_resolves_node_bundle_and_skills_when_legacy_opt_in() {
         let root = temp_dir("packaged");
         let exe_dir = root.join("bin");
         let nibi_dir = exe_dir.join("resources").join("nibi");
@@ -362,7 +410,14 @@ mod tests {
             .join("skills");
         fs::create_dir_all(&skills).expect("skills");
 
-        let env = resolve_child_env(&SidecarEnvInputs::default(), Some(&exe_dir), None);
+        let env = resolve_child_env(
+            &SidecarEnvInputs {
+                legacy_node_sidecar: Some("1".to_owned()),
+                ..SidecarEnvInputs::default()
+            },
+            Some(&exe_dir),
+            None,
+        );
         let json = env.engine_cmd_json.expect("engine cmd");
         let parsed: Value = serde_json::from_str(&json).expect("json");
         assert_eq!(parsed["command"], node.to_string_lossy().as_ref());
@@ -373,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn dev_layout_finds_cli_dist_and_bundled_skills() {
+    fn dev_layout_finds_cli_dist_and_bundled_skills_when_legacy_opt_in() {
         let root = temp_dir("dev");
         let cli_dist = root
             .join("apps")
@@ -397,6 +452,7 @@ mod tests {
 
         let env = resolve_child_env(
             &SidecarEnvInputs {
+                legacy_node_sidecar: Some(" TRUE ".to_owned()),
                 configured_node: Some(node.to_string_lossy().into_owned()),
                 ..SidecarEnvInputs::default()
             },
@@ -417,6 +473,33 @@ mod tests {
     }
 
     #[test]
+    fn non_truthy_legacy_flag_never_injects_sidecar() {
+        let root = temp_dir("falsy");
+        let bundle = root.join(BUNDLE_NAME);
+        fs::write(&bundle, "// bundle").expect("bundle");
+        let node = root.join(node_executable_name());
+        fs::write(&node, "").expect("node");
+
+        for flag in ["", "0", "false", "FALSE", "yes", "on"] {
+            let env = resolve_child_env(
+                &SidecarEnvInputs {
+                    legacy_node_sidecar: Some(flag.to_owned()),
+                    configured_bundle: Some(bundle.to_string_lossy().into_owned()),
+                    configured_node: Some(node.to_string_lossy().into_owned()),
+                    ..SidecarEnvInputs::default()
+                },
+                None,
+                None,
+            );
+            assert!(
+                env.engine_cmd_json.is_none(),
+                "flag {flag:?} should not enable legacy sidecar"
+            );
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn explicit_engine_cmd_is_preserved_and_missing_node_degrades() {
         let root = temp_dir("explicit");
         let bundle = root.join(BUNDLE_NAME);
@@ -427,6 +510,7 @@ mod tests {
         let preserved = resolve_child_env(
             &SidecarEnvInputs {
                 configured_engine_cmd: Some("{\"command\":\"custom\"}".to_owned()),
+                legacy_node_sidecar: Some("1".to_owned()),
                 configured_bundle: Some(bundle.to_string_lossy().into_owned()),
                 configured_node: Some(node.to_string_lossy().into_owned()),
                 path_env: None,
@@ -438,6 +522,7 @@ mod tests {
 
         let missing_node = resolve_child_env(
             &SidecarEnvInputs {
+                legacy_node_sidecar: Some("true".to_owned()),
                 configured_bundle: Some(bundle.to_string_lossy().into_owned()),
                 configured_node: Some("definitely-missing-node".to_owned()),
                 path_env: Some(String::new()),
@@ -451,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_bundle_and_node_override_wins() {
+    fn explicit_bundle_and_node_override_wins_with_legacy_opt_in() {
         let root = temp_dir("override");
         let bundle = root.join("custom.cjs");
         fs::write(&bundle, "// bundle").expect("bundle");
@@ -459,6 +544,7 @@ mod tests {
         fs::write(&node, "").expect("node");
         let env = resolve_child_env(
             &SidecarEnvInputs {
+                legacy_node_sidecar: Some("true".to_owned()),
                 configured_bundle: Some(bundle.to_string_lossy().into_owned()),
                 configured_node: Some(node.to_string_lossy().into_owned()),
                 ..SidecarEnvInputs::default()
@@ -470,6 +556,36 @@ mod tests {
         let parsed: Value = serde_json::from_str(&json).expect("json");
         assert_eq!(parsed["command"], node.to_string_lossy().as_ref());
         assert_eq!(parsed["args"][0], bundle.to_string_lossy().as_ref());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bundled_skills_dir_resolves_without_node_or_bundle() {
+        let root = temp_dir("skills-only");
+        let exe_dir = root.join("bin");
+        let packaged_skills = exe_dir
+            .join("resources")
+            .join("nibi")
+            .join("packages")
+            .join("bundled-skills")
+            .join("skills");
+        fs::create_dir_all(&packaged_skills).expect("packaged skills");
+
+        let packaged_env = resolve_child_env(&SidecarEnvInputs::default(), Some(&exe_dir), None);
+        assert!(packaged_env.engine_cmd_json.is_none());
+        assert_eq!(packaged_env.bundled_skills_dir, Some(packaged_skills));
+
+        let dev_skills = root
+            .join("apps")
+            .join("nibi-cli")
+            .join("packages")
+            .join("bundled-skills")
+            .join("skills");
+        fs::create_dir_all(&dev_skills).expect("dev skills");
+        let nested = root.join("apps").join("nibi-desktop-gpui");
+        let dev_env = resolve_child_env(&SidecarEnvInputs::default(), None, Some(&nested));
+        assert!(dev_env.engine_cmd_json.is_none());
+        assert_eq!(dev_env.bundled_skills_dir, Some(dev_skills));
         let _ = fs::remove_dir_all(root);
     }
 }

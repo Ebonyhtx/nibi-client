@@ -13,8 +13,8 @@ use crate::app::*;
 use crate::qr_code::QrMatrix;
 use crate::relay_v2::{
     DEFAULT_PAIRING_TTL_MS, PairedDevice, RelayAttachmentRegistry, RelayAuthGate,
-    RelayConnectionState, RelayLinkSemantics, RelayPairingSession, RelayReconnectPolicy,
-    ReplayCursor,
+    RelayConnectionState, RelayLinkSemantics, RelayPairingSession, RelayPumpHandle,
+    RelayReconnectPolicy, ReplayCursor,
 };
 use crate::share::{DEFAULT_API_ORIGIN, DEFAULT_SHARE_ORIGIN};
 use gpui_kit::component::StyledExt as _;
@@ -39,6 +39,7 @@ pub(in crate::app) struct RelayV2Ui {
     pub attachments: RelayAttachmentRegistry,
     pub replay_cursor: ReplayCursor,
     pub reconnect_policy: RelayReconnectPolicy,
+    pub pump_handle: Option<RelayPumpHandle>,
     pub last_error: Option<String>,
     pub notice: Option<String>,
     pub copy_feedback_until_ms: Option<u64>,
@@ -52,6 +53,12 @@ pub(in crate::app) struct RelayV2Ui {
 impl Default for RelayV2Ui {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Drop for RelayV2Ui {
+    fn drop(&mut self) {
+        self.stop_pump();
     }
 }
 
@@ -73,6 +80,7 @@ impl RelayV2Ui {
             attachments: RelayAttachmentRegistry::new(),
             replay_cursor: ReplayCursor::new(),
             reconnect_policy: RelayReconnectPolicy::new(),
+            pump_handle: None,
             last_error: None,
             notice: None,
             copy_feedback_until_ms: None,
@@ -81,6 +89,12 @@ impl RelayV2Ui {
             revoke_confirm_sid: None,
             request_generation: 0,
             pairing_ttl_ms: DEFAULT_PAIRING_TTL_MS,
+        }
+    }
+
+    pub(in crate::app) fn stop_pump(&mut self) {
+        if let Some(handle) = self.pump_handle.take() {
+            handle.stop();
         }
     }
 

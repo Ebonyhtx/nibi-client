@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender as ResponseSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -20,9 +20,16 @@ use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::app_control::AppControlDispatcher;
+use crate::http::{HttpRequest, HttpTransport};
 use crate::model::SessionSummary;
 use crate::notifications::LifecycleSnapshot;
+use crate::remote_workspace::{
+    RemoteProfile, RemoteTransportKind, build_remote_app_server_command,
+    build_source_server_rpc_url, build_source_server_ws_url, redact_remote_text,
+    workspace_identity_key,
+};
 use crate::reverse::{Responder, ReverseResponse, ReverseRouter};
+use crate::ws_client::{WsClient, WsConnectOptions, WsInbound, WsSender};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// 会话冷加载（`ensureReady`/`restart`）可能初始化会话级 MCP/插件，给足 60s。
@@ -151,16 +158,33 @@ impl Drop for LoginProcess {
 
 type PendingResponses = Arc<Mutex<HashMap<u64, ResponseSender<Result<Value, String>>>>>;
 
+enum KernelTransport {
+    Stdio {
+        child: Mutex<Option<Child>>,
+        stdin: Arc<Mutex<Option<ChildStdin>>>,
+        #[allow(dead_code, reason = "保持 Job 句柄存活以绑定子进程生命周期")]
+        process_job: Option<crate::platform::ProcessJob>,
+    },
+    SourceServer {
+        rpc_url: String,
+        #[allow(dead_code, reason = "保留 WS 端点用于诊断与后续断线重连")]
+        ws_url: String,
+        bearer_token: Option<String>,
+        http: Arc<dyn HttpTransport>,
+        ws_sender: Arc<Mutex<Option<WsSender>>>,
+        closed: Arc<AtomicBool>,
+    },
+}
+
 pub struct KernelClient {
-    child: Mutex<Option<Child>>,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    transport: KernelTransport,
     next_id: AtomicU64,
     pending: PendingResponses,
     events: Receiver<KernelEvent>,
     connection_id: String,
     dynamic_workflow_mode: Mutex<String>,
-    #[allow(dead_code, reason = "保持 Job 句柄存活以绑定子进程生命周期")]
-    process_job: Option<crate::platform::ProcessJob>,
+    workspace_identity: Option<String>,
+    remote_profile_id: Option<String>,
 }
 
 impl KernelClient {
@@ -205,30 +229,78 @@ impl KernelClient {
         crate::network::apply_child_network_env(&mut command);
         apply_desktop_kernel_env(&mut command, binary);
         crate::platform::hide_console(&mut command);
-        let mut child = command
+        command
             .args(["app-server", "--stdio", "--surface", "desktop"])
-            .current_dir(workspace)
+            .current_dir(workspace);
+        let label = format!("Rust 内核（{}）", binary.display());
+        Self::spawn_stdio_process(command, router, None, None, &label)
+    }
+
+    /// 拉起远程进程传输（SSH / WSL / Docker）：不注入本地桌面 env、不在本地切换 cwd、
+    /// 失败时直接返回脱敏错误，严禁静默回落到本地内核。
+    pub fn spawn_remote_process(
+        profile: &RemoteProfile,
+        router: Arc<ReverseRouter>,
+    ) -> Result<Arc<Self>, String> {
+        if profile.kind == RemoteTransportKind::Wsl && !cfg!(windows) {
+            return Err("WSL 仅在 Windows 平台可用；当前平台不会回落到本地执行".to_owned());
+        }
+        let (program, args) = build_remote_app_server_command(profile)?;
+        let workspace_identity = profile.workspace_identity()?;
+        let mut command = Command::new(&program);
+        command.args(&args);
+        crate::platform::hide_console(&mut command);
+        let label = format!("远程内核（{program} · {}）", profile.id);
+        Self::spawn_stdio_process(
+            command,
+            router,
+            Some(workspace_identity),
+            Some(profile.id.clone()),
+            &label,
+        )
+        .map_err(|error| redact_remote_text(&error))
+    }
+
+    fn spawn_stdio_process(
+        mut command: Command,
+        router: Arc<ReverseRouter>,
+        workspace_identity: Option<String>,
+        remote_profile_id: Option<String>,
+        label: &str,
+    ) -> Result<Arc<Self>, String> {
+        let is_remote = remote_profile_id.is_some();
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| format!("无法启动 Rust 内核（{}）：{error}", binary.display()))?;
+            .map_err(|error| {
+                let msg = format!("无法启动{label}：{error}");
+                if is_remote {
+                    redact_remote_text(&msg)
+                } else {
+                    msg
+                }
+            })?;
         let process_job = crate::platform::ProcessJob::attach(&child);
         let Some(stdin) = child.stdin.take() else {
             let _ = child.kill();
-            return Err("Rust 内核 stdin 不可用".to_owned());
+            let _ = child.wait();
+            return Err(format!("{label} stdin 不可用"));
         };
         let Some(stdout) = child.stdout.take() else {
             let _ = child.kill();
-            return Err("Rust 内核 stdout 不可用".to_owned());
+            let _ = child.wait();
+            return Err(format!("{label} stdout 不可用"));
         };
         let Some(stderr) = child.stderr.take() else {
             let _ = child.kill();
-            return Err("Rust 内核 stderr 不可用".to_owned());
+            let _ = child.wait();
+            return Err(format!("{label} stderr 不可用"));
         };
         if let Err(error) = thread::Builder::new()
             .name("nibi-kernel-stderr".to_owned())
-            .spawn(move || read_stderr_loop(stderr))
+            .spawn(move || read_stderr_loop(stderr, is_remote))
         {
             crate::logging::warn("kernel", &format!("无法启动内核 stderr 线程：{error}"));
         }
@@ -252,23 +324,142 @@ impl KernelClient {
             });
         if let Err(error) = spawn_result {
             let _ = child.kill();
+            let _ = child.wait();
             return Err(format!("无法启动内核读取线程：{error}"));
         }
 
         Ok(Arc::new(Self {
-            child: Mutex::new(Some(child)),
-            stdin,
+            transport: KernelTransport::Stdio {
+                child: Mutex::new(Some(child)),
+                stdin,
+                process_job,
+            },
             next_id: AtomicU64::new(0),
             pending,
             events: event_rx,
             connection_id: CONNECTION_ID.to_owned(),
             dynamic_workflow_mode: Mutex::new("alwaysOn".to_owned()),
-            process_job,
+            workspace_identity,
+            remote_profile_id,
+        }))
+    }
+
+    /// 连接远端 Source Server：`POST /api/v1/rpc`（JSON-RPC 2.0 + `execute_no_redirect`）
+    /// 与 `WS /api/v1/remote/ws2`（Bearer 头 + 事件流转译为 `KernelEvent`）。
+    ///
+    /// 注意：桌面层维持 `desktop-continuous` 语义；Bearer token 仅保留在内存中用于授权头，
+    /// 严禁写入日志、错误文案或查询参数。
+    pub fn connect_source_server(
+        profile: &RemoteProfile,
+        bearer_token: Option<String>,
+        http: Arc<dyn HttpTransport>,
+        router: Arc<ReverseRouter>,
+    ) -> Result<Arc<Self>, String> {
+        if profile.kind != RemoteTransportKind::SourceServer {
+            return Err("当前档案不是 Source Server 类型".to_owned());
+        }
+        let rpc_url = build_source_server_rpc_url(profile)?;
+        let ws_url = build_source_server_ws_url(profile)?;
+        let workspace_identity = profile.workspace_identity()?;
+        let normalized_token = bearer_token
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty());
+
+        let mut ws_options = WsConnectOptions::new(ws_url.clone());
+        if let Some(token) = normalized_token.as_deref() {
+            ws_options
+                .headers
+                .push(("Authorization".to_owned(), format!("Bearer {token}")));
+        }
+        let (ws_sender, ws_rx) =
+            WsClient::connect(ws_options).map_err(|error| redact_remote_text(&error))?;
+
+        let ws_sender_slot = Arc::new(Mutex::new(Some(ws_sender)));
+        let closed = Arc::new(AtomicBool::new(false));
+        let pending: PendingResponses = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, event_rx) = unbounded();
+
+        let reader_closed = closed.clone();
+        let reader_pending = pending.clone();
+        let reader_ws_sender = ws_sender_slot.clone();
+        let spawn_result = thread::Builder::new()
+            .name("nibi-source-server-ws".to_owned())
+            .spawn(move || {
+                source_server_ws_loop(
+                    ws_rx,
+                    reader_ws_sender,
+                    reader_pending,
+                    event_tx,
+                    router,
+                    reader_closed,
+                );
+            });
+        if let Err(error) = spawn_result {
+            closed.store(true, Ordering::Release);
+            if let Some(sender) = ws_sender_slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                sender.close();
+            }
+            return Err(format!(
+                "无法启动 Source Server 事件线程：{}",
+                redact_remote_text(&error.to_string())
+            ));
+        }
+
+        Ok(Arc::new(Self {
+            transport: KernelTransport::SourceServer {
+                rpc_url,
+                ws_url,
+                bearer_token: normalized_token,
+                http,
+                ws_sender: ws_sender_slot,
+                closed,
+            },
+            next_id: AtomicU64::new(0),
+            pending,
+            events: event_rx,
+            connection_id: CONNECTION_ID.to_owned(),
+            dynamic_workflow_mode: Mutex::new("alwaysOn".to_owned()),
+            workspace_identity: Some(workspace_identity),
+            remote_profile_id: Some(profile.id.clone()),
         }))
     }
 
     pub fn events(&self) -> Receiver<KernelEvent> {
         self.events.clone()
+    }
+
+    #[allow(dead_code, reason = "诊断与远端隔离检查访问器")]
+    pub fn workspace_identity(&self) -> Option<&str> {
+        self.workspace_identity.as_deref()
+    }
+
+    #[allow(dead_code, reason = "诊断与远端连接状态访问器")]
+    pub fn remote_profile_id(&self) -> Option<&str> {
+        self.remote_profile_id.as_deref()
+    }
+
+    fn scoped_workspace_key(&self, workspace: &Path) -> String {
+        let path = workspace_key(workspace);
+        workspace_identity_key(self.workspace_identity.as_deref(), &path)
+    }
+
+    fn scoped_workspace_ref(&self, workspace: &Path) -> Value {
+        let path = workspace_key(workspace);
+        let key = workspace_identity_key(self.workspace_identity.as_deref(), &path);
+        let mut obj = json!({"workspacePath": path, "workspaceKey": key});
+        if let Some(identity) = self
+            .workspace_identity
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            obj["workspaceIdentity"] = json!(identity);
+        }
+        obj
     }
 
     pub fn set_dynamic_workflow_mode(&self, mode: &str) {
@@ -299,7 +490,7 @@ impl KernelClient {
         let mode = normalize_dynamic_workflow_mode(mode);
         let enabled = mode != "disabled";
         let mut params = json!({
-            "workspace": workspace_ref(workspace),
+            "workspace": self.scoped_workspace_ref(workspace),
             "enabled": enabled,
         });
         if enabled {
@@ -312,18 +503,43 @@ impl KernelClient {
         self.request_with_timeout(method, params, REQUEST_TIMEOUT)
     }
 
-    /// 向内核发送无 id 的 NDJSON 通知（如 `process/networkCapture`）。
-    pub fn notify(&self, method: &str, params: Value) -> bool {
-        write_line(&self.stdin, &json!({"method": method, "params": params}))
+    /// 调用内核 JSON-RPC 方法（转发至 [`Self::request`]，供远端与 Relay 泵复用）。
+    pub fn call_rpc(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.request(method, params)
     }
 
-    /// 内核子进程 PID（资源管理器取消采样/终止保护使用）。
+    /// 向内核发送无 id 的通知（Stdio 写 NDJSON，SourceServer 经 WS 发送）。
+    pub fn notify(&self, method: &str, params: Value) -> bool {
+        match &self.transport {
+            KernelTransport::Stdio { stdin, .. } => {
+                write_line(stdin, &json!({"method": method, "params": params}))
+            }
+            KernelTransport::SourceServer {
+                ws_sender, closed, ..
+            } => {
+                if closed.load(Ordering::Acquire) {
+                    return false;
+                }
+                let guard = ws_sender.lock().unwrap_or_else(PoisonError::into_inner);
+                let Some(sender) = guard.as_ref() else {
+                    return false;
+                };
+                let frame = json!({"type": "notification", "method": method, "params": params});
+                sender.send_text(&frame.to_string()).is_ok()
+            }
+        }
+    }
+
+    /// 内核子进程 PID（资源管理器取消采样/终止保护使用；SourceServer 无本地子进程）。
     pub fn child_pid(&self) -> Option<u32> {
-        self.child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map(|child| child.id())
+        match &self.transport {
+            KernelTransport::Stdio { child, .. } => child
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|child| child.id()),
+            KernelTransport::SourceServer { .. } => None,
+        }
     }
 
     pub fn request_with_timeout(
@@ -343,28 +559,52 @@ impl KernelClient {
         timeout: Duration,
     ) -> Result<Value, RequestFailure> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let (tx, rx) = mpsc::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, tx);
-        let message = json!({"id": id, "method": method, "params": params});
-        if !write_line(&self.stdin, &message) {
-            self.pending
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
-            return Err(RequestFailure::Closed);
-        }
-        match rx.recv_timeout(timeout) {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(message)) => Err(RequestFailure::Rpc(message)),
-            Err(_) => {
+        match &self.transport {
+            KernelTransport::Stdio { stdin, .. } => {
+                let (tx, rx) = mpsc::channel();
                 self.pending
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&id);
-                Err(RequestFailure::Timeout)
+                    .insert(id, tx);
+                let message = json!({"id": id, "method": method, "params": params});
+                if !write_line(stdin, &message) {
+                    self.pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&id);
+                    return Err(RequestFailure::Closed);
+                }
+                match rx.recv_timeout(timeout) {
+                    Ok(Ok(result)) => Ok(result),
+                    Ok(Err(message)) => Err(RequestFailure::Rpc(message)),
+                    Err(_) => {
+                        self.pending
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(&id);
+                        Err(RequestFailure::Timeout)
+                    }
+                }
+            }
+            KernelTransport::SourceServer {
+                rpc_url,
+                bearer_token,
+                http,
+                closed,
+                ..
+            } => {
+                if closed.load(Ordering::Acquire) {
+                    return Err(RequestFailure::Closed);
+                }
+                execute_source_server_rpc(
+                    http.as_ref(),
+                    rpc_url,
+                    bearer_token.as_deref(),
+                    id,
+                    method,
+                    params,
+                    timeout,
+                )
             }
         }
     }
@@ -457,7 +697,7 @@ impl KernelClient {
         let result = self.request(
             "session/list",
             json!({
-                "workspace": workspace_ref(workspace),
+                "workspace": self.scoped_workspace_ref(workspace),
                 "limit": 50,
             }),
         )?;
@@ -478,8 +718,11 @@ impl KernelClient {
         session_id: &str,
         base: Option<(&str, u64)>,
     ) -> Result<SubscriptionAck, String> {
-        let params =
+        let mut params =
             subscribe_conversation_params(workspace, session_id, &self.connection_id, base);
+        if self.workspace_identity.is_some() {
+            params["workspace"] = self.scoped_workspace_ref(workspace);
+        }
         let result = self.request("v4/conversation/subscribe", params)?;
         parse_subscription_ack(&result)
     }
@@ -521,14 +764,14 @@ impl KernelClient {
     }
 
     pub fn subscribe_sessions_index(&self, workspace: &Path) -> Result<SubscriptionAck, String> {
-        let topic = format!("sessions-index/{}", workspace_key(workspace));
+        let topic = format!("sessions-index/{}", self.scoped_workspace_key(workspace));
         let result = self.request(
             "v4/conversation/subscribe",
             json!({
                 "topic": topic,
                 "connectionId": self.connection_id,
                 "clientMode": "desktop-continuous",
-                "workspace": workspace_ref(workspace),
+                "workspace": self.scoped_workspace_ref(workspace),
                 "workflowRunDeltas": true,
                 "historyFirst": true,
             }),
@@ -545,7 +788,7 @@ impl KernelClient {
         let result = self.request(
             "v4/sessionsIndex/reconcile",
             json!({
-                "workspaceId": workspace_key(workspace),
+                "workspaceId": self.scoped_workspace_key(workspace),
                 "sessionIds": session_ids,
             }),
         )?;
@@ -666,7 +909,7 @@ impl KernelClient {
             first_input["attachments"] = json!(attachments);
         }
         let mut payload = json!({
-            "workspaceId": workspace_key(workspace),
+            "workspaceId": self.scoped_workspace_key(workspace),
             "firstInput": first_input,
         });
         if !additional_directories.is_empty() {
@@ -729,7 +972,7 @@ impl KernelClient {
         workspace: &Path,
         additional_directories: &[String],
     ) -> Result<String, String> {
-        let mut payload = json!({"workspaceId": workspace_key(workspace)});
+        let mut payload = json!({"workspaceId": self.scoped_workspace_key(workspace)});
         if !additional_directories.is_empty() {
             payload["additionalDirectories"] = json!(additional_directories);
         }
@@ -2035,48 +2278,66 @@ impl Drop for KernelClient {
 
 impl KernelClient {
     pub fn shutdown(&self) {
-        if let Some(mut child) = self
-            .child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
+        match &self.transport {
+            KernelTransport::Stdio { child, stdin, .. } => {
+                drop(stdin.lock().unwrap_or_else(PoisonError::into_inner).take());
+                if let Some(mut child) = child.lock().unwrap_or_else(PoisonError::into_inner).take()
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+            KernelTransport::SourceServer {
+                ws_sender, closed, ..
+            } => {
+                closed.store(true, Ordering::Release);
+                if let Some(sender) = ws_sender
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                {
+                    sender.close();
+                }
+                let waiting: Vec<_> = self
+                    .pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .drain()
+                    .map(|(_, sender)| sender)
+                    .collect();
+                for sender in waiting {
+                    let _ = sender.send(Err("Source Server 连接已关闭".to_owned()));
+                }
+            }
         }
     }
 
-    /// 优雅关闭：先关闭 stdin（协议关闭，内核读到 EOF 后自行收尾退出），在 `grace`
-    /// 内等待退出；超时仍未退出则强杀并回收。
+    /// 优雅关闭：Stdio 关闭 stdin 等待内核自行退出（超时强杀）；SourceServer 关闭 WS 连接并停止读取线程。
     pub fn shutdown_gracefully(&self, grace: Duration) {
-        drop(
-            self.stdin
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take(),
-        );
-        let Some(mut child) = self
-            .child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        else {
-            return;
-        };
-        let deadline = Instant::now() + grace;
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) => {}
-                Err(_) => break,
+        match &self.transport {
+            KernelTransport::Stdio { child, stdin, .. } => {
+                drop(stdin.lock().unwrap_or_else(PoisonError::into_inner).take());
+                let Some(mut child) = child.lock().unwrap_or_else(PoisonError::into_inner).take()
+                else {
+                    return;
+                };
+                let deadline = Instant::now() + grace;
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(_)) => return,
+                        Ok(None) => {}
+                        Err(_) => break,
+                    }
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
             }
-            if Instant::now() >= deadline {
-                break;
-            }
-            thread::sleep(Duration::from_millis(5));
+            KernelTransport::SourceServer { .. } => self.shutdown(),
         }
-        let _ = child.kill();
-        let _ = child.wait();
     }
 }
 
@@ -2472,14 +2733,326 @@ struct Fragments {
     received: usize,
 }
 
-fn read_stderr_loop(stderr: impl Read) {
+fn read_stderr_loop(stderr: impl Read, redact_remote: bool) {
     let reader = BufReader::new(stderr);
     for line in reader.lines() {
         let Ok(line) = line else {
             break;
         };
-        crate::logging::kernel_stderr_line(&line);
+        if redact_remote {
+            crate::logging::kernel_stderr_line(&redact_remote_text(&line));
+        } else {
+            crate::logging::kernel_stderr_line(&line);
+        }
     }
+}
+
+fn redact_bearer(text: &str, bearer_token: Option<&str>) -> String {
+    let mut out = redact_remote_text(text);
+    if let Some(token) = bearer_token
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        out = out.replace(token, crate::logging::REDACTED);
+    }
+    out
+}
+
+fn execute_source_server_rpc(
+    http: &dyn HttpTransport,
+    rpc_url: &str,
+    bearer_token: Option<&str>,
+    id: u64,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, RequestFailure> {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    });
+    let mut request =
+        HttpRequest::post_json(rpc_url.to_owned(), &body).timeout(timeout.as_secs().max(1));
+    if let Some(token) = bearer_token
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    }
+    let response = http
+        .execute_no_redirect(&request)
+        .map_err(|error| RequestFailure::Rpc(redact_bearer(&error, bearer_token)))?;
+    if response.status == 401 {
+        return Err(RequestFailure::Rpc(
+            "Source Server 鉴权失败（HTTP 401）".to_owned(),
+        ));
+    }
+    if response.status == 429 {
+        return Err(RequestFailure::Rpc(
+            "Source Server 请求被限流（HTTP 429）".to_owned(),
+        ));
+    }
+    if (300..400).contains(&response.status) {
+        return Err(RequestFailure::Rpc(format!(
+            "Source Server 返回重定向（HTTP {}），已按安全策略拒绝跟随",
+            response.status
+        )));
+    }
+    let payload = response
+        .json()
+        .map_err(|error| RequestFailure::Rpc(redact_bearer(&error, bearer_token)))?;
+    if let Some(error) = payload.get("error").filter(|value| !value.is_null()) {
+        let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
+        let text = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("未知错误");
+        return Err(RequestFailure::Rpc(format!(
+            "{} ({code})",
+            redact_bearer(text, bearer_token)
+        )));
+    }
+    if !(200..300).contains(&response.status) {
+        return Err(RequestFailure::Rpc(format!(
+            "Source Server RPC 返回异常状态码 HTTP {}",
+            response.status
+        )));
+    }
+    payload
+        .get("result")
+        .cloned()
+        .ok_or_else(|| RequestFailure::Rpc("Source Server RPC 响应缺少 result 字段".to_owned()))
+}
+
+#[derive(Default)]
+struct SourceServerWsCursor {
+    log_epoch: Option<String>,
+    last_seq: u64,
+}
+
+fn source_server_ws_loop(
+    ws_rx: Receiver<WsInbound>,
+    ws_sender: Arc<Mutex<Option<WsSender>>>,
+    pending: PendingResponses,
+    event_tx: Sender<KernelEvent>,
+    router: Arc<ReverseRouter>,
+    closed: Arc<AtomicBool>,
+) {
+    let mut fragments = HashMap::new();
+    let mut cursor = SourceServerWsCursor::default();
+    let mut exit_reason = "Source Server 连接已断开".to_owned();
+    while let Ok(inbound) = ws_rx.recv_blocking() {
+        if closed.load(Ordering::Acquire) {
+            exit_reason = "Source Server 连接已关闭".to_owned();
+            break;
+        }
+        match inbound {
+            WsInbound::Text(text) => {
+                handle_source_server_ws_message(
+                    &text,
+                    &ws_sender,
+                    &pending,
+                    &event_tx,
+                    &mut fragments,
+                    &router,
+                    &mut cursor,
+                );
+            }
+            WsInbound::Binary(_) | WsInbound::Pong(_) => {}
+            WsInbound::Closed { code, reason } => {
+                let safe_reason = redact_remote_text(reason.trim());
+                exit_reason = match (code, safe_reason.is_empty()) {
+                    (Some(code), false) => {
+                        format!("Source Server 连接已关闭（{code}）：{safe_reason}")
+                    }
+                    (Some(code), true) => format!("Source Server 连接已关闭（{code}）"),
+                    (None, false) => format!("Source Server 连接已关闭：{safe_reason}"),
+                    (None, true) => "Source Server 连接已关闭".to_owned(),
+                };
+                break;
+            }
+            WsInbound::Error(err) => {
+                exit_reason = format!("Source Server WS 连接异常：{}", redact_remote_text(&err));
+                break;
+            }
+        }
+    }
+    closed.store(true, Ordering::Release);
+    if let Some(sender) = ws_sender
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        sender.close();
+    }
+    let waiting: Vec<_> = pending
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .drain()
+        .map(|(_, sender)| sender)
+        .collect();
+    for sender in waiting {
+        let _ = sender.send(Err("Source Server 连接已关闭".to_owned()));
+    }
+    let _ = event_tx.try_send(KernelEvent::Exited(exit_reason));
+}
+
+fn handle_source_server_ws_message(
+    raw: &str,
+    ws_sender: &Arc<Mutex<Option<WsSender>>>,
+    pending: &PendingResponses,
+    event_tx: &Sender<KernelEvent>,
+    fragments: &mut HashMap<String, Fragments>,
+    router: &Arc<ReverseRouter>,
+    cursor: &mut SourceServerWsCursor,
+) {
+    let Ok(message) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    match message.get("type").and_then(Value::as_str) {
+        Some("welcome" | "resume-ack" | "replay-reset") => {
+            if let Some(epoch) = message
+                .get("logEpoch")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            {
+                cursor.log_epoch = Some(epoch.to_owned());
+            }
+            if message.get("reset").and_then(Value::as_bool) == Some(true) {
+                cursor.last_seq = 0;
+            } else if message.get("replayedCount").and_then(Value::as_u64) == Some(0)
+                && let Some(latest) = message.get("latestSeq").and_then(Value::as_u64)
+            {
+                cursor.last_seq = cursor.last_seq.max(latest);
+            }
+        }
+        Some("event") => {
+            if let Some(epoch) = message
+                .get("logEpoch")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            {
+                cursor.log_epoch = Some(epoch.to_owned());
+            }
+            if let Some(seq) = message.get("seq").and_then(Value::as_u64) {
+                cursor.last_seq = cursor.last_seq.max(seq);
+            }
+            let kind = message
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let payload = message.get("payload").cloned().unwrap_or(Value::Null);
+            handle_source_server_event(event_tx, fragments, router, kind, &payload);
+        }
+        Some("rpc-result") => {
+            if let Some(id) = message.get("id") {
+                resolve_response(pending, id, &message);
+            }
+        }
+        Some("ping") => {
+            if let Some(sender) = ws_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+            {
+                let _ = sender.send_text(&json!({"type": "pong"}).to_string());
+            }
+        }
+        Some("pong") => {}
+        Some("error") => {
+            let detail = message
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("Source Server WS 错误");
+            crate::logging::warn("kernel", &redact_remote_text(detail));
+        }
+        Some(_) => {}
+        None => {
+            let method = message.get("method").and_then(Value::as_str);
+            let id = message.get("id");
+            match (method, id) {
+                (Some(method), Some(id)) => {
+                    let params = message.get("params").cloned().unwrap_or(Value::Null);
+                    let responder = make_ws_reverse_responder(ws_sender.clone());
+                    router.dispatch(id.clone(), method, &params, responder);
+                }
+                (Some(method), None) => {
+                    let params = message.get("params").cloned().unwrap_or(Value::Null);
+                    if !router.handle_notification(method, &params) {
+                        handle_notification(event_tx, fragments, method, &params);
+                    }
+                }
+                (None, Some(id)) => resolve_response(pending, id, &message),
+                (None, None) => {}
+            }
+        }
+    }
+}
+
+fn handle_source_server_event(
+    event_tx: &Sender<KernelEvent>,
+    fragments: &mut HashMap<String, Fragments>,
+    router: &Arc<ReverseRouter>,
+    kind: &str,
+    payload: &Value,
+) {
+    if kind.is_empty() {
+        return;
+    }
+    if router.handle_notification(kind, payload) {
+        return;
+    }
+    match kind {
+        "startup/storageState"
+        | "session/lifecycle/changed"
+        | "computer-use/operation-event"
+        | "v4/cua/permission-observation"
+        | "v4/telemetry/event"
+        | "v4/telemetry/local-ttft"
+        | "process/resourceSample"
+        | "process/networkRequests"
+        | "process/toolExecResource"
+        | "process/mcpTelemetry"
+        | "process/mcpResourceSamples" => {
+            handle_notification(event_tx, fragments, kind, payload);
+        }
+        "v4/conversation/frame" | "frame" | "conversation/frame" => {
+            if matches!(
+                payload.get("kind").and_then(Value::as_str),
+                Some("complete" | "fragment")
+            ) {
+                handle_wire_frame(event_tx, fragments, payload);
+            } else if payload.get("topic").and_then(Value::as_str).is_some() {
+                emit_frame(event_tx, payload);
+            }
+        }
+        other => {
+            if payload.get("topic").and_then(Value::as_str).is_some()
+                && payload.get("payload").is_some()
+            {
+                emit_frame(event_tx, payload);
+            } else {
+                let _ = event_tx.try_send(KernelEvent::Telemetry {
+                    method: other.to_owned(),
+                    payload: payload.clone(),
+                });
+            }
+        }
+    }
+}
+
+fn make_ws_reverse_responder(ws_sender: Arc<Mutex<Option<WsSender>>>) -> Responder {
+    Arc::new(move |response: ReverseResponse| {
+        if let Some(sender) = ws_sender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = sender.send_text(&response.into_json().to_string());
+        }
+    })
 }
 
 fn read_loop(
@@ -3330,5 +3903,466 @@ mod tests {
         assert_eq!(value[0]["updatedAt"], json!(20));
         assert!(value[0].get("prompt").is_none());
         assert!(value[0].get("filePath").is_none());
+    }
+
+    struct NoRedirectSpyTransport {
+        inner: crate::http::ReqwestTransport,
+        execute_calls: AtomicU64,
+        no_redirect_calls: AtomicU64,
+    }
+
+    impl NoRedirectSpyTransport {
+        fn new() -> Self {
+            Self {
+                inner: crate::http::ReqwestTransport,
+                execute_calls: AtomicU64::new(0),
+                no_redirect_calls: AtomicU64::new(0),
+            }
+        }
+    }
+
+    impl HttpTransport for NoRedirectSpyTransport {
+        fn execute(&self, request: &HttpRequest) -> Result<crate::http::HttpResponse, String> {
+            self.execute_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.execute(request)
+        }
+
+        fn execute_no_redirect(
+            &self,
+            request: &HttpRequest,
+        ) -> Result<crate::http::HttpResponse, String> {
+            self.no_redirect_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.execute_no_redirect(request)
+        }
+    }
+
+    fn ws_accept_value(client_key: &str) -> String {
+        let mut combined = String::with_capacity(client_key.len() + 36);
+        combined.push_str(client_key.trim());
+        combined.push_str("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        let hash =
+            ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, combined.as_bytes());
+        STANDARD.encode(hash.as_ref())
+    }
+
+    fn send_unmasked_ws_frame(stream: &mut std::net::TcpStream, opcode: u8, payload: &[u8]) {
+        let mut frame = Vec::with_capacity(10 + payload.len());
+        frame.push(0x80 | (opcode & 0x0f));
+        let len = payload.len();
+        if len <= 125 {
+            frame.push(len as u8);
+        } else if len <= u16::MAX as usize {
+            frame.push(126);
+            frame.extend_from_slice(&(len as u16).to_be_bytes());
+        } else {
+            frame.push(127);
+            frame.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+        frame.extend_from_slice(payload);
+        let _ = stream.write_all(&frame);
+        let _ = stream.flush();
+    }
+
+    type ParsedHttpRequest = (String, String, HashMap<String, String>, Vec<u8>);
+
+    fn read_http_request(stream: &mut std::net::TcpStream) -> Option<ParsedHttpRequest> {
+        let mut buf = Vec::with_capacity(2048);
+        let mut chunk = [0u8; 1024];
+        let header_end = loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
+            }
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        };
+        let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+        let mut lines = head.lines();
+        let request_line = lines.next()?;
+        let mut parts = request_line.split_whitespace();
+        let method = parts.next()?.to_owned();
+        let target = parts.next()?.to_owned();
+        let mut headers = HashMap::new();
+        let mut content_length = 0usize;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim().to_ascii_lowercase();
+                let val = v.trim().to_owned();
+                if key == "content-length" {
+                    content_length = val.parse::<usize>().unwrap_or(0);
+                }
+                headers.insert(key, val);
+            }
+        }
+        let mut body = buf[header_end + 4..].to_vec();
+        while body.len() < content_length {
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..n]);
+        }
+        body.truncate(content_length);
+        Some((method, target, headers, body))
+    }
+
+    fn sample_source_server_profile(endpoint: String) -> RemoteProfile {
+        RemoteProfile {
+            id: "ss-loop".to_owned(),
+            label: "Loopback Source Server".to_owned(),
+            kind: RemoteTransportKind::SourceServer,
+            host: endpoint,
+            port: None,
+            user: None,
+            remote_path: "/srv/remote/repo".to_owned(),
+            auth_ref_key: Some("remote:server:loop".to_owned()),
+            tls_enabled: false,
+            last_connected_at_ms: None,
+            status: crate::remote_workspace::RemoteConnectionStatus::Disconnected,
+            last_error: None,
+            last_server_version: Some("4.2.0".to_owned()),
+            last_min_compatible_version: Some("4.0.0".to_owned()),
+            lifecycle_control_supported: true,
+            host_fingerprint: None,
+            link_profile: crate::remote_workspace::DESKTOP_LINK_PROFILE.to_owned(),
+            remote_session_id: Some("rsess-1".to_owned()),
+        }
+    }
+
+    #[test]
+    fn source_server_transport_round_trips_rpc_no_redirect_and_ws_events() {
+        let token = "ss-secret-token-xyz";
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let redirect_followed = Arc::new(AtomicBool::new(false));
+        let ws_auth_ok = Arc::new(AtomicBool::new(false));
+        let rpc_auth_ok = Arc::new(AtomicBool::new(false));
+        let saw_jsonrpc_2 = Arc::new(AtomicBool::new(false));
+        let close_ws = Arc::new(AtomicBool::new(false));
+
+        let srv_redirect = redirect_followed.clone();
+        let srv_ws_auth = ws_auth_ok.clone();
+        let srv_rpc_auth = rpc_auth_ok.clone();
+        let srv_jsonrpc = saw_jsonrpc_2.clone();
+        let srv_close_ws = close_ws.clone();
+
+        let server_thread = thread::spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let srv_redirect = srv_redirect.clone();
+                let srv_ws_auth = srv_ws_auth.clone();
+                let srv_rpc_auth = srv_rpc_auth.clone();
+                let srv_jsonrpc = srv_jsonrpc.clone();
+                let srv_close_ws = srv_close_ws.clone();
+                thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let Some((method, target, headers, body)) = read_http_request(&mut stream)
+                    else {
+                        return;
+                    };
+                    if target == "/should-not-follow" {
+                        srv_redirect.store(true, Ordering::SeqCst);
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno");
+                        return;
+                    }
+                    let auth_matches = headers.get("authorization").map(String::as_str)
+                        == Some(&format!("Bearer {token}"));
+                    if method == "GET" && target == "/api/v1/remote/ws2" {
+                        srv_ws_auth.store(auth_matches, Ordering::SeqCst);
+                        let Some(ws_key) = headers.get("sec-websocket-key") else {
+                            return;
+                        };
+                        let accept = ws_accept_value(ws_key);
+                        let resp = format!(
+                            "HTTP/1.1 101 Switching Protocols\r\n\
+Upgrade: websocket\r\n\
+Connection: Upgrade\r\n\
+Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                        );
+                        if stream.write_all(resp.as_bytes()).is_err() {
+                            return;
+                        }
+                        let _ = stream.flush();
+                        let messages = [
+                            json!({"type": "welcome", "logEpoch": "ep-1", "latestSeq": 0, "reset": false, "replayedCount": 0}),
+                            json!({"type": "event", "logEpoch": "ep-1", "seq": 1, "kind": "startup/storageState", "payload": {"phase": "ready"}}),
+                            json!({"type": "event", "logEpoch": "ep-1", "seq": 2, "kind": "v4/conversation/frame", "payload": {"kind": "complete", "frame": {"topic": "conversation/s1", "subscriptionId": "sub-1", "fromSeq": 1, "toSeq": 2, "payload": {"kind": "snapshot"}}}}),
+                            json!({"type": "event", "logEpoch": "ep-1", "seq": 3, "kind": "session/lifecycle/changed", "payload": {"sessionId": "s1", "state": "ready"}}),
+                            json!({"type": "event", "logEpoch": "ep-1", "seq": 4, "kind": "v4/telemetry/event", "payload": {"kind": "tick"}}),
+                        ];
+                        for msg in messages {
+                            send_unmasked_ws_frame(&mut stream, 0x1, msg.to_string().as_bytes());
+                        }
+                        let deadline = Instant::now() + Duration::from_secs(5);
+                        while !srv_close_ws.load(Ordering::Acquire) && Instant::now() < deadline {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        send_unmasked_ws_frame(&mut stream, 0x8, &1000_u16.to_be_bytes());
+                        return;
+                    }
+                    if method == "POST" && target == "/api/v1/rpc" {
+                        srv_rpc_auth.store(auth_matches, Ordering::SeqCst);
+                        let req_json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                        if req_json["jsonrpc"] == "2.0" {
+                            srv_jsonrpc.store(true, Ordering::SeqCst);
+                        }
+                        let rpc_method = req_json["method"].as_str().unwrap_or("");
+                        if rpc_method == "redirect/test" {
+                            let resp = format!(
+                                "HTTP/1.1 302 Found\r\nLocation: http://{addr}/should-not-follow\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(resp.as_bytes());
+                            return;
+                        }
+                        let (status_line, resp_body) = if rpc_method == "secret/fail" {
+                            (
+                                "HTTP/1.1 500 Internal Server Error",
+                                json!({
+                                    "jsonrpc": "2.0",
+                                    "id": req_json["id"],
+                                    "error": {"code": -32000, "message": format!("boom {token}")}
+                                }),
+                            )
+                        } else {
+                            (
+                                "HTTP/1.1 200 OK",
+                                json!({
+                                    "jsonrpc": "2.0",
+                                    "id": req_json["id"],
+                                    "result": {"echoMethod": rpc_method, "params": req_json["params"]}
+                                }),
+                            )
+                        };
+                        let bytes = resp_body.to_string().into_bytes();
+                        let header = format!(
+                            "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            bytes.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(&bytes);
+                    }
+                });
+            }
+        });
+
+        let spy = Arc::new(NoRedirectSpyTransport::new());
+        let profile = sample_source_server_profile(format!("http://{addr}"));
+        let client = KernelClient::connect_source_server(
+            &profile,
+            Some(token.to_owned()),
+            spy.clone(),
+            Arc::new(ReverseRouter::new()),
+        )
+        .expect("connect source server");
+        assert!(client.child_pid().is_none());
+        assert_eq!(
+            client.workspace_identity(),
+            Some("remote:server:ss-loop:/srv/remote/repo")
+        );
+        assert_eq!(client.remote_profile_id(), Some("ss-loop"));
+
+        let rpc_res = client
+            .call_rpc("test/ping", json!({"hello": "world"}))
+            .expect("call_rpc ok");
+        assert_eq!(rpc_res["echoMethod"], json!("test/ping"));
+        assert_eq!(rpc_res["params"]["hello"], json!("world"));
+        assert!(rpc_auth_ok.load(Ordering::SeqCst));
+        assert!(ws_auth_ok.load(Ordering::SeqCst));
+        assert!(saw_jsonrpc_2.load(Ordering::SeqCst));
+        assert_eq!(spy.execute_calls.load(Ordering::SeqCst), 0);
+        assert!(spy.no_redirect_calls.load(Ordering::SeqCst) >= 1);
+
+        // 302 必须被 execute_no_redirect 拦截且不跟随
+        let redir_err = client
+            .call_rpc("redirect/test", json!({}))
+            .expect_err("302 must fail closed");
+        assert!(redir_err.contains("302"), "{redir_err}");
+        assert!(!redirect_followed.load(Ordering::SeqCst));
+
+        // 服务端错误文案中包含 Bearer token 时必须被脱敏
+        let secret_err = client
+            .call_rpc("secret/fail", json!({}))
+            .expect_err("secret error");
+        assert!(!secret_err.contains(token), "{secret_err}");
+
+        // 等待 WS 事件转译并触发服务器 Close -> KernelEvent::Exited
+        let events_rx = client.events();
+        let mut saw_storage = false;
+        let mut saw_frame = false;
+        let mut saw_lifecycle = false;
+        let mut saw_telemetry = false;
+        let mut saw_exited = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline
+            && !(saw_storage && saw_frame && saw_lifecycle && saw_telemetry)
+        {
+            match events_rx.try_recv() {
+                Ok(KernelEvent::StorageState { phase, .. }) if phase == "ready" => {
+                    saw_storage = true;
+                }
+                Ok(KernelEvent::Frame { topic, payload, .. })
+                    if topic == "conversation/s1" && payload["kind"] == "snapshot" =>
+                {
+                    saw_frame = true;
+                }
+                Ok(KernelEvent::Lifecycle { session_id, .. }) if session_id == "s1" => {
+                    saw_lifecycle = true;
+                }
+                Ok(KernelEvent::Telemetry { method, .. }) if method == "v4/telemetry/event" => {
+                    saw_telemetry = true;
+                }
+                Ok(_) | Err(smol::channel::TryRecvError::Empty) => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(smol::channel::TryRecvError::Closed) => break,
+            }
+        }
+        assert!(saw_storage && saw_frame && saw_lifecycle && saw_telemetry);
+
+        close_ws.store(true, Ordering::Release);
+        let exit_deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < exit_deadline && !saw_exited {
+            match events_rx.try_recv() {
+                Ok(KernelEvent::Exited(_)) => saw_exited = true,
+                Ok(_) | Err(smol::channel::TryRecvError::Empty) => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(smol::channel::TryRecvError::Closed) => break,
+            }
+        }
+        assert!(saw_exited, "expected KernelEvent::Exited on WS close");
+
+        client.shutdown();
+        let after_shutdown = client.call_rpc("test/ping", json!({}));
+        assert!(after_shutdown.is_err());
+        drop(server_thread);
+    }
+
+    #[test]
+    fn spawn_remote_process_rejects_source_server_and_invalid_profiles() {
+        let ss = sample_source_server_profile("https://node.example.com:3030".to_owned());
+        assert!(KernelClient::spawn_remote_process(&ss, Arc::new(ReverseRouter::new())).is_err());
+
+        let bad_ssh = RemoteProfile {
+            id: "ssh-bad".to_owned(),
+            label: "Bad SSH".to_owned(),
+            kind: RemoteTransportKind::Ssh,
+            host: "-oProxyCommand=id".to_owned(),
+            port: Some(22),
+            user: None,
+            remote_path: "/srv/app".to_owned(),
+            auth_ref_key: None,
+            tls_enabled: false,
+            last_connected_at_ms: None,
+            status: crate::remote_workspace::RemoteConnectionStatus::Disconnected,
+            last_error: None,
+            last_server_version: None,
+            last_min_compatible_version: None,
+            lifecycle_control_supported: false,
+            host_fingerprint: None,
+            link_profile: crate::remote_workspace::DESKTOP_LINK_PROFILE.to_owned(),
+            remote_session_id: None,
+        };
+        assert!(
+            KernelClient::spawn_remote_process(&bad_ssh, Arc::new(ReverseRouter::new())).is_err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_stdio_script_round_trips_rpc_workspace_identity_and_reverse_router() {
+        let dir = temp_dir("remote-stdio");
+        let fake_bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&fake_bin_dir).expect("mkdir bin");
+        let fake_script = fake_bin_dir.join("nibi-rs");
+        std::fs::write(
+            &fake_script,
+            r#"#!/bin/sh
+echo '{"id":77,"method":"session/readReplyLanguage","params":{}}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"session/list"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"id":%s,"result":{"sessions":[{"sessionId":"rs1","title":"Remote","workspace":"%s"}],"echo":%s}}\n' "$id" "$PWD" "$line"
+      ;;
+    *'"id":77'*)
+      printf '{"method":"v4/telemetry/event","params":{"kind":"reverse-ack","line":%s}}\n' "$(printf '%s' "$line" | jq -c . 2>/dev/null || echo 'true')"
+      ;;
+    *'"method":"test/ping"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"id":%s,"result":{"ok":true}}\n' "$id"
+      ;;
+  esac
+done
+"#,
+        )
+        .expect("write fake script");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&fake_script, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod fake script");
+        }
+
+        let quoted_dir = crate::remote_workspace::posix_single_quote(&dir.to_string_lossy());
+        let quoted_bin =
+            crate::remote_workspace::posix_single_quote(&fake_bin_dir.to_string_lossy());
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!(
+            "PATH={quoted_bin}:\"$PATH\" && export PATH && cd -- {quoted_dir} && exec nibi-rs app-server --stdio --surface desktop"
+        ));
+        let identity = "remote:ssh:dev-box:/srv/remote/repo".to_owned();
+        let client = KernelClient::spawn_stdio_process(
+            cmd,
+            Arc::new(ReverseRouter::new()),
+            Some(identity.clone()),
+            Some("dev-box".to_owned()),
+            "fake-remote-sh",
+        )
+        .expect("spawn remote stdio fake");
+        assert_eq!(client.workspace_identity(), Some(identity.as_str()));
+        assert_eq!(client.remote_profile_id(), Some("dev-box"));
+
+        let pong = client
+            .call_rpc("test/ping", json!({}))
+            .expect("remote stdio call_rpc");
+        assert_eq!(pong["ok"], json!(true));
+
+        let listed = client
+            .request("session/list", json!({"workspace": client.scoped_workspace_ref(Path::new("/srv/remote/repo")), "limit": 10}))
+            .expect("remote session/list");
+        assert_eq!(
+            listed["echo"]["params"]["workspace"]["workspaceIdentity"],
+            json!(identity)
+        );
+        assert_eq!(
+            listed["echo"]["params"]["workspace"]["workspaceKey"],
+            json!(identity)
+        );
+
+        let rx = client.events();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut got_reverse_ack = false;
+        while Instant::now() < deadline && !got_reverse_ack {
+            match rx.try_recv() {
+                Ok(KernelEvent::Telemetry { method, payload })
+                    if method == "v4/telemetry/event" && payload["kind"] == "reverse-ack" =>
+                {
+                    got_reverse_ack = true;
+                }
+                Ok(_) | Err(smol::channel::TryRecvError::Empty) => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(smol::channel::TryRecvError::Closed) => break,
+            }
+        }
+        assert!(got_reverse_ack, "expected ReverseRouter response ack");
+
+        client.shutdown_gracefully(Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

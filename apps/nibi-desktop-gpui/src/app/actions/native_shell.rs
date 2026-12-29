@@ -113,7 +113,48 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    /// 将多工作区/多窗口 max-dedup 未读角标推送给 OS 任务栏/Dock 角标设置器。
+    pub(in crate::app) fn push_global_unread_badge(&mut self, cx: &mut Context<Self>) {
+        let count = if self.settings.task_notification_enabled {
+            self.workspace_tabs.projection().global_unread_badge
+        } else {
+            0
+        };
+        let handle = self.window_handle;
+        if let Some(badge) = self.taskbar_badge.as_mut() {
+            let _ = handle.update(cx, |_, window, _| {
+                badge.set_unread(window, count);
+            });
+        }
+    }
+
     pub(in crate::app) fn quit_application(&mut self, cx: &mut Context<Self>) {
+        if !self.worktree_quit_allow {
+            let barrier = self.workspace_tabs.projection().quit_barrier;
+            if let crate::workspace_tabs::QuitBarrier::Blocked {
+                worktree_creating_count,
+                remote_cleanup_pending,
+                blocking_workspaces,
+            } = barrier
+            {
+                let workspaces = blocking_workspaces.join(", ");
+                self.status_notice = Some(i18n_format(
+                    self.locale,
+                    "tabs.quit_blocked",
+                    &[
+                        ("worktrees", &worktree_creating_count.to_string()),
+                        ("remote", &remote_cleanup_pending.to_string()),
+                        ("workspaces", &workspaces),
+                    ],
+                ));
+                if worktree_creating_count > 0 {
+                    self.worktree_quit_confirm = true;
+                }
+                self.show_main_window(cx);
+                cx.notify();
+                return;
+            }
+        }
         self.explicit_quit = true;
         self.worktree_quit_allow = true;
         self.worktree_quit_confirm = false;
@@ -277,6 +318,7 @@ impl NibiDesktopApp {
                     self.task_notification_deduper.clear();
                     self.pending_interaction_tracker.reset();
                 }
+                self.push_global_unread_badge(cx);
                 self.status_notice = None;
             }
             Err(error) => {
@@ -975,18 +1017,61 @@ impl NibiDesktopApp {
         if self.window_closing {
             return true;
         }
+        let barrier = self.workspace_tabs.projection().quit_barrier;
+        let (barrier_worktrees, barrier_remote, blocking_workspaces) = match barrier {
+            crate::workspace_tabs::QuitBarrier::Clear => (0usize, 0usize, Vec::new()),
+            crate::workspace_tabs::QuitBarrier::Blocked {
+                worktree_creating_count,
+                remote_cleanup_pending,
+                blocking_workspaces,
+            } => (
+                worktree_creating_count,
+                remote_cleanup_pending,
+                blocking_workspaces,
+            ),
+        };
+        let total_worktrees = self
+            .worktree_service
+            .creating_count()
+            .max(barrier_worktrees);
+        if barrier_remote > 0 && !self.worktree_quit_allow {
+            let workspaces = blocking_workspaces.join(", ");
+            self.status_notice = Some(i18n_format(
+                self.locale,
+                "tabs.quit_blocked",
+                &[
+                    ("worktrees", &total_worktrees.to_string()),
+                    ("remote", &barrier_remote.to_string()),
+                    ("workspaces", &workspaces),
+                ],
+            ));
+            cx.notify();
+            return false;
+        }
         let action = native_shell::resolve_window_close_action(
             native_shell::current_platform(),
             self.settings.close_to_tray_on_windows,
             self.settings.close_to_tray_linux_migration_initialized,
             self.tray.is_some(),
             false,
-            self.worktree_service.creating_count(),
+            total_worktrees,
             self.explicit_quit,
             self.worktree_quit_allow,
         );
         match action {
             WindowCloseAction::ShowWorktreeQuitConfirm => {
+                if !blocking_workspaces.is_empty() {
+                    let workspaces = blocking_workspaces.join(", ");
+                    self.status_notice = Some(i18n_format(
+                        self.locale,
+                        "tabs.quit_blocked",
+                        &[
+                            ("worktrees", &total_worktrees.to_string()),
+                            ("remote", &barrier_remote.to_string()),
+                            ("workspaces", &workspaces),
+                        ],
+                    ));
+                }
                 if !self.worktree_quit_confirm {
                     self.worktree_quit_confirm = true;
                     cx.notify();

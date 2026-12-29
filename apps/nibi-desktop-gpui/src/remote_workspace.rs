@@ -1229,6 +1229,120 @@ pub fn build_remote_command_for_action(
     }
 }
 
+/// 构造启动远端 `nibi-rs app-server --stdio --surface desktop` 的安全参数数组。
+///
+/// 安全不变式：
+/// - 全部参数经过主机/用户/发行版/容器名/POSIX 绝对路径校验（拒绝 NUL、控制字符、前导 `-` 与 `..`）；
+/// - 远端工作区路径始终经 `posix_single_quote` 转义后才进入远端 POSIX `sh -c`，禁止未转义拼接；
+/// - OpenSSH 会将远端 argv 交给登录 shell 解析，因此 SSH 路径对整个 `sh -c` 脚本再做一层 POSIX 单引号转义；
+/// - 优先执行 `nibi-rs`，远端仅安装旧别名时回退至 `nibi`（绝不静默回落到本地内核）。
+pub fn build_remote_app_server_command(
+    profile: &RemoteProfile,
+) -> Result<(String, Vec<String>), String> {
+    let remote_path = validate_remote_posix_path(&profile.remote_path)?;
+    let quoted_path = posix_single_quote(&remote_path);
+    let remote_script = format!(
+        "cd -- {quoted_path} && if command -v {engine} >/dev/null 2>&1; then exec {engine} app-server --stdio --surface desktop; else exec nibi app-server --stdio --surface desktop; fi",
+        engine = EXPECTED_REMOTE_ENGINE,
+    );
+    match profile.kind {
+        RemoteTransportKind::Ssh => {
+            let host = validate_ssh_host(&profile.host)?;
+            let port = profile.port.unwrap_or(DEFAULT_SSH_PORT);
+            if port == 0 {
+                return Err("SSH 端口必须大于 0".to_owned());
+            }
+            let target = match profile.user.as_deref().map(str::trim) {
+                None | Some("") => host,
+                Some(raw_user) => format!("{}@{host}", validate_remote_user(raw_user)?),
+            };
+            Ok((
+                "ssh".to_owned(),
+                vec![
+                    "-o".to_owned(),
+                    "BatchMode=yes".to_owned(),
+                    "-o".to_owned(),
+                    "ConnectTimeout=10".to_owned(),
+                    "-o".to_owned(),
+                    "ForwardAgent=no".to_owned(),
+                    "-o".to_owned(),
+                    "StrictHostKeyChecking=accept-new".to_owned(),
+                    "-p".to_owned(),
+                    port.to_string(),
+                    "--".to_owned(),
+                    target,
+                    "sh".to_owned(),
+                    "-c".to_owned(),
+                    posix_single_quote(&remote_script),
+                ],
+            ))
+        }
+        RemoteTransportKind::Wsl => {
+            let distro = validate_wsl_distro(&profile.host)?;
+            let mut args = vec!["-d".to_owned(), distro];
+            if let Some(raw_user) = profile
+                .user
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                args.push("-u".to_owned());
+                args.push(validate_remote_user(raw_user)?);
+            }
+            args.extend([
+                "--exec".to_owned(),
+                "sh".to_owned(),
+                "-c".to_owned(),
+                remote_script,
+            ]);
+            Ok(("wsl.exe".to_owned(), args))
+        }
+        RemoteTransportKind::Docker => {
+            let container = validate_docker_container(&profile.host)?;
+            let mut args = vec!["exec".to_owned(), "-i".to_owned()];
+            if let Some(raw_user) = profile
+                .user
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                args.push("-u".to_owned());
+                args.push(validate_remote_user(raw_user)?);
+            }
+            args.extend([container, "sh".to_owned(), "-c".to_owned(), remote_script]);
+            Ok(("docker".to_owned(), args))
+        }
+        RemoteTransportKind::SourceServer => {
+            Err("Source Server 传输不使用 stdio 进程命令".to_owned())
+        }
+    }
+}
+
+/// 构造 Source Server HTTP JSON-RPC 2.0 地址：`<base>/api/v1/rpc`。
+pub fn build_source_server_rpc_url(profile: &RemoteProfile) -> Result<String, String> {
+    if profile.kind != RemoteTransportKind::SourceServer {
+        return Err("当前档案不是 Source Server 类型".to_owned());
+    }
+    let base = normalize_source_server_url(&profile.host, profile.tls_enabled)?;
+    Ok(format!("{base}/api/v1/rpc"))
+}
+
+/// 构造 Source Server WebSocket 事件流地址：`<ws/wss base>/api/v1/remote/ws2`。
+pub fn build_source_server_ws_url(profile: &RemoteProfile) -> Result<String, String> {
+    if profile.kind != RemoteTransportKind::SourceServer {
+        return Err("当前档案不是 Source Server 类型".to_owned());
+    }
+    let base = normalize_source_server_url(&profile.host, profile.tls_enabled)?;
+    let ws_base = if let Some(rest) = base.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = base.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        return Err("Source Server 仅允许 http:// 或 https:// 协议".to_owned());
+    };
+    Ok(format!("{ws_base}/api/v1/remote/ws2"))
+}
+
 /// 探测结果摘要（UI 展示用，不含任何明文凭据）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteProbeSummary {
@@ -2381,5 +2495,131 @@ mod tests {
                 .expect("hanging probe must time out");
         assert!(err.contains("超时"));
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn remote_app_server_command_quotes_paths_and_rejects_control_chars_and_injection() {
+        let mut ssh = sample_profile(RemoteTransportKind::Ssh);
+        ssh.remote_path = "/srv/it's a;dir$(id)".to_owned();
+        let (prog, args) = build_remote_app_server_command(&ssh).expect("ssh app-server cmd");
+        assert_eq!(prog, "ssh");
+        assert!(args.contains(&"--".to_owned()));
+        assert!(args.contains(&"alice@dev.example.com".to_owned()));
+        assert_eq!(args[args.len() - 3], "sh");
+        assert_eq!(args[args.len() - 2], "-c");
+        // 外层为 SSH 登录 shell 做的单引号包裹，内层 remote_path 被再次 POSIX 单引号转义。
+        let outer = &args[args.len() - 1];
+        assert!(outer.starts_with('\'') && outer.ends_with('\''));
+        assert!(outer.contains("app-server --stdio --surface desktop"));
+        assert!(outer.contains("nibi-rs") && outer.contains("nibi"));
+        assert!(!outer.contains("cd -- /srv/it's"));
+
+        // 含 NUL / 控制字符 / 目录穿越 / 非法 host / user / port=0 一律拒绝
+        let mut bad_ssh = sample_profile(RemoteTransportKind::Ssh);
+        bad_ssh.remote_path = "/srv/app\0evil".to_owned();
+        assert!(build_remote_app_server_command(&bad_ssh).is_err());
+        bad_ssh.remote_path = "/srv/app\nwhoami".to_owned();
+        assert!(build_remote_app_server_command(&bad_ssh).is_err());
+        bad_ssh.remote_path = "/srv/../etc".to_owned();
+        assert!(build_remote_app_server_command(&bad_ssh).is_err());
+        bad_ssh.remote_path = "/srv/app".to_owned();
+        bad_ssh.port = Some(0);
+        assert!(build_remote_app_server_command(&bad_ssh).is_err());
+        bad_ssh.port = Some(22);
+        bad_ssh.host = "-oProxyCommand=id".to_owned();
+        assert!(build_remote_app_server_command(&bad_ssh).is_err());
+
+        // WSL：直接 --exec sh -c，无外层 SSH 引号，但脚本内路径已 POSIX 单引号转义
+        let mut wsl = sample_profile(RemoteTransportKind::Wsl);
+        wsl.remote_path = "/mnt/c/my repo;id".to_owned();
+        let (wsl_prog, wsl_args) =
+            build_remote_app_server_command(&wsl).expect("wsl app-server cmd");
+        assert_eq!(wsl_prog, "wsl.exe");
+        assert_eq!(
+            &wsl_args[..7],
+            &["-d", "Ubuntu-24.04", "-u", "alice", "--exec", "sh", "-c"]
+        );
+        assert!(wsl_args[7].contains("cd -- '/mnt/c/my repo;id'"));
+        assert!(wsl_args[7].contains("exec nibi-rs app-server --stdio --surface desktop"));
+        let mut bad_wsl = wsl;
+        bad_wsl.remote_path = "/mnt/c/bad\rpath".to_owned();
+        assert!(build_remote_app_server_command(&bad_wsl).is_err());
+
+        // Docker：exec -i [-u <user>] <container> sh -c <script>
+        let mut docker = sample_profile(RemoteTransportKind::Docker);
+        docker.remote_path = "/workspace/a'b".to_owned();
+        let (docker_prog, docker_args) =
+            build_remote_app_server_command(&docker).expect("docker app-server cmd");
+        assert_eq!(docker_prog, "docker");
+        assert_eq!(
+            &docker_args[..7],
+            &["exec", "-i", "-u", "alice", "nibi_dev_01", "sh", "-c"]
+        );
+        assert!(docker_args[7].contains("cd -- '/workspace/a'\\''b'"));
+        let mut bad_docker = docker;
+        bad_docker.host = "-eX=1".to_owned();
+        assert!(build_remote_app_server_command(&bad_docker).is_err());
+
+        // SourceServer 不使用 stdio 进程命令
+        let ss = sample_profile(RemoteTransportKind::SourceServer);
+        assert!(build_remote_app_server_command(&ss).is_err());
+    }
+
+    #[test]
+    fn source_server_rpc_and_ws_urls_honor_tls_and_reject_non_http_schemes() {
+        let mut https_profile = sample_profile(RemoteTransportKind::SourceServer);
+        https_profile.host = "https://node.example.com:3030/prefix/".to_owned();
+        https_profile.tls_enabled = true;
+        assert_eq!(
+            build_source_server_rpc_url(&https_profile).expect("https rpc url"),
+            "https://node.example.com:3030/prefix/api/v1/rpc"
+        );
+        assert_eq!(
+            build_source_server_ws_url(&https_profile).expect("wss url"),
+            "wss://node.example.com:3030/prefix/api/v1/remote/ws2"
+        );
+
+        let mut http_profile = https_profile.clone();
+        http_profile.host = "http://127.0.0.1:4040".to_owned();
+        http_profile.tls_enabled = false;
+        assert_eq!(
+            build_source_server_rpc_url(&http_profile).expect("http rpc url"),
+            "http://127.0.0.1:4040/api/v1/rpc"
+        );
+        assert_eq!(
+            build_source_server_ws_url(&http_profile).expect("ws url"),
+            "ws://127.0.0.1:4040/api/v1/remote/ws2"
+        );
+
+        // 启用 TLS 时拒绝明文 http://
+        http_profile.tls_enabled = true;
+        assert!(build_source_server_rpc_url(&http_profile).is_err());
+        assert!(build_source_server_ws_url(&http_profile).is_err());
+
+        // 拒绝非 http/https 协议（如 file://、ws://、ftp://）与 query/userinfo
+        for bad_url in [
+            "file:///tmp/nibi",
+            "ftp://example.com/api",
+            "ws://127.0.0.1:3030",
+            "https://user:pass@example.com",
+            "https://example.com?token=secret",
+        ] {
+            let mut bad = http_profile.clone();
+            bad.tls_enabled = false;
+            bad.host = bad_url.to_owned();
+            assert!(
+                build_source_server_rpc_url(&bad).is_err(),
+                "rpc url must reject {bad_url}"
+            );
+            assert!(
+                build_source_server_ws_url(&bad).is_err(),
+                "ws url must reject {bad_url}"
+            );
+        }
+
+        // 非 SourceServer 档案必须拒绝
+        let ssh = sample_profile(RemoteTransportKind::Ssh);
+        assert!(build_source_server_rpc_url(&ssh).is_err());
+        assert!(build_source_server_ws_url(&ssh).is_err());
     }
 }

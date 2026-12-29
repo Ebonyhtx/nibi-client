@@ -375,6 +375,17 @@ impl NibiDesktopApp {
                     .flex_none()
                     .items_center()
                     .gap_2()
+                    .when(self.active_remote_profile.is_some(), |row| {
+                        row.child(
+                            Button::new("remote-header-switch-local")
+                                .secondary()
+                                .compact()
+                                .label(remote_text(zh, "切回本地工作区", "Switch to local"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.deactivate_remote_profile(cx);
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("remote-reload-profiles")
                             .secondary()
@@ -846,6 +857,7 @@ impl NibiDesktopApp {
         }
 
         let id_for_edit = id.clone();
+        let id_for_activate = id.clone();
         let id_for_test = id.clone();
         let id_for_disconnect = id.clone();
         let id_for_reconnect = id.clone();
@@ -855,6 +867,10 @@ impl NibiDesktopApp {
         let id_for_delete = id.clone();
         let id_for_confirm_del = id.clone();
         let id_for_report = id.clone();
+        let is_active = self
+            .active_remote_profile
+            .as_ref()
+            .is_some_and(|active| active.id == id);
 
         let mut card = v_flex()
             .id(format!("remote-profile-card-{id}"))
@@ -864,13 +880,13 @@ impl NibiDesktopApp {
             .p_3()
             .rounded(px(10.))
             .border_1()
-            .border_color(rgb(
-                if self.remote_ui.selected_profile_id.as_deref() == Some(id.as_str()) {
-                    palette.primary
-                } else {
-                    palette.border
-                },
-            ))
+            .border_color(rgb(if is_active {
+                palette.success
+            } else if self.remote_ui.selected_profile_id.as_deref() == Some(id.as_str()) {
+                palette.primary
+            } else {
+                palette.border
+            }))
             .bg(rgb(palette.paper))
             .child(
                 h_flex()
@@ -890,6 +906,21 @@ impl NibiDesktopApp {
                                     .text_color(rgb(palette.ink))
                                     .child(profile.label.clone()),
                             )
+                            .when(is_active, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(rgb(palette.success))
+                                        .bg(rgb(palette.surface))
+                                        .text_size(ui_px(10.))
+                                        .text_color(rgb(palette.success))
+                                        .child(remote_text(zh, "● 当前活动", "● Active")),
+                                )
+                            })
                             .child(render_status_badge(profile.status, palette, zh)),
                     )
                     .child(meta_badges),
@@ -991,12 +1022,29 @@ impl NibiDesktopApp {
             .gap_1()
             .flex_wrap()
             .items_center()
-            .child(
-                Button::new(format!("remote-test-{id}"))
+            .child(if is_active {
+                Button::new(format!("remote-switch-local-{id}"))
+                    .secondary()
+                    .compact()
+                    .label(remote_text(zh, "切回本地工作区", "Switch to local"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.deactivate_remote_profile(cx);
+                    }))
+            } else {
+                Button::new(format!("remote-activate-{id}"))
                     .primary()
                     .compact()
                     .bg(rgb(palette.primary))
                     .text_color(rgb(palette.primary_foreground))
+                    .label(remote_text(zh, "连接并打开远程工作区", "Connect & open"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.activate_remote_profile(&id_for_activate, cx);
+                    }))
+            })
+            .child(
+                Button::new(format!("remote-test-{id}"))
+                    .secondary()
+                    .compact()
                     .disabled(testing)
                     .label(if testing {
                         remote_text(zh, "探测中…", "Testing…")
