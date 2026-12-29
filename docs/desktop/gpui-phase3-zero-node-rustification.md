@@ -1,16 +1,18 @@
 # GPUI Phase 3 远程、协作与全面零 Node Rust 化规格（W3-01～W3-08）
 
-> 状态：规格先行（待实现）  
+> 状态：核心模块与协议层已落地；实时数据面闭环与无 Node 端到端收口实施中（Wave 5A–5C）
 > 分支：`feat/gpui-desktop`  
 > 对应计划：Phase 3（`W3-01`、`W3-02`、`W3-03`、`W3-04`、`W3-05`、`W3-06`、`W3-07`、`W3-08a/b/c`）  
+> 数据面闭环规格：[`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md)（8 项运行时、传输与 UI 收口规则与验收）
 > 前置依赖：Phase 2（G2）与 [`gpui-folio-desk-ui-overhaul.md`](./gpui-folio-desk-ui-overhaul.md)  
-> 现行代码参照：  
-> - [`kernel/crates/cli/src/dwf_engine_client.rs`](../../kernel/crates/cli/src/dwf_engine_client.rs)  
-> - [`kernel/crates/tools/src/workflow_authoring.rs`](../../kernel/crates/tools/src/workflow_authoring.rs)  
-> - [`kernel/crates/exec-server/src/server.rs`](../../kernel/crates/exec-server/src/server.rs)  
-> - [`packages/shared/src/source-server/compatibility.ts`](../../packages/shared/src/source-server/compatibility.ts)  
-> - [`apps/nibi-desktop-gpui/src/plugin_runtime.rs`](../../apps/nibi-desktop-gpui/src/plugin_runtime.rs)  
-> - [`apps/nibi-desktop-gpui/src/force_update.rs`](../../apps/nibi-desktop-gpui/src/force_update.rs)  
+> 现行代码参照：
+>
+> - [`kernel/crates/cli/src/dwf_rust_engine.rs`](../../kernel/crates/cli/src/dwf_rust_engine.rs) / [`kernel/crates/cli/src/dwf_engine_client.rs`](../../kernel/crates/cli/src/dwf_engine_client.rs)
+> - [`kernel/crates/tools/src/workflow_authoring.rs`](../../kernel/crates/tools/src/workflow_authoring.rs)
+> - [`kernel/crates/exec-server/src/server.rs`](../../kernel/crates/exec-server/src/server.rs)
+> - [`packages/shared/src/source-server/compatibility.ts`](../../packages/shared/src/source-server/compatibility.ts)
+> - [`apps/nibi-desktop-gpui/src/plugin_runtime.rs`](../../apps/nibi-desktop-gpui/src/plugin_runtime.rs) / [`apps/nibi-desktop-gpui/src/plugin_host_rust.rs`](../../apps/nibi-desktop-gpui/src/plugin_host_rust.rs)
+> - [`apps/nibi-desktop-gpui/src/force_update.rs`](../../apps/nibi-desktop-gpui/src/force_update.rs)
 > - [`docs/web-remote-control/web-remote-control-architecture.md`](../web-remote-control/web-remote-control-architecture.md)
 
 ## 1. 总体架构、状态所有者与双链路不变式
@@ -106,12 +108,13 @@ sequenceDiagram
 
 ### 2.1 现状证据与目标架构
 
-- **现状**：[`kernel/crates/cli/src/dwf_engine_client.rs`](../../kernel/crates/cli/src/dwf_engine_client.rs) 通过 `SidecarEngine` 启动外部 Node CLI 的 `__nibi-dwf-engine` 子进程，以 LF-JSON 协议完成 `submit`、`author/prepare`、`author/execute`、`actor/create`、`world read`、`artifact/publish`、`ask/verdict` 与 `run/settled`；[`kernel/crates/tools/src/workflow_authoring.rs`](../../kernel/crates/tools/src/workflow_authoring.rs) 当前返回 `ToolOutput.display = Value::Null`，权限确认窗缺少归一化入参、`display` 与 `adjustable_settings`。
-- **目标**：在 Rust 内核侧新增内置 `RustWorkflowEngine`，直接实现 `nibi_kernel_api::workflow::WorkflowEngine` trait（`kernel/crates/kernel-api/src/workflow.rs:1098`）：
+- **当前状态**：内置纯 Rust [`RustWorkflowEngine`](../../kernel/crates/cli/src/dwf_rust_engine.rs) 已在 `nibi-kernel-cli` 落地并作为 `app-server` 缺省引擎；但 [`apps/nibi-desktop-gpui/src/dwf_sidecar.rs`](../../apps/nibi-desktop-gpui/src/dwf_sidecar.rs) 仍会在未设 `NIBI_DWF_ENGINE_CMD` 时自动探测 `node` + `nibi.cjs` 并注入该变量。闭环目标见 [`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md) §2（仅在显式 `NIBI_DWF_LEGACY_NODE_SIDECAR=1`/`true` 或既有 `NIBI_DWF_ENGINE_CMD` 时注入外部 sidecar，并始终保留 `NIBI_BUNDLED_SKILLS_DIR`）。
+- **外部回退参照**：[`kernel/crates/cli/src/dwf_engine_client.rs`](../../kernel/crates/cli/src/dwf_engine_client.rs) 保留 `SidecarEngine`，以 LF-JSON 协议对接外部 Node CLI 的 `__nibi-dwf-engine` 子命令（`submit`、`author/prepare`、`author/execute`、`actor/create`、`world read`、`artifact/publish`、`ask/verdict` 与 `run/settled`），用于回归比对与故障回滚。
+- **目标**：在 Rust 内核侧内置 `RustWorkflowEngine`，直接实现 `nibi_kernel_api::workflow::WorkflowEngine` trait（`kernel/crates/kernel-api/src/workflow.rs:1098`）：
   1. **引擎选择优先级**：显式设置环境变量 `NIBI_DWF_ENGINE_CMD` 时仍优先走既有外部 `SidecarEngine`（用于回归比对与故障回滚）；未设置时默认使用内置 `RustWorkflowEngine`，彻底免除 Node DWF sidecar 依赖。
   2. **内置执行职责**：工作流脚本解析与受限沙箱执行、run journal 持久化（支持恢复/修订与 `possiblyInterrupted` 检测）、actor 子会话 handle 管理（沿用 `sess_dwf_` 命名、`seed` 与 `model` 选择约束）、受控世界读取（`glob`/`read`/`grep`，维持 2000 条结果上限与工作区边界）、用户面产物落盘（复用 `ArtifactPurpose::Deliverable`，沿用 256 KiB markdown 与 20 MiB file 上限，返回 `nibi-artifact://` URI）。
   3. **模型引用解析**：复用 `resolve_model_reference` 三档边界语义（`providerId/modelId` 精确匹配、默认 provider 下裸名、禁止裸名跨 provider 悄悄计费，`$level` 校验或取默认末档）。
-  4. **`workflow_authoring` 归一化（新增目标）**：现行 [`workflow_authoring.rs`](../../kernel/crates/tools/src/workflow_authoring.rs) 尚无 `workflowRefine` 与 `adjustable_settings`；本阶段需补齐 `CreateWorkflow`/`AmendWorkflow`/`SaveWorkflow` 等工具在 `ToolOutput` 中的结构化 `display`（诊断信息、因果图摘要、步骤预览）与权限确认请求载荷（携带归一化入参、`display`、新增的 `adjustable_settings` 如 `subagentModel` 等 run 级选项），支持确认窗实时调整设置与新增 `workflowRefine` 闭环。
+  4. **`workflow_authoring` 归一化**：补齐 `CreateWorkflow`/`AmendWorkflow`/`SaveWorkflow` 等工具在 `ToolOutput` 中的结构化 `display`（诊断信息、因果图摘要、步骤预览）与权限确认请求载荷（携带归一化入参、`display`、`adjustable_settings` 如 `subagentModel` 等 run 级选项），支持确认窗实时调整设置与 `workflowRefine` 闭环。
 
 ```mermaid
 sequenceDiagram
@@ -143,6 +146,7 @@ sequenceDiagram
 - **Source Server 兼容 manifest**：对齐 [`packages/shared/src/source-server/compatibility.ts`](../../packages/shared/src/source-server/compatibility.ts) 的 `NIBI_COMPATIBILITY_MANIFEST` 协议格式（`schemaVersion: 1`、`productVersion`、`minCompatibleVersion`）。客户端探测版本低于 `SOURCE_SERVER_LIFECYCLE_CONTROL_MIN_VERSION`（`4.0.0`）或未知时禁用生命周期菜单，不发未知命令试探。
 - **崩溃预算监督器（`--daemon`）**：记录滚动时间窗内异常退出次数，按指数退避自动拉起；超出崩溃预算后进入故障停机态并留存脱敏诊断日志，防止重启风暴。空闲回收严格复用 `ExecServer::activity()`（仅当 `clients == 0 && calls == 0 && streams == 0` 时视为空闲；活跃 MCP 事件流计入 `streams`）。
 - **内嵌零 Node 前端**：将 Folio Desk Web / Mobile `/remote/v4` 构建产物静态内嵌进二进制或随包只读资源目录，由 Rust HTTP 网关直接按 MIME/缓存策略响应，运行期无需 Node 进程。首批发行产物目标为 Linux x64/arm64（macOS/Windows Source Server 产物按迁移计划 §0 延期）。
+- **当前闭环边界**：[`kernel/crates/cli/src/serve/`](../../kernel/crates/cli/src/serve/mod.rs) 已落地 HTTP/WS V4 监听、`ReplayLog`、`CrashBudget` 持久化与 `web_assets.rs` 零 Node 内嵌前端；但 `try_run` 仍挂载 `UnavailableRpcDispatcher`，`--daemon` 多进程 `--daemon-worker` 监督循环、`ReplayLog::publish` 实时内核事件桥接与 Web UI 实时 RPC/WS 闭环待按 [`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md) §5 收口。
 
 ## 4. `W3-01`：远程工作区（SSH / WSL / Docker / Source Server）
 
@@ -153,6 +157,7 @@ sequenceDiagram
 - **复用既有内核远端 crate**：`kernel/crates/ssh-connect/`（目标探测/连接/安装与校验）、`kernel/crates/executor-host/`（代理/常驻/日志/账本）与 `kernel/crates/exec-server/`（执行器服务）。
 - **功能范围**：连接向导与设备 profile、主机指纹/身份校验、远端 `nibi-rs` 安装/升级/重装/停止、远端项目目录浏览、远端会话/文件/附件暂存/终端/Git、Provider Provisioning、自动重连与 Renderer 重挂、迁移报告导出/放弃/重试。
 - **边界**：桌面远程工作区同样挂载在当前窗口的连接注册表内，保持 `desktop-continuous` 语义；未支持的能力显式降级提示，不静默回落到本地机器执行。
+- **当前闭环边界**：[`remote_workspace.rs`](../../apps/nibi-desktop-gpui/src/remote_workspace.rs) 的 profile 持久化、防注入命令构造、探测与兼容比对已落地；窗口级 `Host` / `KernelClient` 实时传输切换（SSH/WSL/Docker stdio 与 `SourceServer` HTTP/WS 流）待按 [`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md) §6 收口。
 
 ## 5. `W3-03`：手机远控 Relay V2
 
@@ -165,6 +170,7 @@ sequenceDiagram
   - 心跳为每轮重新抽样的 `4–6s` `pair_status_query`（不带 SID）+ 独立 `15s` ACK watchdog。网络/5xx 指数退避，`401` 停机并报 `auth-required`，`KICKED` 在 `60s` 内最多允许 1 次 `2–5s` 延迟恢复。
 - **分片、CRC32 与 ACK**：raw Channel 消息经 shared acknowledged adapter 切分为带 `messageSeq` / `fragmentIndex` / `fragmentCount` / `messageBytes` / `CRC32` 的物理片；单片含 `{type:"data",payload,client_ts,server_ts}` 未压缩 JSON **必须 `<= 1 MiB`**；对端返回 `rpc-frame-ack`。`Relay` 不解析载荷内部业务。
 - **移动端体验范围**：任务首页/时间线/聊天/新建任务/队列/交互审批/主题独立偏好/窄屏历史栈/PWA，弱网重连时走 `web-remote-replayable` gap/snapshot 恢复。
+- **当前闭环边界**：[`relay_v2.rs`](../../apps/nibi-desktop-gpui/src/relay_v2.rs) 协议编解码、分片/CRC32、重连策略与 `RelayHttpClient`（`execute_no_redirect`）已落地；后台 `/api/v1/remote/ws2` 长连接客户端泵（`RelayWsPump` / `RelayPumpHandle`）与纯 Rust `ws_client.rs` 接线待按 [`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md) §4 与 §7 收口。
 
 ## 6. `W3-04 / W3-05`：Bot 群协作与云配置/场景
 
@@ -173,23 +179,24 @@ sequenceDiagram
 - 覆盖飞书/Lark、Telegram、微信与 Webhook ingress。
 - **链路隔离**：Bot 固定使用 `bot-channel-continuous` 语义，不混入桌面 `desktop-continuous` 或手机 `web-remote-replayable` 的恢复语义；复用同一会话 runtime owner 与 `W2-06` 自动化投递入口。
 - 核心契约：私聊与群协作、topic/`@` 路由、流式卡片可靠性（幂等更新与过期回退）、附件收发、Webhook 签名验真与 fail-closed。
+- **当前闭环边界**：[`bots.rs`](../../apps/nibi-desktop-gpui/src/bots.rs) 的双层 HMAC 验签、卡片格式化、参数解析与 `BotDeliveryClient`（`execute_no_redirect`）已落地；`ReverseRouter` 的 `bot/channel/reply` / `topic/resource/read`（`BotReverseBridge` / `TopicResourceStore`）与 `AutomationScheduler` 终态出站投递待按 [`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md) §8 收口。
 
 ### 6.2 `W3-05` 云配置、场景与云内容
 
-| 能力 | 端点/来源 | 缓存与超时策略 | 安全红线 |
-| --- | --- | --- | --- |
-| `client-config`（强更门禁） | `/api/v1/client/configs`（[`force_update.rs`](../../apps/nibi-desktop-gpui/src/force_update.rs)） | `2s` 超时，失败回退 7 天落盘 LKG `force-update-lkg.json` | **无凭据/不带 JWT**；仅数字 `code == 0` 响应可信 |
-| `client-config`（常规配置） | `/api/v1/client/configs`（对照 [`clientConfigService.ts`](../../packages/services/src/client-config/clientConfigService.ts)） | 内存 TTL（1h，源地址变更立即失效防串源）；现有 Node `clientConfigService.ts:11` 超时 `15s`，与强更 `2s` 超时门禁解耦 | **无凭据**；按 `endpointOrigin` 隔离缓存键 |
-| `client-scenes` | `/api/v1/client/scenes`（常量 `NIBI_CLIENT_SCENES_URL`，见 [`apiEndpoints.ts:3`](../../packages/services/src/providers/api/apiEndpoints.ts#L3)；响应类型见 [`clientScenes.ts`](../../packages/services/src/client-scenes/clientScenes.ts) 的 `ClientScenesResponse`） | SWR（Stale-While-Revalidate）：先展示有效缓存，后台异步刷新并按 TTL / `updated_at` 或响应体差异更新（注：该响应无 `config_version` 字段，`config_version` 仅属发布接口 mock） | 不执行远端脚本，异常时保留可用旧缓存或空列表 |
-| `cloud-content` / `marketing-touch` | 官方 NIBI 端点 | 受控拉取与去重频控 | 仅渲染受白名单约束的声明式卡片，禁止远端任意 HTML/JS 注入 |
+| 能力                                | 端点/来源                                                                                                                                                                                                                                                             | 缓存与超时策略                                                                                                                                                                | 安全红线                                                  |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `client-config`（强更门禁）         | `/api/v1/client/configs`（[`force_update.rs`](../../apps/nibi-desktop-gpui/src/force_update.rs)）                                                                                                                                                                     | `2s` 超时，失败回退 7 天落盘 LKG `force-update-lkg.json`                                                                                                                      | **无凭据/不带 JWT**；仅数字 `code == 0` 响应可信          |
+| `client-config`（常规配置）         | `/api/v1/client/configs`（对照 [`clientConfigService.ts`](../../packages/services/src/client-config/clientConfigService.ts)）                                                                                                                                         | 内存 TTL（1h，源地址变更立即失效防串源）；现有 Node `clientConfigService.ts:11` 超时 `15s`，与强更 `2s` 超时门禁解耦                                                          | **无凭据**；按 `endpointOrigin` 隔离缓存键                |
+| `client-scenes`                     | `/api/v1/client/scenes`（常量 `NIBI_CLIENT_SCENES_URL`，见 [`apiEndpoints.ts:3`](../../packages/services/src/providers/api/apiEndpoints.ts#L3)；响应类型见 [`clientScenes.ts`](../../packages/services/src/client-scenes/clientScenes.ts) 的 `ClientScenesResponse`） | SWR（Stale-While-Revalidate）：先展示有效缓存，后台异步刷新并按 TTL / `updated_at` 或响应体差异更新（注：该响应无 `config_version` 字段，`config_version` 仅属发布接口 mock） | 不执行远端脚本，异常时保留可用旧缓存或空列表              |
+| `cloud-content` / `marketing-touch` | 官方 NIBI 端点                                                                                                                                                                                                                                                        | 受控拉取与去重频控                                                                                                                                                            | 仅渲染受白名单约束的声明式卡片，禁止远端任意 HTML/JS 注入 |
 
 ## 7. `W3-08b`：纯 Rust 插件沙箱宿主（`plugin_host_rust.rs`）
 
-- **现状**：[`apps/nibi-desktop-gpui/src/plugin_runtime.rs`](../../apps/nibi-desktop-gpui/src/plugin_runtime.rs) 目前通过内嵌 `PLUGIN_EXTENSION_CHILD_SCRIPT` 启动 Node（`--permission` + `--max-old-space-size=256`）执行插件扩展，15s 激活超时；签名验真、撤销列表与付费门禁位于 [`apps/nibi-desktop-gpui/src/plugin_security.rs`](../../apps/nibi-desktop-gpui/src/plugin_security.rs)。
-- **目标设计**：新增 `plugin_host_rust.rs` 替代 Node 扩展执行宿主，保留全部既有安全与授权模型：
+- **当前状态**：[`apps/nibi-desktop-gpui/src/plugin_host_rust.rs`](../../apps/nibi-desktop-gpui/src/plugin_host_rust.rs) 已实现 `RustPluginHost`（支持 `NativeBinary`、`McpStdio`、`DeclarativeSurface`）、`RustCapabilityBroker` 与安全门禁；但 [`apps/nibi-desktop-gpui/src/plugin_runtime.rs`](../../apps/nibi-desktop-gpui/src/plugin_runtime.rs) 的 `PluginRuntimeHost::start` 仍先尝试启动 Node 组，失败时仅回写占位状态 `"rust-fallback"`。直接实例化 `RustPluginHost`、移除 `"rust-fallback"` 死状态、遗留 JS 插件无 Node 返回 `"unsupported"` 与清单 `O_NOFOLLOW` 加固待按 [`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md) §3 收口。
+- **核心设计与安全契约**（保留全部既有安全与授权模型）：
   - **父进程唯一裁决**：继续复用 [`plugin_security.rs`](../../apps/nibi-desktop-gpui/src/plugin_security.rs) 的 Ed25519 内容签名校验、`plugin-revocations.json` 与 `.sig` 成对验签撤销门禁（`REVOCATIONS_FILE` / `REVOCATIONS_SIGNATURE_FILE`，L35-36）、付费 License `plugins` 门禁，以及 [`plugin_runtime.rs`](../../apps/nibi-desktop-gpui/src/plugin_runtime.rs) 的 `plugin-grants.json` 敏感能力（`nibi.sessions.read`、`nibi.workspace.files.read`）按版本授权与撤销审计（`grants_updated`/`grants_revoked`/`capability_invoked`/`capability_denied`）。沙箱内代码输出**绝不能自证授权**。
   - **能力与配额不变**：保留 5 个能力 ID（`nibi.sessions.read`、`nibi.workspace.files.read`、`nibi.ui.view`、`nibi.settings.own`、`nibi.notifications.show`）、15s 激活超时、1 MiB 文件读取上限（`plugin_runtime.rs::EXTENSION_MAX_FILE_BYTES`，L40）、通知频控（1 分钟 1 条 / 24 小时 20 条）与 256 MiB 内存配额。
-  - **沙箱隔离**：采用受控无 Node 沙箱后端（如 WASM/受限能力运行时或隔离原生进程 + 只读插件根/受限数据目录白名单），按既有 T1/T2/T3 信任层级隔离故障域；所有无法在纯 Rust 沙箱运行的旧 Node 插件必须显式标记兼容状态并 fail-closed，不得静默绕过权限门禁。
+  - **沙箱隔离**：采用受控无 Node 沙箱后端（`NativeBinary`/`McpStdio`/`DeclarativeSurface` + 只读插件根/受限数据目录与环境变量白名单），按既有 T1/T2/T3 信任层级隔离故障域；所有无法在纯 Rust 沙箱运行的旧 Node 插件必须显式标记 `"unsupported"` 并 fail-closed，不得静默绕过权限门禁。
 
 ## 8. `W3-06 / W3-07`：多工作区标签协调、隐藏窗口降频与性能遥测
 
@@ -199,6 +206,7 @@ sequenceDiagram
 - **`ControllerProjection`**：在多窗口/多工作区 tab 间同步 tab 列表、active session 与未读计数；任务栏/Dock 未读角标严格沿用 `native_shell.rs::max_window_unread_count` 口径（**多窗口取 max，不求和**）。
 - **退出屏障与恢复**：扩展 `HostQuitBlocker` 与关停屏障覆盖多窗口、受管 worktree 创建中与远端 Source Server 清理；崩溃后依据 `logEpoch`/`seq` 与 `tasks-index.sqlite` 恢复。
 - **隐藏窗口降频**：对齐 [`packages/ui/src/styles.css`](../../packages/ui/src/styles.css) 的 `html[data-document-hidden]` 策略。当窗口隐藏/最小化/关闭到托盘时，暂停高频流式动画、非关键轮询与图形重绘；保留底层事件水位与终态通知，恢复可见时合并 flush 一帧。
+- **当前闭环边界**：[`workspace_tabs.rs`](../../apps/nibi-desktop-gpui/src/workspace_tabs.rs) 状态机已落地，但 `NibiDesktopApp::workspace_tabs` 尚带 `#[expect(dead_code)]`；标签条 UI、退出屏障、OS 角标与 `topbar.rs`/`modals.rs` 10 语种长尾 i18n 待按 [`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md) §9 收口。
 
 ### 8.2 `W3-07` 性能预算与遥测红线
 
@@ -207,13 +215,16 @@ sequenceDiagram
 
 ## 9. Phase 3 退出门禁与零 Node 验收清单
 
-| 轨道 / 门禁 | 验收标准 | 对应矩阵 |
-| --- | --- | --- |
-| `W3-08a`（纯 Rust DWF） | 无 Node、`NIBI_DWF_ENGINE_CMD` 未设置时，内置 `RustWorkflowEngine` 跑通作者/执行/repair/产物落盘；`display` 与 `adjustable_settings` 在确认窗正确渲染；显式设置 `NIBI_DWF_ENGINE_CMD` 仍可回退外部引擎 | `AC-P1-05` 收口 |
-| `W3-08b`（纯 Rust 插件宿主） | 无 Node 环境下 `plugin_host_rust.rs` 通过 5 类能力裁决、撤销/付费/包 hash/超时/内存配额与审计回归 | `AC-P1-04` 收口 |
-| `W3-08c` + `W3-02`（`nibi-rs serve`） | 无 Node 环境下 Linux x64/arm64 跑通 `serve`/`--daemon`/`status`/`stop --wait`/`restart`、兼容 manifest、崩溃预算退避与内嵌 `/remote/v4` 静态服务 | `AC-P2-04` |
-| `W3-01`（远程工作区） | SSH/WSL/Docker/Source Server 全链路透传 `workspaceIdentity` 与 `remoteSessionId`，断线重连不串目录、不丢状态 | `AC-P1-18`、`AC-P2-05` |
-| `W3-03`（手机远控 Relay V2） | 纯 Rust 二维码不含凭据；`/api/v1/remote/ws2` 分片/CRC32/ACK（<= 1 MiB）与弱网恢复通过；不另起内核，不干扰桌面 `desktop-continuous` | `AC-P2-01` |
-| `W3-04 / W3-05`（Bot & 云配置） | Bot `bot-channel-continuous` 隔离验证通过；`client-config` 2s/TTL 无凭据且按 origin 隔离；`client-scenes` SWR 生效 | `AC-P2-02`、`AC-P2-03` |
-| `W3-06 / W3-07`（多窗口与遥测） | 多窗口共享单一内核与未读取 max；隐藏窗口降频暂停动画；遥测仅 NIBI 自有端点或空，静态检查无上游端点 | `AC-P2-08`、`AC-P2-09`、`AC-P2-10` |
-| **零 Node 总声明条件** | 在完全移除 `node` 二进制的干净容器/VM 内，`nibi-desktop-gpui` + `nibi-rs` + `nibi-rs serve` 完成以上核心用例冒烟 | Phase 3 G3 |
+完整 Wave 5A–5C 数据面闭环规则、状态机图与验收场景见 [`gpui-phase3-data-plane-closure.md`](./gpui-phase3-data-plane-closure.md)。
+
+| 轨道 / 门禁                           | 验收标准                                                                                                                                                                                                                                        | 对应矩阵                           |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `W3-08a`（纯 Rust DWF）               | 无 Node、未设 `NIBI_DWF_ENGINE_CMD` / `NIBI_DWF_LEGACY_NODE_SIDECAR` 时，`dwf_sidecar.rs` 不注入外部命令，内置 `RustWorkflowEngine` 跑通作者/执行/repair/产物落盘；显式覆盖仍可回退外部引擎                                                     | `AC-P1-05` 收口                    |
+| `W3-08b`（纯 Rust 插件宿主）          | 无 Node 环境下 `PluginRuntimeHost` 直接运行 `RustPluginHost`（零 `"rust-fallback"` 死状态），遗留 JS 返回 `"unsupported"`，通过 5 类能力裁决/撤销/付费/包 hash/超时/内存配额与审计回归                                                          | `AC-P1-04` 收口                    |
+| 传输去 `curl` 与纯 Rust WS            | `apps/nibi-desktop-gpui/src` 零 `Command::new("curl")`，零新增 `Cargo.lock` crate；`reqwest`+`rustls`、`download_to_path_streaming` 与 `ws_client.rs` 通过代理/CA/重定向/掩码回环测试                                                           | 闭环规格 §4                        |
+| `W3-08c` + `W3-02`（`nibi-rs serve`） | 无 Node 环境下 Linux x64/arm64 跑通 `kernel_bridge` 真实 RPC、`ReplayLog::publish`、多进程 `--daemon` / `--daemon-worker` 崩溃预算退避、`status`/`stop --wait`/`restart` 与内嵌 Folio Desk Web UI                                               | `AC-P2-04`                         |
+| `W3-01`（远程工作区）                 | `Host` / `KernelClient` 实时切换 SSH/WSL/Docker/Source Server，全链路透传 `workspaceIdentity` 与 `remoteSessionId`，断线重连不串目录、不丢状态                                                                                                  | `AC-P1-18`、`AC-P2-05`             |
+| `W3-03`（手机远控 Relay V2）          | 纯 Rust 二维码不含凭据；`RelayWsPump` 复用同一 `Arc<KernelClient>`，`/api/v1/remote/ws2` 分片/CRC32/ACK（`<= 1 MiB`）与弱网恢复通过；不干扰桌面 `desktop-continuous`                                                                            | `AC-P2-01`                         |
+| `W3-04 / W3-05`（Bot & 云配置）       | `ReverseRouter`（`BotReverseBridge`/`TopicResourceStore`）与 `AutomationScheduler` `botDeliveryTarget` 出站投递通过（`bot-channel-continuous`、`execute_no_redirect`）；`client-config` 2s/TTL 无凭据且按 origin 隔离；`client-scenes` SWR 生效 | `AC-P2-02`、`AC-P2-03`             |
+| `W3-06 / W3-07`（多窗口与遥测）       | 标签条/退出屏障/未读取 max 实时接线；隐藏窗口降频暂停动画；10 语种长尾 i18n 与 ConPTY 冷启动测试通过；遥测仅 NIBI 自有端点或空                                                                                                                  | `AC-P2-08`、`AC-P2-09`、`AC-P2-10` |
+| **零 Node 总声明条件**                | 在完全移除 `node` 二进制的干净容器/VM 内，`nibi-desktop-gpui` + `nibi-rs` + `nibi-rs serve` 完成以上核心用例冒烟                                                                                                                                | Phase 3 G3                         |
