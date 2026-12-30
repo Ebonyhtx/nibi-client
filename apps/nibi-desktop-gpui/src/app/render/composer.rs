@@ -1019,7 +1019,7 @@ impl NibiDesktopApp {
                 .label(mode_display)
                 .tooltip(lbl_followup)
                 .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut menu, _, _| {
-                    for &(mode, label) in COLLABORATION_MODES {
+                    for (mode, label) in COLLABORATION_MODES {
                         let e_m = e_mode.clone();
                         menu = menu.item(
                             PopupMenuItem::new(label)
@@ -1033,7 +1033,7 @@ impl NibiDesktopApp {
                     }
                     if followup_controls_enabled {
                         menu = menu.separator().label(lbl_followup);
-                        for &(mode, label) in FOLLOWUP_MODES {
+                        for (mode, label) in FOLLOWUP_MODES {
                             let e_f = e_mode.clone();
                             menu = menu.item(
                                 PopupMenuItem::new(label)

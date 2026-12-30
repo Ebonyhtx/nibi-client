@@ -40,8 +40,8 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     sidebar::{
-        Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
-        SidebarMenuItem, SidebarToggleButton,
+        Sidebar, SidebarCollapsible, SidebarFooter, SidebarHeader, SidebarMenuItem,
+        SidebarToggleButton,
     },
     text::{TextView, TextViewState},
     v_flex,

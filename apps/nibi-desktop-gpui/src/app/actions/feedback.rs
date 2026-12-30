@@ -201,7 +201,7 @@ impl NibiDesktopApp {
         let cli_root = paths.cli_root();
         let storage_root = paths.storage_root().to_path_buf();
         let output_root = crate::feedback::feedback_root_dir(&config_dir).join("exports");
-        let now_ms = now_millis();
+        let now_ms = i64::try_from(now_millis()).unwrap_or(i64::MAX);
         self.feedback_center.exporting_local_bundle = true;
         self.feedback_center.error = None;
         self.feedback_center.notice = None;
