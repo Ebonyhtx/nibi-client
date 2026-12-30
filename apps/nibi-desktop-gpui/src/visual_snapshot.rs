@@ -590,240 +590,250 @@ pub fn demo_conversation_snapshot_for(session_id: &str) -> Value {
     });
     let edit_input_text = serde_json::to_string(&edit_input).unwrap_or_else(|_| "{}".to_owned());
 
-    json!({
-        "runtimeInitialization": {
-            "status": "ready",
-            "attemptId": "snap-init-1",
+    let control = json!({
+        "phase": "completedSuccess",
+        "sessionEnded": true,
+        "canStop": false,
+        "stopState": "idle",
+        "stopTargetKind": "unknown",
+        "activeWorks": [],
+        "lastError": Value::Null,
+        "apiRetry": Value::Null,
+    });
+    let availability = json!({
+        "fork": { "allowed": true },
+        "compact": { "allowed": true },
+        "switchModelConfig": { "allowed": true },
+        "setFollowupMode": { "allowed": true },
+        "queueEdit": { "allowed": true },
+        "sendQueuedNow": { "allowed": false, "reasonCode": "queue_empty" },
+        "pauseGoal": { "allowed": false, "reasonCode": "no_active_goal" },
+        "resumeGoal": { "allowed": false, "reasonCode": "no_paused_goal" },
+    });
+    let config = json!({
+        "provider": "anthropic",
+        "model": "claude-sonnet-4-5",
+        "thought": "high",
+        "thoughtLevels": ["off", "low", "medium", "high"],
+        "followupMode": "queue",
+        "mode": "build",
+        "planEnabled": false,
+    });
+    let usage = json!({
+        "contextWindow": {
+            "usedTokens": 18420,
+            "maxTokens": 200000,
+            "autoCompactThresholdTokens": 160000,
         },
-        "protocolVersion": 1,
-        "sessionId": resolved_id,
-        "logEpoch": "snapshot-epoch-1",
-        "seq": 24,
-        "revision": 9,
-        "control": {
-            "phase": "completedSuccess",
-            "sessionEnded": true,
-            "canStop": false,
-            "stopState": "idle",
-            "stopTargetKind": "unknown",
-            "activeWorks": [],
-            "lastError": Value::Null,
-            "apiRetry": Value::Null,
+        "cumulative": {
+            "inputTokens": 18420,
+            "outputTokens": 3240,
+            "cacheReadTokens": 12400,
+            "cacheWriteTokens": 2100,
         },
-        "availability": {
-            "fork": { "allowed": true },
-            "compact": { "allowed": true },
-            "switchModelConfig": { "allowed": true },
-            "setFollowupMode": { "allowed": true },
-            "queueEdit": { "allowed": true },
-            "sendQueuedNow": { "allowed": false, "reasonCode": "queue_empty" },
-            "pauseGoal": { "allowed": false, "reasonCode": "no_active_goal" },
-            "resumeGoal": { "allowed": false, "reasonCode": "no_paused_goal" },
-        },
-        "inputRouting": {
-            "mode": "startNow",
-        },
-        "meta": {
-            "title": title,
-            "titleSource": "custom",
-        },
-        "config": {
-            "provider": "anthropic",
-            "model": "claude-sonnet-4-5",
-            "thought": "high",
-            "thoughtLevels": ["off", "low", "medium", "high"],
-            "followupMode": "queue",
-            "mode": "build",
-            "planEnabled": false,
-        },
-        "modelTransition": Value::Null,
-        "usage": {
-            "contextWindow": {
-                "usedTokens": 18420,
-                "maxTokens": 200000,
-                "autoCompactThresholdTokens": 160000,
-            },
-            "cumulative": {
-                "inputTokens": 18420,
-                "outputTokens": 3240,
-                "cacheReadTokens": 12400,
-                "cacheWriteTokens": 2100,
-            },
-        },
-        "queue": {
-            "items": [],
-            "autoDrain": true,
-        },
-        "pendingInteractions": [
+    });
+    let ask_question = json!({
+        "header": "验收视口",
+        "question": "是否同时采集 1920x1080 全景与 960x1080 响应式断点？",
+        "multiSelect": false,
+        "options": [
             {
-                "interactionId": "snap-ask-1",
-                "kind": "userInput",
-                "anchorRowId": 6,
-                "createdAt": base_ts + 4500,
-                "payload": {
-                    "kind": "userInput",
-                    "prompt": "请选择视觉回归验收视口组合",
-                    "freeText": false,
-                    "toolName": "AskUserQuestion",
-                    "questions": [
-                        {
-                            "header": "验收视口",
-                            "question": "是否同时采集 1920x1080 全景与 960x1080 响应式断点？",
-                            "multiSelect": false,
-                            "options": [
-                                {
-                                    "value": "full",
-                                    "label": "采集 26 张全量矩阵（4 主题 + 960px 响应式）",
-                                    "description": "覆盖全部 Folio Desk 主题与窄屏布局",
-                                },
-                                {
-                                    "value": "light-dark",
-                                    "label": "仅采集浅色与深色基线",
-                                    "description": "快速冒烟检查",
-                                },
-                            ],
-                        },
-                    ],
-                },
+                "value": "full",
+                "label": "采集 26 张全量矩阵（4 主题 + 960px 响应式）",
+                "description": "覆盖全部 Folio Desk 主题与窄屏布局",
+            },
+            {
+                "value": "light-dark",
+                "label": "仅采集浅色与深色基线",
+                "description": "快速冒烟检查",
             },
         ],
-        "pendingCommands": [],
-        "backgroundWorks": [],
-        "goal": Value::Null,
-        "plan": Value::Null,
-        "workspaceHookAdmission": Value::Null,
-        "rows": {
-            "totalCount": 6,
-            "firstRowId": 1,
-            "window": [
-                {
-                    "rowId": 1,
-                    "turnId": turn_id,
-                    "entityId": "snap-turn-header-1",
-                    "productTurnId": turn_id,
-                    "visibility": "visible",
-                    "createdAt": base_ts,
-                    "createdAtSeq": 1,
-                    "kind": "turnHeader",
-                    "origin": "userInput",
-                    "executionKind": "agent",
-                    "state": "completedSuccess",
-                    "startedAt": base_ts,
-                    "endedAt": base_ts + 4200,
-                    "activeMs": 3120,
-                    "outputTokens": 3240,
-                    "fileChanges": {
-                        "version": 1,
-                        "additions": 5,
-                        "deletions": 3,
-                        "files": 1,
-                        "state": "active",
-                    },
-                },
-                {
-                    "rowId": 2,
-                    "turnId": turn_id,
-                    "entityId": "snap-user-1",
-                    "productTurnId": turn_id,
-                    "visibility": "visible",
-                    "createdAt": base_ts + 100,
-                    "createdAtSeq": 2,
-                    "kind": "userInput",
-                    "origin": "realUser",
-                    "text": "请验证纯 Rust WebView2 回环 RPC 桥、Shiki 代码块、内联 Diff 与 KaTeX 数学公式渲染。",
-                },
-                {
-                    "rowId": 3,
-                    "turnId": turn_id,
-                    "entityId": "snap-reasoning-1",
-                    "productTurnId": turn_id,
-                    "visibility": "visible",
-                    "createdAt": base_ts + 400,
-                    "createdAtSeq": 6,
-                    "kind": "reasoning",
-                    "assistantResponseId": "resp-snap-1",
-                    "state": "complete",
-                    "durationMs": 2600,
-                    "text": "核对回环 WebSocket 32 字节 CSPRNG token 常量时间校验与 `Emulation.setDeviceMetricsOverride` 精确视口截图管线。",
-                },
-                {
-                    "rowId": 4,
-                    "turnId": turn_id,
-                    "entityId": "snap-tool-edit-1",
-                    "productTurnId": turn_id,
-                    "visibility": "visible",
-                    "createdAt": base_ts + 1500,
-                    "createdAtSeq": 12,
-                    "kind": "toolCall",
-                    "assistantResponseId": "resp-snap-1",
-                    "toolCallId": "snap-tool-edit-1",
-                    "toolName": "Edit",
-                    "status": "success",
-                    "inputText": edit_input_text,
-                    "input": edit_input,
-                    "output": {
-                        "text": "Updated src/rpc_bridge.rs (+5 / -3)",
-                        "display": {
-                            "kind": "file_diff",
-                            "filePath": "src/rpc_bridge.rs",
-                            "additions": 5,
-                            "deletions": 3,
-                            "structuredPatch": [
-                                {
-                                    "oldStart": 1,
-                                    "oldLines": 3,
-                                    "newStart": 1,
-                                    "newLines": 5,
-                                    "lines": [
-                                        "-pub fn bind_rpc() -> u16 {",
-                                        "-    8080",
-                                        "-}",
-                                        "+pub fn bind_rpc() -> Result<u16, String> {",
-                                        "+    let listener = std::net::TcpListener::bind(\"127.0.0.1:0\")",
-                                        "+        .map_err(|e| e.to_string())?;",
-                                        "+    Ok(listener.local_addr().map_err(|e| e.to_string())?.port())",
-                                        "+}",
-                                    ],
-                                },
-                            ],
-                        },
-                    },
-                    "startedAt": base_ts + 1500,
-                    "endedAt": base_ts + 1880,
-                },
-                {
-                    "rowId": 5,
-                    "turnId": turn_id,
-                    "entityId": "snap-subagent-1",
-                    "productTurnId": turn_id,
-                    "visibility": "visible",
-                    "createdAt": base_ts + 2200,
-                    "createdAtSeq": 18,
-                    "kind": "subagent",
-                    "subagentType": "visual-audit",
-                    "status": "success",
-                    "summaryText": "四套宣纸主题、Newsreader + Noto Serif SC、Shiki 与 KaTeX 渲染验证通过。",
-                    "childSessionId": DEMO_SESSION_PINNED_ID,
-                    "startedAt": base_ts + 2200,
-                    "endedAt": base_ts + 3000,
-                },
-                {
-                    "rowId": 6,
-                    "turnId": turn_id,
-                    "entityId": "snap-assistant-1",
-                    "productTurnId": turn_id,
-                    "visibility": "visible",
-                    "createdAt": base_ts + 3200,
-                    "createdAtSeq": 24,
-                    "kind": "assistantText",
-                    "assistantResponseId": "resp-snap-1",
-                    "model": "claude-sonnet-4-5",
-                    "state": "complete",
-                    "text": "已完成回环 WebSocket RPC 桥与静态资产嵌入，对比度按 WCAG 相对亮度公式校验：\n\n$$L = 0.2126 R + 0.7152 G + 0.0722 B, \\quad C = \\frac{L_1 + 0.05}{L_2 + 0.05} \\ge 4.5$$\n\n```rust\nlet bridge = RpcBridge::start(config)?;\nprintln!(\"wsUrl = {}\", bridge.ws_url());\n```",
-                },
+    });
+    let pending_interactions = json!([
+        {
+            "interactionId": "snap-ask-1",
+            "kind": "userInput",
+            "anchorRowId": 6,
+            "createdAt": base_ts + 4500,
+            "payload": {
+                "kind": "userInput",
+                "prompt": "请选择视觉回归验收视口组合",
+                "freeText": false,
+                "toolName": "AskUserQuestion",
+                "questions": [ask_question],
+            },
+        },
+    ]);
+
+    let row_turn_header = json!({
+        "rowId": 1,
+        "turnId": turn_id,
+        "entityId": "snap-turn-header-1",
+        "productTurnId": turn_id,
+        "visibility": "visible",
+        "createdAt": base_ts,
+        "createdAtSeq": 1,
+        "kind": "turnHeader",
+        "origin": "userInput",
+        "executionKind": "agent",
+        "state": "completedSuccess",
+        "startedAt": base_ts,
+        "endedAt": base_ts + 4200,
+        "activeMs": 3120,
+        "outputTokens": 3240,
+        "fileChanges": {
+            "version": 1,
+            "additions": 5,
+            "deletions": 3,
+            "files": 1,
+            "state": "active",
+        },
+    });
+    let row_user = json!({
+        "rowId": 2,
+        "turnId": turn_id,
+        "entityId": "snap-user-1",
+        "productTurnId": turn_id,
+        "visibility": "visible",
+        "createdAt": base_ts + 100,
+        "createdAtSeq": 2,
+        "kind": "userInput",
+        "origin": "realUser",
+        "text": "请验证纯 Rust WebView2 回环 RPC 桥、Shiki 代码块、内联 Diff 与 KaTeX 数学公式渲染。",
+    });
+    let row_reasoning = json!({
+        "rowId": 3,
+        "turnId": turn_id,
+        "entityId": "snap-reasoning-1",
+        "productTurnId": turn_id,
+        "visibility": "visible",
+        "createdAt": base_ts + 400,
+        "createdAtSeq": 6,
+        "kind": "reasoning",
+        "assistantResponseId": "resp-snap-1",
+        "state": "complete",
+        "durationMs": 2600,
+        "text": "核对回环 WebSocket 32 字节 CSPRNG token 常量时间校验与 `Emulation.setDeviceMetricsOverride` 精确视口截图管线。",
+    });
+    let edit_patch = json!([
+        {
+            "oldStart": 1,
+            "oldLines": 3,
+            "newStart": 1,
+            "newLines": 5,
+            "lines": [
+                "-pub fn bind_rpc() -> u16 {",
+                "-    8080",
+                "-}",
+                "+pub fn bind_rpc() -> Result<u16, String> {",
+                "+    let listener = std::net::TcpListener::bind(\"127.0.0.1:0\")",
+                "+        .map_err(|e| e.to_string())?;",
+                "+    Ok(listener.local_addr().map_err(|e| e.to_string())?.port())",
+                "+}",
             ],
         },
-    })
+    ]);
+    let edit_output = json!({
+        "text": "Updated src/rpc_bridge.rs (+5 / -3)",
+        "display": {
+            "kind": "file_diff",
+            "filePath": "src/rpc_bridge.rs",
+            "additions": 5,
+            "deletions": 3,
+            "structuredPatch": edit_patch,
+        },
+    });
+    let row_edit = json!({
+        "rowId": 4,
+        "turnId": turn_id,
+        "entityId": "snap-tool-edit-1",
+        "productTurnId": turn_id,
+        "visibility": "visible",
+        "createdAt": base_ts + 1500,
+        "createdAtSeq": 12,
+        "kind": "toolCall",
+        "assistantResponseId": "resp-snap-1",
+        "toolCallId": "snap-tool-edit-1",
+        "toolName": "Edit",
+        "status": "success",
+        "inputText": edit_input_text,
+        "input": edit_input,
+        "output": edit_output,
+        "startedAt": base_ts + 1500,
+        "endedAt": base_ts + 1880,
+    });
+    let row_subagent = json!({
+        "rowId": 5,
+        "turnId": turn_id,
+        "entityId": "snap-subagent-1",
+        "productTurnId": turn_id,
+        "visibility": "visible",
+        "createdAt": base_ts + 2200,
+        "createdAtSeq": 18,
+        "kind": "subagent",
+        "subagentType": "visual-audit",
+        "status": "success",
+        "summaryText": "四套宣纸主题、Newsreader + Noto Serif SC、Shiki 与 KaTeX 渲染验证通过。",
+        "childSessionId": DEMO_SESSION_PINNED_ID,
+        "startedAt": base_ts + 2200,
+        "endedAt": base_ts + 3000,
+    });
+    let row_assistant = json!({
+        "rowId": 6,
+        "turnId": turn_id,
+        "entityId": "snap-assistant-1",
+        "productTurnId": turn_id,
+        "visibility": "visible",
+        "createdAt": base_ts + 3200,
+        "createdAtSeq": 24,
+        "kind": "assistantText",
+        "assistantResponseId": "resp-snap-1",
+        "model": "claude-sonnet-4-5",
+        "state": "complete",
+        "text": "已完成回环 WebSocket RPC 桥与静态资产嵌入，对比度按 WCAG 相对亮度公式校验：\n\n$$L = 0.2126 R + 0.7152 G + 0.0722 B, \\quad C = \\frac{L_1 + 0.05}{L_2 + 0.05} \\ge 4.5$$\n\n```rust\nlet bridge = RpcBridge::start(config)?;\nprintln!(\"wsUrl = {}\", bridge.ws_url());\n```",
+    });
+    let rows = json!({
+        "totalCount": 6,
+        "firstRowId": 1,
+        "window": [
+            row_turn_header,
+            row_user,
+            row_reasoning,
+            row_edit,
+            row_subagent,
+            row_assistant,
+        ],
+    });
+
+    let mut root = serde_json::Map::new();
+    root.insert(
+        "runtimeInitialization".to_owned(),
+        json!({ "status": "ready", "attemptId": "snap-init-1" }),
+    );
+    root.insert("protocolVersion".to_owned(), json!(1));
+    root.insert("sessionId".to_owned(), json!(resolved_id));
+    root.insert("logEpoch".to_owned(), json!("snapshot-epoch-1"));
+    root.insert("seq".to_owned(), json!(24));
+    root.insert("revision".to_owned(), json!(9));
+    root.insert("control".to_owned(), control);
+    root.insert("availability".to_owned(), availability);
+    root.insert("inputRouting".to_owned(), json!({ "mode": "startNow" }));
+    root.insert(
+        "meta".to_owned(),
+        json!({ "title": title, "titleSource": "custom" }),
+    );
+    root.insert("config".to_owned(), config);
+    root.insert("modelTransition".to_owned(), Value::Null);
+    root.insert("usage".to_owned(), usage);
+    root.insert("queue".to_owned(), json!({ "items": [], "autoDrain": true }));
+    root.insert("pendingInteractions".to_owned(), pending_interactions);
+    root.insert("pendingCommands".to_owned(), json!([]));
+    root.insert("backgroundWorks".to_owned(), json!([]));
+    root.insert("goal".to_owned(), Value::Null);
+    root.insert("plan".to_owned(), Value::Null);
+    root.insert("workspaceHookAdmission".to_owned(), Value::Null);
+    root.insert("rows".to_owned(), rows);
+    Value::Object(root)
 }
 
 #[cfg(test)]
