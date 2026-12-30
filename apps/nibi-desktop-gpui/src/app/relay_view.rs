@@ -19,7 +19,7 @@ use crate::relay_v2::{
     RelayConnectionState, RelayLinkSemantics, RelayPairingSession, RelayPumpHandle,
     RelayReconnectPolicy, ReplayCursor, build_byo_pairing_qr_url, byo_relay_web_origin,
 };
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::{Sizable as _, StyledExt as _};
 
 /// ISO/IEC 18004 标准 4 模块静区宽度。
 pub(in crate::app) const QR_QUIET_ZONE_MODULES: usize = 4;
