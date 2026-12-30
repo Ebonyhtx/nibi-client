@@ -2109,7 +2109,7 @@ fn dispatch_agent_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             {
                 return Ok(res);
             }
-            Ok(json!({ "servers": [] }))
+            Ok(json!({ "statuses": {} }))
         }
         "listSavedWorkflows" => {
             if let Some(k) = &kernel
@@ -2119,12 +2119,57 @@ fn dispatch_agent_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             }
             Ok(json!({ "workflows": [] }))
         }
+        "listPlugins"
+        | "getPluginsOverview"
+        | "getPluginsBootstrap"
+        | "getPluginsAudit"
+        | "addPluginMarketplace"
+        | "removePluginMarketplace"
+        | "updatePluginMarketplace" => dispatch_plugins_service(ctx, method),
+        "conversationWorkflowRunsV4" | "listSavedWorkflowRuns" => Ok(json!({ "runs": [] })),
+        "conversationPlansV4" => Ok(json!({
+            "plans": [],
+            "atSeq": 0,
+            "atLogEpoch": "snapshot-epoch-1",
+        })),
+        "conversationFileChangesV4" => Ok(json!({
+            "files": 0,
+            "additions": 0,
+            "deletions": 0,
+            "state": "active",
+            "items": [],
+        })),
+        "conversationWorkflowRunEventsV4" => Ok(json!({ "events": [], "hasMore": false })),
+        "conversationWorkflowRunArtifactsV4" => Ok(json!({ "artifacts": [] })),
+        "conversationWorkflowRunArtifactDataV4" => Ok(json!({ "items": [], "hasMore": false })),
+        "conversationWorkflowRunWorkspaceV4" => Ok(json!({ "nodes": [] })),
+        "queryConversationCommandsV4" => Ok(json!({ "results": [] })),
+        "reconcileSessionsIndexV4" => Ok(json!({ "sessions": [] })),
+        "listPluginUiSurfaces" => Ok(json!({ "surfaces": [] })),
+        "findSavedWorkflowForRun" => Ok(json!({})),
+        "getPluginReferenceCatalog" => Ok(json!({ "plugins": [] })),
+        "getSkillReferenceCatalog" => Ok(json!({ "skills": [] })),
+        "listSessionSubagents" => Ok(json!({ "subagents": [] })),
+        "releaseSessionsUnderDirectory" => Ok(json!({ "released": [], "busy": [] })),
+        "getAppUsageStats" => dispatch_usage_stats_service(ctx, method),
+        "getTaskTokenUsage" => Ok(json!({
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+        })),
+        "getWorkspaceRuntimeIdentity" => Ok(json!({
+            "workspacePath": ws.to_string_lossy(),
+            "runtimeId": "local-rust-host",
+        })),
+        "supportsConversationQuoteComment" | "supportsWorktreeCwd" => Ok(json!(false)),
         "listAutomations"
         | "listAllAutomations"
         | "listAutomationRuns"
         | "readSessionMessages"
         | "readSessionEvents"
-        | "listLocalRuntimeChildProcesses" => Ok(json!([])),
+        | "listLocalRuntimeChildProcesses"
+        | "collectLocalRuntimeChildProcesses" => Ok(json!([])),
         "supportsSessionData" => Ok(json!(true)),
         _ => Ok(Value::Null),
     }
