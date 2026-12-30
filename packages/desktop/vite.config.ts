@@ -70,6 +70,13 @@ export default defineConfig(({ mode }) => {
     ""
   ).trim();
   const hoistedD3Path = resolve(import.meta.dirname, "../../node_modules/d3-path/src/index.js");
+  const hoistedReglPath = [
+    resolve(import.meta.dirname, "../../node_modules/regl/dist/regl.js"),
+    resolve(import.meta.dirname, "../../node_modules/regl/dist/regl.min.js"),
+    resolve(import.meta.dirname, "../../node_modules/regl/regl.js"),
+    resolve(import.meta.dirname, "../ui/node_modules/regl/dist/regl.js"),
+    resolve(import.meta.dirname, "../ui/node_modules/regl/regl.js"),
+  ].find((candidate) => existsSync(candidate));
 
   return {
     root: "src/renderer",
@@ -79,6 +86,7 @@ export default defineConfig(({ mode }) => {
         "@": resolve(import.meta.dirname, "../ui/src"),
         ...desktopRendererDependencyAliases,
         ...(existsSync(hoistedD3Path) ? { "d3-path": hoistedD3Path } : {}),
+        ...(hoistedReglPath ? { regl: hoistedReglPath } : {}),
       },
       dedupe: ["react", "react-dom", "lucide-react"],
     },
