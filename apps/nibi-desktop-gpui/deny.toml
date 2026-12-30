@@ -9,10 +9,8 @@ all-features = true
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 ignore = [
-  # 以下均为“unmaintained”公告，不是可利用漏洞，由 Linux xdg-portal (`rfd`/`ashpd`/`zbus`) 间接引入：
-  "RUSTSEC-2026-0370",
-  "RUSTSEC-2026-0371",
-  "RUSTSEC-2026-0372",
+  # 均为“unmaintained”公告，不是可利用漏洞，由 `pdf-extract -> lopdf -> ttf-parser 0.25.1` 间接引入（暂无上游替代）：
+  { id = "RUSTSEC-2026-0192", reason = "Transitive unmaintained ttf-parser 0.25.1 via pdf-extract -> lopdf; no upstream fix available" },
 ]
 
 [licenses]
