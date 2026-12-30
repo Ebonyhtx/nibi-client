@@ -2999,7 +2999,12 @@ fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str
         })),
         ("settings-sync", "readUserAgentsFile") => {
             let path = crate::paths::ShellPaths::resolve()
-                .map(|p| p.config_dir().join("AGENTS.md").to_string_lossy().into_owned())
+                .map(|p| {
+                    p.config_dir()
+                        .join("AGENTS.md")
+                        .to_string_lossy()
+                        .into_owned()
+                })
                 .unwrap_or_default();
             Ok(json!({
                 "path": path,
