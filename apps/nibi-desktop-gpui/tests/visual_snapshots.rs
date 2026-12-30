@@ -200,8 +200,12 @@ mod windows_snapshots {
                 let out_dir = out_dir_for_app.clone();
                 log_stage("spawn_capture_task");
                 cx.spawn(async move |cx| {
-                    let outcome = capture_all_snapshots(&out_dir, cx).await;
+                    let mut active_window: Option<ActiveSnapshotWindow> = None;
+                    let outcome = capture_all_snapshots(&out_dir, &mut active_window, cx).await;
                     *slot.lock().unwrap_or_else(|err| err.into_inner()) = Some(outcome);
+                    if let Some((_, _, handle, entity)) = active_window.take() {
+                        close_snapshot_window(handle, entity, cx).await;
+                    }
                     log_stage("quit");
                     cx.update(|cx| cx.quit());
                 })
@@ -223,21 +227,22 @@ mod windows_snapshots {
         Ok(outcome)
     }
 
+    type ActiveSnapshotWindow = (u32, u32, AnyWindowHandle, Entity<NibiDesktopApp>);
+
     async fn capture_all_snapshots(
         output_dir: &Path,
+        active_window: &mut Option<ActiveSnapshotWindow>,
         cx: &mut AsyncApp,
     ) -> Result<Vec<CaptureReport>, String> {
         let mut reports = Vec::with_capacity(ALL_VISUAL_SNAPSHOTS.len());
-        let mut active_window: Option<(u32, u32, AnyWindowHandle, Entity<NibiDesktopApp>)> = None;
 
         for spec in ALL_VISUAL_SNAPSHOTS {
             let needs_new_window = active_window
                 .as_ref()
                 .is_none_or(|(w, h, _, _)| *w != spec.width_px || *h != spec.height_px);
             if needs_new_window {
-                if let Some((_, _, old_handle, old_entity)) = active_window.take() {
-                    close_snapshot_window(old_handle, old_entity, cx).await;
-                }
+                // 先开新窗口再关旧窗口，确保 Windows 上 GPUI 窗口数始终 >= 1，
+                // 避免窗口归零触发自动 PostQuitMessage 提前退出应用循环。
                 let (handle, entity) = open_snapshot_window(spec.width_px, spec.height_px, cx)
                     .await
                     .map_err(|error| {
@@ -246,10 +251,14 @@ mod windows_snapshots {
                             spec.width_px, spec.height_px, spec.file_name
                         )
                     })?;
-                active_window = Some((spec.width_px, spec.height_px, handle, entity));
+                if let Some((_, _, old_handle, old_entity)) =
+                    active_window.replace((spec.width_px, spec.height_px, handle, entity))
+                {
+                    close_snapshot_window(old_handle, old_entity, cx).await;
+                }
             }
 
-            let Some((_, _, handle, ref entity)) = active_window else {
+            let Some((_, _, handle, ref entity)) = *active_window else {
                 return Err("snapshot window unexpectedly missing".to_owned());
             };
             let report = capture_single_snapshot(output_dir, spec, handle, entity, cx).await?;
@@ -265,10 +274,6 @@ mod windows_snapshots {
                 report.capture_path
             );
             reports.push(report);
-        }
-
-        if let Some((_, _, handle, entity)) = active_window.take() {
-            close_snapshot_window(handle, entity, cx).await;
         }
 
         if reports.len() != ALL_VISUAL_SNAPSHOTS.len() {
