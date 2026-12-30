@@ -2789,7 +2789,7 @@ fn dispatch_plugins_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                         .collect()
                 })
                 .unwrap_or_default();
-            Ok(json!({ "entries": items }))
+            Ok(json!({ "events": items, "entries": items }))
         }
         "getPluginReferenceCatalog" => Ok(json!({ "plugins": [] })),
         _ => Ok(json!({ "ok": true })),
@@ -3037,6 +3037,29 @@ fn dispatch_oauth_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
 fn dispatch_remote_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     match method {
         "readDirectory" => Ok(json!({ "hosts": [], "entries": [] })),
+        "getSnapshot"
+        | "connectProfile"
+        | "confirmIdentityChange"
+        | "disconnectSource"
+        | "stopSource"
+        | "restartSource"
+        | "updateSource"
+        | "renameSource"
+        | "renameProfile"
+        | "updateProfile"
+        | "setPreferredProfile"
+        | "removeProfile"
+        | "removeSourceServer" => Ok(json!({
+            "generation": 1,
+            "profiles": [],
+            "servers": [],
+            "workspaceHistory": [],
+            "states": [],
+            "failedPathCount": 0,
+            "abandonedPathCount": 0,
+            "migrationCounts": [],
+        })),
+        "getSourceRunningTasks" => Ok(json!({ "available": false, "tasks": [] })),
         "list" | "listServers" | "listProfiles" | "readCache" => Ok(json!([])),
         "getRecentOperationLogs" => Ok(json!([])),
         _ => Ok(json!({ "ok": true })),
@@ -3107,6 +3130,7 @@ fn handle_start_byo_relay(ctx: &RpcContext<'_>) -> RpcResult {
         "tokenKind": "window-pairing",
         "expiresAt": expires_at,
         "qrUrl": qr_url,
+        "pairingQrUrl": qr_url,
         "connectUrl": qr_url,
         "relayUrl": normalized_relay,
         "workspacePath": ws_path,
@@ -3135,6 +3159,7 @@ fn serialize_relay_status(state: &ByoRelayRuntimeState) -> Value {
         "windowControlSessionId": state.session_id,
         "relayUrl": state.relay_url,
         "qrUrl": state.qr_url,
+        "pairingQrUrl": state.qr_url,
         "connectUrl": state.connect_url,
         "workspacePath": state.workspace_path,
         "expiresAt": state.expires_at,
