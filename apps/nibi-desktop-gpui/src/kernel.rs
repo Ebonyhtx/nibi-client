@@ -2615,6 +2615,7 @@ pub(crate) fn run_provider_cli(args: &[&str], stdin_line: Option<&str>) -> Resul
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn start_login_process() -> Result<LoginProcess, String> {
     let binary = find_kernel_binary();
     let mut command = Command::new(&binary);
@@ -2759,6 +2760,7 @@ pub(crate) fn start_login_process() -> Result<LoginProcess, String> {
     })
 }
 
+#[allow(dead_code)]
 pub(crate) fn logout_nibi_cli() -> Result<String, String> {
     let binary = find_kernel_binary();
     let mut command = Command::new(&binary);

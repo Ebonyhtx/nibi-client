@@ -111,7 +111,7 @@ fn load_credential_from(
 
 /// 数据根迁移暂存区的凭据校验结果；不含明文或密文内容。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CredentialVerification {
+pub struct CredentialVerification {
     pub credentials_present: bool,
     pub v1_value_count: usize,
     pub v2_value_count: usize,

@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use ring::constant_time::verify_slices_are_equal;
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
@@ -724,7 +723,16 @@ fn validate_token_constant_time(expected: &str, provided: Option<&str>) -> bool 
     let Some(provided) = provided else {
         return false;
     };
-    verify_slices_are_equal(expected.as_bytes(), provided.as_bytes()).is_ok()
+    let a = expected.as_bytes();
+    let b = provided.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a
+        .iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (&x, &y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
 }
 
 fn compute_ws_accept_key(client_key: &str) -> String {

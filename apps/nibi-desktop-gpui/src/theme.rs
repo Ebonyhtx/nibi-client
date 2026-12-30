@@ -89,18 +89,18 @@ pub fn cjk_fallback_serif() -> &'static [&'static str] {
     CJK_SERIF_FALLBACKS
 }
 
-pub(crate) fn platform_fallback_sans() -> &'static str {
+pub fn platform_fallback_sans() -> &'static str {
     CJK_SANS_FALLBACKS
         .first()
         .copied()
         .unwrap_or(".SystemUIFont")
 }
 
-pub(crate) fn platform_fallback_serif() -> &'static str {
+pub fn platform_fallback_serif() -> &'static str {
     CJK_SERIF_FALLBACKS.first().copied().unwrap_or("Georgia")
 }
 
-pub(crate) fn platform_fallback_mono() -> &'static str {
+pub fn platform_fallback_mono() -> &'static str {
     if cfg!(target_os = "windows") {
         "Cascadia Mono"
     } else if cfg!(target_os = "macos") {

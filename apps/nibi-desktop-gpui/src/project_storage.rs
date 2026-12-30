@@ -1390,14 +1390,14 @@ pub(crate) fn archive_inactive(
 // ── 受管 worktree 任务行（W1-08，对齐 Node project-storage/project-repository.ts）──
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ProjectDirectories {
+pub struct ProjectDirectories {
     pub workspace_path: String,
     pub project_id: Option<String>,
     pub additional_directories: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ManagedWorktreeTaskRef {
+pub struct ManagedWorktreeTaskRef {
     pub task_id: String,
     pub workspace_path: String,
     pub workspace_identity: Option<String>,
@@ -1407,19 +1407,19 @@ pub(crate) struct ManagedWorktreeTaskRef {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReleaseReservedTaskOutcome {
+pub enum ReleaseReservedTaskOutcome {
     Released,
     Absent,
     Kept,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ManagedWorktreeReservation<'a> {
+pub struct ManagedWorktreeReservation<'a> {
     pub repo_root: &'a str,
     pub worktree_root: &'a str,
 }
 
-pub(crate) struct ReserveCreatedTaskInput<'a> {
+pub struct ReserveCreatedTaskInput<'a> {
     pub task: &'a TaskRef,
     pub project_id: Option<&'a str>,
     pub additional_directories: Option<&'a [String]>,
