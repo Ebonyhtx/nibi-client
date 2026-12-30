@@ -698,8 +698,17 @@ impl NibiDesktopApp {
             })
             // 拖拽留白区（自动继承 TitleBar 的 WindowControlArea::Drag）
             .child(div().flex_1().min_w(px(8.)))
-            // 右侧：分段式检查器图标胶囊
-            .when_some(inspector_capsule, |this, capsule| this.child(capsule))
+            // 右侧：分段式检查器图标胶囊 + 微分隔线
+            .when_some(inspector_capsule, |this, capsule| {
+                this.child(capsule).child(
+                    div()
+                        .w(px(1.))
+                        .h(px(14.))
+                        .mx(px(2.))
+                        .flex_shrink_0()
+                        .bg(rgb(palette.border)),
+                )
+            })
             // 会话分享 / 会话操作 / 工作台 / 更新胶囊
             .when(state.show_session_actions && is_wide, |this| {
                 this.child(

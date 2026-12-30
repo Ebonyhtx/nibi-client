@@ -167,7 +167,32 @@ pub fn parent_directory(dir: &Path, root: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 pub fn relative_label(path: &Path, root: &Path) -> String {
+    if let Ok(relative) = path.strip_prefix(root) {
+        return if relative.as_os_str().is_empty() {
+            ".".to_owned()
+        } else {
+            relative.to_string_lossy().replace('\\', "/")
+        };
+    }
+    let path_plain = strip_verbatim_prefix(path);
+    let root_plain = strip_verbatim_prefix(root);
+    if let Ok(relative) = path_plain.strip_prefix(&root_plain) {
+        return if relative.as_os_str().is_empty() {
+            ".".to_owned()
+        } else {
+            relative.to_string_lossy().replace('\\', "/")
+        };
+    }
     let root_canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let path_canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     match path_canon.strip_prefix(&root_canon) {
@@ -2228,6 +2253,15 @@ mod tests {
             super::FileIconKind::Rust
         );
         assert_eq!(demo_preview.text_content(), Some("fn main() {}\n"));
+        let virtual_nested = root
+            .join("apps")
+            .join("nibi-desktop-gpui")
+            .join("src")
+            .join("theme.rs");
+        assert_eq!(
+            super::relative_label(&virtual_nested, &root),
+            "apps/nibi-desktop-gpui/src/theme.rs"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

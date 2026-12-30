@@ -486,6 +486,10 @@ pub(crate) fn demo_conversation_diff_snapshot() -> Value {
             }
         },
         "config": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "thought": "high",
+            "thoughtLevels": ["minimal", "medium", "high"],
             "mode": "build",
             "planEnabled": false,
             "followupMode": "queue",
@@ -648,6 +652,10 @@ pub(crate) fn demo_conversation_working_snapshot() -> Value {
             }
         },
         "config": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "thought": "high",
+            "thoughtLevels": ["minimal", "medium", "high"],
             "mode": "build",
             "planEnabled": false,
             "followupMode": "queue",
@@ -825,6 +833,18 @@ mod tests {
         )));
         assert_eq!(state.pending_interactions.len(), 1);
         assert_eq!(state.queued_items().len(), 1);
+        assert_eq!(
+            state.model_selection(),
+            Some((
+                "anthropic".to_owned(),
+                "claude-sonnet-4-5".to_owned(),
+                "high".to_owned(),
+            ))
+        );
+        assert_eq!(
+            state.thought_levels(),
+            vec!["minimal".to_owned(), "medium".to_owned(), "high".to_owned()]
+        );
         assert!(!state.is_reasoning_expanded(DEMO_REASONING_COLLAPSED_ID));
         assert!(state.is_reasoning_expanded(DEMO_REASONING_EXPANDED_ID));
         assert!(state.is_tool_expanded(DEMO_TOOL_EDIT_DIFF_ID, true));
@@ -835,6 +855,14 @@ mod tests {
         let mut state = ConversationState::default();
         state.apply_snapshot(&demo_conversation_working_snapshot());
         assert_eq!(state.phase, "running");
+        assert_eq!(
+            state.model_selection(),
+            Some((
+                "anthropic".to_owned(),
+                "claude-sonnet-4-5".to_owned(),
+                "high".to_owned(),
+            ))
+        );
         assert!(
             state
                 .background_works()

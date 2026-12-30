@@ -257,6 +257,7 @@ impl NibiDesktopApp {
                         .id("settings-section-scroll")
                         .w_full()
                         .min_w_0()
+                        .pb_3()
                         .gap_3()
                         .child(self.render_settings_section(palette, window, cx)),
                 );
@@ -276,6 +277,7 @@ impl NibiDesktopApp {
                             .max_h(px(560.))
                             .overflow_y_scroll()
                             .pr_1()
+                            .pb_3()
                             .gap_3()
                             .child(self.render_settings_section(palette, window, cx)),
                     ),
@@ -302,6 +304,7 @@ impl NibiDesktopApp {
             .max_h(px(560.))
             .overflow_y_scroll()
             .p_2()
+            .pb_3()
             .rounded(px(12.))
             .bg(rgb(palette.surface))
             .border_1()
@@ -310,7 +313,7 @@ impl NibiDesktopApp {
         for group in SettingsSectionGroup::ALL {
             let mut group_box = v_flex().gap(px(2.)).child(
                 div()
-                    .px_2()
+                    .px_2p5()
                     .pb(px(2.))
                     .text_size(ui_px(10.))
                     .font_semibold()
@@ -321,35 +324,46 @@ impl NibiDesktopApp {
                 let active = self.settings_section == section;
                 let button_id = format!("settings-nav-{}", section.id());
                 let label = section.title(locale);
-                let button = if active {
-                    Button::new(button_id)
-                        .secondary()
-                        .compact()
-                        .small()
-                        .w_full()
-                        .justify_start()
-                        .rounded(px(6.))
-                        .bg(rgb(palette.selected))
-                        .border_1()
-                        .border_color(rgb(palette.border_strong))
-                        .text_color(rgb(palette.ink))
-                        .font_semibold()
-                        .label(label)
-                } else {
-                    Button::new(button_id)
-                        .ghost()
-                        .compact()
-                        .small()
-                        .w_full()
-                        .justify_start()
-                        .rounded(px(6.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .label(label)
-                };
-                group_box =
-                    group_box.child(button.on_click(cx.listener(move |this, _, window, cx| {
+                let item = h_flex()
+                    .id(button_id)
+                    .role(Role::Tab)
+                    .aria_label(label)
+                    .w_full()
+                    .items_center()
+                    .justify_start()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(ui_px(12.))
+                    .when(active, |this| {
+                        this.bg(rgb(palette.selected))
+                            .border_1()
+                            .border_color(rgb(palette.border_strong))
+                            .text_color(rgb(palette.ink))
+                            .font_semibold()
+                    })
+                    .when(!active, |this| {
+                        this.border_1()
+                            .border_color(rgba(0x00000000))
+                            .text_color(rgb(palette.ink_subtle))
+                            .hover(move |style| {
+                                style.bg(rgb(palette.hover)).text_color(rgb(palette.ink))
+                            })
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.set_settings_section(section, window, cx);
-                    })));
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label),
+                    );
+                group_box = group_box.child(item);
             }
             nav = nav.child(group_box);
         }
@@ -1492,8 +1506,8 @@ impl NibiDesktopApp {
     }
 
     /// 五卡宣纸主题画廊（跟随系统 + 四套宣纸纸墨卡）：
-    /// 内置衬线标题微缩预览、真实侧栏/纸面/卡片/强调色骨架与选中态 `focus_ring` 描边。
-    fn render_theme_gallery(&self, palette: &theme::Palette) -> AnyElement {
+    /// 采用严格等宽网格（宽屏 3 列 / 窄屏 2 列），内置衬线标题微缩预览、真实侧栏/纸面/卡片/强调色骨架与选中态 `focus_ring` 描边。
+    fn render_theme_gallery(&self, palette: &theme::Palette, is_narrow: bool) -> AnyElement {
         let locale = self.locale;
         let highlighted = self.settings_highlight.as_deref() == Some("appearance.theme");
         let current_label = i18n_format(
@@ -1504,8 +1518,9 @@ impl NibiDesktopApp {
         let mut group = RadioGroup::new("setting-theme-gallery")
             .axis(Axis::Horizontal)
             .aria_label(self.tr("settings.themeMode"))
-            .flex()
-            .flex_wrap()
+            .w_full()
+            .grid()
+            .grid_cols(if is_narrow { 2 } else { 3 })
             .gap_3();
         for (index, pref) in THEME_GALLERY_PREFERENCES.into_iter().enumerate() {
             let selected = self.appearance.theme == pref;
@@ -1518,9 +1533,8 @@ impl NibiDesktopApp {
                 .accessibility_label(format!("{name} — {desc}"))
                 .aria_description(desc)
                 .cursor_pointer()
-                .flex_1()
-                .min_w(px(148.))
-                .max_w(px(228.))
+                .w_full()
+                .min_w_0()
                 .rounded(px(12.))
                 .when(selected, |el| {
                     el.border_2()
@@ -1740,12 +1754,13 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.locale;
+        let is_narrow = f32::from(window.viewport_size().width) < 640.0;
         let zoom_label = crate::window_state::zoom_percent_label(self.zoom_level);
         let saved_size = crate::window_state::persistable_window_size(window.window_bounds());
         let size_label = format!("{} × {}", saved_size.width, saved_size.height);
 
         let appearance_rows = vec![
-            self.render_theme_gallery(&palette),
+            self.render_theme_gallery(&palette, is_narrow),
             self.settings_row(
                 &palette,
                 "appearance.uiFontSize",

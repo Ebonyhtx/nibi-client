@@ -11,6 +11,7 @@ use gpui_kit::component::diff::{
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::shimmer::ShimmerText;
+use gpui_kit::component::tooltip::Tooltip;
 
 use crate::app::*;
 use crate::i18n;
@@ -62,19 +63,76 @@ fn tool_kind_icon(kind: ToolKind) -> Icon {
     }
 }
 
-fn diff_adaptive_height(diff: &ToolDiffPayload) -> f32 {
-    let lines = diff.line_count.max(3) as f32;
+fn diff_adaptive_height(
+    diff: &ToolDiffPayload,
+    mode: DiffMode,
+    code_font_size_px: u16,
+    ui_scale: f32,
+) -> f32 {
+    let code_lines = match mode {
+        DiffMode::Split => diff
+            .line_count
+            .saturating_sub(diff.additions.min(diff.deletions))
+            .max(1),
+        _ => diff.line_count.max(1),
+    } as f32;
+    let hunk_count = diff
+        .unified_diff
+        .lines()
+        .filter(|line| line.starts_with("@@ "))
+        .count()
+        .max(1) as f32;
+    let row_height = f32::from(code_font_size_px) * ui_scale * 1.6;
+    let hunk_height = 24.0 * ui_scale;
     let multi_file_headers = if diff.file_count > 1 {
-        diff.file_count as f32 * 34.0
+        diff.file_count as f32 * 32.0 * ui_scale
     } else {
         0.0
     };
-    (lines * 21.0 + 44.0 + multi_file_headers).clamp(112.0, 340.0)
+    (code_lines * row_height + hunk_count * hunk_height + multi_file_headers + 6.0)
+        .clamp(68.0, 340.0)
+}
+
+fn abbreviate_workspace_path(raw: &str) -> String {
+    const MAX_CHARS: usize = 44;
+    if raw.chars().count() <= MAX_CHARS {
+        return raw.to_owned();
+    }
+    let sep = if raw.contains('\\') { '\\' } else { '/' };
+    let leading_slash = raw.starts_with('/');
+    let segments: Vec<&str> = raw
+        .split(['\\', '/'])
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if segments.len() >= 3 {
+        let first = if leading_slash {
+            format!("/{}", segments[0])
+        } else {
+            segments[0].to_owned()
+        };
+        let last = segments[segments.len() - 1];
+        let second_last = segments[segments.len() - 2];
+        if second_last.chars().count() <= 24 {
+            let candidate = format!("{first}{sep}…{sep}{second_last}{sep}{last}");
+            if candidate.chars().count() <= MAX_CHARS + 2 {
+                return candidate;
+            }
+        }
+        let compact = format!("{first}{sep}…{sep}{last}");
+        if compact.chars().count() <= MAX_CHARS + 2 {
+            return compact;
+        }
+    }
+    let head: String = raw.chars().take(16).collect();
+    let tail_chars: Vec<char> = raw.chars().rev().take(27).collect();
+    let tail: String = tail_chars.into_iter().rev().collect();
+    format!("{head}…{tail}")
 }
 
 impl NibiDesktopApp {
     fn render_welcome_desk(&self, palette: theme::Palette, cx: &mut Context<Self>) -> AnyElement {
-        let workspace_path = self.workspace.to_string_lossy().into_owned();
+        let full_workspace_path = self.workspace.to_string_lossy().into_owned();
+        let display_workspace_path = abbreviate_workspace_path(&full_workspace_path);
         let worktree_ready =
             self.worktree_support_available && self.draft_worktree_project_id().is_some();
 
@@ -178,6 +236,7 @@ impl NibiDesktopApp {
                     )
                     .child(
                         h_flex()
+                            .id("welcome-workspace-pill")
                             .items_center()
                             .gap_1p5()
                             .px_3()
@@ -186,17 +245,22 @@ impl NibiDesktopApp {
                             .bg(rgb(palette.surface))
                             .border_1()
                             .border_color(rgb(palette.border))
-                            .max_w_full()
+                            .max_w(px(460.))
                             .text_color(rgb(palette.ink_subtle))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(full_workspace_path.clone()).build(window, cx)
+                            })
                             .child(Icon::new(IconName::Folder).size(px(12.)))
                             .child(
                                 div()
+                                    .min_w_0()
                                     .overflow_hidden()
                                     .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .font_family(theme::font_mono())
                                     .text_size(code_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
-                                    .child(workspace_path),
+                                    .child(display_workspace_path),
                             ),
                     )
                     .child(
@@ -325,25 +389,51 @@ impl NibiDesktopApp {
                 |this, strip| this.child(strip),
             )
             .when(!recent_sessions.is_empty(), |this| {
-                let mut list = v_flex().gap_1();
+                let mut list = v_flex().gap_0p5();
                 for (index, title) in recent_sessions {
                     list = list.child(
-                        Button::new(format!("welcome-recent-{index}"))
-                            .ghost()
-                            .compact()
+                        h_flex()
+                            .id(format!("welcome-recent-{index}"))
+                            .cursor_pointer()
                             .w_full()
+                            .items_center()
                             .justify_start()
+                            .gap_2()
+                            .px_2p5()
+                            .py_1p5()
                             .rounded(px(8.))
-                            .icon(IconName::FileText)
-                            .label(title)
+                            .hover(move |s| s.bg(rgb(palette.hover)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select_session(index, cx);
-                            })),
+                            }))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(Icon::new(IconName::FileText).size(px(13.))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .text_size(ui_px(13.))
+                                    .text_color(rgb(palette.ink))
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(rgb(palette.ink_subtle))
+                                    .child(Icon::new(IconName::ChevronRight).size(px(13.))),
+                            ),
                     );
                 }
                 this.child(
                     v_flex()
-                        .gap_2()
+                        .gap_1p5()
                         .p_3()
                         .rounded(px(12.))
                         .border_1()
@@ -351,7 +441,7 @@ impl NibiDesktopApp {
                         .bg(rgb(palette.surface))
                         .child(
                             div()
-                                .px_1()
+                                .px_2p5()
                                 .text_size(ui_px(11.))
                                 .font_semibold()
                                 .text_color(rgb(palette.ink_subtle))
@@ -848,6 +938,58 @@ impl NibiDesktopApp {
             .into_any_element()
     }
 
+    fn render_diff_action_buttons(
+        &self,
+        card_id: &str,
+        diff: &ToolDiffPayload,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mode = self.conversation_state.tool_diff_mode(card_id);
+        let toggle_mode_id = card_id.to_owned();
+        let patch_for_copy = diff.unified_diff.clone();
+        let next_mode_tooltip = if mode == DiffMode::Unified {
+            self.tr("chat.tool.diff_split")
+        } else {
+            self.tr("chat.tool.diff_unified")
+        };
+        let mode_icon = if mode == DiffMode::Unified {
+            inline_icon(SVG_COLUMNS)
+        } else {
+            inline_icon(SVG_ROWS)
+        };
+        h_flex()
+            .items_center()
+            .gap_0p5()
+            .flex_shrink_0()
+            .child(
+                Button::new(format!("diff-mode-{card_id}"))
+                    .ghost()
+                    .compact()
+                    .icon(mode_icon)
+                    .tooltip(next_mode_tooltip)
+                    .accessibility_label(next_mode_tooltip)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.conversation_state
+                            .toggle_tool_diff_mode(&toggle_mode_id);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new(format!("diff-copy-{card_id}"))
+                    .ghost()
+                    .compact()
+                    .icon(IconName::Copy)
+                    .tooltip(self.tr("chat.tool.copy_patch"))
+                    .accessibility_label(self.tr("chat.tool.copy_patch"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(patch_for_copy.clone()));
+                        this.status_notice = Some(this.tr("chat.tool.patch_copied").to_owned());
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
     fn render_inline_diff_block(
         &self,
         diff_key: &str,
@@ -867,89 +1009,32 @@ impl NibiDesktopApp {
         )?;
         active_diff_keys.insert(diff_key.to_owned());
 
-        let height = diff_adaptive_height(diff);
-        let toggle_mode_id = card_id.to_owned();
-        let patch_for_copy = diff.unified_diff.clone();
-        let next_mode_tooltip = if mode == DiffMode::Unified {
-            self.tr("chat.tool.diff_split")
-        } else {
-            self.tr("chat.tool.diff_unified")
-        };
-        let mode_icon = if mode == DiffMode::Unified {
-            inline_icon(SVG_COLUMNS)
-        } else {
-            inline_icon(SVG_ROWS)
-        };
+        let height = diff_adaptive_height(
+            diff,
+            mode,
+            self.appearance.code_font_size_px,
+            self.appearance.ui_scale(),
+        );
 
         Some(
-            v_flex()
+            div()
                 .w_full()
+                .h(px(height))
                 .border_t_1()
                 .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
                 .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_1()
-                        .bg(rgb(palette.surface))
-                        .border_b_1()
-                        .border_color(rgb(palette.border))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .font_family(theme::font_mono())
-                                .text_size(code_px(11.))
-                                .text_color(rgb(palette.ink_subtle))
-                                .child(diff.file_path.clone()),
-                        )
-                        .child(
-                            Button::new(format!("diff-mode-{card_id}"))
-                                .ghost()
-                                .compact()
-                                .icon(mode_icon)
-                                .tooltip(next_mode_tooltip)
-                                .accessibility_label(next_mode_tooltip)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.conversation_state
-                                        .toggle_tool_diff_mode(&toggle_mode_id);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new(format!("diff-copy-{card_id}"))
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Copy)
-                                .tooltip(self.tr("chat.tool.copy_patch"))
-                                .accessibility_label(self.tr("chat.tool.copy_patch"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        patch_for_copy.clone(),
-                                    ));
-                                    this.status_notice =
-                                        Some(this.tr("chat.tool.patch_copied").to_owned());
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(
-                    div().w_full().h(px(height)).bg(rgb(palette.paper)).child(
-                        Diff::new(&diff_state)
-                            .size_full()
-                            .line_number(true)
-                            .syntax_highlight(true)
-                            .change_background(true)
-                            .header_visible(file_count > 1)
-                            .sticky_header(file_count > 1)
-                            .hover_highlight(DiffHoverHighlight::Line)
-                            .hunk_separator(DiffHunkSeparator::Metadata)
-                            .change_indicator(DiffChangeIndicator::Signs),
-                    ),
+                    Diff::new(&diff_state)
+                        .size_full()
+                        .border_0()
+                        .line_number(true)
+                        .syntax_highlight(true)
+                        .change_background(true)
+                        .header_visible(file_count > 1)
+                        .sticky_header(file_count > 1)
+                        .hover_highlight(DiffHoverHighlight::Line)
+                        .hunk_separator(DiffHunkSeparator::Metadata)
+                        .change_indicator(DiffChangeIndicator::Signs),
                 )
                 .into_any_element(),
         )
@@ -1014,6 +1099,18 @@ impl NibiDesktopApp {
                     .into_any_element()
             };
 
+        let header_target = card
+            .target_label
+            .clone()
+            .or_else(|| card.diff.as_ref().map(|diff| diff.file_path.clone()));
+        let diff_actions = if expanded {
+            card.diff
+                .as_ref()
+                .map(|diff| self.render_diff_action_buttons(&card.card_id, diff, cx))
+        } else {
+            None
+        };
+
         let header = h_flex()
             .id(format!("tool-header-{}", card.row_id))
             .cursor_pointer()
@@ -1045,7 +1142,7 @@ impl NibiDesktopApp {
                     .text_color(rgb(palette.ink))
                     .child(card.tool_name.clone()),
             )
-            .when_some(card.target_label.clone(), |this, target| {
+            .when_some(header_target.clone(), |this, target| {
                 this.child(
                     div()
                         .flex_1()
@@ -1063,9 +1160,7 @@ impl NibiDesktopApp {
                         .child(target),
                 )
             })
-            .when(card.target_label.is_none(), |this| {
-                this.child(div().flex_1())
-            })
+            .when(header_target.is_none(), |this| this.child(div().flex_1()))
             .when_some(card.diff.as_ref(), |this, diff| {
                 this.child(
                     h_flex()
@@ -1103,6 +1198,7 @@ impl NibiDesktopApp {
                 )
             })
             .child(status_indicator)
+            .when_some(diff_actions, |this, actions| this.child(actions))
             .child(
                 div()
                     .flex_shrink_0()
@@ -1707,6 +1803,13 @@ impl NibiDesktopApp {
                 .conversation_state
                 .is_tool_expanded(&card.card_id, true);
         let toggle_id = card.card_id.clone();
+        let diff_actions = if expanded {
+            card.inline_diff
+                .as_ref()
+                .map(|diff| self.render_diff_action_buttons(&card.card_id, diff, cx))
+        } else {
+            None
+        };
 
         let header = h_flex()
             .id(format!("turn-changes-hdr-{row_id}"))
@@ -1784,6 +1887,7 @@ impl NibiDesktopApp {
                 )
             })
             .child(div().flex_1())
+            .when_some(diff_actions, |this, actions| this.child(actions))
             .child(
                 Button::new(format!("turn-changes-inspect-{row_id}"))
                     .ghost()

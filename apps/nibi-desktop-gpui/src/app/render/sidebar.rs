@@ -1239,7 +1239,7 @@ impl NibiDesktopApp {
                         .child(
                             h_flex()
                                 .w_full()
-                                .gap_1p5()
+                                .gap_2()
                                 .items_center()
                                 .child(
                                     div()
@@ -1268,13 +1268,15 @@ impl NibiDesktopApp {
                                                 div()
                                                     .font_family(theme::font_display())
                                                     .font_semibold()
-                                                    .text_size(ui_px(14.))
+                                                    .text_size(ui_px(15.))
+                                                    .whitespace_nowrap()
                                                     .child("NIBI"),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(ui_px(10.))
+                                                    .text_size(ui_px(10.5))
                                                     .text_color(rgb(palette.ink_subtle))
+                                                    .whitespace_nowrap()
                                                     .overflow_hidden()
                                                     .text_ellipsis()
                                                     .child(self.tr("sidebar.native_shell")),
@@ -1285,7 +1287,10 @@ impl NibiDesktopApp {
                                             .ghost()
                                             .xsmall()
                                             .compact()
-                                            .rounded(px(6.))
+                                            .rounded(px(7.))
+                                            .bg(rgb(palette.card))
+                                            .border_1()
+                                            .border_color(rgb(palette.border))
                                             .icon(Icon::new(Lucide::Plus).size(px(14.)))
                                             .tooltip(self.tr("sidebar.new_task"))
                                             .accessibility_label(self.tr("sidebar.new_task"))
@@ -1293,6 +1298,20 @@ impl NibiDesktopApp {
                                                 this.start_new_session(cx);
                                             })),
                                     )
+                                }),
+                        )
+                        .when(!sidebar_collapsed, |this| {
+                            this.child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .px_1()
+                                    .py(px(2.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(palette.surface))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
                                     .child(
                                         Button::new("subagent-panel-toggle")
                                             .ghost()
@@ -1357,11 +1376,9 @@ impl NibiDesktopApp {
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.toggle_automations_view(cx);
                                             })),
-                                    )
-                                }),
-                        )
-                        .when(!sidebar_collapsed, |this| {
-                            this.child(
+                                    ),
+                            )
+                            .child(
                                 h_flex()
                                     .items_center()
                                     .gap_1p5()
@@ -1400,78 +1417,157 @@ impl NibiDesktopApp {
             .children(sections)
             .footer(
                 SidebarFooter::new().child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(
-                            Button::new("sidebar-terminal-toggle")
-                                .ghost()
-                                .xsmall()
-                                .compact()
-                                .rounded(px(6.))
-                                .icon(Icon::new(Lucide::SquareTerminal).size(px(14.)))
-                                .tooltip(self.tr("sidebar.terminal"))
-                                .accessibility_label(self.tr("sidebar.terminal"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_side_terminal(window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("sidebar-browser-toggle")
-                                .ghost()
-                                .xsmall()
-                                .compact()
-                                .rounded(px(6.))
-                                .icon(Icon::new(Lucide::Globe).size(px(14.)))
-                                .tooltip(self.tr("sidebar.browser"))
-                                .accessibility_label(self.tr("sidebar.browser"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_browser_panel(window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("account-panel-toggle")
-                                .ghost()
-                                .xsmall()
-                                .compact()
-                                .rounded(px(6.))
-                                .icon(Icon::new(IconName::CircleUser).size(px(14.)))
-                                .tooltip(self.tr("sidebar.account"))
-                                .accessibility_label(self.tr("sidebar.account"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_account_panel(cx);
-                                })),
-                        )
-                        .when(!sidebar_collapsed, |this| {
-                            this.child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .child(
-                                        Button::new("workspace-switcher")
-                                            .ghost()
-                                            .small()
-                                            .compact()
-                                            .rounded(px(6.))
-                                            .icon(Icon::new(Lucide::Folder).size(px(13.5)))
-                                            .label(workspace_name.to_owned())
-                                            .tooltip(self.tr("sidebar.workspace_switch"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.workspace_menu_open =
-                                                    !this.workspace_menu_open;
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .px_1p5()
-                                            .font_family(theme::font_mono())
-                                            .text_size(ui_px(9.5))
-                                            .text_color(rgb(palette.ink_subtle))
-                                            .child(kernel_footer),
-                                    ),
-                            )
+                    div()
+                        .w_full()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(rgb(palette.border))
+                        .child(if sidebar_collapsed {
+                            v_flex()
+                                .w_full()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new("sidebar-terminal-toggle")
+                                        .ghost()
+                                        .xsmall()
+                                        .compact()
+                                        .rounded(px(6.))
+                                        .icon(Icon::new(Lucide::SquareTerminal).size(px(14.)))
+                                        .tooltip(self.tr("sidebar.terminal"))
+                                        .accessibility_label(self.tr("sidebar.terminal"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_side_terminal(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("sidebar-browser-toggle")
+                                        .ghost()
+                                        .xsmall()
+                                        .compact()
+                                        .rounded(px(6.))
+                                        .icon(Icon::new(Lucide::Globe).size(px(14.)))
+                                        .tooltip(self.tr("sidebar.browser"))
+                                        .accessibility_label(self.tr("sidebar.browser"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_browser_panel(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("account-panel-toggle")
+                                        .ghost()
+                                        .xsmall()
+                                        .compact()
+                                        .rounded(px(6.))
+                                        .icon(Icon::new(IconName::CircleUser).size(px(14.)))
+                                        .tooltip(self.tr("sidebar.account"))
+                                        .accessibility_label(self.tr("sidebar.account"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_account_panel(cx);
+                                        })),
+                                )
+                                .into_any_element()
+                        } else {
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    h_flex()
+                                        .id("workspace-switcher")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_1p5()
+                                        .py_1()
+                                        .rounded(px(7.))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(palette.hover)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.workspace_menu_open = !this.workspace_menu_open;
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            Icon::new(Lucide::Folder)
+                                                .size(px(14.))
+                                                .text_color(rgb(palette.primary)),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .font_medium()
+                                                        .text_size(ui_px(12.))
+                                                        .text_color(rgb(palette.ink))
+                                                        .child(workspace_name.to_owned()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .font_family(theme::font_mono())
+                                                        .text_size(ui_px(9.5))
+                                                        .text_color(rgb(palette.ink_subtle))
+                                                        .child(kernel_footer),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap(px(2.))
+                                        .child(
+                                            Button::new("sidebar-terminal-toggle")
+                                                .ghost()
+                                                .xsmall()
+                                                .compact()
+                                                .rounded(px(6.))
+                                                .icon(
+                                                    Icon::new(Lucide::SquareTerminal).size(px(14.)),
+                                                )
+                                                .tooltip(self.tr("sidebar.terminal"))
+                                                .accessibility_label(self.tr("sidebar.terminal"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.toggle_side_terminal(window, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("sidebar-browser-toggle")
+                                                .ghost()
+                                                .xsmall()
+                                                .compact()
+                                                .rounded(px(6.))
+                                                .icon(Icon::new(Lucide::Globe).size(px(14.)))
+                                                .tooltip(self.tr("sidebar.browser"))
+                                                .accessibility_label(self.tr("sidebar.browser"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.toggle_browser_panel(window, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("account-panel-toggle")
+                                                .ghost()
+                                                .xsmall()
+                                                .compact()
+                                                .rounded(px(6.))
+                                                .icon(Icon::new(IconName::CircleUser).size(px(14.)))
+                                                .tooltip(self.tr("sidebar.account"))
+                                                .accessibility_label(self.tr("sidebar.account"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.toggle_account_panel(cx);
+                                                })),
+                                        ),
+                                )
+                                .into_any_element()
                         }),
                 ),
             );

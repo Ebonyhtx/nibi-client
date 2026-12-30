@@ -349,7 +349,14 @@ impl Render for NibiDesktopApp {
             self.render_inspector_overlays(palette, window, cx);
 
         let central_body: AnyElement = if self.automations_view_open {
-            self.render_automations_view(palette, window, cx)
+            v_flex()
+                .flex_1()
+                .h_full()
+                .min_h_0()
+                .min_w_0()
+                .overflow_hidden()
+                .child(self.render_automations_view(palette, window, cx))
+                .into_any_element()
         } else {
             let conversation_area = self.render_conversation_region(
                 palette,
@@ -369,8 +376,10 @@ impl Render for NibiDesktopApp {
             );
             v_flex()
                 .flex_1()
+                .h_full()
                 .min_h_0()
                 .min_w_0()
+                .overflow_hidden()
                 .child(conversation_area)
                 .child(composer_area)
                 .into_any_element()
@@ -631,6 +640,8 @@ impl Render for NibiDesktopApp {
                                     .flex_1()
                                     .min_h_0()
                                     .min_w_0()
+                                    .items_stretch()
+                                    .overflow_hidden()
                                     .child(central_body)
                                     .when_some(inspector_docked, |this, pane| this.child(pane)),
                             )

@@ -734,11 +734,30 @@ pub fn sync_gpui_component_theme(
     let primary = hsla_rgb(palette.primary);
     let primary_fg = hsla_rgb(palette.primary_foreground);
     let brand = hsla_rgb(palette.brand);
-    let success = hsla_rgb(palette.diff_added_fg);
+    // `gpui_component::diff::Diff` 直接用 `cx.theme().success` / `danger` 的 12% 与 28% 透明度
+    // 绘制整行底色与词级内联高亮；浅色常态下调亮色阶使词级块清透温润不发浊，
+    // 同时保持 `Palette` 自有文字色阶与 WCAG AA/AAA 对比度单测不变。
+    let success = if !is_dark && !appearance.high_contrast {
+        match kind {
+            ThemeKind::Light => hsla_rgb(0x2e9a58),
+            ThemeKind::Mist => hsla_rgb(0x289658),
+            ThemeKind::Dark | ThemeKind::Obsidian => hsla_rgb(palette.diff_added_fg),
+        }
+    } else {
+        hsla_rgb(palette.diff_added_fg)
+    };
     let success_bg = hsla_rgb(palette.diff_added_bg);
     let warning = hsla_rgb(palette.warning);
     let info = hsla_rgb(palette.info);
-    let danger = hsla_rgb(palette.diff_removed_fg);
+    let danger = if !is_dark && !appearance.high_contrast {
+        match kind {
+            ThemeKind::Light => hsla_rgb(0xd94b3e),
+            ThemeKind::Mist => hsla_rgb(0xd64554),
+            ThemeKind::Dark | ThemeKind::Obsidian => hsla_rgb(palette.diff_removed_fg),
+        }
+    } else {
+        hsla_rgb(palette.diff_removed_fg)
+    };
     let danger_bg = hsla_rgb(palette.diff_removed_bg);
     let git_added = hsla_rgb(palette.git_added);
 

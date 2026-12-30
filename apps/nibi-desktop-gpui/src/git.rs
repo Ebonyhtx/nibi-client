@@ -1071,6 +1071,22 @@ fn synthesize_unified_diff(path: &str, body_lines: &[&str]) -> Option<String> {
     let mut new_count = 0usize;
     let mut body = String::new();
     for line in body_lines {
+        if line.starts_with("diff --git ")
+            || line.starts_with("index ")
+            || line.starts_with("--- ")
+            || line.starts_with("+++ ")
+            || line.starts_with("@@ ")
+            || line.starts_with("new file mode ")
+            || line.starts_with("deleted file mode ")
+            || line.starts_with("old mode ")
+            || line.starts_with("new mode ")
+            || line.starts_with("similarity index ")
+            || line.starts_with("rename from ")
+            || line.starts_with("rename to ")
+            || line.starts_with("Binary files ")
+        {
+            continue;
+        }
         if line.starts_with('+') {
             new_count += 1;
             body.push_str(line);
@@ -1242,7 +1258,7 @@ pub fn demo_git_fixture() -> GitDemoFixture {
         "index 9b34a21..f02c8e4 100644\n",
         "--- a/apps/nibi-desktop-gpui/src/app/render/inspector.rs\n",
         "+++ b/apps/nibi-desktop-gpui/src/app/render/inspector.rs\n",
-        "@@ -42,10 +42,15 @@ impl NibiDesktopApp {\n",
+        "@@ -42,8 +42,18 @@ impl NibiDesktopApp {\n",
         "     pub(super) fn render_git_diff_surface(\n",
         "         &self,\n",
         "         palette: theme::Palette,\n",
@@ -1625,10 +1641,33 @@ mod tests {
         let fixture = super::demo_git_fixture();
         let diff = fixture.diff_text.as_deref().expect("demo diff");
         let path = fixture.selected_path.as_deref().expect("demo path");
+        let direct = gpui_kit::component::diff::DiffFile::parse_with(
+            diff,
+            gpui_kit::component::diff::DiffParseOptions::new().truncated_hunks(true),
+        )
+        .expect("demo diff must parse directly without fallback");
+        assert_eq!(direct.len(), 1);
+        assert_eq!(direct[0].additions(), 12);
+        assert_eq!(direct[0].deletions(), 2);
+
         let files = super::parse_diff_files(path, diff).expect("parse demo diff");
         assert_eq!(files.len(), 1);
-        assert!(files[0].additions() > 0);
-        assert!(files[0].deletions() > 0);
+        assert_eq!(files[0].additions(), 12);
+        assert_eq!(files[0].deletions(), 2);
+
+        let malformed = concat!(
+            "diff --git a/src/demo.rs b/src/demo.rs\n",
+            "index 1111111..2222222 100644\n",
+            "--- a/src/demo.rs\n",
+            "+++ b/src/demo.rs\n",
+            "@@ -1,99 +1,99 @@\n",
+            "-let old = 1;\n",
+            "+let new = 2;\n",
+        );
+        let fallback = super::parse_diff_files("src/demo.rs", malformed).expect("fallback diff");
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].additions(), 1);
+        assert_eq!(fallback[0].deletions(), 1);
 
         let untracked = super::parse_diff_files("notes/new.rs", "+fn hi() {}\n+let x = 1;\n")
             .expect("parse untracked");

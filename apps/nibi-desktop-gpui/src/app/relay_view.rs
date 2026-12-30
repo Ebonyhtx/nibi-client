@@ -332,7 +332,7 @@ fn render_semantics_badge(palette: theme::Palette, locale: crate::i18n::Locale) 
         .border_color(rgb(palette.border))
         .bg(rgb(palette.surface))
         .text_size(ui_px(10.))
-        .font_family("monospace")
+        .font_family(theme::font_mono())
         .text_color(rgb(palette.ink_subtle))
         .aria_label(zh_en(
             locale,
@@ -352,7 +352,7 @@ fn render_transport_chip(text: &'static str, palette: theme::Palette) -> AnyElem
         .border_color(rgb(palette.border))
         .bg(rgb(palette.surface))
         .text_size(ui_px(10.))
-        .font_family("monospace")
+        .font_family(theme::font_mono())
         .text_color(rgb(palette.ink_subtle))
         .child(text)
         .into_any_element()
@@ -615,7 +615,7 @@ impl NibiDesktopApp {
                 .bg(rgb(palette.card))
                 .px_3()
                 .py_2()
-                .font_family("monospace")
+                .font_family(theme::font_mono())
                 .text_size(ui_px(12.))
                 .text_color(rgb(if relay.endpoint_origin.trim().is_empty() {
                     palette.ink_subtle
@@ -661,7 +661,7 @@ impl NibiDesktopApp {
                 .bg(rgb(palette.card))
                 .px_3()
                 .py_2()
-                .font_family("monospace")
+                .font_family(theme::font_mono())
                 .text_size(ui_px(12.))
                 .text_color(rgb(palette.ink_subtle))
                 .child(masked)
@@ -686,7 +686,7 @@ impl NibiDesktopApp {
         if relay.is_configured() {
             actions = actions.child(
                 Button::new("relay-byo-clear")
-                    .ghost()
+                    .secondary()
                     .compact()
                     .label(zh_en(locale, "清空配置", "Clear"))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -837,7 +837,7 @@ impl NibiDesktopApp {
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.paper))
-                    .font_family("monospace")
+                    .font_family(theme::font_mono())
                     .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink))
                     .child(SELF_HOST_SERVE_COMMAND),
@@ -972,7 +972,7 @@ impl NibiDesktopApp {
                                     .child(
                                         div()
                                             .font_bold()
-                                            .font_family("monospace")
+                                            .font_family(theme::font_mono())
                                             .text_size(ui_px(20.))
                                             .text_color(rgb(palette.ink))
                                             .child(session.pairing_code.clone()),
@@ -1004,7 +1004,7 @@ impl NibiDesktopApp {
                             .child(
                                 div()
                                     .text_size(ui_px(11.))
-                                    .font_family("monospace")
+                                    .font_family(theme::font_mono())
                                     .text_color(rgb(palette.ink_subtle))
                                     .truncate()
                                     .child(format!("relay: {}", relay.endpoint_origin)),
@@ -1012,7 +1012,7 @@ impl NibiDesktopApp {
                             .child(
                                 div()
                                     .text_size(ui_px(11.))
-                                    .font_family("monospace")
+                                    .font_family(theme::font_mono())
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(format!(
                                         "session-token: {}",
@@ -1057,15 +1057,6 @@ impl NibiDesktopApp {
                                             .label(zh_en(locale, "重新生成", "Regenerate"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.regenerate_relay_pairing(cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("relay-dialog-stop")
-                                            .ghost()
-                                            .compact()
-                                            .label(zh_en(locale, "停止远控", "Stop"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.stop_relay_pairing(cx);
                                             })),
                                     ),
                             ),
@@ -1176,7 +1167,11 @@ impl NibiDesktopApp {
                                 Button::new("relay-dialog-close")
                                     .ghost()
                                     .compact()
-                                    .label(zh_en(locale, "关闭", "Close"))
+                                    .small()
+                                    .rounded(px(6.))
+                                    .icon(Icon::new(IconName::Close).size(px(14.)))
+                                    .tooltip(zh_en(locale, "关闭", "Close"))
+                                    .accessibility_label(zh_en(locale, "关闭", "Close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.close_relay_dialog(cx);
                                     })),
@@ -1316,7 +1311,7 @@ impl NibiDesktopApp {
                             .child(
                                 div()
                                     .text_size(ui_px(11.))
-                                    .font_family("monospace")
+                                    .font_family(theme::font_mono())
                                     .text_color(rgb(palette.ink_subtle))
                                     .truncate()
                                     .child(row_meta),

@@ -306,11 +306,21 @@ impl NibiDesktopApp {
             .children(panels);
 
         if viewport_width < NARROW_BREAKPOINT_PX {
-            let drawer_width = (viewport_width - 32.0).clamp(280.0, INSPECTOR_DEFAULT_WIDTH);
+            let top_offset = if self.should_show_workspace_tab_strip() {
+                72.0
+            } else {
+                40.0
+            };
+            let drawer_width = (viewport_width * 0.44)
+                .clamp(320.0, 420.0)
+                .min((viewport_width - 24.0).max(280.0));
             let drawer = div()
                 .id("inspector-drawer-backdrop")
                 .absolute()
-                .inset_0()
+                .top(px(top_offset))
+                .left_0()
+                .right_0()
+                .bottom_0()
                 .bg(rgba(0x00000040))
                 .occlude()
                 .on_mouse_down(
@@ -337,6 +347,7 @@ impl NibiDesktopApp {
                         .border_l_1()
                         .border_color(rgb(palette.border_strong))
                         .bg(rgb(palette.card))
+                        .shadow_lg()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation();
                         })
@@ -449,7 +460,7 @@ impl NibiDesktopApp {
                 .into_any_element();
         };
         let estimated_lines = git::diff_estimated_lines(&files);
-        let height = (estimated_lines as f32 * 21.0 + 36.0).clamp(140.0, max_height);
+        let height = (estimated_lines as f32 * 23.0 + 52.0).clamp(150.0, max_height);
         let diff_hash = hash_str(raw_diff);
         let state_key = SharedString::from(format!("nibi-diff:{diff_id}:{path}:{diff_hash}"));
         let diff_state = window.use_keyed_state(state_key, cx, |_, cx| {
@@ -473,6 +484,7 @@ impl NibiDesktopApp {
                     .header_visible(false)
                     .sticky_header(false)
                     .change_background(true)
+                    .soft_wrap(diff_mode == DiffMode::Unified)
                     .hover_highlight(DiffHoverHighlight::Line)
                     .size_full(),
             )
@@ -1225,7 +1237,22 @@ impl NibiDesktopApp {
         if let Some((path, preview)) = self.file_selected.clone() {
             let relative_path = files::relative_label(&path, &self.workspace);
             let (_, lang_badge) = files::detect_syntax_language(&path);
-            let caption = preview.preview.caption();
+            let caption = match &preview.preview {
+                AttachmentPreview::Text { truncated, .. }
+                | AttachmentPreview::Document { truncated, .. }
+                    if !*truncated =>
+                {
+                    None
+                }
+                _ => preview.preview.caption(),
+            };
+            let focus_badge = self.file_line_focus.map(|(start, end)| {
+                crate::i18n::format(
+                    self.locale,
+                    "files.line_focus",
+                    &[("start", &start.to_string()), ("end", &end.to_string())],
+                )
+            });
             let can_edit = preview.editable && !self.file_editing;
             let is_html = path
                 .extension()
@@ -1234,18 +1261,39 @@ impl NibiDesktopApp {
                     ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
                 });
             let mut preview_sections: Vec<AnyElement> = Vec::new();
-            if let Some((start, end)) = self.file_line_focus {
-                let focus_text = crate::i18n::format(
-                    self.locale,
-                    "files.line_focus",
-                    &[("start", &start.to_string()), ("end", &end.to_string())],
-                );
+            let (parent_dir, _) = split_parent_and_name(&relative_path);
+            if parent_dir.is_some() || focus_badge.is_some() {
                 preview_sections.push(
-                    div()
-                        .text_size(ui_px(10.5))
-                        .font_family(mono_font.clone())
-                        .text_color(rgb(palette.primary))
-                        .child(focus_text)
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .font_family(mono_font.clone())
+                                .text_size(ui_px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(relative_path.clone()),
+                        )
+                        .when_some(focus_badge, |this, focus_text| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px_1p5()
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(rgb(palette.warning_bg))
+                                    .font_family(mono_font.clone())
+                                    .text_size(ui_px(10.))
+                                    .text_color(rgb(palette.primary))
+                                    .child(focus_text),
+                            )
+                        })
                         .into_any_element(),
                 );
             }
@@ -1334,11 +1382,11 @@ impl NibiDesktopApp {
                         let gutter_border = rgb(palette.border);
                         let focus_bg = rgb(palette.warning_bg);
                         let focus_num = rgb(palette.primary);
-                        let code_line_height = code_px(18.5);
+                        let code_line_height = code_px(19.0);
                         let code_line_number_size = code_px(10.5);
-                        let code_text_size = code_px(11.5);
+                        let code_text_size = code_px(11.0);
                         let list_mono = mono_font.clone();
-                        let height_px = (line_count as f32 * 18.5 + 16.0).clamp(120.0, 290.0);
+                        let height_px = (line_count as f32 * 19.0 + 18.0).clamp(160.0, 440.0);
                         preview_sections.push(
                             div()
                                 .rounded(px(8.))
@@ -1378,13 +1426,13 @@ impl NibiDesktopApp {
                                                     h_flex()
                                                         .h(code_line_height)
                                                         .flex_none()
-                                                        .w_full()
+                                                        .min_w_full()
                                                         .items_center()
                                                         .font_family(list_mono.clone())
                                                         .when(is_focused, |row| row.bg(focus_bg))
                                                         .child(
                                                             div()
-                                                                .w(px(40.))
+                                                                .w(px(34.))
                                                                 .h_full()
                                                                 .flex()
                                                                 .items_center()
@@ -1405,10 +1453,8 @@ impl NibiDesktopApp {
                                                         .child(
                                                             div()
                                                                 .flex_1()
-                                                                .min_w_0()
-                                                                .pl_2p5()
-                                                                .pr_2()
-                                                                .overflow_hidden()
+                                                                .pl_2()
+                                                                .pr_3()
                                                                 .whitespace_nowrap()
                                                                 .text_size(code_text_size)
                                                                 .text_color(row_text)
@@ -1419,6 +1465,9 @@ impl NibiDesktopApp {
                                         },
                                     )
                                     .h(px(height_px))
+                                    .with_horizontal_sizing_behavior(
+                                        ListHorizontalSizingBehavior::Unconstrained,
+                                    )
                                     .track_scroll(&self.file_preview_scroll),
                                 )
                                 .into_any_element(),
@@ -1445,41 +1494,33 @@ impl NibiDesktopApp {
             let lbl_reveal = self.tr("files.reveal_in_folder");
             let lbl_open_sys = self.tr("files.open_with_system");
 
-            // 等宽面包屑路径
-            let segments: Vec<&str> = relative_path.split('/').collect();
-            let mut breadcrumb = h_flex()
+            // 紧凑等宽标题：优先保持文件名完整可读，父目录按需省略
+            let (_, file_name) = split_parent_and_name(&relative_path);
+            let (preview_icon, preview_icon_color) = file_icon_for_path(&path, &palette);
+            let breadcrumb = h_flex()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
                 .items_center()
-                .gap(px(3.))
-                .font_family(mono_font.clone())
-                .text_size(ui_px(11.5));
-            for (seg_ix, seg) in segments.iter().enumerate() {
-                let is_last = seg_ix + 1 == segments.len();
-                if seg_ix > 0 {
-                    breadcrumb = breadcrumb.child(
-                        div()
-                            .text_color(rgb(palette.ink_subtle))
-                            .flex_shrink_0()
-                            .child("/"),
-                    );
-                }
-                breadcrumb = breadcrumb.child(
+                .gap_1p5()
+                .child(
+                    Icon::new(preview_icon)
+                        .size(px(13.5))
+                        .text_color(rgb(preview_icon_color)),
+                )
+                .child(
                     div()
-                        .when(is_last, |d| {
-                            d.font_semibold()
-                                .text_color(rgb(palette.ink))
-                                .overflow_hidden()
-                                .text_ellipsis()
-                        })
-                        .when(!is_last, |d| {
-                            d.text_color(rgb(palette.ink_subtle)).flex_shrink_0()
-                        })
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
                         .whitespace_nowrap()
-                        .child((*seg).to_owned()),
+                        .text_ellipsis()
+                        .font_family(mono_font.clone())
+                        .font_semibold()
+                        .text_size(ui_px(11.5))
+                        .text_color(rgb(palette.ink))
+                        .child(file_name.to_owned()),
                 );
-            }
 
             sections.push(
                 v_flex()
@@ -2574,7 +2615,7 @@ impl NibiDesktopApp {
                         .into_any_element()
                 } else if let Some(diff) = self.git_diff.clone() {
                     self.render_diff_viewer(
-                        "git", &path, &diff, diff_mode, palette, 340.0, window, cx,
+                        "git", &path, &diff, diff_mode, palette, 500.0, window, cx,
                     )
                 } else {
                     div().into_any_element()
@@ -3310,7 +3351,7 @@ impl NibiDesktopApp {
                 let raw_patch = file.patch_lines.join("\n");
                 let diff_id = format!("changes-{index}");
                 card_children.push(self.render_diff_viewer(
-                    &diff_id, &file.path, &raw_patch, diff_mode, palette, 260.0, window, cx,
+                    &diff_id, &file.path, &raw_patch, diff_mode, palette, 320.0, window, cx,
                 ));
             }
             sections.push(

@@ -1372,7 +1372,7 @@ pub const ZH_CN: &[(&str, &str)] = &[
     // 外观画廊与无障碍
     (
         "settings.theme.system.desc",
-        "随操作系统外观自动切换宣纸浅与暖墨暗",
+        "随系统明暗自动切换宣纸浅与暖墨暗",
     ),
     (
         "settings.theme.light.desc",

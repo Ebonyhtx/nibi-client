@@ -1073,7 +1073,21 @@ impl NibiDesktopApp {
             self.tr("composer.send")
         };
 
-        let short_model = truncate_chars(&model_label, 24);
+        let display_model_raw = if !current_model.is_empty() {
+            current_model.as_str()
+        } else {
+            model_label.as_str()
+        };
+        let short_model = if display_model_raw.chars().count() > 34 {
+            format!("{}…", truncate_chars(display_model_raw, 33))
+        } else {
+            display_model_raw.to_owned()
+        };
+        let model_tooltip = if !model_label.is_empty() && model_label != self.tr("composer.model") {
+            format!("{} · {model_label}", self.tr("composer.model"))
+        } else {
+            self.tr("composer.model").to_owned()
+        };
         let has_top_tray = !attachment_chips.is_empty()
             || !additional_directory_chips.is_empty()
             || !quote_chips.is_empty();
@@ -1231,7 +1245,7 @@ impl NibiDesktopApp {
                                                                     )),
                                                             )
                                                             .label(short_model)
-                                                            .tooltip(self.tr("composer.model"))
+                                                            .tooltip(model_tooltip)
                                                             .disabled(!model_picker_enabled)
                                                             .on_click(cx.listener(
                                                                 |this, _, window, cx| {
