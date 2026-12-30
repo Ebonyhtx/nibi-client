@@ -906,13 +906,12 @@ function installRustHostBridge(): void {
     reportLocalTtftBatch: () => {},
     getRendererActionTraceConfig: () =>
       Promise.resolve({
-        schemaVersion: 1,
         enabled: false,
-        sampleRate: 0,
-        revision: 0,
-        maxEventsPerBatch: 0,
-        flushIntervalMs: 60_000,
-      } as Awaited<PlatformBridgeReturn<"getRendererActionTraceConfig">>),
+        localTtftEnabled: false,
+        sampleRatio: 0,
+        enabledGroups: [],
+        configVersion: "disabled",
+      }),
     onRendererActionTraceConfigChanged: () => () => {},
     reportRendererActionTraceBatch: () => {},
     reportRendererHeapSample: () => {},
