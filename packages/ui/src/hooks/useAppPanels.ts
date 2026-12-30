@@ -1,6 +1,7 @@
 import { useOptionalTabStore } from "@/store/TabStoreProvider.js";
 import {
   openFileManagerSidePane,
+  ensureFileManagerSidePaneTab,
   navigateFileManagerSidePane,
   type FileManagerTarget,
 } from "@/lib/workspaceSidePane.js";
@@ -405,6 +406,30 @@ export function useAppPanels(options: {
     },
     [
       requestFileManager,
+      commitOpenedSidePaneState,
+      revealSidePaneForCurrentOwner,
+      workspaceAbsPath,
+      workspaceIdentity,
+      workspaceRemoteSessionId,
+    ],
+  );
+
+  const handleEnsureFileManagerForSnapshot = useCallback(
+    (target?: FileManagerTarget, initialSource?: CodeViewerSource | null) => {
+      revealSidePaneForCurrentOwner();
+      commitOpenedSidePaneState((current) =>
+        ensureFileManagerSidePaneTab(
+          current,
+          target ?? {
+            workspacePath: workspaceAbsPath,
+            ...(workspaceIdentity ? { workspaceIdentity } : {}),
+            ...(workspaceRemoteSessionId ? { workspaceRemoteSessionId } : {}),
+          },
+          initialSource,
+        ),
+      );
+    },
+    [
       commitOpenedSidePaneState,
       revealSidePaneForCurrentOwner,
       workspaceAbsPath,
@@ -1670,6 +1695,7 @@ export function useAppPanels(options: {
     browserNavigationRequest,
     setBrowserNavigationRequest,
     handleOpenFileManager,
+    handleEnsureFileManagerForSnapshot,
     handleNavigateFileManager,
     handleCodeViewerFocusRequestApplied,
     // 回调

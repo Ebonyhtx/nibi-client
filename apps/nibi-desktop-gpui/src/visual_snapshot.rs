@@ -435,6 +435,11 @@ pub fn prepare_snapshot_sandbox(root: &Path) -> Result<SnapshotSandboxPaths, Str
         "autoUpdateEnabled": false,
         "closeToTrayOnWindows": false,
         "taskNotificationEnabled": false,
+        "messageStreamShowReasoning": true,
+        "messageStreamShowTodos": false,
+        "toolGroupingExploreEnabled": false,
+        "toolGroupingTerminalEnabled": false,
+        "toolGroupingChangesEnabled": false,
         "recentProjects": [workspace_str],
         "lastActiveWorkspace": {
             "kind": "local",
@@ -474,6 +479,17 @@ fn seed_snapshot_task_index(
 ) -> Result<(), String> {
     let mut index =
         crate::task_index::load_task_index_from_db(sqlite_path, legacy_json_path, workspace_dir);
+    let ws_key = std::path::absolute(workspace_dir)
+        .unwrap_or_else(|_| workspace_dir.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let _ = index.save_project(&crate::project_storage::SaveProjectInput {
+        name: Some("nibi-folio-workspace".to_owned()),
+        roots: Some(vec![ws_key.clone()]),
+        primary_root: Some(ws_key.clone()),
+        pinned: Some(false),
+        ..Default::default()
+    });
     let sessions = demo_sessions();
     let _ = index.sync_sessions(&sessions);
     let _ = index.set_pinned(DEMO_SESSION_PINNED_ID, true);
@@ -487,10 +503,6 @@ fn seed_snapshot_task_index(
     drop(index);
 
     if let Ok(conn) = Connection::open(sqlite_path) {
-        let ws_key = std::path::absolute(workspace_dir)
-            .unwrap_or_else(|_| workspace_dir.to_path_buf())
-            .to_string_lossy()
-            .into_owned();
         let now = 1_767_050_000_000i64;
         if let Some(grp) = group_ui {
             let _ = conn.execute(
@@ -932,6 +944,17 @@ mod tests {
                 .join(".nibi/v2")
                 .join(crate::paths::TASKS_INDEX_SQLITE)
                 .is_file()
+        );
+        let v2_dir = sandbox.data_base_dir.join(".nibi/v2");
+        let seeded_index = crate::task_index::load_task_index_from_db(
+            &v2_dir.join(crate::paths::TASKS_INDEX_SQLITE),
+            &v2_dir.join(crate::paths::TASK_INDEX_FILE),
+            &sandbox.workspace_dir,
+        );
+        let projects = seeded_index.projects().expect("seeded projects");
+        assert!(
+            !projects.is_empty(),
+            "sandbox sqlite should contain at least one seeded local virtual project"
         );
         let status = crate::git::load_status(&sandbox.workspace_dir).expect("git status");
         assert!(

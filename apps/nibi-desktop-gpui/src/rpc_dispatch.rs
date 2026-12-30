@@ -714,6 +714,16 @@ fn load_settings_json() -> Value {
             .or_insert_with(|| json!(parsed.close_to_tray_on_windows));
         obj.entry("keepAwakeWhileRunning")
             .or_insert_with(|| json!(parsed.keep_awake_while_running));
+        obj.entry("messageStreamShowReasoning")
+            .or_insert_with(|| json!(parsed.message_stream_show_reasoning));
+        obj.entry("messageStreamShowTodos")
+            .or_insert_with(|| json!(parsed.message_stream_show_todos));
+        obj.entry("toolGroupingExploreEnabled")
+            .or_insert_with(|| json!(parsed.tool_grouping_explore_enabled));
+        obj.entry("toolGroupingTerminalEnabled")
+            .or_insert_with(|| json!(parsed.tool_grouping_terminal_enabled));
+        obj.entry("toolGroupingChangesEnabled")
+            .or_insert_with(|| json!(parsed.tool_grouping_changes_enabled));
     }
     base
 }
@@ -1613,9 +1623,35 @@ fn dispatch_project_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         }
         "readTree" => {
             let projects = index.projects().unwrap_or_default();
+            let mut sessions = ctx
+                .bridge
+                .ensure_kernel()
+                .ok()
+                .flatten()
+                .and_then(|k| k.list_sessions(&ws).ok())
+                .unwrap_or_default();
+            if sessions.is_empty() && ctx.bridge.snapshot_mode() {
+                sessions = crate::visual_snapshot::demo_sessions();
+            }
+            let _ = index.sync_sessions(&sessions);
+            let ws_str = ws.to_string_lossy().into_owned();
+            let is_snapshot = ctx.bridge.snapshot_mode();
+            let unread_id = crate::visual_snapshot::DEMO_SESSION_UNREAD_ID;
+            let default_project_id = projects.first().map(|p| p.project_id.as_str());
+            let tasks: Vec<Value> = sessions
+                .iter()
+                .map(|s| {
+                    let project_id = if is_snapshot && s.id == unread_id {
+                        None
+                    } else {
+                        default_project_id
+                    };
+                    project_task_json(&ws_str, s, &index, project_id)
+                })
+                .collect();
             Ok(json!({
                 "projects": projects.iter().map(virtual_project_to_json).collect::<Vec<_>>(),
-                "tasks": [],
+                "tasks": tasks,
             }))
         }
         "deleteProject" => {
@@ -1662,12 +1698,19 @@ fn virtual_project_to_json(project: &crate::project_storage::VirtualProject) -> 
             })
         })
         .collect();
+    let primary_ok = project
+        .roots
+        .iter()
+        .find(|r| r.is_primary)
+        .or_else(|| project.roots.first())
+        .is_some_and(|r| Path::new(&r.root_path).is_dir());
     json!({
         "projectId": project.project_id,
         "id": project.project_id,
         "hostId": project.host_id,
         "name": project.name,
         "nameOverridden": project.name_overridden,
+        "primaryRootStatus": if primary_ok { "available" } else { "missing" },
         "position": project.position,
         "pinned": project.pinned,
         "deleted": project.deleted,
@@ -2944,6 +2987,26 @@ fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str
                 "workspaces": [],
             }))
         }
+        ("settings-sync", "getFirstRunPromptState") => Ok(json!({ "handled": true })),
+        ("settings-sync", "markFirstRunPromptHandled") => Ok(json!({ "ok": true })),
+        ("settings-sync", "detect" | "discover") => Ok(json!({ "agents": [] })),
+        ("settings-sync", "getClaudeAgentsFileMigrationStatus") => Ok(json!({
+            "sourcePath": "",
+            "targetPath": "",
+            "sourceExists": false,
+            "targetExists": false,
+            "supported": false,
+        })),
+        ("settings-sync", "readUserAgentsFile") => {
+            let path = crate::paths::ShellPaths::resolve()
+                .map(|p| p.config_dir().join("AGENTS.md").to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Ok(json!({
+                "path": path,
+                "content": "",
+                "exists": false,
+            }))
+        }
         _ => Ok(json!({ "ok": true, "items": [] })),
     }
 }
@@ -3490,6 +3553,26 @@ fn task_meta_json(
         obj.insert("unreadAt".to_owned(), json!(unread_at as u64));
     }
     Value::Object(obj)
+}
+
+fn project_task_json(
+    ws_str: &str,
+    session: &crate::model::SessionSummary,
+    index: &crate::task_index::TaskIndex,
+    project_id: Option<&str>,
+) -> Value {
+    let mut base = task_meta_json(ws_str, session, index);
+    if let Some(obj) = base.as_object_mut() {
+        let project_val = match project_id {
+            Some(id) => Value::String(id.to_owned()),
+            None => Value::Null,
+        };
+        obj.insert("projectId".to_owned(), project_val);
+        obj.insert("hostId".to_owned(), Value::String("local".to_owned()));
+        obj.insert("pinned".to_owned(), json!(index.is_pinned(&session.id)));
+        obj.insert("archived".to_owned(), json!(index.is_archived(&session.id)));
+    }
+    base
 }
 
 fn task_list_item_json(

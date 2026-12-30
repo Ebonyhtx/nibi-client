@@ -53,6 +53,7 @@ declare global {
     __NIBI_RUST_HOST__?: NibiRustHostBootstrap;
     __NIBI_CONSOLE_ERRORS__?: string[];
     __NIBI_SNAPSHOT_READY__?: boolean;
+    __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null;
     __NIBI_APPLY_SNAPSHOT_SCENE__?: (
       scene: string,
       theme?: string,
@@ -280,36 +281,198 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-function sceneLandmarkSelector(scene: string): string | null {
-  switch (scene) {
-    case "settings-theme-gallery":
-      return '[data-testid="settings-page"]';
-    case "plugin-marketplace-clean":
-      return '[data-testid="plugin-store-list"], [data-testid="plugin-store-add-custom-source"]';
-    case "byo-relay-pairing":
-      return '[data-testid="web-remote-control-qr-image"], [data-testid="byo-relay-url-input"]';
-    case "inspector-git-graph":
-      return '[data-testid="git-pane"]';
-    case "workspace-filetree-terminal":
-      return '[data-testid="workspace-file-tree-panel"], [data-testid="terminal"]';
-    case "conversation-rich":
-    case "responsive-960px":
-      return '[data-testid="v4-timeline"], [data-testid="v4-composer"]';
-    case "welcome-desk":
-      return '[data-testid="v4-composer"], [data-testid="chat-empty"]';
-    default:
-      return null;
+async function waitForPredicate(
+  predicate: () => boolean,
+  timeoutMs: number,
+  pollMs = 60,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) {
+      return true;
+    }
+    await sleepMs(pollMs);
+  }
+  return predicate();
+}
+
+function clickCollapsedSnapshotElements(selector: string): void {
+  const nodes = document.querySelectorAll<HTMLElement>(selector);
+  for (const node of nodes) {
+    node.click();
   }
 }
 
-async function waitForLandmark(selector: string | null, timeoutMs: number): Promise<void> {
-  if (!selector) return;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (document.querySelector(selector)) {
-      return;
+function isCodeViewerHydrated(root: ParentNode): boolean {
+  const codeBlock = root.querySelector<HTMLElement>(
+    '[data-language="rust"], [data-language], pre code',
+  );
+  if (!codeBlock) {
+    return false;
+  }
+  if (codeBlock.matches("pre code")) {
+    return true;
+  }
+  const shadowHost = codeBlock.querySelector<HTMLElement>("diffs-container");
+  if (shadowHost?.shadowRoot) {
+    return Boolean(shadowHost.shadowRoot.querySelector("code, pre, [data-line]"));
+  }
+  return Boolean(
+    codeBlock.querySelector("pre, code") || codeBlock.textContent?.includes("RpcBridge"),
+  );
+}
+
+function isDiffViewerHydrated(root: ParentNode): boolean {
+  if (root.querySelector("[data-git-plain-text-diff-preview]")) {
+    return true;
+  }
+  const viewer = root.querySelector<HTMLElement>("[data-diff-viewer]");
+  if (!viewer) {
+    return false;
+  }
+  const shadowHost = viewer.querySelector<HTMLElement>("diffs-container");
+  if (shadowHost?.shadowRoot) {
+    return Boolean(shadowHost.shadowRoot.querySelector("code, pre, [data-line]"));
+  }
+  return true;
+}
+
+async function waitForSceneReady(scene: string): Promise<{ ok: boolean; reason?: string }> {
+  switch (scene) {
+    case "welcome-desk": {
+      const ok = await waitForPredicate(
+        () => Boolean(document.querySelector('[data-testid="chat-empty"]')),
+        5000,
+      );
+      return ok ? { ok: true } : { ok: false, reason: "landmark timeout: chat-empty" };
     }
-    await sleepMs(60);
+    case "conversation-rich":
+    case "responsive-960px": {
+      const timelineReady = await waitForPredicate(() => {
+        const timeline = document.querySelector('[data-testid="v4-timeline"]');
+        if (!timeline) return false;
+        return Boolean(
+          timeline.querySelector('[data-row-id="6"]') &&
+            document.querySelector(".katex") &&
+            isCodeViewerHydrated(timeline),
+        );
+      }, 8000);
+      if (!timelineReady) {
+        return {
+          ok: false,
+          reason: "landmark timeout: v4-timeline row-6 + .katex + code-viewer",
+        };
+      }
+      // Fallback: if any rich conversation disclosure is still collapsed, expand it deterministically.
+      clickCollapsedSnapshotElements(
+        '[data-testid^="chat-assistant-history-trigger"][data-history-open="false"]',
+      );
+      await waitAnimationFrames(2);
+      clickCollapsedSnapshotElements('[data-summary-group-trigger][aria-expanded="false"]');
+      await waitAnimationFrames(2);
+      clickCollapsedSnapshotElements(
+        '[data-testid="chat-reasoning-trigger"][data-state="closed"], [data-testid^="tool-summary-trigger-"][aria-expanded="false"]',
+      );
+      const cardsReady = await waitForPredicate(
+        () =>
+          Boolean(
+            document.querySelector("[data-inline-diff-preview]") &&
+              document.querySelector('[data-testid="chat-reasoning-content"]'),
+          ),
+        4500,
+      );
+      if (!cardsReady) {
+        return {
+          ok: false,
+          reason: "landmark timeout: inline-diff-preview + chat-reasoning-content",
+        };
+      }
+      // Let Shiki async token highlighting finish on both code blocks and inline diffs.
+      await sleepMs(260);
+      return { ok: true };
+    }
+    case "workspace-filetree-terminal": {
+      const panelsReady = await waitForPredicate(
+        () =>
+          Boolean(
+            document.querySelector('[data-testid="workspace-file-tree-panel"]') &&
+              document.querySelector('[data-testid="terminal"]') &&
+              document.querySelector('[data-testid="preview-pane"]'),
+          ),
+        7000,
+      );
+      if (!panelsReady) {
+        return {
+          ok: false,
+          reason: "landmark timeout: workspace-file-tree-panel + terminal + preview-pane",
+        };
+      }
+      // Best-effort wait for expanded subdirectory children (src/, docs/) and code preview hydration.
+      await waitForPredicate(() => {
+        const previewPane = document.querySelector('[data-testid="preview-pane"]');
+        const rowCount = document.querySelectorAll(
+          '[data-testid="workspace-file-tree-panel"] [data-testid^="workspace-file-tree-row-"]',
+        ).length;
+        return rowCount >= 6 && Boolean(previewPane && isCodeViewerHydrated(previewPane));
+      }, 3500);
+      return { ok: true };
+    }
+    case "inspector-git-graph": {
+      const gitReady = await waitForPredicate(
+        () =>
+          Boolean(
+            document.querySelector('[data-testid="git-pane"]') &&
+              document.querySelector('[data-testid="git-pane"] button[aria-expanded="true"]'),
+          ),
+        6000,
+      );
+      if (!gitReady) {
+        return {
+          ok: false,
+          reason: "landmark timeout: git-pane with expanded change card",
+        };
+      }
+      await waitForPredicate(() => {
+        const gitPane = document.querySelector('[data-testid="git-pane"]');
+        return Boolean(gitPane && isDiffViewerHydrated(gitPane));
+      }, 4500);
+      // Let @pierre/diffs Shiki worker finish painting the diff Shadow DOM.
+      await sleepMs(250);
+      return { ok: true };
+    }
+    case "settings-theme-gallery": {
+      const ok = await waitForPredicate(
+        () => Boolean(document.querySelector('[data-testid="settings-page"] [role="radiogroup"]')),
+        5000,
+      );
+      return ok
+        ? { ok: true }
+        : { ok: false, reason: "landmark timeout: settings-page Appearance radiogroup" };
+    }
+    case "plugin-marketplace-clean": {
+      const ok = await waitForPredicate(
+        () => Boolean(document.querySelector('[data-testid="plugin-store-add-custom-source"]')),
+        6000,
+      );
+      return ok
+        ? { ok: true }
+        : { ok: false, reason: "landmark timeout: plugin-store-add-custom-source" };
+    }
+    case "byo-relay-pairing": {
+      const ok = await waitForPredicate(
+        () =>
+          Boolean(
+            document.querySelector('[data-testid="web-remote-control-qr-image"]') &&
+              document.querySelector('[data-testid="byo-relay-url-input"]'),
+          ),
+        6000,
+      );
+      return ok
+        ? { ok: true }
+        : { ok: false, reason: "landmark timeout: web-remote-control-qr-image + byo-relay-url-input" };
+    }
+    default:
+      return { ok: true };
   }
 }
 
@@ -338,6 +501,7 @@ function installSnapshotSceneDriver(): void {
 
       // Disable CSS transitions so screenshots never capture mid-fade frames.
       document.documentElement.dataset.nibiMotion = "off";
+      window.__NIBI_ACTIVE_SNAPSHOT_SCENE__ = scene;
 
       window.dispatchEvent(
         new CustomEvent("nibi:snapshot-scene", {
@@ -349,8 +513,15 @@ function installSnapshotSceneDriver(): void {
         await document.fonts.ready;
       }
 
-      const landmark = sceneLandmarkSelector(scene);
-      await waitForLandmark(landmark, 2500);
+      const ready = await waitForSceneReady(scene);
+      if (!ready.ok) {
+        return {
+          ok: false,
+          scene,
+          theme: resolvedTheme,
+          error: ready.reason ?? `landmark timeout for scene ${scene}`,
+        };
+      }
       await waitAnimationFrames(3);
       await sleepMs(180);
 

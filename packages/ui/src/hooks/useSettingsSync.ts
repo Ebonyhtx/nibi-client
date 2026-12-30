@@ -233,8 +233,21 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
     [params.workspaceIdentity, params.workspacePath, settingsSyncService],
   );
 
+  const isVisualSnapshotHost = () => {
+    if (typeof window === "undefined") {
+      return false;
+    }
+    const hostWindow = window as Window & {
+      __NIBI_RUST_HOST__?: { snapshotScene?: string | null };
+      __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null;
+    };
+    return Boolean(
+      hostWindow.__NIBI_RUST_HOST__?.snapshotScene || hostWindow.__NIBI_ACTIVE_SNAPSHOT_SCENE__,
+    );
+  };
+
   useEffect(() => {
-    if (!params.workspacePath) {
+    if (!params.workspacePath || isVisualSnapshotHost()) {
       setState(createInitialState());
       return;
     }
@@ -285,6 +298,19 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
       cancelled = true;
     };
   }, [loadDiscovery, params.workspacePath, settingsSyncService]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = () => {
+      setState((current) =>
+        current.open ? { ...current, open: false, importing: false } : current,
+      );
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, []);
 
   const selectedCount = state.selectedKeys.length;
   const taskProgress = useMemo(() => {

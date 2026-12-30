@@ -263,7 +263,15 @@ export function SettingsPage({
   const platform = usePlatform();
   const remoteWorkspaceController = useOptionalRemoteWorkspaceController();
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(() => {
-    const initialSection = consumeInitialSettingsSection("general");
+    const activeSnapshotScene =
+      typeof window !== "undefined"
+        ? (window as Window & { __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null })
+            .__NIBI_ACTIVE_SNAPSHOT_SCENE__
+        : null;
+    const initialSection =
+      activeSnapshotScene === "settings-theme-gallery"
+        ? "appearance"
+        : consumeInitialSettingsSection("general");
     const visibleInitialSection = resolveSettingsSectionForPlatform(
       initialSection,
       settingsSections,
@@ -282,7 +290,7 @@ export function SettingsPage({
     const onSnapshotScene = (event: Event) => {
       const detail = (event as CustomEvent<{ scene?: string }>).detail;
       if (detail?.scene === "settings-theme-gallery") {
-        setActiveSection("general");
+        setActiveSection("appearance");
       }
     };
     window.addEventListener("nibi:snapshot-scene", onSnapshotScene);

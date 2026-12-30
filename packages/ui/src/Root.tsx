@@ -242,7 +242,7 @@ function RootInner({
         applyTheme(detail.theme);
       }
       if (detail.scene === "settings-theme-gallery") {
-        setPendingSettingsSectionIntent("general");
+        setPendingSettingsSectionIntent("appearance");
         tabStoreApi.getState().openSettingsTab();
         return;
       }
