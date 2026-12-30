@@ -352,7 +352,22 @@ mod windows_webview2_snapshots {
         }
 
         let mut web_context = WebContext::new(Some(sandbox.webview_data_dir.clone()));
-        let init_script = bridge.build_initialization_script();
+        let init_script = format!(
+            "{}\n\
+             (() => {{\n\
+               window.__NIBI_UNHANDLED_STACKS__ = [];\n\
+               const pushStack = (label, err) => {{\n\
+                 const raw = err && typeof err.stack === 'string' ? err.stack : String(err ?? '');\n\
+                 const short = raw.split('\\n').slice(0, 6).join(' | ');\n\
+                 if (window.__NIBI_UNHANDLED_STACKS__.length < 30) {{\n\
+                   window.__NIBI_UNHANDLED_STACKS__.push(label + ': ' + short);\n\
+                 }}\n\
+               }};\n\
+               window.addEventListener('unhandledrejection', (e) => pushStack('unhandledrejection', e.reason));\n\
+               window.addEventListener('error', (e) => pushStack('error', e.error || e.message));\n\
+             }})();",
+            bridge.build_initialization_script()
+        );
         let webview = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_background_color(ThemeKind::Light.background_rgba())
             .with_devtools(true)
@@ -482,7 +497,8 @@ mod windows_webview2_snapshots {
                  applied,\n\
                  paperWash: cs.getPropertyValue('--nibi-paper-wash').trim(),\n\
                  colorPopover: cs.getPropertyValue('--color-popover').trim() || cs.getPropertyValue('--bg-popover').trim(),\n\
-                 consoleErrors: Array.isArray(window.__NIBI_CONSOLE_ERRORS__) ? window.__NIBI_CONSOLE_ERRORS__.slice() : []\n\
+                 consoleErrors: Array.isArray(window.__NIBI_CONSOLE_ERRORS__) ? window.__NIBI_CONSOLE_ERRORS__.slice() : [],\n\
+                 unhandledStacks: Array.isArray(window.__NIBI_UNHANDLED_STACKS__) ? window.__NIBI_UNHANDLED_STACKS__.slice() : []\n\
                }};\n\
              }})()"
         );
@@ -513,11 +529,22 @@ mod windows_webview2_snapshots {
             })
             .unwrap_or_default();
         if !console_errors.is_empty() {
+            let stacks: Vec<String> = eval_result
+                .get("unhandledStacks")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
             return Err(format!(
-                "{}: detected {} console error(s): {:?}",
+                "{}: detected {} console error(s): {:?}; stacks: {:?}",
                 spec.file_name,
                 console_errors.len(),
-                console_errors
+                console_errors,
+                stacks
             ));
         }
 

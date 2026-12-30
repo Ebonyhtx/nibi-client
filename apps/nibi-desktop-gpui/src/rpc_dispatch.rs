@@ -784,6 +784,7 @@ fn dispatch_file_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             Ok(json!({
                 "path": path_str,
                 "name": path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+                "type": if meta.is_dir() { "directory" } else { "file" },
                 "isDirectory": meta.is_dir(),
                 "isFile": meta.is_file(),
                 "size": meta.len(),
@@ -868,6 +869,7 @@ fn dispatch_file_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             let slice = &bytes[start..end];
             let content = String::from_utf8_lossy(slice).into_owned();
             Ok(json!({
+                "path": path_str,
                 "content": content,
                 "truncated": end < total,
                 "totalBytes": total,
@@ -890,9 +892,12 @@ fn dispatch_file_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             let take = bytes.len().min(max_bytes);
             let mime = crate::embedded_assets::mime_for_path(path_str);
             Ok(json!({
+                "path": path_str,
+                "mediaType": mime,
                 "mimeType": mime,
                 "dataBase64": BASE64_STANDARD.encode(&bytes[..take]),
                 "size": bytes.len(),
+                "totalBytes": bytes.len(),
                 "truncated": truncated,
             }))
         }
@@ -935,6 +940,7 @@ fn dispatch_file_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                         "path": abs.to_string_lossy(),
                         "relativePath": hit.relative,
                         "name": abs.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+                        "type": if hit.is_dir { "directory" } else { "file" },
                         "isDirectory": hit.is_dir,
                     })
                 })
@@ -1022,6 +1028,8 @@ fn read_dir_entries(dir: &Path, include_hidden: bool) -> Result<Vec<Value>, Stri
             json!({
                 "name": name,
                 "path": path.to_string_lossy(),
+                "type": if is_dir { "directory" } else { "file" },
+                "isSymbolicLink": false,
                 "isDirectory": is_dir,
                 "size": size,
                 "mtimeMs": mtime,
@@ -1076,53 +1084,36 @@ fn dispatch_media_preview_service(ctx: &RpcContext<'_>, method: &str) -> RpcResu
 fn dispatch_git_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     let ws = ctx.workspace_path();
     match method {
-        "getRepositorySummary" | "getWorkspaceRepositoryInfo" => {
-            match crate::git::load_status(&ws) {
-                Ok(status) => {
-                    let repo = crate::git::resolve_repository(&ws).ok();
-                    let staged_count = status.changes.iter().filter(|c| c.staged).count();
-                    let unstaged_count = status
-                        .changes
-                        .iter()
-                        .filter(|c| c.unstaged || c.untracked)
-                        .count();
-                    Ok(json!({
-                        "isGitRepo": true,
-                        "isRepository": true,
-                        "repoRoot": repo.as_ref().map(|r| r.repo_root.to_string_lossy().into_owned()).unwrap_or_else(|| ws.to_string_lossy().into_owned()),
-                        "branch": status.branch,
-                        "detached": status.detached,
-                        "upstream": status.upstream,
-                        "ahead": status.ahead,
-                        "behind": status.behind,
-                        "stagedCount": staged_count,
-                        "unstagedCount": unstaged_count,
-                        "totalChanges": status.changes.len(),
-                        "hasChanges": !status.changes.is_empty(),
-                    }))
-                }
-                Err(_) => Ok(json!({
-                    "isGitRepo": false,
-                    "isRepository": false,
-                    "branch": Value::Null,
-                    "detached": false,
-                    "ahead": 0,
-                    "behind": 0,
-                    "stagedCount": 0,
-                    "unstagedCount": 0,
-                    "totalChanges": 0,
-                    "hasChanges": false,
-                })),
-            }
+        "getRepositorySummary" => Ok(build_git_repository_summary(&ws)),
+        "getWorkspaceRepositoryInfo" => {
+            let is_repo = crate::git::load_status(&ws).is_ok();
+            Ok(json!({
+                "workspacePath": ws.to_string_lossy(),
+                "kind": if is_repo { "main-tree" } else { "not-repository" },
+                "isGitAvailable": true,
+            }))
         }
         "getLocalBranches" => {
+            let status = crate::git::load_status(&ws).unwrap_or_default();
             let branches = crate::git::load_branches(&ws).unwrap_or_default();
             let current = branches.iter().find(|b| b.current).map(|b| b.name.clone());
             let items: Vec<Value> = branches
                 .into_iter()
-                .map(|b| json!({ "name": b.name, "current": b.current }))
+                .map(|b| {
+                    json!({
+                        "name": b.name,
+                        "isCurrent": b.current,
+                        "upstreamName": Value::Null,
+                        "commitHash": Value::Null,
+                        "commitTimestampMs": Value::Null,
+                    })
+                })
                 .collect();
-            Ok(json!({ "branches": items, "currentBranch": current }))
+            Ok(json!({
+                "headRefType": if status.detached { "detached" } else { "branch" },
+                "currentBranchName": current,
+                "branches": items,
+            }))
         }
         "getCommitGraph" => {
             let max_count = ctx
@@ -1166,24 +1157,8 @@ fn dispatch_git_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             Ok(json!({ "commits": list, "hasMore": has_more }))
         }
         "getChanges" => {
-            let status = crate::git::load_status(&ws).unwrap_or_default();
-            let items: Vec<Value> = status
-                .changes
-                .into_iter()
-                .map(|c| {
-                    json!({
-                        "path": c.path,
-                        "origPath": c.orig_path,
-                        "indexStatus": c.index_status.to_string(),
-                        "worktreeStatus": c.worktree_status.to_string(),
-                        "staged": c.staged,
-                        "unstaged": c.unstaged,
-                        "untracked": c.untracked,
-                        "conflict": c.conflict,
-                    })
-                })
-                .collect();
-            Ok(Value::Array(items))
+            let source_id = ctx.param_str("sourceId");
+            Ok(Value::Array(build_git_file_changes(&ws, source_id)))
         }
         "getIgnoredPaths" => Ok(json!([])),
         "getDiff" => {
@@ -1192,7 +1167,7 @@ fn dispatch_git_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .arg(0)
                 .and_then(|v| v.get("staged"))
                 .and_then(Value::as_bool)
-                .unwrap_or(false);
+                .unwrap_or_else(|| ctx.param_str("sourceId") == Some("staged"));
             let status = crate::git::load_status(&ws).unwrap_or_default();
             let change = status
                 .changes
@@ -1208,38 +1183,21 @@ fn dispatch_git_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                     untracked: false,
                     conflict: false,
                 });
-            let diff = crate::git::load_diff(&ws, &change, staged).unwrap_or_default();
+            let patch = crate::git::load_diff(&ws, &change, staged).unwrap_or_default();
+            let availability = if patch.trim().is_empty() {
+                "unavailable"
+            } else {
+                "patch"
+            };
             Ok(json!({
                 "path": path,
-                "staged": staged,
-                "diff": diff,
-                "isBinary": false,
+                "availability": availability,
+                "patch": if patch.trim().is_empty() { Value::Null } else { Value::String(patch) },
+                "beforeContent": Value::Null,
+                "afterContent": Value::Null,
             }))
         }
-        "getBranchComparison" => match crate::git::load_comparison(&ws).ok().flatten() {
-            Some(comp) => {
-                let files: Vec<Value> = comp
-                    .files
-                    .into_iter()
-                    .map(|f| {
-                        json!({
-                            "path": f.path,
-                            "originalPath": f.original_path,
-                            "kind": f.kind,
-                            "added": f.added,
-                            "removed": f.removed,
-                        })
-                    })
-                    .collect();
-                Ok(json!({
-                    "baseRef": comp.base_ref,
-                    "headRef": comp.head_ref,
-                    "label": comp.label,
-                    "files": files,
-                }))
-            }
-            None => Ok(json!({ "files": [] })),
-        },
+        "getBranchComparison" => Ok(build_git_branch_comparison(&ws)),
         "stagePaths" => {
             let paths = extract_string_array_param(ctx, "paths");
             if paths.is_empty() {
@@ -1277,38 +1235,226 @@ fn dispatch_git_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .param_str("message")
                 .ok_or_else(|| RpcError::invalid_params("missing commit message"))?;
             let summary = crate::git::commit(&ws, message).map_err(RpcError::internal)?;
-            Ok(json!({ "ok": true, "summary": summary }))
+            Ok(json!({
+                "commitHash": summary,
+                "summary": build_git_repository_summary(&ws),
+            }))
         }
         "push" => {
-            let output = crate::git::push(&ws).map_err(RpcError::internal)?;
-            Ok(json!({ "ok": true, "output": output }))
+            let _output = crate::git::push(&ws).map_err(RpcError::internal)?;
+            let summary = build_git_repository_summary(&ws);
+            Ok(json!({
+                "branchName": summary["branchName"],
+                "trackingBranchName": summary["trackingBranchName"],
+                "remoteName": "origin",
+                "setUpstream": false,
+                "summary": summary,
+            }))
         }
         "switchBranch" => {
             let branch = ctx
-                .param_str("branch")
+                .param_str("targetBranchName")
+                .or_else(|| ctx.param_str("branch"))
                 .or_else(|| ctx.param_str("name"))
                 .ok_or_else(|| RpcError::invalid_params("missing branch"))?;
-            let msg = crate::git::checkout_branch(&ws, branch).map_err(RpcError::internal)?;
-            Ok(json!({ "ok": true, "branch": branch, "message": msg }))
+            let _msg = crate::git::checkout_branch(&ws, branch).map_err(RpcError::internal)?;
+            Ok(json!({
+                "ok": true,
+                "action": "switch",
+                "branchName": branch,
+                "didChange": true,
+                "created": false,
+                "summary": build_git_repository_summary(&ws),
+                "issues": [],
+            }))
         }
         "createBranchAndSwitch" => {
             let branch = ctx
-                .param_str("branch")
+                .param_str("branchName")
+                .or_else(|| ctx.param_str("branch"))
                 .or_else(|| ctx.param_str("name"))
                 .ok_or_else(|| RpcError::invalid_params("missing branch"))?;
-            let msg = crate::git::create_branch(&ws, branch).map_err(RpcError::internal)?;
-            Ok(json!({ "ok": true, "branch": branch, "message": msg }))
-        }
-        "refresh" => {
-            let status = crate::git::load_status(&ws).unwrap_or_default();
+            let _msg = crate::git::create_branch(&ws, branch).map_err(RpcError::internal)?;
             Ok(json!({
-                "branch": status.branch,
-                "changeCount": status.changes.len(),
+                "ok": true,
+                "action": "create-and-switch",
+                "branchName": branch,
+                "didChange": true,
+                "created": true,
+                "summary": build_git_repository_summary(&ws),
+                "issues": [],
             }))
         }
-        "getIdentity" => Ok(json!({ "name": Value::Null, "email": Value::Null })),
+        "refresh" => {
+            let include_comparison = ctx
+                .arg(0)
+                .and_then(|v| v.get("includeBranchComparison"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Ok(json!({
+                "summary": build_git_repository_summary(&ws),
+                "identity": build_git_identity_json(),
+                "unstagedChanges": build_git_file_changes(&ws, Some("unstaged")),
+                "stagedChanges": build_git_file_changes(&ws, Some("staged")),
+                "branchComparison": if include_comparison {
+                    build_git_branch_comparison(&ws)
+                } else {
+                    Value::Null
+                },
+            }))
+        }
+        "getIdentity" => Ok(build_git_identity_json()),
         "listManagedWorktrees" => Ok(json!([])),
         _ => Ok(Value::Null),
+    }
+}
+
+fn build_git_identity_json() -> Value {
+    json!({
+        "userName": "NIBI Snapshot",
+        "userEmail": "snapshot@nibi.local",
+        "nameSource": "local",
+        "emailSource": "local",
+        "scopeLabel": Value::Null,
+    })
+}
+
+fn build_git_repository_summary(ws: &Path) -> Value {
+    let ws_str = ws.to_string_lossy().into_owned();
+    match crate::git::load_status(ws) {
+        Ok(status) => {
+            let repo = crate::git::resolve_repository(ws).ok();
+            let repo_root = repo
+                .as_ref()
+                .map(|r| r.repo_root.to_string_lossy().into_owned())
+                .unwrap_or_else(|| ws_str.clone());
+            let ws_in_repo = repo
+                .as_ref()
+                .map(|r| r.workspace_in_repo_path.clone())
+                .unwrap_or_else(|| ".".to_owned());
+            json!({
+                "workspacePath": ws_str,
+                "repoRoot": repo_root,
+                "workspaceInRepoPath": ws_in_repo,
+                "autoRefreshWatchPaths": [],
+                "branchName": status.branch,
+                "trackingBranchName": status.upstream,
+                "headRefType": if status.detached { "detached" } else { "branch" },
+                "ahead": status.ahead,
+                "behind": status.behind,
+                "isDirty": !status.changes.is_empty(),
+                "isGitAvailable": true,
+                "isRepository": true,
+            })
+        }
+        Err(_) => json!({
+            "workspacePath": ws_str,
+            "repoRoot": ws_str,
+            "workspaceInRepoPath": ".",
+            "autoRefreshWatchPaths": [],
+            "branchName": Value::Null,
+            "trackingBranchName": Value::Null,
+            "headRefType": "branch",
+            "ahead": 0,
+            "behind": 0,
+            "isDirty": false,
+            "isGitAvailable": true,
+            "isRepository": false,
+        }),
+    }
+}
+
+fn git_change_kind(ch: char, untracked: bool) -> &'static str {
+    if untracked || ch == 'A' {
+        "added"
+    } else if ch == 'D' {
+        "deleted"
+    } else if ch == 'R' {
+        "renamed"
+    } else {
+        "modified"
+    }
+}
+
+fn build_git_file_changes(ws: &Path, source_id: Option<&str>) -> Vec<Value> {
+    let status = crate::git::load_status(ws).unwrap_or_default();
+    status
+        .changes
+        .into_iter()
+        .filter(|c| match source_id {
+            Some("staged") => c.staged,
+            Some("unstaged") => c.unstaged || c.untracked || c.conflict,
+            _ => true,
+        })
+        .map(|c| {
+            let staged_view = source_id == Some("staged") || (source_id.is_none() && c.staged);
+            let section = if c.conflict {
+                "conflicted"
+            } else if staged_view {
+                "staged"
+            } else if c.untracked {
+                "untracked"
+            } else {
+                "unstaged"
+            };
+            let code_char = if staged_view {
+                c.index_status
+            } else {
+                c.worktree_status
+            };
+            let kind = git_change_kind(code_char, c.untracked);
+            json!({
+                "path": c.path,
+                "repoRelativePath": c.path,
+                "workspaceRelativePath": c.path,
+                "x": c.index_status.to_string(),
+                "y": c.worktree_status.to_string(),
+                "kind": kind,
+                "section": section,
+                "added": 0,
+                "removed": 0,
+                "isStaged": staged_view,
+                "isUntracked": c.untracked,
+                "isConflicted": c.conflict,
+            })
+        })
+        .collect()
+}
+
+fn build_git_branch_comparison(ws: &Path) -> Value {
+    match crate::git::load_comparison(ws).ok().flatten() {
+        Some(comp) => {
+            let changes: Vec<Value> = comp
+                .files
+                .into_iter()
+                .map(|f| {
+                    json!({
+                        "path": f.path,
+                        "repoRelativePath": f.path,
+                        "workspaceRelativePath": f.path,
+                        "kind": f.kind,
+                        "section": "branch",
+                        "added": f.added,
+                        "removed": f.removed,
+                        "isStaged": false,
+                        "isUntracked": false,
+                        "isConflicted": false,
+                    })
+                })
+                .collect();
+            json!({
+                "baseRef": comp.base_ref,
+                "headRef": comp.head_ref,
+                "comparisonLabel": comp.label,
+                "changes": changes,
+            })
+        }
+        None => json!({
+            "baseRef": Value::Null,
+            "headRef": Value::Null,
+            "comparisonLabel": Value::Null,
+            "changes": [],
+        }),
     }
 }
 
@@ -1402,9 +1548,9 @@ fn dispatch_system_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .unwrap_or_default();
             Ok(json!({
                 "platform": if cfg!(target_os = "windows") { "win32" } else { "linux" },
+                "homedir": home,
                 "arch": std::env::consts::ARCH,
                 "os": std::env::consts::OS,
-                "homeDir": home,
                 "appVersion": crate::about::product_version(),
             }))
         }
@@ -1480,10 +1626,15 @@ fn dispatch_project_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             }
             Ok(Value::Null)
         }
-        "prepareSession" | "resolveSessionDirectories" => Ok(json!({
-            "cwd": ws.to_string_lossy(),
-            "additionalDirectories": [],
-        })),
+        "prepareSession" | "resolveSessionDirectories" => {
+            let ws_str = ws.to_string_lossy().into_owned();
+            Ok(json!({
+                "workspacePath": ws_str,
+                "cwd": ws_str,
+                "projectId": Value::Null,
+                "additionalDirectories": [],
+            }))
+        }
         "readProjectDataSupport" => Ok(json!({ "supported": true })),
         _ => Ok(Value::Null),
     }
@@ -2208,49 +2359,210 @@ fn dispatch_model_selection_service(_ctx: &RpcContext<'_>, method: &str) -> RpcR
     }
 }
 
-fn default_provider_settings_view() -> Value {
+fn build_provider_api_config(api_type: &str, base_url: &str, access_type: &str) -> Value {
     json!({
-        "providers": [
-            {
-                "id": "anthropic",
-                "name": "Anthropic (BYO Key)",
-                "enabled": true,
-                "configured": true,
-                "models": [
-                    { "id": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5", "enabled": true }
-                ]
+        "api": {
+            "type": api_type,
+            "baseUrl": base_url,
+        },
+        "access": {
+            "type": access_type,
+        },
+    })
+}
+
+fn build_model_selection_entry(
+    model_id: &str,
+    api_type: &str,
+    base_url: &str,
+    access_type: &str,
+    supports_image: bool,
+) -> Value {
+    json!({
+        "modelId": model_id,
+        "config": {
+            "api": {
+                "type": api_type,
+                "baseUrl": base_url,
             },
-            {
-                "id": "openai",
-                "name": "OpenAI Compatible",
-                "enabled": true,
-                "configured": true,
-                "models": [
-                    { "id": "gpt-5.4", "name": "GPT-5.4", "enabled": true }
-                ]
+            "access": {
+                "type": access_type,
             },
-            {
-                "id": "ollama",
-                "name": "Local Ollama",
-                "enabled": true,
-                "configured": true,
-                "models": [
-                    { "id": "qwen3-coder:32b", "name": "Qwen3 Coder 32B", "enabled": true }
-                ]
-            }
-        ],
+            "properties": {
+                "inputFormat": {
+                    "supportsImage": supports_image,
+                },
+            },
+        },
+    })
+}
+
+fn build_settings_model_candidate(
+    model_id: &str,
+    api_type: &str,
+    base_url: &str,
+    access_type: &str,
+    supports_image: bool,
+) -> Value {
+    let effective_config = json!({
+        "api": {
+            "type": api_type,
+            "baseUrl": base_url,
+        },
+        "access": {
+            "type": access_type,
+        },
+        "properties": {
+            "inputFormat": {
+                "supportsImage": supports_image,
+            },
+        },
+    });
+    json!({
+        "kind": "candidate",
+        "modelId": model_id,
+        "builtin": false,
+        "effectiveBuiltinConfig": {},
+        "effectiveConfig": effective_config,
+        "enabled": true,
+        "executable": true,
+        "selectable": true,
+        "issues": [],
+    })
+}
+
+fn build_settings_provider(
+    provider_id: &str,
+    provider_name: &str,
+    api_type: &str,
+    base_url: &str,
+    access_type: &str,
+    models: Vec<Value>,
+) -> Value {
+    let effective_config = json!({
+        "group": "standard-personal",
+        "api": {
+            "type": api_type,
+            "baseUrl": base_url,
+        },
+        "access": {
+            "type": access_type,
+        },
+    });
+    json!({
+        "providerId": provider_id,
+        "providerName": provider_name,
+        "enabled": true,
+        "executable": true,
+        "effectiveConfig": effective_config,
+        "issues": [],
+        "models": models,
+    })
+}
+
+fn default_provider_settings_view() -> Value {
+    let anthropic = build_settings_provider(
+        "anthropic",
+        "Anthropic (BYO Key)",
+        "anthropic",
+        "https://api.anthropic.com",
+        "api-key",
+        vec![build_settings_model_candidate(
+            "claude-sonnet-4-5",
+            "anthropic",
+            "https://api.anthropic.com",
+            "api-key",
+            true,
+        )],
+    );
+    let openai = build_settings_provider(
+        "openai",
+        "OpenAI Compatible",
+        "openai-responses",
+        "https://api.openai.com/v1",
+        "api-key",
+        vec![build_settings_model_candidate(
+            "gpt-5.4",
+            "openai-responses",
+            "https://api.openai.com/v1",
+            "api-key",
+            true,
+        )],
+    );
+    let ollama = build_settings_provider(
+        "ollama",
+        "Local Ollama",
+        "openai-completions",
+        "http://127.0.0.1:11434/v1",
+        "none",
+        vec![build_settings_model_candidate(
+            "qwen3-coder:32b",
+            "openai-completions",
+            "http://127.0.0.1:11434/v1",
+            "none",
+            false,
+        )],
+    );
+    json!({
         "revision": 1,
+        "providerTemplates": [],
+        "providerOrder": ["anthropic", "openai", "ollama"],
+        "providers": [anthropic, openai, ollama],
     })
 }
 
 fn default_model_selection_view() -> Value {
+    let anthropic = json!({
+        "providerId": "anthropic",
+        "providerName": "Anthropic (BYO Key)",
+        "config": build_provider_api_config("anthropic", "https://api.anthropic.com", "api-key"),
+        "models": [build_model_selection_entry(
+            "claude-sonnet-4-5",
+            "anthropic",
+            "https://api.anthropic.com",
+            "api-key",
+            true,
+        )],
+    });
+    let openai = json!({
+        "providerId": "openai",
+        "providerName": "OpenAI Compatible",
+        "config": build_provider_api_config(
+            "openai-responses",
+            "https://api.openai.com/v1",
+            "api-key",
+        ),
+        "models": [build_model_selection_entry(
+            "gpt-5.4",
+            "openai-responses",
+            "https://api.openai.com/v1",
+            "api-key",
+            true,
+        )],
+    });
+    let ollama = json!({
+        "providerId": "ollama",
+        "providerName": "Local Ollama",
+        "config": build_provider_api_config(
+            "openai-completions",
+            "http://127.0.0.1:11434/v1",
+            "none",
+        ),
+        "models": [build_model_selection_entry(
+            "qwen3-coder:32b",
+            "openai-completions",
+            "http://127.0.0.1:11434/v1",
+            "none",
+            false,
+        )],
+    });
     json!({
-        "selected": {
+        "revision": 1,
+        "providers": [anthropic, openai, ollama],
+        "preferredSelection": {
             "providerId": "anthropic",
             "modelId": "claude-sonnet-4-5",
-            "options": { "reasoningLevel": "high" }
         },
-        "providers": default_provider_settings_view()["providers"],
     })
 }
 
@@ -2283,71 +2595,137 @@ fn dispatch_broadcast_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     }
 }
 
-fn dispatch_plugins_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
-    let ws = ctx.workspace_path();
-    let Some(ext_paths) = crate::extensions::ExtensionPaths::resolve(&ws) else {
-        return Ok(json!({
-            "plugins": [],
-            "marketplaces": [],
-            "marketplacePlugins": [],
-        }));
-    };
-    match method {
-        "listPlugins" | "getOverview" | "getPluginsOverview" | "getPluginsBootstrap" => {
-            let snap =
-                crate::extensions::load_snapshot(&ext_paths, &[]).map_err(RpcError::internal)?;
-            let plugins: Vec<Value> = snap
-                .plugins
+fn build_plugins_list_payload(snap: Option<&crate::extensions::ExtensionSnapshot>) -> Value {
+    let plugins: Vec<Value> = snap
+        .map(|s| {
+            s.plugins
                 .iter()
                 .map(|p| {
+                    let root_path = p
+                        .root_path
+                        .as_ref()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let source = if p.marketplace.trim().is_empty() {
+                        "local"
+                    } else {
+                        p.marketplace.as_str()
+                    };
                     json!({
                         "id": p.id,
                         "name": p.name,
-                        "marketplace": p.marketplace,
-                        "version": p.version,
                         "description": p.description,
+                        "version": p.version,
                         "enabled": p.enabled,
-                        "builtin": p.builtin,
-                        "paid": false,
+                        "source": source,
+                        "marketplace": source,
+                        "skillRootCount": p.skills.len(),
+                        "commandRootCount": 0,
+                        "mcpServerNames": p.mcp_servers,
+                        "rootPath": root_path,
                     })
                 })
-                .collect();
-            let marketplaces: Vec<Value> = snap
-                .marketplaces
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "plugins": plugins,
+        "diagnostics": [],
+    })
+}
+
+fn build_plugins_overview_payload(snap: Option<&crate::extensions::ExtensionSnapshot>) -> Value {
+    let marketplaces: Vec<Value> = snap
+        .map(|s| {
+            s.marketplaces
                 .iter()
                 .map(|m| {
                     json!({
                         "id": m.id,
                         "name": m.name,
+                        "source": {
+                            "type": "local",
+                            "label": m.source_label,
+                        },
                         "description": m.description,
-                        "isBuiltin": m.is_builtin,
-                        "sourceLabel": m.source_label,
                         "pluginCount": m.plugin_count,
+                        "isOfficial": m.is_builtin,
                     })
                 })
-                .collect();
-            let marketplace_plugins: Vec<Value> = snap
-                .marketplace_plugins
+                .collect()
+        })
+        .unwrap_or_default();
+    let available_plugins: Vec<Value> = snap
+        .map(|s| {
+            s.marketplace_plugins
                 .iter()
                 .map(|mp| {
                     json!({
-                        "marketplace": mp.marketplace,
+                        "id": format!("{}@{}", mp.name, mp.marketplace),
                         "name": mp.name,
+                        "marketplace": mp.marketplace,
                         "description": mp.description,
                         "version": mp.version,
                         "installed": mp.installed,
                         "paid": false,
                     })
                 })
-                .collect();
-            Ok(json!({
-                "plugins": plugins,
-                "marketplaces": marketplaces,
-                "marketplacePlugins": marketplace_plugins,
-                "defaultCatalogUrl": crate::extensions::DEFAULT_PLUGIN_CATALOG_URL,
-            }))
-        }
+                .collect()
+        })
+        .unwrap_or_default();
+    let installed_plugins: Vec<Value> = snap
+        .map(|s| {
+            s.plugins
+                .iter()
+                .map(|p| {
+                    let marketplace = if p.marketplace.trim().is_empty() {
+                        "local"
+                    } else {
+                        p.marketplace.as_str()
+                    };
+                    json!({
+                        "id": p.id,
+                        "name": p.name,
+                        "marketplace": marketplace,
+                        "description": p.description,
+                        "version": p.version,
+                        "enabled": p.enabled,
+                        "scope": "user",
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "marketplaces": marketplaces,
+        "availablePlugins": available_plugins,
+        "installedPlugins": installed_plugins,
+        "restorableBuiltins": [],
+        "diagnostics": [],
+        "capability": {
+            "supported": true,
+        },
+    })
+}
+
+fn dispatch_plugins_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
+    let ws = ctx.workspace_path();
+    let ext_paths = crate::extensions::ExtensionPaths::resolve(&ws);
+    let snap = ext_paths
+        .as_ref()
+        .and_then(|paths| crate::extensions::load_snapshot(paths, &[]).ok());
+    match method {
+        "listPlugins" => Ok(build_plugins_list_payload(snap.as_ref())),
+        "getOverview" | "getPluginsOverview" => Ok(build_plugins_overview_payload(snap.as_ref())),
+        "getPluginsBootstrap" => Ok(json!({
+            "list": build_plugins_list_payload(snap.as_ref()),
+            "overview": build_plugins_overview_payload(snap.as_ref()),
+        })),
+        "listUiSurfaces" => Ok(json!({ "surfaces": [] })),
         "addMarketplace" | "addPluginMarketplace" => {
+            let Some(ext_paths) = ext_paths else {
+                return Err(RpcError::internal("plugin directory unavailable"));
+            };
             let source = ctx
                 .param_str("source")
                 .ok_or_else(|| RpcError::invalid_params("missing marketplace source"))?;
@@ -2357,6 +2735,9 @@ fn dispatch_plugins_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             Ok(json!({ "ok": true, "id": id }))
         }
         "removeMarketplace" | "removePluginMarketplace" => {
+            let Some(ext_paths) = ext_paths else {
+                return Err(RpcError::internal("plugin directory unavailable"));
+            };
             let id = ctx
                 .param_str("marketplace")
                 .or_else(|| ctx.param_str("id"))
@@ -2365,6 +2746,9 @@ fn dispatch_plugins_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             Ok(json!({ "ok": true }))
         }
         "updatePluginMarketplace" | "refreshMarketplace" => {
+            let Some(ext_paths) = ext_paths else {
+                return Err(RpcError::internal("plugin directory unavailable"));
+            };
             let id = ctx
                 .param_str("marketplace")
                 .or_else(|| ctx.param_str("id"))
@@ -2373,17 +2757,21 @@ fn dispatch_plugins_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             Ok(json!({ "ok": true }))
         }
         "getPluginsAudit" => {
-            let records = crate::extensions::read_plugin_audit(ext_paths.plugin_root(), 50);
-            let items: Vec<Value> = records
-                .into_iter()
-                .map(|r| {
-                    json!({
-                        "at": r.at,
-                        "pluginId": r.plugin_id,
-                        "type": r.event_type,
-                    })
+            let items: Vec<Value> = ext_paths
+                .as_ref()
+                .map(|paths| {
+                    crate::extensions::read_plugin_audit(paths.plugin_root(), 50)
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "at": r.at,
+                                "pluginId": r.plugin_id,
+                                "type": r.event_type,
+                            })
+                        })
+                        .collect()
                 })
-                .collect();
+                .unwrap_or_default();
             Ok(json!({ "entries": items }))
         }
         "getPluginReferenceCatalog" => Ok(json!({ "plugins": [] })),
@@ -2393,10 +2781,10 @@ fn dispatch_plugins_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
 
 fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str) -> RpcResult {
     let ws = ctx.workspace_path();
-    let Some(ext_paths) = crate::extensions::ExtensionPaths::resolve(&ws) else {
-        return Ok(json!({ "items": [] }));
-    };
-    let snap = crate::extensions::load_snapshot(&ext_paths, &[]).ok();
+    let ext_paths = crate::extensions::ExtensionPaths::resolve(&ws);
+    let snap = ext_paths
+        .as_ref()
+        .and_then(|paths| crate::extensions::load_snapshot(paths, &[]).ok());
     match (service, method) {
         ("skills", "list") => {
             let items: Vec<Value> = snap
@@ -2408,6 +2796,8 @@ fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str
                                 "id": sk.id,
                                 "name": sk.name,
                                 "description": sk.description,
+                                "body": sk.content,
+                                "scope": "user",
                                 "enabled": sk.enabled,
                                 "path": sk.path.to_string_lossy(),
                             })
@@ -2415,7 +2805,11 @@ fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str
                         .collect()
                 })
                 .unwrap_or_default();
-            Ok(json!({ "skills": items }))
+            Ok(json!({
+                "skills": items,
+                "capability": { "userScopeAvailable": true },
+                "diagnostics": [],
+            }))
         }
         ("commands", "list") => {
             let items: Vec<Value> = snap
@@ -2423,18 +2817,34 @@ fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str
                     s.commands
                         .into_iter()
                         .map(|cmd| {
+                            let file_path = cmd.path.to_string_lossy().into_owned();
                             json!({
                                 "id": cmd.id,
                                 "name": cmd.name,
                                 "description": cmd.description,
+                                "prompt": cmd.content,
+                                "content": cmd.content,
                                 "enabled": cmd.enabled,
-                                "path": cmd.path.to_string_lossy(),
+                                "path": file_path,
+                                "filePath": file_path,
+                                "source": "user",
+                                "agentSource": "nibiAgent",
+                                "location": {
+                                    "source": "nibi",
+                                    "level": "user",
+                                },
+                                "scope": "global",
                             })
                         })
                         .collect()
                 })
                 .unwrap_or_default();
-            Ok(json!({ "commands": items }))
+            Ok(json!({
+                "commands": items,
+                "userCommands": items,
+                "pluginCommands": [],
+                "capability": { "userScopeAvailable": true },
+            }))
         }
         ("subagents", "list") => {
             let items: Vec<Value> = snap
@@ -2453,7 +2863,10 @@ fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str
                         .collect()
                 })
                 .unwrap_or_default();
-            Ok(json!({ "agents": items }))
+            Ok(json!({
+                "agents": items,
+                "capability": { "userScopeAvailable": true },
+            }))
         }
         ("hooks", "loadHooks") => {
             let items: Vec<Value> = snap
@@ -2471,7 +2884,10 @@ fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str
                         .collect()
                 })
                 .unwrap_or_default();
-            Ok(json!({ "hooks": items }))
+            Ok(json!({
+                "hooks": items,
+                "hooksEnabled": true,
+            }))
         }
         ("output-style", "listStyles") => {
             let items: Vec<Value> = snap
@@ -2490,6 +2906,15 @@ fn dispatch_extensions_service(ctx: &RpcContext<'_>, service: &str, method: &str
                 })
                 .unwrap_or_default();
             Ok(json!({ "styles": items }))
+        }
+        ("output-style", "getActiveStyle") => Ok(json!({ "styleId": Value::Null })),
+        ("memory", "listProjectMemories") => Ok(json!([])),
+        ("memory", "loadMemory") => Ok(json!({ "memory": Value::Null })),
+        ("memory", "getUserMemoryDirectory") => {
+            let dir = crate::paths::ShellPaths::resolve()
+                .map(|p| p.config_dir().join("memory").to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Ok(json!({ "path": dir }))
         }
         ("memory", _) => {
             let user_memory = snap
@@ -2589,6 +3014,7 @@ fn dispatch_oauth_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
 
 fn dispatch_remote_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     match method {
+        "readDirectory" => Ok(json!({ "hosts": [], "entries": [] })),
         "list" | "listServers" | "listProfiles" | "readCache" => Ok(json!([])),
         _ => Ok(json!({ "ok": true })),
     }
