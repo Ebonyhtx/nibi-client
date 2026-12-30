@@ -55,12 +55,8 @@ const FORBIDDEN_FRONTEND_PACKAGE_EXACT: &[&str] = &[
     "@nibi/provider-node",
 ];
 
-const FORBIDDEN_FRONTEND_PACKAGE_PREFIXES: &[&str] = &[
-    "@electron/",
-    "@larksuiteoapi/",
-    "@arms/",
-    "@trycua/",
-];
+const FORBIDDEN_FRONTEND_PACKAGE_PREFIXES: &[&str] =
+    &["@electron/", "@larksuiteoapi/", "@arms/", "@trycua/"];
 
 const FORBIDDEN_PNPM_LOCK_PACKAGE_EXACT: &[&str] = &[
     "electron",
@@ -499,8 +495,7 @@ fn has_forbidden_private_repo_name(line: &str) -> bool {
 }
 
 pub fn check_route_b_path(rel: &str) -> Option<&'static str> {
-    if FORBIDDEN_PREFIXES.iter().any(|p| rel.starts_with(p))
-        || FORBIDDEN_EXACT_FILES.contains(&rel)
+    if FORBIDDEN_PREFIXES.iter().any(|p| rel.starts_with(p)) || FORBIDDEN_EXACT_FILES.contains(&rel)
     {
         return Some("Route B gate: legacy Node/Electron/CLI path must not be tracked");
     }
@@ -641,7 +636,9 @@ pub fn scan_pnpm_lock(file: &str, content: &str) -> Vec<String> {
             continue;
         }
         if matches!(top_section, "packages" | "snapshots") {
-            if indent == 2 && let Some((raw_key, _)) = trimmed.split_once(':') {
+            if indent == 2
+                && let Some((raw_key, _)) = trimmed.split_once(':')
+            {
                 let unquoted = raw_key
                     .trim()
                     .trim_matches(['\'', '"'])
@@ -878,7 +875,9 @@ pub fn check_policy(repo_root: &Path) -> Result<usize, Vec<String>> {
             }
         }
 
-        if rel == "pnpm-lock.yaml" && let Ok(content) = fs::read_to_string(repo_root.join(rel)) {
+        if rel == "pnpm-lock.yaml"
+            && let Ok(content) = fs::read_to_string(repo_root.join(rel))
+        {
             violations.extend(scan_pnpm_lock(rel, &content));
         }
 
@@ -889,8 +888,7 @@ pub fn check_policy(repo_root: &Path) -> Result<usize, Vec<String>> {
             continue;
         };
         scanned += 1;
-        if rel == "package.json"
-            || (rel.starts_with("packages/") && rel.ends_with("/package.json"))
+        if rel == "package.json" || (rel.starts_with("packages/") && rel.ends_with("/package.json"))
         {
             violations.extend(scan_package_json_deps(rel, &content));
         }
@@ -1325,7 +1323,10 @@ packages:
             );
         }
         assert_eq!(
-            scan_text_line("apps/nibi-desktop-gpui/src/browser.rs", "nibi-site-perm-1-2"),
+            scan_text_line(
+                "apps/nibi-desktop-gpui/src/browser.rs",
+                "nibi-site-perm-1-2"
+            ),
             None
         );
         assert_eq!(

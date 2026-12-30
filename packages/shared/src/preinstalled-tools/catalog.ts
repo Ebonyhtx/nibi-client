@@ -337,7 +337,8 @@ export function preinstalledToolEntryFiles(
  */
 export function preinstalledToolEntryRemovalFiles(
   name: string,
-  platform: string = process.platform,
+  platform: string = (globalThis as typeof globalThis & { process?: { platform?: string } })
+    .process?.platform ?? "linux",
 ): string[] {
   return platform === "win32" ? [name, `${name}.shim`, `${name}.exe`] : [name];
 }

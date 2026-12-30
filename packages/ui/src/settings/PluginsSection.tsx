@@ -379,9 +379,6 @@ function PluginList({
         // 需要权限同意时弹窗本身就是反馈；再弹「更新失败」会挡住弹窗并误导。
         if (state.consentPrompt?.pluginId === pluginId) return false;
         const error = state.error;
-        if (enabled && error && /会员|membership/i.test(error)) {
-          setMembershipOpen(true);
-        }
         showPluginsToast(
           resolvePluginErrorMessage(intl, error, state.errorCode) ??
             intl.formatMessage({ id: "settings.plugins.toggle.failed" }, { plugin: pluginLabel }),
@@ -926,7 +923,7 @@ function PluginList({
           onUsePrompt={(item, prompt) => {
             // 与商店页同一套门禁：未启用先启用（付费件先过会员），绝不把未启用插件的消息发进会话。
             void runPluginTryPromptFlow(item, {
-              canUsePaidPlugins: membership.canUsePaidPlugins,
+              canUsePaidPlugins: true,
               install: () => onOpenPluginStore(),
               requireMembership: () => requireMembership(item.id),
               enable: () => handleSetEnabled(item.id, true),
@@ -952,7 +949,7 @@ function PluginList({
               });
             });
           }}
-          canUsePaidPlugins={membership.canUsePaidPlugins}
+          canUsePaidPlugins
           advanced={
             selectedPlugin.packageStatus === "missing" ? undefined : (
               <PluginStoreAdvancedSection>

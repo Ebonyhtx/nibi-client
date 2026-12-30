@@ -332,8 +332,10 @@ export function convertToNibiAgentMcpServer(
     let command = config.command;
     let args = config.args || [];
     // 自动检测平台：Node.js 用 process.platform，浏览器用 navigator.platform
+    const runtimeProcess = (globalThis as typeof globalThis & { process?: { platform?: string } })
+      .process;
     const isWin32 =
-      (typeof process !== "undefined" && process.platform === "win32") ||
+      runtimeProcess?.platform === "win32" ||
       (typeof navigator !== "undefined" && /win/i.test(navigator.platform));
     if (isWin32) {
       const lowerCmd = command.toLowerCase();

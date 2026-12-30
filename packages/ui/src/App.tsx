@@ -993,6 +993,7 @@ export function App({
           workspaceIdentity,
           resultsByQueryKey: queryCache.resultsByQueryKey,
           taskMetaByEntityKey: queryCache.taskMetaByEntityKey,
+          fallbackTaskIds: [],
         });
         if (cachedIds.includes(PREFERRED_RICH_SNAPSHOT_SESSION_ID)) {
           return PREFERRED_RICH_SNAPSHOT_SESSION_ID;

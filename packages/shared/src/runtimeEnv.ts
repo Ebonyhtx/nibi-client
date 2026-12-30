@@ -32,12 +32,18 @@ export type NibiRuntimeEnv = "development" | "production" | "test";
 
 type EnvRecord = Record<string, string | undefined>;
 
-export function isCuaDevModeRequested(env: EnvRecord = process.env): boolean {
+function readDefaultProcessEnv(): EnvRecord {
+  return (
+    (globalThis as typeof globalThis & { process?: { env?: EnvRecord } }).process?.env ?? {}
+  );
+}
+
+export function isCuaDevModeRequested(env: EnvRecord = readDefaultProcessEnv()): boolean {
   const explicit = env[NIBI_CUA_DEV_MODE_ENV_KEY]?.trim().toLowerCase();
   return explicit === "1" || explicit === "true" || explicit === "on";
 }
 
-export function isNibiCuaInternalFeatureEnabled(env: EnvRecord = process.env): boolean {
+export function isNibiCuaInternalFeatureEnabled(env: EnvRecord = readDefaultProcessEnv()): boolean {
   // CUA 现已默认打包进正式版（plugin staged + Helper enabled），不再需要显式 env flag。
   // DEV_MODE 仍然 implied（开发一键），PRODUCT_HELPER=0/off/false 可显式关闭。
   if (isCuaDevModeRequested(env)) return true;
