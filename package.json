@@ -30,6 +30,8 @@
       "react": "19.2.7",
       "react-dom": "19.2.7",
       "@pierre/diffs": "1.1.22",
+      "@extend-ai/react-docx": "0.8.1",
+      "@extend-ai/react-xlsx": "0.16.0",
       "tinypool": "2.1.2",
       "dompurify": "3.5.1",
       "serialize-javascript": "7.1.3",
