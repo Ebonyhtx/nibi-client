@@ -163,8 +163,10 @@ mod windows_snapshots {
             })
             .ok();
 
-        let result_slot: Arc<Mutex<Option<Result<Vec<CaptureReport>, String>>>> =
-            Arc::new(Mutex::new(None));
+        type CaptureOutcome = Result<Vec<CaptureReport>, String>;
+        type SnapshotResultSlot = Arc<Mutex<Option<CaptureOutcome>>>;
+
+        let result_slot: SnapshotResultSlot = Arc::new(Mutex::new(None));
         let slot_for_app = Arc::clone(&result_slot);
         let out_dir_for_app = output_dir.to_path_buf();
 
@@ -673,8 +675,8 @@ mod windows_snapshots {
                 return Err("GetDIBits failed to read bitmap scanlines".to_owned());
             }
 
-            let all_zero_alpha = pixels.chunks_exact(4).all(|px| px[3] == 0);
-            for px in pixels.chunks_exact_mut(4) {
+            let all_zero_alpha = pixels.as_chunks::<4>().0.iter().all(|px| px[3] == 0);
+            for px in pixels.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
                 if all_zero_alpha {
                     px[3] = 255;
