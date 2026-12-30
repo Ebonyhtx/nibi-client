@@ -3781,7 +3781,7 @@ fn project_row_to_card(row: &Value, sessions: &[SessionSummary]) -> Option<Conve
     }
 }
 
-pub(crate) fn format_duration_brief(ms: u64) -> String {
+pub fn format_duration_brief(ms: u64) -> String {
     if ms < 1_000 {
         format!("{ms}ms")
     } else if ms < 10_000 {
@@ -3851,7 +3851,7 @@ fn goal_status_label(status: &str) -> &'static str {
     }
 }
 
-pub(crate) fn format_elapsed(seconds: u64) -> String {
+pub fn format_elapsed(seconds: u64) -> String {
     if seconds < 60 {
         format!("{seconds}s")
     } else if seconds < 3_600 {

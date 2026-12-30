@@ -105,9 +105,10 @@ pub mod worktree;
 pub mod worktree_service;
 pub mod ws_client;
 
-const INTER_VARIABLE_TTF: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
-const NEWSREADER_VARIABLE_TTF: &[u8] = include_bytes!("../assets/fonts/Newsreader-Variable.ttf");
-const JETBRAINS_MONO_VARIABLE_TTF: &[u8] =
+pub const INTER_VARIABLE_TTF: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
+pub const NEWSREADER_VARIABLE_TTF: &[u8] =
+    include_bytes!("../assets/fonts/Newsreader-Variable.ttf");
+pub const JETBRAINS_MONO_VARIABLE_TTF: &[u8] =
     include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf");
 
 /// NIBI 定制内嵌 SVG 图标路径常量与字节表。

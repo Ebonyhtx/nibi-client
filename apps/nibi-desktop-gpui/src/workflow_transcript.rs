@@ -770,7 +770,7 @@ fn render_workflow_display(display: &Value) -> Vec<String> {
 }
 
 /// 工作流 authoring / 留白工具的权限确认窗说明。非工作流工具返回 `None`。
-pub(crate) fn format_workflow_permission_detail(tool: &str, detail: &Value) -> Option<String> {
+pub fn format_workflow_permission_detail(tool: &str, detail: &Value) -> Option<String> {
     if !is_workflow_tool(tool) || !detail.is_object() {
         return None;
     }

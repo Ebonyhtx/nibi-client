@@ -1236,25 +1236,24 @@ async fn run_websocket_session(stream: TcpStream, initial: Vec<u8>, bridge: Arc<
                     fragmented_opcode = Some(opcode);
                 }
             }
-            0x0 => {
-                if fragmented_opcode.is_some() {
-                    if fragmented.len().saturating_add(payload.len()) > MAX_WS_PAYLOAD_BYTES {
-                        break;
+            0x0 if fragmented_opcode.is_some() => {
+                if fragmented.len().saturating_add(payload.len()) > MAX_WS_PAYLOAD_BYTES {
+                    break;
+                }
+                fragmented.extend_from_slice(&payload);
+                if fin {
+                    let op = fragmented_opcode.take();
+                    let complete = std::mem::take(&mut fragmented);
+                    if op != Some(0x1) {
+                        continue;
                     }
-                    fragmented.extend_from_slice(&payload);
-                    if fin {
-                        let op = fragmented_opcode.take();
-                        let complete = std::mem::take(&mut fragmented);
-                        if op == Some(0x1)
-                            && let Ok(text) = String::from_utf8(complete)
-                        {
-                            spawn_rpc_request_worker(
-                                conn_id,
-                                text,
-                                Arc::clone(&bridge),
-                                out_tx.clone(),
-                            );
-                        }
+                    if let Ok(text) = String::from_utf8(complete) {
+                        spawn_rpc_request_worker(
+                            conn_id,
+                            text,
+                            Arc::clone(&bridge),
+                            out_tx.clone(),
+                        );
                     }
                 }
             }
