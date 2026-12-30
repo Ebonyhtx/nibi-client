@@ -4,8 +4,6 @@
 //! 缩放等级 -3..=5（步进 1.1），持久化在 `setting.json.desktopZoomLevel`。
 //! 最大化时只保存普通窗口尺寸，不把最大化后的工作区尺寸写回。
 
-use gpui_kit::{App, Pixels, WindowBounds, px, size};
-
 use crate::settings::{NativeSettings, WindowSizeSettings};
 
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1200.0;
@@ -53,41 +51,34 @@ pub fn resolve_window_size(
     }
 }
 
-pub fn startup_window_bounds(settings: &NativeSettings, cx: &mut App) -> WindowBounds {
-    let (available_width, available_height) = cx
-        .primary_display()
-        .map(|display| {
-            let bounds = display.visible_bounds();
-            (bounds.size.width.as_f32(), bounds.size.height.as_f32())
-        })
-        .unwrap_or((f32::INFINITY, f32::INFINITY));
-    let resolved = resolve_window_size(
+pub fn resolve_startup_window_size(
+    settings: &NativeSettings,
+    work_area_width: f32,
+    work_area_height: f32,
+) -> ResolvedWindowSize {
+    resolve_window_size(
         settings.desktop_window_size.as_ref(),
-        available_width,
-        available_height,
-    );
-    let centered = WindowBounds::centered(None, size(px(resolved.width), px(resolved.height)), cx);
-    if resolved.maximized {
-        WindowBounds::Maximized(centered.get_bounds())
+        work_area_width,
+        work_area_height,
+    )
+}
+
+pub fn min_window_logical_size() -> tao::dpi::LogicalSize<f64> {
+    tao::dpi::LogicalSize::new(f64::from(MIN_WINDOW_WIDTH), f64::from(MIN_WINDOW_HEIGHT))
+}
+
+/// 从逻辑窗口恢复尺寸与最大化标志生成可持久化尺寸。
+pub fn persistable_window_size(width: f32, height: f32, maximized: bool) -> WindowSizeSettings {
+    let width = if width.is_finite() { width } else { MIN_WINDOW_WIDTH }
+        .floor()
+        .max(MIN_WINDOW_WIDTH);
+    let height = if height.is_finite() {
+        height
     } else {
-        centered
+        MIN_WINDOW_HEIGHT
     }
-}
-
-pub fn min_window_size() -> gpui_kit::Size<Pixels> {
-    size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))
-}
-
-/// 从窗口当前 `WindowBounds` 生成可持久化尺寸。GPUI 的 Maximized/Fullscreen 变体携带
-/// 的是恢复尺寸，最大化标志独立保存。
-pub fn persistable_window_size(bounds: WindowBounds) -> WindowSizeSettings {
-    let (inner, maximized) = match bounds {
-        WindowBounds::Windowed(bounds) => (bounds, false),
-        WindowBounds::Maximized(restore) => (restore, true),
-        WindowBounds::Fullscreen(restore) => (restore, false),
-    };
-    let width = inner.size.width.as_f32().floor().max(MIN_WINDOW_WIDTH);
-    let height = inner.size.height.as_f32().floor().max(MIN_WINDOW_HEIGHT);
+    .floor()
+    .max(MIN_WINDOW_HEIGHT);
     WindowSizeSettings {
         width: width.min(u32::MAX as f32) as u32,
         height: height.min(u32::MAX as f32) as u32,
@@ -117,8 +108,6 @@ pub fn zoom_percent_label(level: i32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::Bounds;
-
     use super::*;
 
     #[test]
@@ -160,11 +149,7 @@ mod tests {
 
     #[test]
     fn persists_normal_bounds_for_maximized_and_windowed() {
-        let restore = Bounds::new(
-            gpui_kit::point(px(10.0), px(20.0)),
-            size(px(1000.9), px(700.2)),
-        );
-        let windowed = persistable_window_size(WindowBounds::Windowed(restore));
+        let windowed = persistable_window_size(1000.9, 700.2, false);
         assert_eq!(
             windowed,
             WindowSizeSettings {
@@ -173,7 +158,7 @@ mod tests {
                 maximized: false,
             }
         );
-        let maximized = persistable_window_size(WindowBounds::Maximized(restore));
+        let maximized = persistable_window_size(1000.9, 700.2, true);
         assert_eq!(
             maximized,
             WindowSizeSettings {
@@ -182,10 +167,7 @@ mod tests {
                 maximized: true,
             }
         );
-        let tiny = persistable_window_size(WindowBounds::Windowed(Bounds::new(
-            gpui_kit::point(px(0.0), px(0.0)),
-            size(px(100.0), px(100.0)),
-        )));
+        let tiny = persistable_window_size(100.0, 100.0, false);
         assert_eq!(tiny.width, 480);
         assert_eq!(tiny.height, 640);
     }

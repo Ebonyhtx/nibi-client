@@ -43,9 +43,13 @@
     },
     {
       "id": "desktop",
-      "label": "纯 Rust GPUI 桌面安装包与更新库存",
+      "label": "纯 Rust 桌面宿主与编译期内嵌前端安装包（零 Electron / 零 Node 运行时）",
       "paths": [
         "VERSION",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "packages/**",
         "apps/nibi-desktop-gpui/**",
         "kernel/**",
         "tools/nibi-xtask/**",
@@ -64,12 +68,19 @@
     },
     {
       "id": "plugin-market",
-      "label": "插件市场目录",
+      "label": "免费内置技能与用户自定义插件源（无默认远端目录）",
       "paths": [],
-      "verifyAlways": true,
+      "verifyAlways": false,
       "check": {
         "kind": "plugin-market",
-        "catalogUrl": "https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json"
+        "catalogUrl": null,
+        "builtinSkillsOffline": true,
+        "customSources": [
+          "github",
+          "https",
+          "local"
+        ],
+        "notes": "No built-in remote plugin catalog URL. Free built-in skills work offline; users may configure custom GitHub, HTTPS, or local plugin sources."
       }
     }
   ]

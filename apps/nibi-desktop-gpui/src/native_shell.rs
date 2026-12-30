@@ -314,7 +314,7 @@ impl TaskbarBadge {
         }
     }
 
-    pub fn set_unread(&mut self, window: &gpui_kit::Window, count: usize) {
+    pub fn set_unread(&mut self, window: &tao::window::Window, count: usize) {
         let label = badge_overlay_label(count);
         #[cfg(windows)]
         {
@@ -345,13 +345,13 @@ impl TaskbarBadge {
 }
 
 /// 隐藏主窗口到托盘（仅 Windows）。
-pub fn hide_window(window: &gpui_kit::Window) -> bool {
+pub fn hide_window(window: &tao::window::Window) -> bool {
     #[cfg(windows)]
     {
         let Some(hwnd) = windows_impl::window_hwnd(window) else {
             return false;
         };
-        // SAFETY: hwnd 来自 GPUI 窗口的 raw-window-handle，调用期间窗口存活。
+        // SAFETY: hwnd 来自 tao 窗口的 raw-window-handle，调用期间窗口存活。
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindowAsync(
                 hwnd,
@@ -368,25 +368,29 @@ pub fn hide_window(window: &gpui_kit::Window) -> bool {
 }
 
 /// 从托盘/通知唤回主窗口：显示隐藏窗口、取消最小化并尝试置前。
-pub fn show_window(window: &mut gpui_kit::Window) {
+pub fn show_window(window: &tao::window::Window) {
     #[cfg(windows)]
     {
         if let Some(hwnd) = windows_impl::window_hwnd(window) {
             use windows::Win32::UI::WindowsAndMessaging::{
                 SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindowAsync,
             };
-            // SAFETY: hwnd 来自 GPUI 窗口的 raw-window-handle，调用期间窗口存活。
+            // SAFETY: hwnd 来自 tao 窗口的 raw-window-handle，调用期间窗口存活。
             unsafe {
                 let _ = ShowWindowAsync(hwnd, SW_SHOW);
                 let _ = ShowWindowAsync(hwnd, SW_RESTORE);
                 let _ = SetForegroundWindow(hwnd);
             }
         }
-        window.activate_window();
+        window.set_visible(true);
+        window.set_minimized(false);
+        window.set_focus();
     }
     #[cfg(not(windows))]
     {
-        window.activate_window();
+        window.set_visible(true);
+        window.set_minimized(false);
+        window.set_focus();
     }
 }
 
@@ -400,8 +404,8 @@ mod windows_impl {
     use std::mem::size_of;
     use std::rc::Rc;
 
-    use gpui_kit::Window;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use tao::window::Window;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, TRUE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,

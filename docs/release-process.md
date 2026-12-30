@@ -9,7 +9,7 @@
 
 规则：**`dev` 可以随时绿着前进，`main` 必须是“已发布/可发布”的状态。** 两者允许暂时不一致；发版时把 `main` 快进到 `dev` 的某个 commit，并在该 commit 上打标签。
 
-> 4.3.0 已发布并 verified（2026-12-19），标签 `v4.3.0` = `5271e375`。仓库已完成 100% 纯 Rust 切流（旧 Electron / TS / Node / pnpm 代码库归档至 `NIBI-Client-archive`），当前唯一产品版本号来源为仓库根目录 `VERSION`（`4.3.0`），工程门禁与打包链统一由零依赖纯 Rust CLI `tools/nibi-xtask` 执行。发布动作一律从 `main` 的标签出发；下一版需先满足下方「发版节奏」门禁后再更新 `VERSION` 与打标签。
+> 4.3.0 已发布并 verified（2026-12-19），标签 `v4.3.0` = `5271e375`。仓库采用 Route B 架构（白名单化编译期纯前端 `packages/*` 经 Vite 内嵌至纯 Rust `tao` + `wry` 桌面宿主 `apps/nibi-desktop-gpui/`，零 Electron / 零 Node.js 运行时），当前唯一产品版本号来源为仓库根目录 `VERSION`（`4.3.0`），工程门禁与打包链统一由零依赖纯 Rust CLI `tools/nibi-xtask` 执行。发布动作一律从 `main` 的标签出发；下一版需先满足下方「发版节奏」门禁后再更新 `VERSION` 与打标签。
 
 ## 发版节奏（2026-12-19 起）
 
@@ -45,8 +45,8 @@ cargo run --locked -- release-status --json
 | --------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `npm`           | `@nibi-studio/cli-<platform>`（`linux-x64-gnu` / `linux-arm64-gnu` / `win32-x64-msvc`）+ META `@nibi-studio/cli` | `.github/workflows/rust-npm-packages.yml`（从根目录 `VERSION` 读版本，npm OIDC trusted publishing，无 secrets）                     |
 | `source-server` | `nibi-server-linux-x64.tar.gz`、`nibi-server-linux-arm64.tar.gz` + `source-server-release.json`（`engine: "nibi-rs"`、`zeroNode: true`） | `.github/workflows/source-server-release.yml`（`ubuntu-24.04` + `ubuntu-24.04-arm` 构建 `nibi-rs` + `nibi-xtask package-server --smoke` + `assemble-server-descriptor`） |
-| `desktop`       | Windows NSIS 安装包（开源未签名，附 `SHA256SUMS.txt`）+ Linux 零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` + `gpui-desktop-sbom.cdx.json` + `latest*.yml` + `SHA256SUMS.txt` | `.github/workflows/gpui-desktop-package.yml`（零 Node.js；`nibi-xtask package-desktop` + `verify-compliance --smoke-kernel` + `real_kernel_e2e` + `verify-installer-e2e`）与 `.github/workflows/desktop-linux-release.yml` |
-| `plugin-market` | 公开开源插件目录（`Ebonyhtx/nibi-plugin-catalog`）                                                     | 目录 revision、插件版本与包 SHA-256 由公开 GitHub 仓库维护                                                                           |
+| `desktop`       | Windows NSIS 安装包（开源未签名，附 `SHA256SUMS.txt`）+ Linux 零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` + `gpui-desktop-sbom.cdx.json` + `latest*.yml` + `SHA256SUMS.txt` | `.github/workflows/gpui-desktop-package.yml`（构建期编译静态前端后打包纯 Rust 宿主，零 Node 运行时 / 零 Electron；`nibi-xtask package-desktop` + `verify-compliance --smoke-kernel` + `real_kernel_e2e` + `verify-installer-e2e`）与 `.github/workflows/desktop-linux-release.yml` |
+| `plugin-market` | 免费内置技能与用户自定义插件源（无默认远端目录）                                                        | 免费内置能力随桌面应用离线可用；用户可配置任意自定义 GitHub / HTTPS / 本地插件源并走 SHA-256 完整性校验                              |
 
 ### 未签名阶段的 Windows 与 Linux 分发
 

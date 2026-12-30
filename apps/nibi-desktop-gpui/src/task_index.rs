@@ -435,13 +435,18 @@ pub fn load_task_index(workspace: &Path) -> TaskIndex {
     )
 }
 
+/// 从指定 SQLite 与遗留 JSON 路径加载任务索引（供快照沙盒与测试使用）。
+pub fn load_task_index_from_db(db_path: &Path, legacy_json: &Path, workspace: &Path) -> TaskIndex {
+    load_from_parts(db_path, legacy_json, workspace)
+}
+
 #[cfg(test)]
 pub(crate) fn load_task_index_at(
     db_path: &Path,
     legacy_json: &Path,
     workspace: &Path,
 ) -> TaskIndex {
-    load_from_parts(db_path, legacy_json, workspace)
+    load_task_index_from_db(db_path, legacy_json, workspace)
 }
 
 #[cfg(test)]

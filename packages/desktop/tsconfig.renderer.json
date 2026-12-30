@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "out/renderer",
+    "rootDir": "src",
+    "composite": false,
+    "lib": ["es2025", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "noEmit": true
+  },
+  "files": ["../client/src/globals.d.ts"],
+  "include": ["src/renderer", "src/shared"],
+  "exclude": ["src/renderer/**/*.test.ts", "src/renderer/**/*.test.tsx"],
+  "references": [
+    { "path": "../shared" },
+    { "path": "../services" },
+    { "path": "../rpc" },
+    { "path": "../ui" },
+    { "path": "../client" }
+  ]
+}

@@ -9,11 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
-use gpui_kit::component::diff::{DiffFile, DiffMode, DiffParseOptions, DiffState};
-use gpui_kit::component::text::TextViewState;
-use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
 
+use crate::git::{DiffMode, ParsedDiffFile};
 use crate::i18n::{self, Locale};
 
 #[inline]
@@ -1064,26 +1062,12 @@ pub struct WorkflowEventCard {
     pub content_hash: u64,
 }
 
-struct CachedTextView {
-    content_hash: u64,
-    entity: Entity<TextViewState>,
-}
-
-struct CachedDiffView {
-    content_hash: u64,
-    mode: DiffMode,
-    file_count: usize,
-    entity: Entity<DiffState>,
-}
-
 #[derive(Default)]
 struct ConversationCardCache {
     expanded_reasoning_ids: BTreeSet<String>,
     expanded_tool_ids: BTreeSet<String>,
     collapsed_tool_ids: BTreeSet<String>,
     tool_diff_modes: BTreeMap<String, DiffMode>,
-    text_views: BTreeMap<String, CachedTextView>,
-    diff_views: BTreeMap<String, CachedDiffView>,
     cards_valid: bool,
     cards_source_signature: Vec<(String, String)>,
     cards_locale: Option<Locale>,
@@ -1096,8 +1080,6 @@ impl std::fmt::Debug for ConversationCardCache {
             .field("expanded_reasoning_ids", &self.expanded_reasoning_ids.len())
             .field("expanded_tool_ids", &self.expanded_tool_ids.len())
             .field("collapsed_tool_ids", &self.collapsed_tool_ids.len())
-            .field("text_views", &self.text_views.len())
-            .field("diff_views", &self.diff_views.len())
             .field("cards_valid", &self.cards_valid)
             .field("cards", &self.cards.len())
             .finish()
@@ -2201,116 +2183,10 @@ impl ConversationState {
     pub fn toggle_tool_diff_mode(&self, id: &str) -> DiffMode {
         let next = match self.tool_diff_mode(id) {
             DiffMode::Unified => DiffMode::Split,
-            _ => DiffMode::Unified,
+            DiffMode::Split => DiffMode::Unified,
         };
         self.set_tool_diff_mode(id, next);
         next
-    }
-
-    /// 按卡片键与内容哈希复用 `Entity<TextViewState>`，不在 `RefMut` 持有期间调用 GPUI `update/new`。
-    pub fn ensure_text_view(
-        &self,
-        cache_key: &str,
-        content_hash: u64,
-        markdown: &str,
-        cx: &mut App,
-    ) -> Entity<TextViewState> {
-        let existing = {
-            let cache = self.card_cache.borrow();
-            cache
-                .text_views
-                .get(cache_key)
-                .map(|entry| (entry.content_hash, entry.entity.clone()))
-        };
-        if let Some((prev_hash, entity)) = existing {
-            if prev_hash != content_hash {
-                entity.update(cx, |state, cx| state.set_text(markdown, cx));
-                if let Some(entry) = self.card_cache.borrow_mut().text_views.get_mut(cache_key) {
-                    entry.content_hash = content_hash;
-                }
-            }
-            return entity;
-        }
-        let entity = cx.new(|cx| TextViewState::markdown(markdown, cx));
-        self.card_cache.borrow_mut().text_views.insert(
-            cache_key.to_owned(),
-            CachedTextView {
-                content_hash,
-                entity: entity.clone(),
-            },
-        );
-        entity
-    }
-
-    /// 按卡片键与内容哈希复用 `Entity<DiffState>`（支持 Unified/Split 切换与后台 Tree-sitter 高亮）。
-    pub fn ensure_diff_view(
-        &self,
-        cache_key: &str,
-        content_hash: u64,
-        unified_diff: &str,
-        mode: DiffMode,
-        cx: &mut App,
-    ) -> Option<(Entity<DiffState>, usize)> {
-        let existing = {
-            let cache = self.card_cache.borrow();
-            cache.diff_views.get(cache_key).map(|entry| {
-                (
-                    entry.content_hash,
-                    entry.mode,
-                    entry.file_count,
-                    entry.entity.clone(),
-                )
-            })
-        };
-        if let Some((prev_hash, prev_mode, mut file_count, entity)) = existing {
-            if prev_hash != content_hash {
-                let parsed = parse_unified_diff_files(unified_diff)?;
-                file_count = parsed.len();
-                entity.update(cx, |state, cx| {
-                    state.set_files(parsed, cx);
-                    state.set_mode(mode, cx);
-                });
-                if let Some(entry) = self.card_cache.borrow_mut().diff_views.get_mut(cache_key) {
-                    entry.content_hash = content_hash;
-                    entry.mode = mode;
-                    entry.file_count = file_count;
-                }
-            } else if prev_mode != mode {
-                entity.update(cx, |state, cx| state.set_mode(mode, cx));
-                if let Some(entry) = self.card_cache.borrow_mut().diff_views.get_mut(cache_key) {
-                    entry.mode = mode;
-                }
-            }
-            return Some((entity, file_count));
-        }
-        let parsed = parse_unified_diff_files(unified_diff)?;
-        let file_count = parsed.len();
-        let entity = cx.new(|cx| DiffState::new(parsed, cx).with_mode(mode));
-        self.card_cache.borrow_mut().diff_views.insert(
-            cache_key.to_owned(),
-            CachedDiffView {
-                content_hash,
-                mode,
-                file_count,
-                entity: entity.clone(),
-            },
-        );
-        Some((entity, file_count))
-    }
-
-    /// 清理已从 `rows` 移除卡片的缓存实体，避免长会话回退/删除后泄漏。
-    pub fn prune_card_entities(
-        &self,
-        active_text_keys: &BTreeSet<String>,
-        active_diff_keys: &BTreeSet<String>,
-    ) {
-        let mut cache = self.card_cache.borrow_mut();
-        cache
-            .text_views
-            .retain(|key, _| active_text_keys.contains(key));
-        cache
-            .diff_views
-            .retain(|key, _| active_diff_keys.contains(key));
     }
 }
 
@@ -2955,18 +2831,18 @@ fn normalize_diff_path(path: &str) -> String {
     }
 }
 
-fn parse_unified_diff_files(patch: &str) -> Option<Vec<DiffFile>> {
-    let files = DiffFile::parse_with(patch, DiffParseOptions::new().truncated_hunks(true)).ok()?;
+fn parse_unified_diff_files(patch: &str) -> Option<Vec<ParsedDiffFile>> {
+    let files = ParsedDiffFile::parse(patch);
     (!files.is_empty()).then_some(files)
 }
 
 fn build_diff_payload(raw_patch: String, fallback_path: &str) -> Option<ToolDiffPayload> {
     let files = parse_unified_diff_files(&raw_patch)?;
-    let additions: usize = files.iter().map(DiffFile::additions).sum();
-    let deletions: usize = files.iter().map(DiffFile::deletions).sum();
+    let additions: usize = files.iter().map(ParsedDiffFile::additions).sum();
+    let deletions: usize = files.iter().map(ParsedDiffFile::deletions).sum();
     let line_count: usize = files
         .iter()
-        .map(|file| file.source_lines().count())
+        .map(ParsedDiffFile::line_count)
         .sum::<usize>()
         .max(1);
     let file_path = files

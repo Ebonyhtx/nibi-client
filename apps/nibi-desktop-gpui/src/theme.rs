@@ -1,11 +1,6 @@
-//! NIBI Folio Desk 四主题配色、随包三族字体、语义色阶与 `gpui_component::Theme` 同步。
+//! NIBI Folio Desk 四主题配色、字体栈与 WCAG 对比度调色板（纯 Rust，不依赖 GPUI）。
 
-use std::cell::RefCell;
-use std::sync::{Arc, PoisonError, RwLock};
-
-use gpui_kit::component::highlighter::HighlightTheme;
-use gpui_kit::component::{Colorize as _, Theme as ComponentTheme, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, Hsla, Pixels, SharedString, Window, px, rgb, rgba, transparent_black};
+use std::sync::{PoisonError, RwLock};
 
 const DEFAULT_SANS_FAMILY: &str = "Inter";
 const DEFAULT_DISPLAY_FAMILY: &str = "Newsreader";
@@ -27,34 +22,18 @@ const CJK_SERIF_FALLBACKS: &[&str] = &["Noto Serif CJK SC", "Noto Serif SC", "De
 
 #[derive(Debug, Clone)]
 struct ResolvedFontFamilies {
-    sans: SharedString,
-    display: SharedString,
-    mono: SharedString,
+    sans: String,
+    display: String,
+    mono: String,
 }
 
 static RESOLVED_FONTS: RwLock<Option<ResolvedFontFamilies>> = RwLock::new(None);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ComponentThemeSyncKey {
-    kind: ThemeKind,
-    high_contrast: bool,
-    ui_font_size_px: u16,
-    code_font_size_px: u16,
-    reduced_motion: bool,
-    font_sans: SharedString,
-    font_mono: SharedString,
-}
-
-thread_local! {
-    static LAST_SYNCED_COMPONENT_THEME: RefCell<Option<ComponentThemeSyncKey>> =
-        const { RefCell::new(None) };
-}
-
-/// 缓存由 `register_bundled_fonts` 探测到的真实已注册字族名，避免硬编码字族名漂移。
+/// 缓存解析到的字族名，供诊断与外观配置共用。
 pub fn set_resolved_font_families(
-    sans: impl Into<SharedString>,
-    display: impl Into<SharedString>,
-    mono: impl Into<SharedString>,
+    sans: impl Into<String>,
+    display: impl Into<String>,
+    mono: impl Into<String>,
 ) {
     let mut guard = RESOLVED_FONTS
         .write()
@@ -64,13 +43,10 @@ pub fn set_resolved_font_families(
         display: display.into(),
         mono: mono.into(),
     });
-    LAST_SYNCED_COMPONENT_THEME.with(|cell| {
-        *cell.borrow_mut() = None;
-    });
 }
 
 /// 返回 `(sans, display, mono)` 当前生效字族名快照。
-pub fn resolved_font_families() -> (SharedString, SharedString, SharedString) {
+pub fn resolved_font_families() -> (String, String, String) {
     let guard = RESOLVED_FONTS
         .read()
         .unwrap_or_else(PoisonError::into_inner);
@@ -81,25 +57,25 @@ pub fn resolved_font_families() -> (SharedString, SharedString, SharedString) {
             fonts.mono.clone(),
         ),
         None => (
-            SharedString::from(DEFAULT_SANS_FAMILY),
-            SharedString::from(DEFAULT_DISPLAY_FAMILY),
-            SharedString::from(DEFAULT_MONO_FAMILY),
+            DEFAULT_SANS_FAMILY.to_owned(),
+            DEFAULT_DISPLAY_FAMILY.to_owned(),
+            DEFAULT_MONO_FAMILY.to_owned(),
         ),
     }
 }
 
 /// 正文与控件无衬线字族（Inter Variable + 平台 CJK 无衬线回退）。
-pub fn font_sans() -> SharedString {
+pub fn font_sans() -> String {
     resolved_font_families().0
 }
 
 /// 宣纸品牌/展示标题衬线字族（Newsreader Variable + 平台 CJK 衬线回退）。
-pub fn font_display() -> SharedString {
+pub fn font_display() -> String {
     resolved_font_families().1
 }
 
 /// 路径、命令、代码与 Diff 等宽字族（JetBrains Mono Variable + 平台等宽/CJK 回退）。
-pub fn font_mono() -> SharedString {
+pub fn font_mono() -> String {
     resolved_font_families().2
 }
 
@@ -162,28 +138,28 @@ impl UiTextScale {
     }
 }
 
-pub fn text_ui_xl(ui_font_size_px: u16) -> Pixels {
-    px(UiTextScale::from_base_px(ui_font_size_px).xl)
+pub fn text_ui_xl(ui_font_size_px: u16) -> f32 {
+    UiTextScale::from_base_px(ui_font_size_px).xl
 }
 
-pub fn text_ui_lg(ui_font_size_px: u16) -> Pixels {
-    px(UiTextScale::from_base_px(ui_font_size_px).lg)
+pub fn text_ui_lg(ui_font_size_px: u16) -> f32 {
+    UiTextScale::from_base_px(ui_font_size_px).lg
 }
 
-pub fn text_ui_base(ui_font_size_px: u16) -> Pixels {
-    px(UiTextScale::from_base_px(ui_font_size_px).base)
+pub fn text_ui_base(ui_font_size_px: u16) -> f32 {
+    UiTextScale::from_base_px(ui_font_size_px).base
 }
 
-pub fn text_ui_caption(ui_font_size_px: u16) -> Pixels {
-    px(UiTextScale::from_base_px(ui_font_size_px).caption)
+pub fn text_ui_caption(ui_font_size_px: u16) -> f32 {
+    UiTextScale::from_base_px(ui_font_size_px).caption
 }
 
-pub fn text_ui_sm(ui_font_size_px: u16) -> Pixels {
-    px(UiTextScale::from_base_px(ui_font_size_px).sm)
+pub fn text_ui_sm(ui_font_size_px: u16) -> f32 {
+    UiTextScale::from_base_px(ui_font_size_px).sm
 }
 
-pub fn text_ui_xs(ui_font_size_px: u16) -> Pixels {
-    px(UiTextScale::from_base_px(ui_font_size_px).xs)
+pub fn text_ui_xs(ui_font_size_px: u16) -> f32 {
+    UiTextScale::from_base_px(ui_font_size_px).xs
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,6 +330,27 @@ impl ThemeKind {
             Self::Dark => "dark",
             Self::Obsidian => "obsidian",
         }
+    }
+
+    /// 对应 `@nibi/ui` CSS 主题名（`nibi-light` / `nibi-mist` / `nibi-dark` / `nibi-obsidian`）。
+    pub fn css_key(self) -> &'static str {
+        match self {
+            Self::Light => "nibi-light",
+            Self::Mist => "nibi-mist",
+            Self::Dark => "nibi-dark",
+            Self::Obsidian => "nibi-obsidian",
+        }
+    }
+
+    /// 返回窗口/WebView 初始化背景色 `(r, g, b, a)`，防止启动首帧白屏闪烁。
+    pub fn background_rgba(self) -> (u8, u8, u8, u8) {
+        let hex = self.palette().paper;
+        (
+            ((hex >> 16) & 0xff) as u8,
+            ((hex >> 8) & 0xff) as u8,
+            (hex & 0xff) as u8,
+            255,
+        )
     }
 
     pub fn from_key(value: &str) -> Option<Self> {
@@ -674,335 +671,6 @@ pub struct Palette {
     pub diff_removed_bg: u32,
 }
 
-#[inline]
-fn hsla_rgb(hex: u32) -> Hsla {
-    Hsla::from(rgb(hex))
-}
-
-/// 将当前宣纸书案四套主题配色、随包三族字体及明暗模式完整同步到 `gpui_component::Theme`，
-/// 确保 `Diff`、`Tree`、`PopupMenu`、`Collapsible`、`Questionnaire`、`Setting`、`Tooltip`、`Kbd`
-/// 等原生组件始终与宣纸书案保持一致，不掉色为默认黑白。
-pub fn sync_gpui_component_theme(
-    kind: ThemeKind,
-    palette: &Palette,
-    appearance: &crate::appearance::AppearanceSettings,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) {
-    if !cx.has_global::<ComponentTheme>() && !cx.has_global::<ThemeRegistry>() {
-        return;
-    }
-    let target_mode = if kind.is_dark() {
-        ThemeMode::Dark
-    } else {
-        ThemeMode::Light
-    };
-    let sans = font_sans();
-    let mono = font_mono();
-    // 先登记本次同步键再触发 `ComponentTheme::change/update`，防止任何平台同步重入刷新导致递归。
-    let sync_key = ComponentThemeSyncKey {
-        kind,
-        high_contrast: appearance.high_contrast,
-        ui_font_size_px: appearance.ui_font_size_px,
-        code_font_size_px: appearance.code_font_size_px,
-        reduced_motion: appearance.reduced_motion,
-        font_sans: sans.clone(),
-        font_mono: mono.clone(),
-    };
-    LAST_SYNCED_COMPONENT_THEME.with(|cell| {
-        *cell.borrow_mut() = Some(sync_key);
-    });
-
-    if !cx.has_global::<ComponentTheme>() || ComponentTheme::global(cx).mode != target_mode {
-        ComponentTheme::change(target_mode, window, cx);
-    }
-
-    let is_dark = kind.is_dark();
-
-    let paper = hsla_rgb(palette.paper);
-    let sidebar = hsla_rgb(palette.sidebar);
-    let card = hsla_rgb(palette.card);
-    let surface = hsla_rgb(palette.surface);
-    let hover = hsla_rgb(palette.hover);
-    let selected = hsla_rgb(palette.selected);
-    let popover = hsla_rgb(palette.popover);
-    let ink = hsla_rgb(palette.ink);
-    let ink_subtle = hsla_rgb(palette.ink_subtle);
-    let border = hsla_rgb(palette.border);
-    let border_strong = hsla_rgb(palette.border_strong);
-    let focus_ring = hsla_rgb(palette.focus_ring);
-    let primary = hsla_rgb(palette.primary);
-    let primary_fg = hsla_rgb(palette.primary_foreground);
-    let brand = hsla_rgb(palette.brand);
-    // `gpui_component::diff::Diff` 直接用 `cx.theme().success` / `danger` 的 12% 与 28% 透明度
-    // 绘制整行底色与词级内联高亮；浅色常态下调亮色阶使词级块清透温润不发浊，
-    // 同时保持 `Palette` 自有文字色阶与 WCAG AA/AAA 对比度单测不变。
-    let success = if !is_dark && !appearance.high_contrast {
-        match kind {
-            ThemeKind::Light => hsla_rgb(0x2e9a58),
-            ThemeKind::Mist => hsla_rgb(0x289658),
-            ThemeKind::Dark | ThemeKind::Obsidian => hsla_rgb(palette.diff_added_fg),
-        }
-    } else {
-        hsla_rgb(palette.diff_added_fg)
-    };
-    let success_bg = hsla_rgb(palette.diff_added_bg);
-    let warning = hsla_rgb(palette.warning);
-    let info = hsla_rgb(palette.info);
-    let danger = if !is_dark && !appearance.high_contrast {
-        match kind {
-            ThemeKind::Light => hsla_rgb(0xd94b3e),
-            ThemeKind::Mist => hsla_rgb(0xd64554),
-            ThemeKind::Dark | ThemeKind::Obsidian => hsla_rgb(palette.diff_removed_fg),
-        }
-    } else {
-        hsla_rgb(palette.diff_removed_fg)
-    };
-    let danger_bg = hsla_rgb(palette.diff_removed_bg);
-    let git_added = hsla_rgb(palette.git_added);
-
-    let primary_hover = if is_dark {
-        primary.lighten(0.08)
-    } else {
-        primary.darken(0.08)
-    };
-    let primary_active = if is_dark {
-        primary.darken(0.10)
-    } else {
-        primary.darken(0.16)
-    };
-    let danger_hover = if is_dark {
-        danger.lighten(0.08)
-    } else {
-        danger.darken(0.08)
-    };
-    let danger_active = danger.darken(0.14);
-    let success_hover = if is_dark {
-        success.lighten(0.08)
-    } else {
-        success.darken(0.08)
-    };
-    let success_active = success.darken(0.14);
-    let warning_hover = if is_dark {
-        warning.lighten(0.08)
-    } else {
-        warning.darken(0.08)
-    };
-    let warning_active = warning.darken(0.14);
-    let info_hover = if is_dark {
-        info.lighten(0.08)
-    } else {
-        info.darken(0.08)
-    };
-    let info_active = info.darken(0.14);
-    let selection = primary.opacity(if is_dark { 0.28 } else { 0.20 });
-    let overlay = if is_dark {
-        Hsla::from(rgba(0x00000066))
-    } else {
-        Hsla::from(rgba(0x1c2b4238))
-    };
-
-    let base_highlight = if is_dark {
-        HighlightTheme::default_dark()
-    } else {
-        HighlightTheme::default_light()
-    };
-    let mut highlight = (*base_highlight).clone();
-    highlight.name = format!("NIBI {}", kind.label());
-    highlight.appearance = target_mode;
-    highlight.style.editor_background = Some(card);
-    highlight.style.editor_foreground = Some(ink);
-    highlight.style.editor_active_line = Some(surface);
-    highlight.style.editor_gutter_background = Some(surface);
-    highlight.style.editor_line_number = Some(ink_subtle);
-    highlight.style.editor_active_line_number = Some(ink);
-    highlight.style.status = Default::default();
-    let highlight_arc = Arc::new(highlight);
-
-    ComponentTheme::update(cx, |theme| {
-        theme.font_family = sans.clone();
-        theme.mono_font_family = mono.clone();
-        theme.font_size = px(f32::from(appearance.ui_font_size_px));
-        theme.mono_font_size = px(f32::from(appearance.code_font_size_px));
-        theme.radius = px(8.0);
-        theme.radius_lg = px(12.0);
-        theme.window_radius = px(10.0);
-        theme.highlight_theme = highlight_arc;
-
-        let c = &mut theme.colors;
-        c.background = paper;
-        c.foreground = ink;
-        c.muted = surface;
-        c.muted_foreground = ink_subtle;
-        c.popover = popover;
-        c.popover_foreground = ink;
-        c.group_box = card;
-        c.group_box_foreground = ink;
-        c.accordion = card;
-        c.accent = hover;
-        c.accent_foreground = ink;
-        c.border = border;
-        c.input = border_strong;
-        c.ring = focus_ring;
-        c.caret = primary;
-        c.selection = selection;
-        c.drag_border = primary.opacity(0.65);
-        c.drop_target = primary.opacity(0.18);
-        c.link = primary;
-        c.link_hover = brand;
-        c.link_active = primary_active;
-
-        c.primary = primary;
-        c.primary_foreground = primary_fg;
-        c.primary_hover = primary_hover;
-        c.primary_active = primary_active;
-        c.secondary = surface;
-        c.secondary_foreground = ink;
-        c.secondary_hover = hover;
-        c.secondary_active = selected;
-
-        c.button = card;
-        c.button_foreground = ink;
-        c.button_hover = hover;
-        c.button_active = selected;
-        c.button_primary = primary;
-        c.button_primary_foreground = primary_fg;
-        c.button_primary_hover = primary_hover;
-        c.button_primary_active = primary_active;
-        c.button_secondary = surface;
-        c.button_secondary_foreground = ink;
-        c.button_secondary_hover = hover;
-        c.button_secondary_active = selected;
-
-        c.danger = danger;
-        c.danger_foreground = primary_fg;
-        c.danger_hover = danger_hover;
-        c.danger_active = danger_active;
-        c.button_danger = danger.mix_oklab(transparent_black(), 0.2);
-        c.button_danger_foreground = danger;
-        c.button_danger_hover = danger.mix_oklab(transparent_black(), 0.3);
-        c.button_danger_active = danger.mix_oklab(transparent_black(), 0.4);
-
-        c.success = success;
-        c.success_foreground = primary_fg;
-        c.success_hover = success_hover;
-        c.success_active = success_active;
-        c.button_success = success.mix_oklab(transparent_black(), 0.2);
-        c.button_success_foreground = success;
-        c.button_success_hover = success.mix_oklab(transparent_black(), 0.3);
-        c.button_success_active = success.mix_oklab(transparent_black(), 0.4);
-
-        c.warning = warning;
-        c.warning_foreground = primary_fg;
-        c.warning_hover = warning_hover;
-        c.warning_active = warning_active;
-        c.button_warning = warning.mix_oklab(transparent_black(), 0.2);
-        c.button_warning_foreground = warning;
-        c.button_warning_hover = warning.mix_oklab(transparent_black(), 0.3);
-        c.button_warning_active = warning.mix_oklab(transparent_black(), 0.4);
-
-        c.info = info;
-        c.info_foreground = primary_fg;
-        c.info_hover = info_hover;
-        c.info_active = info_active;
-        c.button_info = info.mix_oklab(transparent_black(), 0.2);
-        c.button_info_foreground = info;
-        c.button_info_hover = info.mix_oklab(transparent_black(), 0.3);
-        c.button_info_active = info.mix_oklab(transparent_black(), 0.4);
-
-        c.sidebar = sidebar;
-        c.sidebar_foreground = ink;
-        c.sidebar_border = border;
-        c.sidebar_accent = selected;
-        c.sidebar_accent_foreground = ink;
-        c.sidebar_primary = primary;
-        c.sidebar_primary_foreground = primary_fg;
-
-        c.list = card;
-        c.list_even = paper;
-        c.list_head = surface;
-        c.list_hover = hover;
-        c.list_active = selected;
-        c.list_active_border = primary;
-        c.list_highlight_foreground = primary;
-
-        c.table = card;
-        c.table_even = paper;
-        c.table_head = surface;
-        c.table_head_foreground = ink_subtle;
-        c.table_foot = surface;
-        c.table_foot_foreground = ink_subtle;
-        c.table_hover = hover;
-        c.table_active = selected;
-        c.table_active_border = primary;
-        c.table_row_border = border;
-
-        c.tab = transparent_black();
-        c.tab_foreground = ink_subtle;
-        c.tab_active = card;
-        c.tab_active_foreground = ink;
-        c.tab_bar = surface;
-        c.tab_bar_segmented = surface;
-
-        c.switch = border_strong;
-        c.switch_thumb = card;
-        c.progress_bar = primary;
-        c.skeleton = surface;
-        c.slider_bar = primary;
-        c.slider_thumb = card;
-
-        c.scrollbar = transparent_black();
-        c.scrollbar_thumb = border_strong.opacity(0.75);
-        c.scrollbar_thumb_hover = ink_subtle.opacity(0.8);
-
-        c.title_bar = paper;
-        c.title_bar_border = border;
-        c.status_bar = surface;
-        c.status_bar_border = border;
-        c.description_list_label = surface;
-        c.description_list_label_foreground = ink_subtle;
-        c.overlay = overlay;
-        c.window_border = border_strong;
-
-        c.red = danger;
-        c.red_light = danger_bg;
-        c.green = success;
-        c.green_light = success_bg;
-        c.blue = info;
-        c.blue_light = hsla_rgb(palette.info_bg);
-        c.yellow = warning;
-        c.yellow_light = hsla_rgb(palette.warning_bg);
-        c.cyan = git_added;
-        c.cyan_light = success_bg;
-    });
-
-    cx.set_reduce_motion(appearance.reduced_motion);
-}
-
-/// 仅当主题、高对比度、字号、减少动效或已探测字体变化时同步 `gpui_component::Theme`，避免每帧重刷。
-pub fn sync_gpui_component_theme_if_needed(
-    kind: ThemeKind,
-    palette: &Palette,
-    appearance: &crate::appearance::AppearanceSettings,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) {
-    let key = ComponentThemeSyncKey {
-        kind,
-        high_contrast: appearance.high_contrast,
-        ui_font_size_px: appearance.ui_font_size_px,
-        code_font_size_px: appearance.code_font_size_px,
-        reduced_motion: appearance.reduced_motion,
-        font_sans: font_sans(),
-        font_mono: font_mono(),
-    };
-    let unchanged = LAST_SYNCED_COMPONENT_THEME.with(|cell| cell.borrow().as_ref() == Some(&key));
-    if unchanged {
-        return;
-    }
-    sync_gpui_component_theme(kind, palette, appearance, window, cx);
-}
-
 fn config_path() -> Option<std::path::PathBuf> {
     crate::paths::ShellPaths::resolve().map(|paths| paths.theme_file())
 }
@@ -1106,8 +774,8 @@ mod tests {
         assert_eq!(default_scale.caption, 13.0);
         assert_eq!(default_scale.sm, 12.0);
         assert_eq!(default_scale.xs, 10.0);
-        assert_eq!(text_ui_xl(16), px(20.0));
-        assert_eq!(text_ui_xs(12), px(8.0));
+        assert_eq!(text_ui_xl(16), 20.0);
+        assert_eq!(text_ui_xs(12), 8.0);
     }
 
     #[test]

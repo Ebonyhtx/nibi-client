@@ -1,13 +1,18 @@
 name: gpui-desktop-package
 
-# GPUI 原生桌面壳 100% 纯 Rust 分平台打包、合规与安装包 E2E 门禁（零 Node / 零 Electron）。
+# Route B 纯 Rust WebView 桌面宿主分平台打包、合规与安装包 E2E 门禁（零 Node 运行时 / 零 Electron）。
+# 构建期先编译静态前端（packages/desktop/out/renderer/），再编译内嵌该前端的纯 Rust 桌面二进制。
 # 覆盖 Windows（NSIS unsigned beta，预留签名钩子）与 Linux（AppImage / deb / rpm / pacman）。
-# macOS 安装包按既有策略延期（见 docs/desktop/gpui-desktop-migration-plan.md）。
 # 所有 action 必须钉到完整 commit SHA（public-repo-policy 要求）。
 
 on:
   push:
     paths:
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "patches/**"
       - "apps/nibi-desktop-gpui/**"
       - "kernel/**"
       - "tools/nibi-xtask/**"
@@ -16,6 +21,11 @@ on:
       - "!**/*.md"
   pull_request:
     paths:
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "patches/**"
       - "apps/nibi-desktop-gpui/**"
       - "kernel/**"
       - "tools/nibi-xtask/**"
@@ -54,6 +64,18 @@ jobs:
           VERSION="$(tr -d '[:space:]' < VERSION)"
           test -n "$VERSION"
           echo "NIBI_RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - name: Build static renderer bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm run build:renderer
+          test -s packages/desktop/out/renderer/index.html
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.95.0"
@@ -68,8 +90,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
-            libwayland-dev libvulkan-dev libfontconfig1-dev pkg-config \
+            libwayland-dev libfontconfig1-dev pkg-config \
             dpkg-dev libarchive-tools zstd rpm xdg-utils
       - name: Build pure-Rust packaging tool (nibi-xtask)
         run: cargo build --locked --release --manifest-path tools/nibi-xtask/Cargo.toml
@@ -193,6 +216,21 @@ jobs:
           & $bin.Source /VERSION
           if ($LASTEXITCODE -ne 0) {
             throw "makensis /VERSION failed with exit code $LASTEXITCODE"
+          }
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - name: Build static renderer bundle
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:renderer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "packages/desktop/out/renderer/index.html")) {
+            throw "Missing built renderer bundle: packages/desktop/out/renderer/index.html"
           }
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:

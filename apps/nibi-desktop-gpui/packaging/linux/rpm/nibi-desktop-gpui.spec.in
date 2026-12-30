@@ -4,14 +4,14 @@
 Name:           {{PACKAGE_NAME}}
 Version:        {{RPM_VERSION}}
 Release:        1%{?dist}
-Summary:        NIBI Desktop (GPUI native client)
+Summary:        NIBI Desktop (Pure-Rust WebView native client)
 License:        Apache-2.0
 URL:            https://github.com/Ebonyhtx/nibi-client
-Requires:       libxcb, libxkbcommon, libxkbcommon-x11, wayland-libs-client, vulkan-loader, fontconfig, xdg-utils
+Requires:       gtk3, webkit2gtk4.1, libxcb, libxkbcommon, libxkbcommon-x11, wayland-libs-client, fontconfig, xdg-utils
 AutoReqProv:    no
 
 %description
-NIBI is a desktop-first AI development workspace built with GPUI and the Rust nibi-rs kernel.
+NIBI is a desktop-first AI development workspace powered by a pure-Rust tao/wry host and the Rust nibi-rs kernel.
 
 %install
 mkdir -p "%{buildroot}/opt/{{PACKAGE_NAME}}"

@@ -67,7 +67,7 @@
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 官方市场唯一 id（内置 + CDN 共用 `nibi-official`） | done | `contracts/src/plugins/index.ts:31`（`NIBI_OFFICIAL_PLUGIN_MARKETPLACE = "nibi-official"`）；`adapters/src/plugins/index.ts:573-586`（内置与缓存都写同一 id）；`official-marketplace.ts:44` / `:81` |
-| 官方目录源 URL | done | 默认公开 GitHub 仓库 `https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json`（含 jsDelivr 回退与自定义源）；撤销名单位于同一目录源或用户配置源 |
+| 官方目录源 URL | done | 开源版不内置默认远端目录 URL（免费内置能力离线可用，支持用户自定义 GitHub / HTTPS / 本地插件源）；撤销名单由对应自定义目录源或本地配置提供 |
 | 市场卡片零来源标签 | done | `PluginStorePage.tsx:893-937`：来源行 `settings.plugins.detail.source`（`:902-905`）位于 `PluginStoreAdvancedSection` 内（`PluginStoreDetailView.tsx:636-648`，「更多详情」折叠区）；卡片 `PluginStoreCard.tsx` 无来源标签 |
 | 来源只在详情页「高级信息」 | done | 同上；文案映射 `pluginStoreListing.ts:33-60`（`resolvePluginOriginLabelId`） |
 | 已安装列表来源标签收敛 | partial | `InstalledPluginManagement.tsx:159` / `:196` 仍渲染 `sourceLabel`（`pluginSourceLabel.ts` 只分「内置」/「从 X 安装」两类行为性标签）。属于计划 §10.8 允许的两类，但仍在列表行而非折叠区 |
@@ -193,12 +193,12 @@
 - ~~撤销列表的新鲜度~~ **已补（2026-11-25）**：启动后 fire-and-forget 刷新，24h TTL 节流
   （`maybeRefreshPluginRevocations`）；失败也写尝试时间，避免离线时每次启动重试；
   `NIBI_PLUGIN_REVOCATIONS_REFRESH=off` 可关闭，`force` 绕过 TTL。E2E 回放与测试进程跳过。
-- ~~撤销列表的生产者~~ **已补（2026-11-25，发布链侧）**：`NIBI-Site/tools/content-publish.py`
-  新增 `publish-revocations`：校验条目、单调 revision、原子写、签名；`verify` 增加撤销名单的
+- ~~撤销列表的生产者~~ **已补（2026-11-25，历史发布链侧）**：历史私有发布脚本新增
+  `publish-revocations`：校验条目、单调 revision、原子写、签名；`verify` 增加撤销名单的
   签名/revision 校验与**分发端点逐字节比对**（Windows `file://` 盘符解析 bug 一并修掉）。
   客户端 URL 与服务端落点对齐为 `/plugins/plugin-revocations.json`（与市场清单同目录）。
   仍差一步**运维动作**：把生成的文件部署到分发桶（需要发布权限，未执行）。
-  **应急操作手册见 `NIBI-Site/deploy/RUNBOOK.md` §19**（含生效时机、解除撤销与回滚禁忌）。
+  **历史应急操作手册由私有运维文档维护**（含生效时机、解除撤销与回滚禁忌；公开仓不记录私有仓路径）。
   已实测：服务器真实私钥签出的名单，用客户端内置公钥验签通过；发布/签名/幂等/非法输入/
   分发比对全部通过（演练在服务器 /tmp 进行，残留已清理，线上无改动）。
 - ~~审计「最近 10 条」未接 UI~~ **已补（2026-11-25）**：`plugins/audit` RPC + 服务层 5 处接线

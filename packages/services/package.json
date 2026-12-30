@@ -1,0 +1,24 @@
+{
+  "name": "@nibi/services",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#src/*": "./src/*"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix"
+  },
+  "dependencies": {
+    "@nibi/provider": "workspace:*",
+    "@nibi/rpc": "workspace:*",
+    "@nibi/shared": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
+}

@@ -299,7 +299,7 @@ These were re-checked against `1c765bb8` as open, then implemented on 2026-11-20
 
 **Status: done, with a deterministic source and regression pin.**
 
-- Official source: `packages/ui/src/assets/nibi/nibi-app-icon.png`, SHA-256 `92db501cbd112ddac8c750011cb55f33b6ebbcdfee95b0cc614dd7de145bcd7a`, 1024×1024 RGBA. The same bytes are present at `<workspace>\NIBI-Client-Private\docs\planning\ui-rebrand\preview\assets\nibi-app-icon.png` (verified by `sha256sum`).
+- Official source: `packages/ui/src/assets/nibi/nibi-app-icon.png`, SHA-256 `92db501cbd112ddac8c750011cb55f33b6ebbcdfee95b0cc614dd7de145bcd7a`, 1024×1024 RGBA (verified by `sha256sum` against the brand source asset).
 - Shipping surfaces covered by `packages/desktop/build/brand/icon-manifest.json`: `icon.png`, `icon_windows.png`, `icon_macos_1024.png`, `icon_installer.png`, `icons/16x16.png` through `icons/1024x1024.png`, `icon.ico`, `icon_installer.ico`, `icon.icns`, `icon_installer.icns`, and `packages/desktop/src/renderer/public/nibi-app-icon.png`.
 - Every existing ICO/ICNS frame and every `icons/*.png` was compared pixel-by-pixel against the official source with Pillow; the mean absolute channel difference was `0.0` for all frames. This is recorded as the audit result, not a visual approximation.
 - Generator: `packages/desktop/scripts/generate-brand-icons.py` (`--check` / `--write`), with `packages/desktop/package.json` scripts `generate:brand-icons` and `check:brand-icons`. The generator reproduces the checked-in ICO/ICNS/PNG files byte-for-byte with Pillow 13.0.0.
@@ -317,7 +317,7 @@ These were re-checked against `1c765bb8` as open, then implemented on 2026-11-20
 - Definition: `kernel/crates/base/src/names.rs:70-76`.
 - Consumer: `kernel/crates/platform/src/token/issue.rs:193-196` sends `"clientType": TOKEN_CLIENT_TYPE` in the project access-token issue request.
 - The endpoint is `…/api_keys/{apiKeyId}/access_tokens` on the z.ai / bigmodel side: `kernel/crates/platform/src/token/location.rs:87-90`; the golden request fixtures are `kernel/crates/platform/tests/fixtures/app-login-golden.json` and `team-plan-golden.json`.
-- Rationale and prerequisite: `NIBI-Client-Private/docs/planning/step9b-brand-inventory-2026-11-05.md` "未改（需要运营者确认）" states the value is the third-party client identity sent to z.ai/bigmodel, not NIBI's own server; changing it requires z.ai to accept `nibi`. `NIBI-Client-Private/docs/planning/真实状态总账-2026-11-07.md` line 129 says the same.
+- Rationale and prerequisite: The 2026-11 brand inventory ("未改（需要运营者确认）") notes that this value is the third-party client identity sent to z.ai/bigmodel, not NIBI's own server; changing it requires z.ai to accept `nibi`.
 - Test added: `kernel/crates/platform/src/token/flow_tests.rs` `project_token_client_type_stays_on_the_zai_contract` pins both the constant value (`"zcode"`) and the `issue.rs` request body's use of the shared constant.
 
 ### 5.3 Remote CDN component id

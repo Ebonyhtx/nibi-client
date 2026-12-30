@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use crate::json::{JsonValue, parse_json};
 use crate::sbom_notices::{parse_cargo_lock_packages, parse_semver_triple, validate_changelog};
 
 const REQUIRED_PUBLIC_FILES: &[&str] = &[
@@ -24,21 +25,63 @@ const REQUIRED_PUBLIC_FILES: &[&str] = &[
     "docs/README.md",
 ];
 
-const FORBIDDEN_PREFIXES: &[&str] = &[
-    "packages/",
-    "apps/nibi-cli/",
-    "apps/dev-docs/",
-    "patches/",
-    ".husky/",
+const FORBIDDEN_PREFIXES: &[&str] = &["apps/nibi-cli/", "apps/dev-docs/", ".husky/"];
+
+const FORBIDDEN_EXACT_FILES: &[&str] = &["turbo.json", "Dockerfile.desktop-e2e"];
+
+const ALLOWED_PATCH_FILES: &[&str] = &["patches/@radix-ui__react-collapsible@1.1.12.patch"];
+
+const ALLOWED_FRONTEND_PACKAGE_PREFIXES: &[&str] = &[
+    "packages/ui/",
+    "packages/client/",
+    "packages/rpc/",
+    "packages/shared/",
+    "packages/provider/",
+    "packages/design-runtime/",
+    "packages/model-option-map/",
 ];
 
-const FORBIDDEN_EXACT_FILES: &[&str] = &[
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "package.json",
-    "vitest.config.ts",
-    "turbo.json",
-    "Dockerfile.desktop-e2e",
+const FORBIDDEN_FRONTEND_PACKAGE_EXACT: &[&str] = &[
+    "electron",
+    "electron-builder",
+    "electron-updater",
+    "wdio-electron-service",
+    "node-pty",
+    "@lydell/node-pty",
+    "ssh2",
+    "undici",
+    "@nibi/cua",
+    "@nibi/server",
+    "@nibi/provider-node",
+];
+
+const FORBIDDEN_FRONTEND_PACKAGE_PREFIXES: &[&str] = &[
+    "@electron/",
+    "@larksuiteoapi/",
+    "@arms/",
+    "@trycua/",
+];
+
+const FORBIDDEN_PNPM_LOCK_PACKAGE_EXACT: &[&str] = &[
+    "electron",
+    "electron-builder",
+    "electron-updater",
+    "wdio-electron-service",
+    "node-pty",
+    "@lydell/node-pty",
+    "ssh2",
+    "@nibi/cua",
+    "@nibi/server",
+    "@nibi/provider-node",
+];
+
+const FORBIDDEN_PRIVATE_REPO_NAMES: &[&str] = &[
+    "nibi-plugin-catalog",
+    "nibi-plugins",
+    "nibi-site",
+    "nibi-go-site",
+    "nibi-client-private",
+    "nibi-go-private",
 ];
 
 const TEXT_EXTENSIONS: &[&str] = &[
@@ -222,7 +265,10 @@ fn file_extension_lower(path: &str) -> Option<String> {
 }
 
 fn is_text_file(rel: &str) -> bool {
-    if rel == "tools/nibi-xtask/src/policy.rs" || rel.ends_with("Cargo.lock") {
+    if rel == "tools/nibi-xtask/src/policy.rs"
+        || rel.ends_with("Cargo.lock")
+        || rel == "pnpm-lock.yaml"
+    {
         return false;
     }
     if rel
@@ -445,9 +491,199 @@ fn has_retired_centralized_domain(line: &str) -> bool {
     false
 }
 
+fn has_forbidden_private_repo_name(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    FORBIDDEN_PRIVATE_REPO_NAMES
+        .iter()
+        .any(|name| contains_word_token(&lower, name))
+}
+
+pub fn check_route_b_path(rel: &str) -> Option<&'static str> {
+    if FORBIDDEN_PREFIXES.iter().any(|p| rel.starts_with(p))
+        || FORBIDDEN_EXACT_FILES.contains(&rel)
+    {
+        return Some("Route B gate: legacy Node/Electron/CLI path must not be tracked");
+    }
+
+    if rel.starts_with("patches/") {
+        return if ALLOWED_PATCH_FILES.contains(&rel) {
+            None
+        } else {
+            Some("Route B gate: non-whitelisted patch file must not be tracked")
+        };
+    }
+
+    if !rel.starts_with("packages/") {
+        return None;
+    }
+
+    if ALLOWED_FRONTEND_PACKAGE_PREFIXES
+        .iter()
+        .any(|p| rel.starts_with(p))
+    {
+        return None;
+    }
+
+    if rel == "packages/services/src/node.ts" {
+        return Some("Route B gate: Node-only services entry must not be tracked");
+    }
+    if rel.starts_with("packages/services/") {
+        return None;
+    }
+
+    if let Some(sub) = rel.strip_prefix("packages/desktop/") {
+        let is_root_tsconfig =
+            sub.starts_with("tsconfig") && sub.ends_with(".json") && !sub.contains('/');
+        if sub == "package.json"
+            || sub == "vite.config.ts"
+            || sub == "src/appTelemetryBridge.ts"
+            || is_root_tsconfig
+            || sub.starts_with("src/renderer/")
+            || sub.starts_with("src/shared/")
+            || sub.starts_with("test/unit/")
+        {
+            return None;
+        }
+        return Some("Route B gate: legacy Electron/desktop path must not be tracked");
+    }
+
+    Some("Route B gate: non-whitelisted packages/ path must not be tracked")
+}
+
+fn strip_npm_spec_version(spec: &str) -> &str {
+    let trimmed = spec.trim();
+    if let Some(rest) = trimmed.strip_prefix('@') {
+        if let Some(at_pos) = rest.find('@') {
+            &trimmed[..at_pos + 1]
+        } else {
+            trimmed
+        }
+    } else if let Some(at_pos) = trimmed.find('@') {
+        &trimmed[..at_pos]
+    } else {
+        trimmed
+    }
+}
+
+fn is_forbidden_frontend_package(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    FORBIDDEN_FRONTEND_PACKAGE_EXACT.contains(&lower.as_str())
+        || FORBIDDEN_FRONTEND_PACKAGE_PREFIXES
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
+}
+
+fn is_forbidden_pnpm_lock_package(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    FORBIDDEN_PNPM_LOCK_PACKAGE_EXACT.contains(&lower.as_str())
+        || FORBIDDEN_FRONTEND_PACKAGE_PREFIXES
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
+}
+
+pub fn scan_package_json_deps(file: &str, content: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let doc = match parse_json(content) {
+        Ok(v) => v,
+        Err(err) => {
+            violations.push(format!("{file} [invalid package.json: {err}]"));
+            return violations;
+        }
+    };
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        if let Some(entries) = doc.get(section).and_then(JsonValue::as_object) {
+            for (pkg, _) in entries {
+                if is_forbidden_frontend_package(pkg) {
+                    violations.push(format!(
+                        "{file} [forbidden Electron/Node package in {section}] {pkg}"
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(overrides) = doc
+        .get("pnpm")
+        .and_then(|p| p.get("overrides"))
+        .and_then(JsonValue::as_object)
+    {
+        for (spec, _) in overrides {
+            if spec
+                .split('>')
+                .any(|part| is_forbidden_frontend_package(strip_npm_spec_version(part)))
+            {
+                violations.push(format!(
+                    "{file} [forbidden Electron/Node package in pnpm.overrides] {spec}"
+                ));
+            }
+        }
+    }
+    violations
+}
+
+pub fn scan_pnpm_lock(file: &str, content: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut top_section = "";
+    let mut in_peer_section = false;
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if indent == 0 {
+            top_section = trimmed.split_once(':').map_or("", |(k, _)| k.trim());
+            in_peer_section = false;
+            continue;
+        }
+        if matches!(top_section, "packages" | "snapshots") {
+            if indent == 2 && let Some((raw_key, _)) = trimmed.split_once(':') {
+                let unquoted = raw_key
+                    .trim()
+                    .trim_matches(['\'', '"'])
+                    .trim_start_matches('/');
+                let without_peers = unquoted.split('(').next().unwrap_or(unquoted);
+                let pkg = strip_npm_spec_version(without_peers);
+                if is_forbidden_pnpm_lock_package(pkg) {
+                    violations.push(format!(
+                        "{file}:{} [forbidden Electron/Node package in pnpm-lock] {pkg}",
+                        idx + 1
+                    ));
+                }
+            }
+            continue;
+        }
+        if top_section == "importers" {
+            if indent <= 4 {
+                let key = trimmed.split_once(':').map_or("", |(k, _)| k.trim());
+                in_peer_section = matches!(key, "peerDependencies" | "peerDependenciesMeta");
+            } else if indent == 6
+                && !in_peer_section
+                && let Some((raw_key, _)) = trimmed.split_once(':')
+            {
+                let pkg = raw_key.trim().trim_matches(['\'', '"']);
+                if is_forbidden_pnpm_lock_package(pkg) {
+                    violations.push(format!(
+                        "{file}:{} [forbidden Electron/Node importer dependency in pnpm-lock] {pkg}",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+    violations
+}
+
 fn scan_text_line(file: &str, line: &str) -> Option<&'static str> {
     if has_retired_centralized_domain(line) {
         return Some("retired centralized domain");
+    }
+    if has_forbidden_private_repo_name(line) {
+        return Some("private repository name leak");
     }
     if ALLOWED_SNIPPETS.iter().any(|s| line.contains(s)) {
         return None;
@@ -528,6 +764,11 @@ pub fn scan_workflow_lines(file: &str, content: &str) -> Vec<String> {
         if contains_word_token(line, "pull_request_target") {
             violations.push(format!(
                 "{file}:{line_no} [public workflow uses pull_request_target] {trimmed}"
+            ));
+        }
+        if contains_word_token(&line.to_ascii_lowercase(), "macos-latest") {
+            violations.push(format!(
+                "{file}:{line_no} [public workflow must not use macos-latest runner] {trimmed}"
             ));
         }
         if let Some(after_perm) = trimmed.strip_prefix("permissions")
@@ -622,12 +863,8 @@ pub fn check_policy(repo_root: &Path) -> Result<usize, Vec<String>> {
 
     let mut scanned = 0usize;
     for rel in &tracked {
-        if FORBIDDEN_PREFIXES.iter().any(|p| rel.starts_with(p))
-            || FORBIDDEN_EXACT_FILES.contains(&rel.as_str())
-        {
-            violations.push(format!(
-                "{rel} [pure-Rust cleanliness gate: legacy Node/TS/Electron file must not be tracked]"
-            ));
+        if let Some(reason) = check_route_b_path(rel) {
+            violations.push(format!("{rel} [{reason}]"));
         }
 
         if let Some(ext) = file_extension_lower(rel) {
@@ -641,6 +878,10 @@ pub fn check_policy(repo_root: &Path) -> Result<usize, Vec<String>> {
             }
         }
 
+        if rel == "pnpm-lock.yaml" && let Ok(content) = fs::read_to_string(repo_root.join(rel)) {
+            violations.extend(scan_pnpm_lock(rel, &content));
+        }
+
         if !is_text_file(rel) {
             continue;
         }
@@ -648,6 +889,11 @@ pub fn check_policy(repo_root: &Path) -> Result<usize, Vec<String>> {
             continue;
         };
         scanned += 1;
+        if rel == "package.json"
+            || (rel.starts_with("packages/") && rel.ends_with("/package.json"))
+        {
+            violations.extend(scan_package_json_deps(rel, &content));
+        }
         for (idx, line) in content.lines().enumerate() {
             if let Some(rule) = scan_text_line(rel, line) {
                 let preview: String = line.trim().chars().take(180).collect();
@@ -795,12 +1041,15 @@ on: pull_request_target
 jobs:
   j:
     runs-on: self-hosted
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - run: echo ${{ secrets.MY_KEY }}
 ";
         let errs = scan_workflow_lines(".github/workflows/bad.yml", bad);
-        assert!(errs.len() >= 5, "expected >=5 violations, got {errs:?}");
+        assert!(errs.len() >= 6, "expected >=6 violations, got {errs:?}");
     }
 
     #[test]
@@ -903,5 +1152,185 @@ jobs:
         );
         assert!(resolve_product_version_with_env(&tmp, Some("not-semver")).is_err());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn route_b_path_whitelist_accepts_frontend_and_rejects_legacy_backend() {
+        for allowed in [
+            "package.json",
+            "pnpm-lock.yaml",
+            "pnpm-workspace.yaml",
+            "tsconfig.base.json",
+            ".npmrc",
+            "vitest.config.ts",
+            "vitest.setup.ts",
+            "vitest.wait-for-defaults.ts",
+            "patches/@radix-ui__react-collapsible@1.1.12.patch",
+            "packages/ui/src/styles.css",
+            "packages/client/src/remoteServiceAccess.ts",
+            "packages/rpc/src/index.ts",
+            "packages/shared/src/channels.ts",
+            "packages/provider/src/index.ts",
+            "packages/design-runtime/src/index.ts",
+            "packages/model-option-map/src/index.ts",
+            "packages/services/src/index.ts",
+            "packages/desktop/package.json",
+            "packages/desktop/tsconfig.json",
+            "packages/desktop/tsconfig.renderer.json",
+            "packages/desktop/vite.config.ts",
+            "packages/desktop/src/renderer/src/main.tsx",
+            "packages/desktop/src/shared/types.ts",
+            "packages/desktop/src/appTelemetryBridge.ts",
+            "packages/desktop/test/unit/smoke.test.ts",
+        ] {
+            assert_eq!(
+                check_route_b_path(allowed),
+                None,
+                "expected allowed Route B path: {allowed}"
+            );
+        }
+
+        for rejected in [
+            "packages/services/src/node.ts",
+            "packages/server/src/index.ts",
+            "packages/nibi-server-cli/src/index.ts",
+            "packages/provider-node/src/index.ts",
+            "packages/computer-use/src/index.ts",
+            "packages/web/index.html",
+            "packages/web-share/index.html",
+            "packages/e2e-report/index.ts",
+            "packages/formal-proof/main.lean",
+            "packages/unknown-pkg/index.ts",
+            "packages/desktop/src/main/index.ts",
+            "packages/desktop/src/host/server.ts",
+            "packages/desktop/src/scheduler/index.ts",
+            "packages/desktop/src/preload/index.ts",
+            "packages/desktop/native/binding.cc",
+            "packages/desktop/scripts/build.mjs",
+            "packages/desktop/electron-builder.config.js",
+            "packages/desktop/test/e2e/app.test.ts",
+            "apps/nibi-cli/package.json",
+            "apps/dev-docs/index.md",
+            "patches/electron@35.0.0.patch",
+            ".husky/pre-commit",
+            "turbo.json",
+            "Dockerfile.desktop-e2e",
+        ] {
+            assert!(
+                check_route_b_path(rejected).is_some(),
+                "expected rejected Route B path: {rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn package_json_and_pnpm_lock_scanners_reject_electron_and_node_deps() {
+        let good_pkg = r#"{
+  "name": "@nibi/desktop",
+  "dependencies": {
+    "react": "^19.0.0",
+    "electron-to-chromium": "^1.5.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0",
+    "undici-types": "^6.20.0"
+  }
+}"#;
+        assert!(scan_package_json_deps("packages/desktop/package.json", good_pkg).is_empty());
+
+        let bad_pkg = r#"{
+  "name": "root",
+  "dependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.0.0",
+    "electron-updater": "^6.0.0",
+    "@electron/asar": "^3.4.1",
+    "node-pty": "^1.0.0",
+    "@lydell/node-pty": "^1.0.0",
+    "ssh2": "^1.16.0",
+    "undici": "^7.0.0",
+    "@larksuiteoapi/node-sdk": "^1.0.0",
+    "@arms/rum-browser": "^2.0.0",
+    "@trycua/computer": "^0.1.0",
+    "@nibi/cua": "workspace:*",
+    "@nibi/server": "workspace:*",
+    "@nibi/provider-node": "workspace:*"
+  },
+  "devDependencies": {
+    "wdio-electron-service": "^8.0.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "foo>electron@^35": "35.0.0"
+    }
+  }
+}"#;
+        let pkg_errs = scan_package_json_deps("package.json", bad_pkg);
+        assert_eq!(pkg_errs.len(), 16, "got {pkg_errs:?}");
+
+        let good_lock = "\
+lockfileVersion: '9.0'
+importers:
+  .:
+    devDependencies:
+      vite:
+        specifier: ^6.0.0
+        version: 6.0.0
+    peerDependenciesMeta:
+      electron:
+        optional: true
+packages:
+  electron-to-chromium@1.5.70:
+    resolution: {integrity: sha512-abc}
+  undici-types@6.20.0:
+    resolution: {integrity: sha512-def}
+";
+        assert!(!is_text_file("pnpm-lock.yaml"));
+        assert!(scan_pnpm_lock("pnpm-lock.yaml", good_lock).is_empty());
+
+        let bad_lock = "\
+lockfileVersion: '9.0'
+importers:
+  packages/desktop:
+    dependencies:
+      '@nibi/server':
+        specifier: workspace:*
+packages:
+  electron@35.0.0:
+    resolution: {integrity: sha512-abc}
+  '@arms/rum-browser@2.1.0(react@19.0.0)':
+    resolution: {integrity: sha512-def}
+  node-pty@1.0.0:
+    resolution: {integrity: sha512-ghi}
+";
+        let lock_errs = scan_pnpm_lock("pnpm-lock.yaml", bad_lock);
+        assert_eq!(lock_errs.len(), 4, "got {lock_errs:?}");
+    }
+
+    #[test]
+    fn text_scanner_blocks_private_repo_names_case_insensitively() {
+        for bad in [
+            "https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json",
+            "repo: NIBI-PLUGIN-CATALOG",
+            "source = NIBI-Plugins/plugins/",
+            "handbook: NIBI-Site/deploy/RUNBOOK.md",
+            "mirror = nibi-go-site",
+            "path: NIBI-Client-Private/docs/plan.md",
+            "repo = NIBI-GO-PRIVATE",
+        ] {
+            assert_eq!(
+                scan_text_line("README.md", bad),
+                Some("private repository name leak"),
+                "expected private repository name leak violation for {bad}"
+            );
+        }
+        assert_eq!(
+            scan_text_line("apps/nibi-desktop-gpui/src/browser.rs", "nibi-site-perm-1-2"),
+            None
+        );
+        assert_eq!(
+            scan_text_line("README.md", "https://github.com/Ebonyhtx/nibi-client"),
+            None
+        );
     }
 }

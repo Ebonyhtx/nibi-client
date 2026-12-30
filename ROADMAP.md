@@ -1,18 +1,18 @@
 # NIBI 开源演进路线图 / Open-Source Roadmap
 
-NIBI 的目标是打造一个 **100% 纯 Rust、本地优先、协议开放、零中心化绑定** 的通用桌面 AI 智能体工作台。本路线图记录已完成的基础里程碑与后续开放演进方向，欢迎通过 [GitHub Issues](https://github.com/Ebonyhtx/nibi-client/issues) 与 [Pull Requests](https://github.com/Ebonyhtx/nibi-client/pulls) 参与讨论与共建。
+NIBI 的目标是打造一个 **纯 Rust 宿主、零 Electron / 零 Node 运行时、本地优先、协议开放、零中心化绑定** 的通用桌面 AI 智能体工作台。本路线图记录已完成的基础里程碑与后续开放演进方向，欢迎通过 [GitHub Issues](https://github.com/Ebonyhtx/nibi-client/issues) 与 [Pull Requests](https://github.com/Ebonyhtx/nibi-client/pulls) 参与讨论与共建。
 
 ---
 
-## 已完成里程碑（v4.3.0 · 纯 Rust 与开源去中心化基座）
+## 已完成里程碑（v4.3.0 · Route B 纯 Rust 宿主与开源去中心化基座）
 
-- **全栈纯 Rust 架构落地**：原生 GPUI 桌面壳（`apps/nibi-desktop-gpui`）+ `nibi-rs` 内核（`kernel/`）+ 零外部依赖 `tools/nibi-xtask` 构建、打包（NSIS / 零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` / Source Server）与策略门禁工具链，彻底告别 Electron 与 Node.js 运行时。
+- **纯 Rust 宿主 + 编译期静态前端架构落地**：`apps/nibi-desktop-gpui` 基于 `tao` + `wry`（Windows WebView2 / Linux `webkit2gtk-4.1`）编译期内嵌白名单化的 Vite Folio Desk 纯前端产物，搭配 `nibi-rs` 内核（`kernel/`）与零外部依赖 `tools/nibi-xtask` 构建、打包（NSIS / 零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` / Source Server）及策略门禁工具链，分发二进制彻底零 Electron、零 Node.js 运行时。
 - **彻底去中心化与零付费锁**：
   - 全量移除中心化官服域名、付费插件 License 验签锁、会员充值面板与后台强制轮询；
   - 保留完整的免费安全底座：包 SHA-256 完整性校验、撤销列表与本地细粒度权限开关；
-  - 自动更新直连 GitHub Releases，插件市场直连公开 GitHub 仓 [`Ebonyhtx/nibi-plugin-catalog`](https://github.com/Ebonyhtx/nibi-plugin-catalog)（含 jsDelivr 回退与自定义源），会话分享默认本地独立 HTML/Markdown 导出，反馈默认本地脱敏诊断包 + GitHub Issues；
+  - 自动更新直连 GitHub Releases；不内置中心化远端插件市场 URL，免费内置技能开箱即用并支持用户自由添加自定义 GitHub / HTTPS / 本地目录插件源；会话分享默认本地独立 HTML/Markdown 导出，反馈默认本地脱敏诊断包 + GitHub Issues；
   - 手机远控升级为 BYO-Relay / 局域网 / Tailscale 自托管直连（一次性 CSPRNG 配对票据）。
-- **宣纸书案（Folio Desk）GPUI 视觉体系**：随包 OFL 三族字体、定制矢量 SVG 图标集、一体化 40px 无边框顶栏、四套宣纸/暗夜高对比度主题、语法高亮与视觉快照回归基座。
+- **宣纸书案（Folio Desk）视觉体系**：完整保留宣纸书案字体与样式设计 tokens、定制矢量图标、一体化无边框顶栏、四套宣纸/暗夜高对比度主题、语法高亮、终端与 Windows WebView2 视觉快照回归基座。
 
 ---
 
@@ -23,9 +23,9 @@ NIBI 的目标是打造一个 **100% 纯 Rust、本地优先、协议开放、�
   - 持续增强内核内置 Host MCP 桥（`nibi-rs __internal-host-mcp`），支持将桌面原生能力（CUA、浏览器、本地文件与终端状态）按权限边界安全暴露给任意兼容智能体。
 - **Agent Client Protocol（ACP）互通**：
   - 探索将 `nibi-rs app-server` 与桌面前端会话流对齐开放的 ACP 协议语义，允许社区在 NIBI 宣纸工作台中无缝接入第三方纯本地或开源智能体后端。
-- **中性扩展规范（`dev.nibi.ext`）与社区插件目录**：
+- **中性扩展规范（`dev.nibi.ext`）与自定义插件源生态**：
   - 全面推广中性的 `dev.nibi.ext` 插件清单与 MCP 元数据命名空间；
-  - 完善 `Ebonyhtx/nibi-plugin-catalog` 自动化 PR 审查、SHA-256 清单生成与纯 Rust / MCP 插件开发模板。
+  - 完善社区自定义 GitHub / HTTPS / 本地插件源规范、SHA-256 清单生成与纯 Rust / MCP 插件开发模板。
 
 ---
 

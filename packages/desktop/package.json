@@ -1,0 +1,40 @@
+{
+  "name": "@nibi/desktop",
+  "private": true,
+  "description": "NIBI Desktop Pure-Browser Renderer",
+  "author": "NIBI",
+  "type": "module",
+  "imports": {
+    "#src/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.renderer.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.3.0",
+    "@modelcontextprotocol/core": "2.0.0",
+    "@modelcontextprotocol/ext-apps": "2.0.0",
+    "@nibi/client": "workspace:*",
+    "@nibi/provider": "workspace:*",
+    "@nibi/rpc": "workspace:*",
+    "@nibi/services": "workspace:*",
+    "@nibi/shared": "workspace:*",
+    "@nibi/ui": "workspace:*",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.2.2",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "jsdom": "^29.1.1",
+    "tailwindcss": "^4.2.2",
+    "typescript": "^6.0.2",
+    "vite": "^8.3.8"
+  },
+  "productName": "NIBI"
+}

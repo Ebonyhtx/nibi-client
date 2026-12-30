@@ -5,7 +5,144 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use gpui_kit::component::diff::{DiffFile, DiffMode, DiffParseOptions};
+/// 差异视图展示模式（Unified / Split）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffMode {
+    #[default]
+    Unified,
+    Split,
+}
+
+/// 纯 Rust Unified Diff 解析摘要。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedDiffFile {
+    pub path: String,
+    pub additions: usize,
+    pub deletions: usize,
+    pub line_count: usize,
+}
+
+impl ParsedDiffFile {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn additions(&self) -> usize {
+        self.additions
+    }
+
+    pub fn deletions(&self) -> usize {
+        self.deletions
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.line_count
+    }
+
+    pub fn parse(raw: &str) -> Vec<Self> {
+        let mut files: Vec<Self> = Vec::new();
+        let mut current: Option<Self> = None;
+        let mut in_hunk = false;
+
+        let flush = |files: &mut Vec<Self>, current: &mut Option<Self>| {
+            if let Some(file) = current.take()
+                && (file.additions > 0 || file.deletions > 0 || file.line_count > 0)
+            {
+                files.push(file);
+            }
+        };
+
+        for line in raw.lines() {
+            if let Some(rest) = line.strip_prefix("diff --git ") {
+                flush(&mut files, &mut current);
+                in_hunk = false;
+                let path = rest
+                    .split_whitespace()
+                    .nth(1)
+                    .map(|p| p.strip_prefix("b/").unwrap_or(p))
+                    .unwrap_or("")
+                    .to_owned();
+                current = Some(Self {
+                    path,
+                    additions: 0,
+                    deletions: 0,
+                    line_count: 0,
+                });
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("+++ ") {
+                let cleaned = rest
+                    .trim()
+                    .strip_prefix("b/")
+                    .unwrap_or(rest.trim())
+                    .trim_matches('"');
+                if current.is_none() {
+                    current = Some(Self {
+                        path: if cleaned == "/dev/null" {
+                            String::new()
+                        } else {
+                            cleaned.to_owned()
+                        },
+                        additions: 0,
+                        deletions: 0,
+                        line_count: 0,
+                    });
+                } else if let Some(file) = current.as_mut()
+                    && file.path.is_empty()
+                    && cleaned != "/dev/null"
+                {
+                    file.path = cleaned.to_owned();
+                }
+                continue;
+            }
+            if line.starts_with("--- ") {
+                if current.is_none() {
+                    let rest = line.trim_start_matches("--- ").trim();
+                    let cleaned = rest.strip_prefix("a/").unwrap_or(rest).trim_matches('"');
+                    current = Some(Self {
+                        path: if cleaned == "/dev/null" {
+                            String::new()
+                        } else {
+                            cleaned.to_owned()
+                        },
+                        additions: 0,
+                        deletions: 0,
+                        line_count: 0,
+                    });
+                }
+                continue;
+            }
+            if line.starts_with("@@ ") {
+                in_hunk = true;
+                if current.is_none() {
+                    current = Some(Self {
+                        path: String::new(),
+                        additions: 0,
+                        deletions: 0,
+                        line_count: 0,
+                    });
+                }
+                continue;
+            }
+            if in_hunk {
+                let Some(file) = current.as_mut() else {
+                    continue;
+                };
+                if line.starts_with('+') && !line.starts_with("+++") {
+                    file.additions += 1;
+                    file.line_count += 1;
+                } else if line.starts_with('-') && !line.starts_with("---") {
+                    file.deletions += 1;
+                    file.line_count += 1;
+                } else if line.starts_with(' ') || line.is_empty() {
+                    file.line_count += 1;
+                }
+            }
+        }
+        flush(&mut files, &mut current);
+        files
+    }
+}
 
 const MAX_DIFF_BYTES: usize = 256 * 1024;
 const MAX_DIFF_CHARS: usize = 64 * 1024;
@@ -1123,18 +1260,16 @@ fn synthesize_unified_diff(path: &str, body_lines: &[&str]) -> Option<String> {
     }
 }
 
-/// 将标准 `git diff`、仅含 hunk 的补丁或未跟踪文件的 `+` 行文本解析为 `gpui_kit::component::diff::DiffFile` 列表。
-pub fn parse_diff_files(path: &str, raw_diff: &str) -> Option<Vec<DiffFile>> {
+/// 将标准 `git diff`、仅含 hunk 的补丁或未跟踪文件的 `+` 行文本解析为 [`ParsedDiffFile`] 列表。
+pub fn parse_diff_files(path: &str, raw_diff: &str) -> Option<Vec<ParsedDiffFile>> {
     let cleaned = strip_truncation_marker(raw_diff);
     let trimmed = cleaned.trim();
     if trimmed.is_empty() || trimmed.starts_with('（') {
         return None;
     }
-    let options = DiffParseOptions::new().truncated_hunks(true);
-    if let Ok(files) = DiffFile::parse_with(&cleaned, options)
-        && !files.is_empty()
-    {
-        return Some(files);
+    let direct = ParsedDiffFile::parse(&cleaned);
+    if !direct.is_empty() {
+        return Some(direct);
     }
     let lines: Vec<&str> = cleaned.lines().collect();
     if lines.iter().any(|line| line.starts_with("@@ ")) {
@@ -1145,22 +1280,20 @@ pub fn parse_diff_files(path: &str, raw_diff: &str) -> Option<Vec<DiffFile>> {
             clean_path.as_str()
         };
         let wrapped = format!("--- a/{safe_path}\n+++ b/{safe_path}\n{cleaned}");
-        if let Ok(files) = DiffFile::parse_with(&wrapped, options)
-            && !files.is_empty()
-        {
-            return Some(files);
+        let parsed = ParsedDiffFile::parse(&wrapped);
+        if !parsed.is_empty() {
+            return Some(parsed);
         }
     }
     let synthesized = synthesize_unified_diff(path, &lines)?;
-    DiffFile::parse_with(&synthesized, options)
-        .ok()
-        .filter(|files| !files.is_empty())
+    let parsed = ParsedDiffFile::parse(&synthesized);
+    (!parsed.is_empty()).then_some(parsed)
 }
 
-pub fn diff_estimated_lines(files: &[DiffFile]) -> usize {
+pub fn diff_estimated_lines(files: &[ParsedDiffFile]) -> usize {
     files
         .iter()
-        .map(|file| file.source_lines().count().max(4) + 2)
+        .map(|file| file.line_count().max(4) + 2)
         .sum::<usize>()
         .max(4)
 }
@@ -1641,11 +1774,7 @@ mod tests {
         let fixture = super::demo_git_fixture();
         let diff = fixture.diff_text.as_deref().expect("demo diff");
         let path = fixture.selected_path.as_deref().expect("demo path");
-        let direct = gpui_kit::component::diff::DiffFile::parse_with(
-            diff,
-            gpui_kit::component::diff::DiffParseOptions::new().truncated_hunks(true),
-        )
-        .expect("demo diff must parse directly without fallback");
+        let direct = super::ParsedDiffFile::parse(diff);
         assert_eq!(direct.len(), 1);
         assert_eq!(direct[0].additions(), 12);
         assert_eq!(direct[0].deletions(), 2);
@@ -1679,14 +1808,8 @@ mod tests {
         assert!(super::parse_diff_files(path, "（二进制文件，无文本差异预览）").is_none());
 
         let ws = temp_dir("git-ui-state");
-        assert_eq!(
-            super::git_diff_mode(&ws),
-            gpui_kit::component::diff::DiffMode::Unified
-        );
-        assert_eq!(
-            super::toggle_git_diff_mode(&ws),
-            gpui_kit::component::diff::DiffMode::Split
-        );
+        assert_eq!(super::git_diff_mode(&ws), super::DiffMode::Unified);
+        assert_eq!(super::toggle_git_diff_mode(&ws), super::DiffMode::Split);
         assert!(!super::is_git_section_collapsed(
             &ws,
             super::GitSectionKind::Staged

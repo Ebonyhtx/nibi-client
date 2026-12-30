@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline' http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
+    <title>Resource Manager</title>
+    <style>
+      html,
+      body {
+        padding: 0;
+        margin: 0;
+        background: #fcf9f2;
+      }
+      html.dark,
+      html.dark body {
+        background: #181714;
+      }
+      html.theme-nibi-mist,
+      html.theme-nibi-mist body {
+        background: #fafbfc;
+      }
+      html.theme-nibi-obsidian,
+      html.theme-nibi-obsidian body {
+        background: #11161e;
+      }
+    </style>
+    <script>
+      (globalThis.__zod_globalConfig ??= {}).jitless = true;
+      (() => {
+        try {
+          const prefs = JSON.parse(localStorage.getItem("nibi:prefs") || "null");
+          const saved = prefs && typeof prefs === "object" ? prefs.theme : null;
+          const resolvedDark =
+            saved === "dark" ||
+            saved === "nibi-dark" ||
+            saved === "nibi-obsidian" ||
+            (saved === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          const appliedTheme =
+            saved === "nibi-obsidian" ||
+            saved === "nibi-mist" ||
+            saved === "nibi-dark" ||
+            saved === "nibi-light"
+              ? saved
+              : resolvedDark
+                ? "nibi-dark"
+                : "nibi-light";
+          document.documentElement.classList.toggle("dark", resolvedDark);
+          document.documentElement.classList.toggle("theme-nibi-light", appliedTheme === "nibi-light");
+          document.documentElement.classList.toggle("theme-nibi-dark", appliedTheme === "nibi-dark");
+          document.documentElement.classList.toggle("theme-nibi-obsidian", appliedTheme === "nibi-obsidian");
+          document.documentElement.classList.toggle("theme-nibi-mist", appliedTheme === "nibi-mist");
+        } catch {
+          // 忽略读取异常，保留浅色底
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./src/resource-manager.tsx"></script>
+  </body>
+</html>

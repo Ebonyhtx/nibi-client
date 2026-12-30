@@ -1,4 +1,4 @@
-# NIBI Desktop (GPUI) 供应链门禁（W0-11）：与 kernel/deny.toml 同一允许集合与来源策略。
+# NIBI Desktop 供应链门禁（W0-11）：与 kernel/deny.toml 同一允许集合与来源策略。
 # 每次依赖变更都要重跑：cargo deny check && cargo audit。
 
 [graph]
@@ -9,13 +9,7 @@ all-features = true
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 ignore = [
-  # 以下均为“unmaintained”公告，不是可利用漏洞，且当前 gpui-kit/gpui 依赖链无安全升级路径；
-  # 跟随 gpui-kit 升级时逐条复核并移除。
-  # paste：proc-macro 由 gpui/zed 依赖链引入。
-  "RUSTSEC-2024-0436",
-  # ttf-parser：文本/字体解析由 gpui 引入。
-  "RUSTSEC-2026-0192",
-  # zvariant / zvariant_derive / zbus_names：Linux 无障碍 atspi/zbus 栈（gpui_platform_linux）。
+  # 以下均为“unmaintained”公告，不是可利用漏洞，由 Linux xdg-portal (`rfd`/`ashpd`/`zbus`) 间接引入：
   "RUSTSEC-2026-0370",
   "RUSTSEC-2026-0371",
   "RUSTSEC-2026-0372",

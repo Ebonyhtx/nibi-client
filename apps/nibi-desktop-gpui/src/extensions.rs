@@ -17,12 +17,8 @@ use crate::paths::ShellPaths;
 use crate::resources::PluginCatalogEntry;
 
 pub const OFFICIAL_MARKETPLACE: &str = "nibi-official";
-/// 默认官方开源插件目录（GitHub 公开仓 Raw JSON 源）。
-pub const DEFAULT_PLUGIN_CATALOG_RAW_URL: &str =
-    "https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json";
-/// 默认官方开源插件目录 jsDelivr CDN 回退源。
-pub const DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL: &str =
-    "https://cdn.jsdelivr.net/gh/Ebonyhtx/nibi-plugin-catalog@main/marketplace.json";
+/// 默认官方远程插件目录为空（内置能力离线可用；用户可按需添加自定义 HTTPS/GitHub/本地插件源）。
+pub const DEFAULT_PLUGIN_CATALOG_URL: Option<&str> = None;
 const MAX_REMOTE_MARKETPLACE_BYTES: usize = 4 * 1024 * 1024;
 const REMOTE_MARKETPLACE_TIMEOUT_SECS: u64 = 15;
 pub const DEFAULT_OFFICIAL_PLUGIN_IDS: &[&str] = &[
@@ -2015,18 +2011,18 @@ fn default_official_marketplace_record() -> Value {
     json!({
         "id": OFFICIAL_MARKETPLACE,
         "name": OFFICIAL_MARKETPLACE,
-        "description": "NIBI 开源插件目录（GitHub Ebonyhtx/nibi-plugin-catalog，含 jsDelivr 回退）。",
+        "description": "NIBI 本地内置能力目录（完全离线可用；可自行添加自定义 HTTPS/GitHub/本地插件源）。",
         "source": {
-            "source": "url",
-            "url": DEFAULT_PLUGIN_CATALOG_RAW_URL,
-            "fallbackUrls": [DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL],
+            "source": "local",
+            "url": Value::Null,
+            "fallbackUrls": [],
         },
         "pluginCount": 0,
         "addedAt": now_iso(),
     })
 }
 
-fn remote_urls_for_marketplace_record(id: &str, record: &Value) -> Vec<String> {
+fn remote_urls_for_marketplace_record(_id: &str, record: &Value) -> Vec<String> {
     let mut urls = Vec::new();
     if let Some(source) = record.get("source").and_then(Value::as_object) {
         if let Some(primary) = source
@@ -2047,16 +2043,6 @@ fn remote_urls_for_marketplace_record(id: &str, record: &Value) -> Vec<String> {
                 {
                     urls.push(url.to_owned());
                 }
-            }
-        }
-    }
-    if id == OFFICIAL_MARKETPLACE {
-        for fallback in [
-            DEFAULT_PLUGIN_CATALOG_RAW_URL,
-            DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL,
-        ] {
-            if !urls.iter().any(|existing| existing == fallback) {
-                urls.push(fallback.to_owned());
             }
         }
     }
@@ -2453,8 +2439,11 @@ pub fn refresh_marketplace_with_transport(
         .get("source")
         .and_then(Value::as_str)
         .or_else(|| source.as_str());
-    let manifest = if id == OFFICIAL_MARKETPLACE || source_kind == Some("url") {
+    let manifest = if source_kind == Some("url") {
         let urls = remote_urls_for_marketplace_record(id, record);
+        if urls.is_empty() {
+            return Ok(());
+        }
         match fetch_remote_marketplace_manifest(transport, &urls) {
             Ok(manifest) => manifest,
             Err(error) => {
@@ -2466,6 +2455,9 @@ pub fn refresh_marketplace_with_transport(
                 return Ok(());
             }
         }
+    } else if id == OFFICIAL_MARKETPLACE && matches!(source_kind, None | Some("local")) {
+        // 默认内置市场不绑定任何远程中心化目录，离线状态下直接保留内置能力与本地快照。
+        return Ok(());
     } else {
         let raw_path = source
             .get("path")
@@ -5509,32 +5501,37 @@ mod tests {
     }
 
     #[test]
-    fn official_catalog_uses_github_raw_with_jsdelivr_fallback_and_graceful_404() {
+    fn default_official_catalog_is_offline_and_custom_remote_source_supports_fallback() {
         use crate::http::{HttpRequest, HttpResponse, HttpTransport};
         use std::sync::Mutex;
 
+        assert!(DEFAULT_PLUGIN_CATALOG_URL.is_none());
+
+        const CUSTOM_PRIMARY_URL: &str = "https://plugins.example.org/catalog/marketplace.json";
+        const CUSTOM_FALLBACK_URL: &str = "https://mirror.example.org/catalog/marketplace.json";
+
         struct ScriptedCatalogTransport {
             seen: Mutex<Vec<String>>,
-            jsdelivr_ok: bool,
+            fallback_ok: bool,
         }
 
         impl HttpTransport for ScriptedCatalogTransport {
             fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
                 self.seen.lock().unwrap().push(request.url.clone());
-                if request.url == DEFAULT_PLUGIN_CATALOG_RAW_URL {
+                if request.url == CUSTOM_PRIMARY_URL {
                     return Ok(HttpResponse {
                         status: 404,
                         headers: Vec::new(),
                         body: b"not found".to_vec(),
                     });
                 }
-                if self.jsdelivr_ok && request.url == DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL {
+                if self.fallback_ok && request.url == CUSTOM_FALLBACK_URL {
                     let body = serde_json::to_vec(&json!({
-                        "name": OFFICIAL_MARKETPLACE,
+                        "name": "custom-source",
                         "plugins": [{
                             "name": "demo-catalog-plugin",
                             "version": "1.2.3",
-                            "description": "from jsDelivr fallback"
+                            "description": "from custom fallback mirror"
                         }]
                     }))
                     .unwrap();
@@ -5548,20 +5545,46 @@ mod tests {
             }
         }
 
-        let env = TestEnv::new("catalog-fallback");
+        // 默认官方市场不发起任何远程目录请求，离线安全返回。
+        let official_env = TestEnv::new("catalog-default-offline");
+        let official_transport = ScriptedCatalogTransport {
+            seen: Mutex::new(Vec::new()),
+            fallback_ok: true,
+        };
+        refresh_marketplace_with_transport(
+            &official_env.paths,
+            OFFICIAL_MARKETPLACE,
+            &official_transport,
+        )
+        .expect("default official marketplace stays offline");
+        assert!(official_transport.seen.lock().unwrap().is_empty());
+
+        // 用户自定义 HTTPS 目录源支持主地址 404 回退到备用地址。
+        let env = TestEnv::new("catalog-custom-fallback");
+        write_known_marketplace_records(
+            &env.paths,
+            &[json!({
+                "id": "custom-source",
+                "name": "custom-source",
+                "source": {
+                    "source": "url",
+                    "url": CUSTOM_PRIMARY_URL,
+                    "fallbackUrls": [CUSTOM_FALLBACK_URL],
+                },
+                "pluginCount": 0,
+            })],
+        )
+        .expect("seed custom remote marketplace");
         let fallback_transport = ScriptedCatalogTransport {
             seen: Mutex::new(Vec::new()),
-            jsdelivr_ok: true,
+            fallback_ok: true,
         };
-        refresh_marketplace_with_transport(&env.paths, OFFICIAL_MARKETPLACE, &fallback_transport)
-            .expect("jsdelivr fallback succeeds");
+        refresh_marketplace_with_transport(&env.paths, "custom-source", &fallback_transport)
+            .expect("custom fallback succeeds");
         let seen = fallback_transport.seen.lock().unwrap().clone();
         assert_eq!(
             seen,
-            vec![
-                DEFAULT_PLUGIN_CATALOG_RAW_URL.to_owned(),
-                DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL.to_owned()
-            ]
+            vec![CUSTOM_PRIMARY_URL.to_owned(), CUSTOM_FALLBACK_URL.to_owned()]
         );
         let snap = load_snapshot(&env.paths, &[]).expect("snapshot");
         assert!(
@@ -5572,16 +5595,26 @@ mod tests {
 
         // 全部失败/离线时优雅降级不报错崩溃，保留本地快照或空列表。
         let offline_env = TestEnv::new("catalog-offline");
+        write_known_marketplace_records(
+            &offline_env.paths,
+            &[json!({
+                "id": "custom-source",
+                "name": "custom-source",
+                "source": {
+                    "source": "url",
+                    "url": CUSTOM_PRIMARY_URL,
+                    "fallbackUrls": [CUSTOM_FALLBACK_URL],
+                },
+                "pluginCount": 0,
+            })],
+        )
+        .expect("seed offline custom marketplace");
         let offline_transport = ScriptedCatalogTransport {
             seen: Mutex::new(Vec::new()),
-            jsdelivr_ok: false,
+            fallback_ok: false,
         };
-        refresh_marketplace_with_transport(
-            &offline_env.paths,
-            OFFICIAL_MARKETPLACE,
-            &offline_transport,
-        )
-        .expect("offline degrades gracefully");
+        refresh_marketplace_with_transport(&offline_env.paths, "custom-source", &offline_transport)
+            .expect("offline degrades gracefully");
         let empty_snap = load_snapshot(&offline_env.paths, &[]).expect("empty snapshot");
         assert!(empty_snap.marketplace_plugins.is_empty());
     }

@@ -1,11 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use gpui_kit::component::TitleBar;
-use gpui_kit::*;
-use nibi_desktop_gpui::{
-    NibiAssets, app, launch, logging, paths, platform, register_bundled_fonts, single_instance,
-    theme,
-};
+use nibi_desktop_gpui::{launch, logging, paths, single_instance, webview_shell};
 
 fn main() {
     logging::init_logging();
@@ -33,56 +28,26 @@ fn main() {
             }
         }
     }
-    let mut launch = Some(match launch_server {
+
+    let shell_launch = match launch_server {
         Some(server) => {
             let (receiver, guard) = server.into_parts();
-            app::AppLaunch {
+            webview_shell::ShellLaunch {
                 initial,
                 receiver: Some(receiver),
                 guard: Some(guard),
             }
         }
-        None => app::AppLaunch {
+        None => webview_shell::ShellLaunch {
             initial,
             receiver: None,
             guard: None,
         },
-    });
+    };
 
-    gpui_kit::application()
-        .with_assets(NibiAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            register_bundled_fonts(cx);
-            let initial_appearance = theme::load_appearance();
-            let system_dark = matches!(
-                cx.window_appearance(),
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            );
-            let initial_theme = initial_appearance.theme.resolve(system_dark);
-            let initial_palette =
-                initial_theme.palette_with_contrast(initial_appearance.high_contrast);
-            theme::sync_gpui_component_theme(
-                initial_theme,
-                &initial_palette,
-                &initial_appearance,
-                None,
-                cx,
-            );
-            cx.set_app_identity(platform::app_user_model_id(), platform::APP_NAME);
-            cx.activate(true);
-
-            let window_options = WindowOptions {
-                titlebar: Some(TitleBar::title_bar_options()),
-                app_owns_titlebar_drag: true,
-                window_bounds: Some(app::startup_window_bounds(cx)),
-                window_min_size: Some(app::min_window_size()),
-                ..Default::default()
-            };
-            gpui_kit::open_window(window_options, cx, move |window, cx| {
-                let launch = launch.take().expect("open primary window once");
-                cx.new(|cx| app::NibiDesktopApp::new(window, cx, launch))
-            })
-            .detach_and_log_err(cx);
-        });
+    if let Err(error) = webview_shell::run_desktop_shell(shell_launch) {
+        logging::error("webview-shell", &error);
+        eprintln!("NIBI: {error}");
+        std::process::exit(1);
+    }
 }

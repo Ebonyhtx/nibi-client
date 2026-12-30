@@ -1,0 +1,4404 @@
+@import "tailwindcss" source(".");
+@import "tw-animate-css";
+@import "tailwind-scrollbar-hide/v4";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource-variable/newsreader";
+@import "@fontsource-variable/noto-serif-sc";
+@source "../../../node_modules/streamdown/dist/*.js"; /* 感觉这行也是不好使呢*/
+
+@plugin "@tailwindcss/typography";
+@plugin "../lucide-colors.mjs";
+
+/* Hero 可为任意图片/视频/iframe，不能用 App 主题推断关闭图标对比度。 */
+.cloud-content-dialog {
+  --media-close-surface: rgb(0 0 0 / 50%);
+  --media-close-surface-hover: rgb(0 0 0 / 65%);
+  --media-close-foreground: #fff;
+}
+.cloud-content-dialog [data-slot="dialog-close"] {
+  background-color: var(--media-close-surface);
+  color: var(--media-close-foreground);
+  border: 0;
+}
+.cloud-content-dialog [data-slot="dialog-close"]:hover {
+  background-color: var(--media-close-surface-hover);
+}
+
+/* Bugfix: KaTeX 会同时输出 MathML 辅助层和 HTML 视觉层；缺少 katex CSS 时两层都会显示，
+ * 行内公式和块级公式就会看起来“渲染一遍又普通文本一遍”。 */
+
+/* Bugfix: Linux desktop 的窗口标题栏由 renderer 自绘，部分 overlay 需要只在该平台避开标题栏点击区。 */
+@custom-variant platform-linux-desktop (&:where(.platform-linux-desktop, .platform-linux-desktop *));
+@custom-variant platform-linux-window-maximized (&:where(.platform-linux-desktop.window-maximized, .platform-linux-desktop.window-maximized *));
+/* Linux 窗口正在拖动 / 缩放且没有最大化：外壳临时加 clip-path 兜底圆角（DesktopWindowFrame）。 */
+@custom-variant platform-linux-window-transforming (&:where(.platform-linux-desktop.window-transforming:not(.window-maximized), .platform-linux-desktop.window-transforming:not(.window-maximized) *));
+
+/* Bugfix: macOS desktop 使用 hidden 原生标题栏，右上角浮层操作必须避开其原生命中区域。 */
+@custom-variant platform-mac-desktop (&:where(.platform-mac-desktop, .platform-mac-desktop *));
+
+/* Bugfix: Windows desktop 的原生 titleBarOverlay 占用右上角，图片 lightbox 等深层 overlay
+ * 通过独立平台 variant 使用真实 Window Controls Overlay 安全区；普通 Web 不继承该规则。 */
+@custom-variant platform-windows-desktop (&:where(.platform-windows-desktop, .platform-windows-desktop *));
+
+/* 手机等窄屏 Web（含手机远控）专用布局。桌面端最小窗口 480px，只用 max-sm 会误伤桌面窄窗口；
+ * 这里要求根节点没有任何 desktop 平台标记，保证桌面端与宽屏 Web 的布局完全不变。
+ * spec：docs/settings-narrow-layout.md */
+@custom-variant compact-web {
+  @media (width < 40rem) {
+    &:where(
+      :root:not(.platform-mac-desktop, .platform-windows-desktop, .platform-linux-desktop) *
+    ) {
+      @slot;
+    }
+  }
+}
+
+/*
+ * 修复原因：当前 UI 直接使用了 shadcn 的 radix-mira 风格组件源码，这些组件大量依赖
+ * data-active / data-horizontal / data-vertical 这类语义 variant。
+ * 上游并不是靠单个组件手写 data-[state=active]，而是通过 shadcn/tailwind.css 里的
+ * @custom-variant 把 Radix 的 data-state、data-orientation 统一映射过来。
+ * 之前仓库只引了 tailwindcss，本地编译就只会匹配裸 data-active 属性，
+ * 导致 Tabs、Separator、ScrollArea、ButtonGroup 等一批组件样式“类名在、效果不在”。
+ * 这里按官方 registry 的接法补上 shadcn/tailwind.css 和 tw-animate-css，
+ * 让这批组件一次性恢复和上游一致的编译语义与动画工具类。
+ */
+
+/*
+ * 修复原因：styles.css 是从 @nibi/ui 包里被 web/desktop 间接引入的，Tailwind v4 在这种工作区场景下
+ * 仅靠 source(".") 不能稳定把 UI 包里的 TSX 组件都加入扫描，像 Select 这类新组件用到的
+ * bg-popover、shadow-md、overflow-x-hidden 等 utility 会直接缺席，页面就只剩下一部分“碰巧命中”的通用类。
+ * 这里显式补一条 @source，让 Tailwind 始终扫描 UI 包源码，避免下拉框、菜单这类组件渲染成半残状态。
+ */
+@source "./**/*.{ts,tsx}";
+@source "../../desktop/src/renderer/**/*.{ts,tsx}";
+/* 云端模板常用样式的构建保障，不是运行时 class 白名单。 */
+@source inline("text-center text-ui-base/relaxed text-foreground-subtle font-semibold font-normal text-foreground whitespace-nowrap underline decoration-foreground-subtle decoration-dashed underline-offset-4");
+
+/* 磨砂玻璃效果：html/body 需要透明背景，让 Electron vibrancy 透出来 */
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: transparent !important;
+}
+
+:root {
+  color-scheme: light;
+  accent-color: var(--color-primary);
+  --ui-font-size: 14px;
+  --color-remote-continuity-panel: #202124;
+  --color-remote-continuity-panel-surface: #2c2d30;
+  --color-remote-continuity-panel-foreground: #f8f8f8;
+  --color-remote-continuity-panel-subtle: #a7a7ad;
+  /* 纸墨工坊 · 宣纸书案：立体器物层级、高光与静谧墨影 */
+  --nibi-user-inset: color-mix(in oklab, #1c2b42 6%, #f8f1e2);
+  --nibi-shadow-panel:
+    0 1px 2px color-mix(in oklab, #1c2b42 4%, transparent),
+    0 10px 30px -14px color-mix(in oklab, #1c2b42 12%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --nibi-shadow-card:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 2px color-mix(in oklab, #1c2b42 4.5%, transparent),
+    0 4px 12px -6px color-mix(in oklab, #1c2b42 8%, transparent);
+  --nibi-shadow-card-hover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 2px 6px -1px color-mix(in oklab, #1c2b42 7%, transparent),
+    0 12px 24px -10px color-mix(in oklab, #1c2b42 12%, transparent);
+  --nibi-shadow-composer:
+    0 2px 6px color-mix(in oklab, #1c2b42 4%, transparent),
+    0 14px 36px -14px color-mix(in oklab, #1c2b42 13%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  --nibi-shadow-composer-focus:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 0 3px color-mix(in oklab, #a85014 11%, transparent),
+    0 14px 36px -14px color-mix(in oklab, #1c2b42 14%, transparent);
+  --nibi-shadow-popover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 4px 12px -2px color-mix(in oklab, #1c2b42 8%, transparent),
+    0 20px 44px -12px color-mix(in oklab, #1c2b42 18%, transparent);
+  --nibi-shadow-primary-btn:
+    inset 0 1px 0 rgba(255, 246, 232, 0.28), 0 1px 2px rgba(120, 52, 8, 0.24),
+    0 4px 10px -4px rgba(168, 80, 20, 0.32);
+  --nibi-shadow-input-inset:
+    inset 0 1px 2px color-mix(in oklab, #1c2b42 4.5%, transparent), 0 1px 0 rgba(255, 255, 255, 0.7);
+  --nibi-shadow-input-focus:
+    inset 0 1px 2px color-mix(in oklab, #1c2b42 4%, transparent),
+    0 0 0 3px color-mix(in oklab, #a85014 14%, transparent);
+  --nibi-shadow-active-row:
+    0 1px 3px color-mix(in oklab, #1c2b42 6%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --nibi-paper-wash: radial-gradient(
+    ellipse 85% 42% at 50% 0%,
+    rgba(255, 253, 247, 0.58) 0%,
+    rgba(255, 253, 247, 0.24) 42%,
+    transparent 74%
+  );
+  /* 状态胶囊（输入框上方）与详情浮层的两级投影：亮纸面下给胶囊增加极微暖墨落影与上缘高光，
+     让胶囊与下方输入面拉开清晰层次；浮层用小偏移、宽扩散的柔和面板投影。 */
+  --shadow-composer-soft:
+    0 1px 2px rgba(28, 43, 66, 0.05), 0 4px 10px -4px rgba(28, 43, 66, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --shadow-status-panel:
+    0 2px 6px rgba(28, 43, 66, 0.05), 0 12px 28px -6px rgba(28, 43, 66, 0.11);
+}
+
+:is(.dark, .theme-nibi-dark) {
+  color-scheme: dark;
+  --nibi-user-inset: color-mix(in oklab, #f0e4d2 7.5%, #181714);
+  --nibi-shadow-panel:
+    0 2px 6px rgba(0, 0, 0, 0.28), 0 16px 38px -16px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 245, 228, 0.065);
+  --nibi-shadow-card:
+    inset 0 1px 0 rgba(255, 244, 224, 0.055), 0 1px 3px rgba(0, 0, 0, 0.32),
+    0 4px 12px -6px rgba(0, 0, 0, 0.44);
+  --nibi-shadow-card-hover:
+    inset 0 1px 0 rgba(255, 244, 224, 0.09), 0 4px 10px -2px rgba(0, 0, 0, 0.42),
+    0 12px 24px -8px rgba(0, 0, 0, 0.56);
+  --nibi-shadow-composer:
+    0 4px 12px rgba(0, 0, 0, 0.34), 0 18px 42px -14px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 245, 228, 0.08);
+  --nibi-shadow-composer-focus:
+    inset 0 1px 0 rgba(255, 245, 228, 0.12), 0 0 0 3px color-mix(in oklab, #e6c28e 13%, transparent),
+    0 18px 42px -14px rgba(0, 0, 0, 0.64);
+  --nibi-shadow-popover:
+    inset 0 1px 0 rgba(255, 244, 224, 0.08), 0 6px 16px -2px rgba(0, 0, 0, 0.48),
+    0 22px 48px -10px rgba(0, 0, 0, 0.72);
+  --nibi-shadow-primary-btn:
+    inset 0 1px 0 rgba(255, 250, 240, 0.34), 0 1px 2px rgba(0, 0, 0, 0.38),
+    0 4px 12px -4px rgba(230, 194, 142, 0.24);
+  --nibi-shadow-input-inset: inset 0 1px 2px rgba(0, 0, 0, 0.34), 0 1px 0 rgba(255, 244, 224, 0.04);
+  --nibi-shadow-input-focus:
+    inset 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 3px rgba(201, 162, 118, 0.18);
+  --nibi-shadow-active-row:
+    0 1px 3px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 245, 228, 0.06);
+  --nibi-paper-wash: radial-gradient(
+    ellipse 85% 38% at 50% 0%,
+    rgba(230, 194, 142, 0.05),
+    transparent 68%
+  );
+  /* 深色纸案上为共轨胶囊与悬浮返回钮补充轻暗影与微弱暖墨顶缘高光，避免在暗底上隐身。 */
+  --shadow-composer-soft:
+    0 1px 3px rgba(0, 0, 0, 0.28), 0 6px 14px -4px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 245, 228, 0.065);
+  --shadow-status-panel:
+    0 6px 20px -2px rgba(0, 0, 0, 0.42), 0 18px 42px -12px rgba(0, 0, 0, 0.62);
+}
+
+/*
+ * macOS 字体平滑：仅当 macOS 桌面 renderer 且设置开启时覆盖字形渲染。
+ * 关闭时 class 被移除，回到 macOS 系统默认；Windows/Linux/Web 即使误带 class，
+ * 也会被 platform-mac-desktop 限定拦住。
+ */
+:root.platform-mac-desktop.font-smoothing-enabled {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 设置搜索命中项：滚动到位后高亮 2 秒；用 inset ring 避免被卡片 overflow 裁掉。 */
+[data-settings-search-highlighted="true"] {
+  border-radius: 0.75rem;
+  background-color: color-mix(in oklab, var(--color-accent) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-ring);
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Bug 根因：窗口 hidden 时 CSS 动画无法结算，DocumentTimeline 会持有期间被移除的元素及整棵子树，
+ * 后台流式输出时内存无上限累积、恢复可见才释放。hidden 期间禁用动画，不再创建新的动画对象。
+ * 标记由 installDocumentHiddenMotionPause 维护，见 docs/performance/hidden-document-motion-pause.md。 */
+html[data-document-hidden] *,
+html[data-document-hidden] *::before,
+html[data-document-hidden] *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* Bugfix：中文模板描述按单字断行会拆开“简报”等词组，并把标点挤到下一行。
+ * Chromium 支持时启用短语级换行；其它环境保留正常断行，避免 keep-all 在窄屏产生溢出。 */
+.text-wrap-phrase {
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-break: strict;
+  text-wrap: pretty;
+}
+
+@supports (word-break: auto-phrase) {
+  .text-wrap-phrase {
+    word-break: auto-phrase;
+  }
+}
+
+#root {
+  /* Bugfix: Windows 桌面窗口拉伸后，根节点如果只靠内容撑开，Chromium 偶发会把新尺寸区域留给宿主底层。
+   * 这里把 React 挂载点固定成完整动态视口，让桌面/Web/手机端都从根节点开始明确铺满可视区。 */
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/*
+ * 避免鼠标点击出现生硬的浏览器默认黄框，同时保留组件的阴影层次与透明焦点体系；
+ * 放进 @layer base，确保显式声明 outline-none 或定制 focus-visible:ring 的组件（如输入框、分隔条）可干净覆盖，
+ * 而未单独定制的原生控件/链接在键盘聚焦时统一呈现主题一致的 :focus-visible 指示器。
+ */
+@layer base {
+  *:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  :where(
+      a[href],
+      button,
+      input,
+      select,
+      textarea,
+      summary,
+      [role="button"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="option"],
+      [role="switch"],
+      [role="checkbox"],
+      [role="radio"],
+      [tabindex]:not([tabindex="-1"])
+    ):not([role="separator"]):not([contenteditable="true"]):focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  @media (forced-colors: active) {
+    :where(
+        a[href],
+        button,
+        input,
+        select,
+        textarea,
+        summary,
+        [role="button"],
+        [role="tab"],
+        [role="menuitem"],
+        [role="option"],
+        [role="switch"],
+        [role="checkbox"],
+        [role="radio"],
+        [tabindex]:not([tabindex="-1"])
+      ):not([role="separator"]):not([contenteditable="true"]):focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* 正文选中：四套主题各自映射为暖陶土 / 暖墨金 / 石青 / 海沫青半透明高光。 */
+::selection,
+.theme-nibi-light ::selection {
+  background: rgba(168, 80, 20, 0.2);
+}
+:is(.dark, .theme-nibi-dark) ::selection {
+  background: rgba(230, 194, 142, 0.26);
+}
+.theme-nibi-mist ::selection {
+  background: rgba(38, 97, 97, 0.18);
+}
+.theme-nibi-obsidian ::selection {
+  background: rgba(94, 194, 182, 0.24);
+}
+
+/* === 主题变量 === */
+
+@theme {
+  --font-sans:
+    "Inter Variable", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display:
+    "Newsreader Variable", "Newsreader", "Iowan Old Style", Georgia, "Noto Serif SC Variable",
+    "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", serif;
+  /* 修复原因：Windows 的 Consolas 不含中文字形，Tailwind 默认栈最终会让中文落到宋体。
+   * 保留各平台西文等宽字体，并在通用 monospace 前显式加入各平台 CJK 无衬线字体。 */
+  --font-mono:
+    "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, "Liberation Mono", "Courier New", "Microsoft YaHei UI", "Microsoft YaHei",
+    "PingFang SC", "Noto Sans CJK SC", monospace;
+  /* 设置页直接恢复通用大字号会绕过 UI 字号体系；专用 token 保留默认 24px / 30px，并跟随界面字号缩放。 */
+  --text-ui-settings-title: calc(var(--ui-font-size) + 10px);
+  --text-ui-settings-title--line-height: calc(4 / 3);
+  --text-ui-settings-title-lg: calc(var(--ui-font-size) + 16px);
+  --text-ui-settings-title-lg--line-height: 1.2;
+  --text-ui-xl: calc(var(--ui-font-size) + 4px);
+  --text-ui-lg: calc(var(--ui-font-size) + 2px);
+  --text-ui-base: var(--ui-font-size);
+  --text-ui-caption: calc(var(--ui-font-size) - 1px);
+  --text-ui-sm: calc(var(--ui-font-size) - 2px);
+  --text-ui-xs: calc(var(--ui-font-size) - 4px);
+  /* 例外刻度：仅限工作流图轴面（刻度标签、通道码、单位后缀），不得用于内容文本。
+   * 见 DESIGN.md「UI font tokens」与 docs/dynamic-workflow/presentation.md。 */
+  --text-ui-2xs: calc(var(--ui-font-size) - 5px);
+  /* 大写等宽微标签（CAUSALITY GRAPH / TIMEBASE / KEY）在 9-10px 需要加宽字距。 */
+  --tracking-wf-label: 0.09em;
+  /* iOS Safari 会缩放小于 16px 的聚焦输入；该平台下限不能跟随界面字号降低。 */
+  --text-mobile-input-safe: 16px;
+  --animated-gradient-text-strong: #1c2b42;
+  --animated-gradient-text-soft: color-mix(in oklab, #1c2b42 22%, transparent);
+  --color-background: #fcf9f2;
+  --color-background-win-alt: #efe6d5;
+  --color-background-alt: color-mix(in oklab, var(--color-background-win-alt) 78%, transparent);
+  --color-brand: #d9843b;
+  --color-resize-handle: #a85014;
+  --color-icon-blue: #82aade;
+  --color-icon-purple: #b79ade;
+  --color-trajectory-user: #4a79b8;
+  --color-trajectory-assistant: #3f8f5f;
+  --color-trajectory-reasoning: #8a6fb0;
+  --color-trajectory-tool-call: #c98a2c;
+  --color-trajectory-tool-result: #6a8fa8;
+  --color-workflow-rule: rgba(28, 43, 66, 0.055);
+  --color-workflow-trace: rgba(28, 43, 66, 0.3);
+  --color-workflow-trace-strong: rgba(28, 43, 66, 0.55);
+  --color-accent: #f3ecdf;
+  --color-find-highlight: #fff4eb;
+  --color-find-highlight-active: #ffb26b;
+  --color-border: color-mix(in oklab, #1c2b42 8%, transparent);
+  --color-border-hover: color-mix(in oklab, #1c2b42 15%, transparent);
+  --color-hover: color-mix(in oklab, #1c2b42 5%, transparent);
+  --color-selected: color-mix(in oklab, #a85014 11%, transparent);
+  --color-header: #fcf9f2;
+  --color-panel: #efe6d5;
+  --color-sidebar: #efe6d5;
+  --color-surface: color-mix(in oklab, #1c2b42 3.5%, transparent);
+  --color-surface-hover: color-mix(in oklab, #1c2b42 6%, transparent);
+  --color-card: #fffefa;
+  --color-card-selected: #f6efe2;
+  --color-card-border: var(--color-border);
+  --color-popover: #fffefa;
+  --color-popover-foreground: var(--color-foreground);
+  --color-popover-header: #f4eee1;
+  --color-popover-border: var(--color-border);
+  --color-input: #fffefa;
+  --color-input-focused: #fffefa;
+  --color-input-border: var(--color-border);
+  --color-input-border-hover: var(--color-border-hover);
+  --color-input-border-focused: #a85014;
+  --color-ring: #a85014;
+  --color-terminal-bg: #1c1a17;
+  --color-terminal-fg: #e5dfd5;
+  --color-terminal-cursor: #e8c491;
+  --color-terminal-cursor-accent: #1c1a17;
+  --color-terminal-selection: rgba(232, 196, 145, 0.3);
+  --color-terminal-selection-inactive: rgba(229, 223, 213, 0.16);
+  --color-terminal-black: #38342f;
+  --color-terminal-red: #e08372;
+  --color-terminal-green: #8cc99b;
+  --color-terminal-yellow: #e5b76b;
+  --color-terminal-blue: #8ab4e6;
+  --color-terminal-magenta: #c49fdb;
+  --color-terminal-cyan: #83cbc3;
+  --color-terminal-white: #e5dfd5;
+  --color-terminal-bright-black: #7d766d;
+  --color-terminal-bright-red: #eda091;
+  --color-terminal-bright-green: #a6dbb2;
+  --color-terminal-bright-yellow: #f2cd8f;
+  --color-terminal-bright-blue: #a8ccf2;
+  --color-terminal-bright-magenta: #d9bcf0;
+  --color-terminal-bright-cyan: #a6e0d9;
+  --color-terminal-bright-white: #f7f3eb;
+  --color-usage-chart-1: #e08a3e;
+  --color-usage-chart-2: #4a79b8;
+  --color-usage-chart-3: #6f8f5f;
+  --color-usage-chart-4: #b25a68;
+  --color-usage-chart-5: #b07a3a;
+  --color-usage-chart-6: #7d8a9a;
+  --color-context-breakdown-1: #4a79b8;
+  --color-context-breakdown-2: #5f8ac2;
+  --color-context-breakdown-3: #7a9ccd;
+  --color-context-breakdown-4: #96afd8;
+  --color-context-breakdown-5: #b2c4e3;
+  --color-context-breakdown-6: #cfdaed;
+  --color-context-breakdown-7: #e9eff7;
+  --color-usage-heatmap-0: color-mix(in oklab, #c96b27 0%, var(--color-surface));
+  --color-usage-heatmap-1: color-mix(in oklab, #c96b27 20%, var(--color-surface));
+  --color-usage-heatmap-2: color-mix(in oklab, #c96b27 42%, var(--color-surface));
+  --color-usage-heatmap-3: color-mix(in oklab, #b85c1b 66%, var(--color-surface));
+  --color-usage-heatmap-4: color-mix(in oklab, #94440d 88%, var(--color-surface));
+  --color-tab: #f3ead8;
+  --color-tab-active: #fffdf9;
+  --color-tab-border: var(--color-border);
+  --color-menu: #fffdf9;
+  --color-menu-hover: #f3ead8;
+  --color-primary: #a85014;
+  --color-primary-foreground: #fffaf2;
+  --color-secondary: #ece1cf;
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted: #f4eee1;
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-scrollbar-thumb: color-mix(in oklab, #4a3f32 22%, transparent);
+  --color-scrollbar-thumb-hover: color-mix(in oklab, #4a3f32 42%, transparent);
+  --color-scrollbar-track: transparent;
+  --color-interaction-ask-surface: rgba(168, 80, 20, 0.1);
+  --color-interaction-ask-foreground: #8f420f;
+  --color-interaction-ask-fill: rgba(63, 143, 95, 0.2);
+  --color-interaction-confirmation-surface: rgba(63, 143, 95, 0.14);
+  --color-interaction-confirmation-foreground: #3f8f5f;
+  --color-success-surface: rgba(63, 143, 95, 0.14);
+  --color-success-surface-foreground: #2c6442;
+  --color-progress-surface: rgba(168, 80, 20, 0.1);
+  --color-progress-surface-foreground: #8f420f;
+  --color-foreground: #1c2b42;
+  --color-foreground-subtle: color-mix(in oklab, #1c2b42 68%, transparent);
+  --color-remote-foreground-muted: #56647a;
+  --color-foreground-subtlest: color-mix(in oklab, #1c2b42 60%, transparent);
+  --lucide-subtlest-opacity: 0.4;
+  --color-foreground-inverse: #fffefa;
+  --color-success: #3f8f5f;
+  --color-success-foreground: #ffffff;
+  --color-idle-task: #8a6fb0;
+  --color-idle-task-surface: rgba(138, 111, 176, 0.12);
+  --color-destructive: #b04033;
+  --color-destructive-foreground: #ffffff;
+  --color-warning: #c98a2c;
+  --color-feedback-privacy-hint: #b07a3a;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: color-mix(in oklab, #c98a2c 12%, transparent);
+  --color-warning-surface-foreground: #805416;
+  --color-destructive-surface: color-mix(in oklab, #b04033 12%, transparent);
+  --color-destructive-surface-foreground: #983d33;
+  --color-diff-added: #3f8f5f;
+  --color-diff-added-foreground: #ffffff;
+  --color-diff-removed: #b04033;
+  --color-diff-removed-foreground: #ffffff;
+  --color-git-none: var(--color-foreground);
+  --color-git-modified: #c98a2c;
+  --color-git-added: #3f8f5f;
+  --color-git-deleted: #b04033;
+  --color-git-renamed: #4a79b8;
+  --color-git-untracked: #3f8f5f;
+  --color-git-ignored: var(--color-foreground-subtlest);
+  --color-git-descendant: #c98a2c;
+  --color-toast: #fffdf9;
+  --color-tooltip: #f3ead8;
+  --color-tooltip-foreground: #142d52;
+  --color-tooltip-tag: #e7dbc8;
+  --color-tooltip-tag-foreground: #3f4d64;
+  --color-tag: #ece1cf;
+  --color-remote-ssh-surface: rgba(74, 121, 184, 0.12);
+  --color-remote-ssh-foreground: #375c8d;
+  --color-remote-ssh-border: rgba(74, 121, 184, 0.3);
+  --color-remote-wsl-surface: rgba(63, 143, 95, 0.12);
+  --color-remote-wsl-foreground: #2d6644;
+  --color-remote-wsl-border: rgba(63, 143, 95, 0.3);
+  --color-remote-docker-surface: rgba(138, 111, 176, 0.12);
+  --color-remote-docker-foreground: #694e8f;
+  --color-remote-docker-border: rgba(138, 111, 176, 0.3);
+  --color-file-node: rgba(74, 121, 184, 0.1);
+  --color-file-node-hover: rgba(74, 121, 184, 0.16);
+  --color-file-node-foreground: #4a79b8;
+  --color-skill-node: rgba(138, 111, 176, 0.1);
+  --color-skill-node-hover: rgba(138, 111, 176, 0.16);
+  --color-skill-node-foreground: #8a6fb0;
+  --color-command-node: rgba(93, 108, 132, 0.1);
+  --color-command-node-hover: rgba(93, 108, 132, 0.16);
+  --color-command-node-foreground: #5d6c84;
+  --color-subagent-node: rgba(111, 122, 47, 0.1);
+  --color-subagent-node-hover: rgba(111, 122, 47, 0.16);
+  --color-subagent-node-foreground: #6f7a2f;
+  --color-session-node: rgba(20, 128, 122, 0.1);
+  --color-session-node-hover: rgba(20, 128, 122, 0.16);
+  --color-session-node-foreground: #14807a;
+  --color-plugin-node: rgba(184, 122, 26, 0.1);
+  --color-plugin-node-hover: rgba(184, 122, 26, 0.16);
+  --color-plugin-node-foreground: #b87a1a;
+  --color-plugin-paid-plan-badge: #ffe3c8;
+  --color-plugin-paid-plan-badge-foreground: #4b280f;
+  --color-feedback-info: #a85014;
+  --color-markdown-inline-code: var(--color-tag);
+  --nibi-feather-1: #d9843b;
+  --nibi-feather-2: #a85014;
+  --nibi-feather-3: #6f8f5f;
+  --nibi-feather-4: #8c6a4a;
+  --nibi-rail-border: color-mix(in oklab, var(--color-primary) 24%, var(--color-border-hover));
+  --nibi-rail-track-bg: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--color-primary) 5%, transparent),
+    color-mix(in oklab, var(--color-brand) 6%, transparent) 48%,
+    color-mix(in oklab, #6f8f5f 4.5%, transparent)
+  );
+  --nibi-rail-fill-start: color-mix(in oklab, #8c6a4a 72%, transparent);
+  --nibi-rail-fill-mid: color-mix(in oklab, var(--color-primary) 64%, transparent);
+  --nibi-rail-fill-end: color-mix(in oklab, var(--color-brand) 74%, transparent);
+  --nibi-rail-stop-bg: color-mix(in oklab, #fffefa 82%, var(--color-primary) 18%);
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 14px;
+  --radius-2xl: 18px;
+}
+
+.dark {
+  --animated-gradient-text-strong: #e6e0d6;
+  --animated-gradient-text-soft: rgba(230, 224, 214, 0.22);
+  --color-background: #181714;
+  --color-background-win-alt: #100f0d;
+  --color-background-alt: color-mix(in oklab, var(--color-background-win-alt) 72%, transparent);
+  --color-brand: #e6c28e;
+  --color-resize-handle: #c9a276;
+  --color-icon-blue: #d8b088;
+  --color-icon-purple: #c39ad9;
+  --color-trajectory-user: #8fb3e0;
+  --color-trajectory-assistant: #74b98a;
+  --color-trajectory-reasoning: #b79ade;
+  --color-trajectory-tool-call: #d9a24a;
+  --color-trajectory-tool-result: #a8c8e8;
+  --color-workflow-rule: rgba(240, 228, 210, 0.065);
+  --color-workflow-trace: rgba(240, 228, 210, 0.35);
+  --color-workflow-trace-strong: rgba(240, 228, 210, 0.6);
+  --color-accent: #27241f;
+  --color-find-highlight: #4a3520;
+  --color-find-highlight-active: #e0a35c;
+  --color-border: color-mix(in oklab, #f0e4d2 8%, transparent);
+  --color-border-hover: color-mix(in oklab, #f0e4d2 16%, transparent);
+  --color-hover: color-mix(in oklab, #f0e4d2 5.5%, transparent);
+  --color-selected: rgba(230, 194, 142, 0.16);
+  --color-header: #181714;
+  --color-panel: #100f0d;
+  --color-sidebar: #100f0d;
+  --color-surface: rgba(240, 228, 210, 0.042);
+  --color-surface-hover: rgba(240, 228, 210, 0.08);
+  --color-card: #211f1b;
+  --color-card-selected: #282520;
+  --color-card-border: var(--color-border);
+  --color-popover: #22201c;
+  --color-popover-foreground: var(--color-foreground);
+  --color-popover-header: #282520;
+  --color-popover-border: var(--color-border);
+  --color-input: #211f1b;
+  --color-input-focused: #26231f;
+  --color-input-border: var(--color-border);
+  --color-input-border-hover: var(--color-border-hover);
+  --color-input-border-focused: #c9a276;
+  --color-ring: #c9a276;
+  --color-terminal-bg: #131210;
+  --color-terminal-fg: #ddd7cd;
+  --color-terminal-cursor: #e6c28e;
+  --color-terminal-cursor-accent: #131210;
+  --color-terminal-selection: rgba(230, 194, 142, 0.3);
+  --color-terminal-selection-inactive: rgba(224, 218, 208, 0.16);
+  --color-terminal-black: #3a3733;
+  --color-terminal-red: #d97e6e;
+  --color-terminal-green: #8fc79c;
+  --color-terminal-yellow: #d9a24a;
+  --color-terminal-blue: #d8b088;
+  --color-terminal-magenta: #c39ad9;
+  --color-terminal-cyan: #8fc9c2;
+  --color-terminal-white: #ddd7cd;
+  --color-terminal-bright-black: #736d65;
+  --color-terminal-bright-red: #e89a8c;
+  --color-terminal-bright-green: #a6d8b2;
+  --color-terminal-bright-yellow: #f0c98a;
+  --color-terminal-bright-blue: #e6c28e;
+  --color-terminal-bright-magenta: #d8b6ea;
+  --color-terminal-bright-cyan: #a9ded8;
+  --color-terminal-bright-white: #f4f0e8;
+  --color-usage-chart-1: #e6c28e;
+  --color-usage-chart-2: #8fb3e0;
+  --color-usage-chart-3: #8fc79c;
+  --color-usage-chart-4: #d97e6e;
+  --color-usage-chart-5: #d9a24a;
+  --color-usage-chart-6: #a9a196;
+  --color-context-breakdown-1: #e6c28e;
+  --color-context-breakdown-2: #d8b088;
+  --color-context-breakdown-3: #c9a276;
+  --color-context-breakdown-4: #b08a63;
+  --color-context-breakdown-5: #8f7052;
+  --color-context-breakdown-6: #6a5542;
+  --color-context-breakdown-7: #453b31;
+  --color-usage-heatmap-0: color-mix(in oklab, #e6c28e 0%, var(--color-surface));
+  --color-usage-heatmap-1: color-mix(in oklab, #e6c28e 18%, var(--color-surface));
+  --color-usage-heatmap-2: color-mix(in oklab, #e6c28e 34%, var(--color-surface));
+  --color-usage-heatmap-3: color-mix(in oklab, #e6c28e 54%, var(--color-surface));
+  --color-usage-heatmap-4: color-mix(in oklab, #f0d2a4 74%, var(--color-surface));
+  --color-tab: #1f1d19;
+  --color-tab-active: #100f0d;
+  --color-tab-border: var(--color-border);
+  --color-menu: #22201c;
+  --color-menu-hover: #2c2823;
+  --color-primary: #e6c28e;
+  --color-primary-foreground: #1c1308;
+  --color-secondary: #2a2621;
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted: #24211d;
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-scrollbar-thumb: color-mix(in oklab, #e6dfd4 24%, transparent);
+  --color-scrollbar-thumb-hover: color-mix(in oklab, #e6dfd4 44%, transparent);
+  --color-scrollbar-track: transparent;
+  --color-interaction-ask-surface: rgba(230, 194, 142, 0.16);
+  --color-interaction-ask-foreground: #e6c28e;
+  --color-interaction-ask-fill: rgba(116, 185, 138, 0.24);
+  --color-interaction-confirmation-surface: rgba(116, 185, 138, 0.16);
+  --color-interaction-confirmation-foreground: #8fc79c;
+  --color-success-surface: rgba(116, 185, 138, 0.16);
+  --color-success-surface-foreground: #8fc79c;
+  --color-progress-surface: rgba(201, 162, 118, 0.14);
+  --color-progress-surface-foreground: #e6c28e;
+  --color-foreground: #e6e0d6;
+  --color-foreground-subtle: color-mix(in oklab, #e6e0d6 70%, transparent);
+  --color-remote-foreground-muted: #a89e90;
+  --color-foreground-subtlest: color-mix(in oklab, #e6e0d6 64%, transparent);
+  --lucide-subtlest-opacity: 0.48;
+  --color-foreground-inverse: #181714;
+  --color-success: #74b98a;
+  --color-success-foreground: #171614;
+  --color-idle-task: #b79ade;
+  --color-idle-task-surface: rgba(183, 154, 222, 0.14);
+  --color-destructive: #d97e6e;
+  --color-destructive-foreground: #ffffff;
+  --color-warning: #d9a24a;
+  --color-feedback-privacy-hint: #e0b36a;
+  --color-warning-foreground: #100f0d;
+  --color-warning-surface: color-mix(in oklab, #d9a24a 16%, transparent);
+  --color-warning-surface-foreground: #e8b968;
+  --color-destructive-surface: color-mix(in oklab, #d97e6e 16%, transparent);
+  --color-destructive-surface-foreground: #eaa295;
+  --color-diff-added: #74b98a;
+  --color-diff-added-foreground: #171614;
+  --color-diff-removed: #d97e6e;
+  --color-diff-removed-foreground: #171614;
+  --color-git-none: var(--color-foreground);
+  --color-git-modified: #d9a24a;
+  --color-git-added: #74b98a;
+  --color-git-deleted: #d97e6e;
+  --color-git-renamed: #cfa87e;
+  --color-git-untracked: #74b98a;
+  --color-git-ignored: var(--color-foreground-subtlest);
+  --color-git-descendant: #d9a24a;
+  --color-toast: #211f1c;
+  --color-tooltip: #282521;
+  --color-tooltip-foreground: #f2ece2;
+  --color-tooltip-tag: #36322d;
+  --color-tooltip-tag-foreground: #a9a196;
+  --color-tag: #2b2723;
+  --color-remote-ssh-surface: rgba(207, 168, 126, 0.14);
+  --color-remote-ssh-foreground: #d8b088;
+  --color-remote-ssh-border: rgba(207, 168, 126, 0.34);
+  --color-remote-wsl-surface: rgba(116, 185, 138, 0.14);
+  --color-remote-wsl-foreground: #8fc79c;
+  --color-remote-wsl-border: rgba(116, 185, 138, 0.34);
+  --color-remote-docker-surface: rgba(183, 154, 222, 0.14);
+  --color-remote-docker-foreground: #cdaadf;
+  --color-remote-docker-border: rgba(183, 154, 222, 0.34);
+  --color-file-node: rgba(143, 179, 224, 0.16);
+  --color-file-node-hover: rgba(143, 179, 224, 0.22);
+  --color-file-node-foreground: #a8c8e8;
+  --color-skill-node: rgba(183, 154, 222, 0.16);
+  --color-skill-node-hover: rgba(183, 154, 222, 0.22);
+  --color-skill-node-foreground: #cbb4ea;
+  --color-command-node: rgba(154, 160, 168, 0.14);
+  --color-command-node-hover: rgba(154, 160, 168, 0.2);
+  --color-command-node-foreground: #b5bcc4;
+  --color-subagent-node: rgba(183, 189, 117, 0.16);
+  --color-subagent-node-hover: rgba(183, 189, 117, 0.22);
+  --color-subagent-node-foreground: #c8cd90;
+  --color-session-node: rgba(104, 196, 188, 0.16);
+  --color-session-node-hover: rgba(104, 196, 188, 0.22);
+  --color-session-node-foreground: #93d8d2;
+  --color-plugin-node: rgba(224, 174, 112, 0.16);
+  --color-plugin-node-hover: rgba(224, 174, 112, 0.22);
+  --color-plugin-node-foreground: #efc58f;
+  --color-feedback-info: #e6c28e;
+  --nibi-feather-1: #e6c28e;
+  --nibi-feather-2: #c9a276;
+  --nibi-feather-3: #8fc79c;
+  --nibi-feather-4: #9da8b6;
+  --nibi-rail-border: color-mix(in oklab, #e6c28e 26%, var(--color-border-hover));
+  --nibi-rail-track-bg: linear-gradient(
+    180deg,
+    rgba(230, 194, 142, 0.08),
+    rgba(201, 162, 118, 0.06) 48%,
+    rgba(143, 199, 156, 0.06)
+  );
+  --nibi-rail-fill-start: rgba(157, 168, 182, 0.58);
+  --nibi-rail-fill-mid: rgba(201, 162, 118, 0.62);
+  --nibi-rail-fill-end: rgba(230, 194, 142, 0.72);
+  --nibi-rail-stop-bg: color-mix(in oklab, #f0e4d2 62%, #2c2720);
+}
+
+.theme-nibi-light {
+  --animated-gradient-text-strong: #1c2b42;
+  --animated-gradient-text-soft: color-mix(in oklab, #1c2b42 22%, transparent);
+  --color-background: #fcf9f2;
+  --color-background-win-alt: #efe6d5;
+  --color-background-alt: color-mix(in oklab, var(--color-background-win-alt) 78%, transparent);
+  --color-brand: #d9843b;
+  --color-resize-handle: #a85014;
+  --color-icon-blue: #82aade;
+  --color-icon-purple: #b79ade;
+  --color-trajectory-user: #4a79b8;
+  --color-trajectory-assistant: #3f8f5f;
+  --color-trajectory-reasoning: #8a6fb0;
+  --color-trajectory-tool-call: #c98a2c;
+  --color-trajectory-tool-result: #6a8fa8;
+  --color-workflow-rule: rgba(28, 43, 66, 0.055);
+  --color-workflow-trace: rgba(28, 43, 66, 0.3);
+  --color-workflow-trace-strong: rgba(28, 43, 66, 0.55);
+  --color-accent: #f3ecdf;
+  --color-find-highlight: #fff4eb;
+  --color-find-highlight-active: #ffb26b;
+  --color-border: color-mix(in oklab, #1c2b42 8%, transparent);
+  --color-border-hover: color-mix(in oklab, #1c2b42 15%, transparent);
+  --color-hover: color-mix(in oklab, #1c2b42 5%, transparent);
+  --color-selected: color-mix(in oklab, #a85014 11%, transparent);
+  --color-header: #fcf9f2;
+  --color-panel: #efe6d5;
+  --color-sidebar: #efe6d5;
+  --color-surface: color-mix(in oklab, #1c2b42 3.5%, transparent);
+  --color-surface-hover: color-mix(in oklab, #1c2b42 6%, transparent);
+  --color-card: #fffefa;
+  --color-card-selected: #f6efe2;
+  --color-card-border: var(--color-border);
+  --color-popover: #fffefa;
+  --color-popover-foreground: var(--color-foreground);
+  --color-popover-header: #f4eee1;
+  --color-popover-border: var(--color-border);
+  --color-input: #fffefa;
+  --color-input-focused: #fffefa;
+  --color-input-border: var(--color-border);
+  --color-input-border-hover: var(--color-border-hover);
+  --color-input-border-focused: #a85014;
+  --color-ring: #a85014;
+  --nibi-user-inset: color-mix(in oklab, #1c2b42 6%, #f8f1e2);
+  --color-terminal-bg: #1c1a17;
+  --color-terminal-fg: #e5dfd5;
+  --color-terminal-cursor: #e8c491;
+  --color-terminal-cursor-accent: #1c1a17;
+  --color-terminal-selection: rgba(232, 196, 145, 0.3);
+  --color-terminal-selection-inactive: rgba(229, 223, 213, 0.16);
+  --color-terminal-black: #38342f;
+  --color-terminal-red: #e08372;
+  --color-terminal-green: #8cc99b;
+  --color-terminal-yellow: #e5b76b;
+  --color-terminal-blue: #8ab4e6;
+  --color-terminal-magenta: #c49fdb;
+  --color-terminal-cyan: #83cbc3;
+  --color-terminal-white: #e5dfd5;
+  --color-terminal-bright-black: #7d766d;
+  --color-terminal-bright-red: #eda091;
+  --color-terminal-bright-green: #a6dbb2;
+  --color-terminal-bright-yellow: #f2cd8f;
+  --color-terminal-bright-blue: #a8ccf2;
+  --color-terminal-bright-magenta: #d9bcf0;
+  --color-terminal-bright-cyan: #a6e0d9;
+  --color-terminal-bright-white: #f7f3eb;
+  --color-usage-chart-1: #e08a3e;
+  --color-usage-chart-2: #4a79b8;
+  --color-usage-chart-3: #6f8f5f;
+  --color-usage-chart-4: #b25a68;
+  --color-usage-chart-5: #b07a3a;
+  --color-usage-chart-6: #7d8a9a;
+  --color-context-breakdown-1: #4a79b8;
+  --color-context-breakdown-2: #5f8ac2;
+  --color-context-breakdown-3: #7a9ccd;
+  --color-context-breakdown-4: #96afd8;
+  --color-context-breakdown-5: #b2c4e3;
+  --color-context-breakdown-6: #cfdaed;
+  --color-context-breakdown-7: #e9eff7;
+  --color-usage-heatmap-0: color-mix(in oklab, #c96b27 0%, var(--color-surface));
+  --color-usage-heatmap-1: color-mix(in oklab, #c96b27 20%, var(--color-surface));
+  --color-usage-heatmap-2: color-mix(in oklab, #c96b27 42%, var(--color-surface));
+  --color-usage-heatmap-3: color-mix(in oklab, #b85c1b 66%, var(--color-surface));
+  --color-usage-heatmap-4: color-mix(in oklab, #94440d 88%, var(--color-surface));
+  --color-tab: #f3ecdf;
+  --color-tab-active: #fffefa;
+  --color-tab-border: var(--color-border);
+  --color-menu: #fffefa;
+  --color-menu-hover: #f3ecdf;
+  --color-primary: #a85014;
+  --color-primary-foreground: #fffaf2;
+  --color-secondary: #ebe2d2;
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted: #f4eee1;
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-scrollbar-thumb: color-mix(in oklab, #4a3f32 22%, transparent);
+  --color-scrollbar-thumb-hover: color-mix(in oklab, #4a3f32 42%, transparent);
+  --color-scrollbar-track: transparent;
+  --color-interaction-ask-surface: rgba(168, 80, 20, 0.1);
+  --color-interaction-ask-foreground: #8f420f;
+  --color-interaction-ask-fill: rgba(63, 143, 95, 0.2);
+  --color-interaction-confirmation-surface: rgba(63, 143, 95, 0.14);
+  --color-interaction-confirmation-foreground: #3f8f5f;
+  --color-success-surface: rgba(63, 143, 95, 0.14);
+  --color-success-surface-foreground: #2c6442;
+  --color-progress-surface: rgba(168, 80, 20, 0.1);
+  --color-progress-surface-foreground: #8f420f;
+  --color-foreground: #1c2b42;
+  --color-foreground-subtle: color-mix(in oklab, #1c2b42 68%, transparent);
+  --color-remote-foreground-muted: #56647a;
+  --color-foreground-subtlest: color-mix(in oklab, #1c2b42 60%, transparent);
+  --lucide-subtlest-opacity: 0.4;
+  --color-foreground-inverse: #fffefa;
+  --color-success: #3f8f5f;
+  --color-success-foreground: #ffffff;
+  --color-idle-task: #8a6fb0;
+  --color-idle-task-surface: rgba(138, 111, 176, 0.12);
+  --color-destructive: #b04033;
+  --color-destructive-foreground: #ffffff;
+  --color-warning: #c98a2c;
+  --color-feedback-privacy-hint: #b07a3a;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: color-mix(in oklab, #c98a2c 12%, transparent);
+  --color-warning-surface-foreground: #805416;
+  --color-destructive-surface: color-mix(in oklab, #b04033 12%, transparent);
+  --color-destructive-surface-foreground: #983d33;
+  --color-diff-added: #3f8f5f;
+  --color-diff-added-foreground: #ffffff;
+  --color-diff-removed: #b04033;
+  --color-diff-removed-foreground: #ffffff;
+  --color-git-none: var(--color-foreground);
+  --color-git-modified: #c98a2c;
+  --color-git-added: #3f8f5f;
+  --color-git-deleted: #b04033;
+  --color-git-renamed: #4a79b8;
+  --color-git-untracked: #3f8f5f;
+  --color-git-ignored: var(--color-foreground-subtlest);
+  --color-git-descendant: #c98a2c;
+  --color-toast: #fffdf9;
+  --color-tooltip: #f3ead8;
+  --color-tooltip-foreground: #142d52;
+  --color-tooltip-tag: #e7dbc8;
+  --color-tooltip-tag-foreground: #3f4d64;
+  --color-tag: #ece1cf;
+  --color-remote-ssh-surface: rgba(74, 121, 184, 0.12);
+  --color-remote-ssh-foreground: #375c8d;
+  --color-remote-ssh-border: rgba(74, 121, 184, 0.3);
+  --color-remote-wsl-surface: rgba(63, 143, 95, 0.12);
+  --color-remote-wsl-foreground: #2d6644;
+  --color-remote-wsl-border: rgba(63, 143, 95, 0.3);
+  --color-remote-docker-surface: rgba(138, 111, 176, 0.12);
+  --color-remote-docker-foreground: #694e8f;
+  --color-remote-docker-border: rgba(138, 111, 176, 0.3);
+  --color-file-node: rgba(74, 121, 184, 0.1);
+  --color-file-node-hover: rgba(74, 121, 184, 0.16);
+  --color-file-node-foreground: #4a79b8;
+  --color-skill-node: rgba(138, 111, 176, 0.1);
+  --color-skill-node-hover: rgba(138, 111, 176, 0.16);
+  --color-skill-node-foreground: #8a6fb0;
+  --color-command-node: rgba(93, 108, 132, 0.1);
+  --color-command-node-hover: rgba(93, 108, 132, 0.16);
+  --color-command-node-foreground: #5d6c84;
+  --color-subagent-node: rgba(111, 122, 47, 0.1);
+  --color-subagent-node-hover: rgba(111, 122, 47, 0.16);
+  --color-subagent-node-foreground: #6f7a2f;
+  --color-session-node: rgba(20, 128, 122, 0.1);
+  --color-session-node-hover: rgba(20, 128, 122, 0.16);
+  --color-session-node-foreground: #14807a;
+  --color-plugin-node: rgba(184, 122, 26, 0.1);
+  --color-plugin-node-hover: rgba(184, 122, 26, 0.16);
+  --color-plugin-node-foreground: #b87a1a;
+  --color-plugin-paid-plan-badge: #ffe3c8;
+  --color-plugin-paid-plan-badge-foreground: #4b280f;
+  --color-feedback-info: #a85014;
+  --nibi-feather-1: #d9843b;
+  --nibi-feather-2: #a85014;
+  --nibi-feather-3: #6f8f5f;
+  --nibi-feather-4: #8c6a4a;
+  --nibi-rail-border: color-mix(in oklab, var(--color-primary) 24%, var(--color-border-hover));
+  --nibi-rail-track-bg: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--color-primary) 5%, transparent),
+    color-mix(in oklab, var(--color-brand) 6%, transparent) 48%,
+    color-mix(in oklab, #6f8f5f 4.5%, transparent)
+  );
+  --nibi-rail-fill-start: color-mix(in oklab, #8c6a4a 72%, transparent);
+  --nibi-rail-fill-mid: color-mix(in oklab, var(--color-primary) 64%, transparent);
+  --nibi-rail-fill-end: color-mix(in oklab, var(--color-brand) 74%, transparent);
+  --nibi-rail-stop-bg: color-mix(in oklab, #fffefa 82%, var(--color-primary) 18%);
+}
+
+.theme-nibi-dark {
+  --animated-gradient-text-strong: #e6e0d6;
+  --animated-gradient-text-soft: rgba(230, 224, 214, 0.22);
+  --color-background: #181714;
+  --color-background-win-alt: #100f0d;
+  --color-background-alt: color-mix(in oklab, var(--color-background-win-alt) 72%, transparent);
+  --color-brand: #e6c28e;
+  --color-resize-handle: #c9a276;
+  --color-icon-blue: #d8b088;
+  --color-icon-purple: #c39ad9;
+  --color-trajectory-user: #8fb3e0;
+  --color-trajectory-assistant: #74b98a;
+  --color-trajectory-reasoning: #b79ade;
+  --color-trajectory-tool-call: #d9a24a;
+  --color-trajectory-tool-result: #a8c8e8;
+  --color-workflow-rule: rgba(240, 228, 210, 0.065);
+  --color-workflow-trace: rgba(240, 228, 210, 0.35);
+  --color-workflow-trace-strong: rgba(240, 228, 210, 0.6);
+  --color-accent: #27241f;
+  --color-find-highlight: #4a3520;
+  --color-find-highlight-active: #e0a35c;
+  --color-border: color-mix(in oklab, #f0e4d2 8%, transparent);
+  --color-border-hover: color-mix(in oklab, #f0e4d2 16%, transparent);
+  --color-hover: color-mix(in oklab, #f0e4d2 5.5%, transparent);
+  --color-selected: rgba(230, 194, 142, 0.16);
+  --color-header: #181714;
+  --color-panel: #100f0d;
+  --color-sidebar: #100f0d;
+  --color-surface: rgba(240, 228, 210, 0.042);
+  --color-surface-hover: rgba(240, 228, 210, 0.08);
+  --color-card: #211f1b;
+  --color-card-selected: #282520;
+  --color-card-border: var(--color-border);
+  --color-popover: #22201c;
+  --color-popover-foreground: var(--color-foreground);
+  --color-popover-header: #282520;
+  --color-popover-border: var(--color-border);
+  --color-input: #211f1b;
+  --color-input-focused: #26231f;
+  --color-input-border: var(--color-border);
+  --color-input-border-hover: var(--color-border-hover);
+  --color-input-border-focused: #c9a276;
+  --color-ring: #c9a276;
+  --nibi-user-inset: color-mix(in oklab, #f0e4d2 7.5%, #181714);
+  --color-terminal-bg: #131210;
+  --color-terminal-fg: #ddd7cd;
+  --color-terminal-cursor: #e6c28e;
+  --color-terminal-cursor-accent: #131210;
+  --color-terminal-selection: rgba(230, 194, 142, 0.3);
+  --color-terminal-selection-inactive: rgba(224, 218, 208, 0.16);
+  --color-terminal-black: #3a3733;
+  --color-terminal-red: #d97e6e;
+  --color-terminal-green: #8fc79c;
+  --color-terminal-yellow: #d9a24a;
+  --color-terminal-blue: #d8b088;
+  --color-terminal-magenta: #c39ad9;
+  --color-terminal-cyan: #8fc9c2;
+  --color-terminal-white: #ddd7cd;
+  --color-terminal-bright-black: #736d65;
+  --color-terminal-bright-red: #e89a8c;
+  --color-terminal-bright-green: #a6d8b2;
+  --color-terminal-bright-yellow: #f0c98a;
+  --color-terminal-bright-blue: #e6c28e;
+  --color-terminal-bright-magenta: #d8b6ea;
+  --color-terminal-bright-cyan: #a9ded8;
+  --color-terminal-bright-white: #f4f0e8;
+  --color-usage-chart-1: #e6c28e;
+  --color-usage-chart-2: #8fb3e0;
+  --color-usage-chart-3: #8fc79c;
+  --color-usage-chart-4: #d97e6e;
+  --color-usage-chart-5: #d9a24a;
+  --color-usage-chart-6: #a9a196;
+  --color-context-breakdown-1: #e6c28e;
+  --color-context-breakdown-2: #d8b088;
+  --color-context-breakdown-3: #c9a276;
+  --color-context-breakdown-4: #b08a63;
+  --color-context-breakdown-5: #8f7052;
+  --color-context-breakdown-6: #6a5542;
+  --color-context-breakdown-7: #453b31;
+  --color-usage-heatmap-0: color-mix(in oklab, #e6c28e 0%, var(--color-surface));
+  --color-usage-heatmap-1: color-mix(in oklab, #e6c28e 18%, var(--color-surface));
+  --color-usage-heatmap-2: color-mix(in oklab, #e6c28e 34%, var(--color-surface));
+  --color-usage-heatmap-3: color-mix(in oklab, #e6c28e 54%, var(--color-surface));
+  --color-usage-heatmap-4: color-mix(in oklab, #f0d2a4 74%, var(--color-surface));
+  --color-tab: #1f1d19;
+  --color-tab-active: #100f0d;
+  --color-tab-border: var(--color-border);
+  --color-menu: #22201c;
+  --color-menu-hover: #2c2823;
+  --color-primary: #e6c28e;
+  --color-primary-foreground: #1c1308;
+  --color-secondary: #2a2621;
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted: #24211d;
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-scrollbar-thumb: color-mix(in oklab, #e6dfd4 24%, transparent);
+  --color-scrollbar-thumb-hover: color-mix(in oklab, #e6dfd4 44%, transparent);
+  --color-scrollbar-track: transparent;
+  --color-interaction-ask-surface: rgba(230, 194, 142, 0.16);
+  --color-interaction-ask-foreground: #e6c28e;
+  --color-interaction-ask-fill: rgba(116, 185, 138, 0.24);
+  --color-interaction-confirmation-surface: rgba(116, 185, 138, 0.16);
+  --color-interaction-confirmation-foreground: #8fc79c;
+  --color-success-surface: rgba(116, 185, 138, 0.16);
+  --color-success-surface-foreground: #8fc79c;
+  --color-progress-surface: rgba(201, 162, 118, 0.14);
+  --color-progress-surface-foreground: #e6c28e;
+  --color-foreground: #e6e0d6;
+  --color-foreground-subtle: color-mix(in oklab, #e6e0d6 70%, transparent);
+  --color-remote-foreground-muted: #a89e90;
+  --color-foreground-subtlest: color-mix(in oklab, #e6e0d6 64%, transparent);
+  --lucide-subtlest-opacity: 0.48;
+  --color-foreground-inverse: #181714;
+  --color-success: #74b98a;
+  --color-success-foreground: #171614;
+  --color-idle-task: #b79ade;
+  --color-idle-task-surface: rgba(183, 154, 222, 0.14);
+  --color-destructive: #d97e6e;
+  --color-destructive-foreground: #ffffff;
+  --color-warning: #d9a24a;
+  --color-feedback-privacy-hint: #e0b36a;
+  --color-warning-foreground: #100f0d;
+  --color-warning-surface: color-mix(in oklab, #d9a24a 16%, transparent);
+  --color-warning-surface-foreground: #e8b968;
+  --color-destructive-surface: color-mix(in oklab, #d97e6e 16%, transparent);
+  --color-destructive-surface-foreground: #eaa295;
+  --color-diff-added: #74b98a;
+  --color-diff-added-foreground: #171614;
+  --color-diff-removed: #d97e6e;
+  --color-diff-removed-foreground: #171614;
+  --color-git-none: var(--color-foreground);
+  --color-git-modified: #d9a24a;
+  --color-git-added: #74b98a;
+  --color-git-deleted: #d97e6e;
+  --color-git-renamed: #cfa87e;
+  --color-git-untracked: #74b98a;
+  --color-git-ignored: var(--color-foreground-subtlest);
+  --color-git-descendant: #d9a24a;
+  --color-toast: #211f1c;
+  --color-tooltip: #282521;
+  --color-tooltip-foreground: #f2ece2;
+  --color-tooltip-tag: #36322d;
+  --color-tooltip-tag-foreground: #a9a196;
+  --color-tag: #2b2723;
+  --color-remote-ssh-surface: rgba(207, 168, 126, 0.14);
+  --color-remote-ssh-foreground: #d8b088;
+  --color-remote-ssh-border: rgba(207, 168, 126, 0.34);
+  --color-remote-wsl-surface: rgba(116, 185, 138, 0.14);
+  --color-remote-wsl-foreground: #8fc79c;
+  --color-remote-wsl-border: rgba(116, 185, 138, 0.34);
+  --color-remote-docker-surface: rgba(183, 154, 222, 0.14);
+  --color-remote-docker-foreground: #cdaadf;
+  --color-remote-docker-border: rgba(183, 154, 222, 0.34);
+  --color-file-node: rgba(143, 179, 224, 0.16);
+  --color-file-node-hover: rgba(143, 179, 224, 0.22);
+  --color-file-node-foreground: #a8c8e8;
+  --color-skill-node: rgba(183, 154, 222, 0.16);
+  --color-skill-node-hover: rgba(183, 154, 222, 0.22);
+  --color-skill-node-foreground: #cbb4ea;
+  --color-command-node: rgba(154, 160, 168, 0.14);
+  --color-command-node-hover: rgba(154, 160, 168, 0.2);
+  --color-command-node-foreground: #b5bcc4;
+  --color-subagent-node: rgba(183, 189, 117, 0.16);
+  --color-subagent-node-hover: rgba(183, 189, 117, 0.22);
+  --color-subagent-node-foreground: #c8cd90;
+  --color-session-node: rgba(104, 196, 188, 0.16);
+  --color-session-node-hover: rgba(104, 196, 188, 0.22);
+  --color-session-node-foreground: #93d8d2;
+  --color-plugin-node: rgba(224, 174, 112, 0.16);
+  --color-plugin-node-hover: rgba(224, 174, 112, 0.22);
+  --color-plugin-node-foreground: #efc58f;
+  --color-plugin-paid-plan-badge: #5a341b;
+  --color-plugin-paid-plan-badge-foreground: #ffd8b8;
+  --color-feedback-info: #e6c28e;
+  --nibi-feather-1: #e6c28e;
+  --nibi-feather-2: #c9a276;
+  --nibi-feather-3: #8fc79c;
+  --nibi-feather-4: #9da8b6;
+  --nibi-rail-border: color-mix(in oklab, #e6c28e 26%, var(--color-border-hover));
+  --nibi-rail-track-bg: linear-gradient(
+    180deg,
+    rgba(230, 194, 142, 0.08),
+    rgba(201, 162, 118, 0.06) 48%,
+    rgba(143, 199, 156, 0.06)
+  );
+  --nibi-rail-fill-start: rgba(157, 168, 182, 0.58);
+  --nibi-rail-fill-mid: rgba(201, 162, 118, 0.62);
+  --nibi-rail-fill-end: rgba(230, 194, 142, 0.72);
+  --nibi-rail-stop-bg: color-mix(in oklab, #f0e4d2 62%, #2c2720);
+}
+
+.theme-nibi-obsidian {
+  --animated-gradient-text-strong: #e4ebf3;
+  --animated-gradient-text-soft: color-mix(in oklab, #e4ebf3 22%, transparent);
+  --color-background: #11161e;
+  --color-background-win-alt: #0a0d12;
+  --color-background-alt: color-mix(in oklab, var(--color-background-win-alt) 74%, transparent);
+  --color-brand: #5ec2b6;
+  --color-resize-handle: #5ec2b6;
+  --color-accent: #1b2330;
+  --color-border: color-mix(in oklab, #d8e6f5 8%, transparent);
+  --color-border-hover: color-mix(in oklab, #d8e6f5 16%, transparent);
+  --color-hover: color-mix(in oklab, #d8e6f5 5.5%, transparent);
+  --color-selected: rgba(94, 194, 182, 0.16);
+  --color-header: #11161e;
+  --color-panel: #0a0d12;
+  --color-sidebar: #0a0d12;
+  --color-surface: rgba(216, 230, 245, 0.042);
+  --color-surface-hover: rgba(216, 230, 245, 0.08);
+  --color-card: #171d27;
+  --color-card-selected: #1c2432;
+  --color-card-border: var(--color-border);
+  --color-popover: #171d27;
+  --color-popover-header: #1c2432;
+  --color-popover-border: var(--color-border);
+  --color-input: #171d27;
+  --color-input-focused: #1c2432;
+  --color-input-border: var(--color-border);
+  --color-input-border-hover: var(--color-border-hover);
+  --color-input-border-focused: #5ec2b6;
+  --color-ring: #5ec2b6;
+  --color-tab: #141a23;
+  --color-tab-active: #0a0d12;
+  --color-menu: #171d27;
+  --color-menu-hover: #1c2432;
+  --color-primary: #5ec2b6;
+  --color-primary-foreground: #061c19;
+  --color-secondary: #1b2330;
+  --color-muted: #171d27;
+  --color-scrollbar-thumb: color-mix(in oklab, #d8e3f0 24%, transparent);
+  --color-scrollbar-thumb-hover: color-mix(in oklab, #d8e3f0 44%, transparent);
+  --color-scrollbar-track: transparent;
+  --color-interaction-ask-surface: rgba(94, 194, 182, 0.16);
+  --color-interaction-ask-foreground: #8edbd1;
+  --color-progress-surface: rgba(94, 194, 182, 0.16);
+  --color-progress-surface-foreground: #8edbd1;
+  --color-foreground: #e4ebf3;
+  --color-foreground-subtle: color-mix(in oklab, #e4ebf3 76%, transparent);
+  --color-remote-foreground-muted: #8ca4be;
+  --color-foreground-subtlest: color-mix(in oklab, #e4ebf3 68%, transparent);
+  --color-foreground-inverse: #0a0d12;
+  --color-feedback-info: #5ec2b6;
+  --color-icon-blue: #7ab8df;
+  --color-workflow-rule: rgba(216, 230, 245, 0.065);
+  --color-workflow-trace: rgba(216, 230, 245, 0.34);
+  --color-workflow-trace-strong: rgba(216, 230, 245, 0.6);
+  --color-find-highlight: #163738;
+  --color-find-highlight-active: #5ec2b6;
+  --color-usage-heatmap-0: color-mix(in oklab, #5ec2b6 0%, var(--color-surface));
+  --color-usage-heatmap-1: color-mix(in oklab, #5ec2b6 18%, var(--color-surface));
+  --color-usage-heatmap-2: color-mix(in oklab, #5ec2b6 36%, var(--color-surface));
+  --color-usage-heatmap-3: color-mix(in oklab, #5ec2b6 56%, var(--color-surface));
+  --color-usage-heatmap-4: color-mix(in oklab, #8edbd1 76%, var(--color-surface));
+  --color-usage-chart-1: #5ec2b6;
+  --color-usage-chart-2: #7ab8df;
+  --color-usage-chart-3: #74b98a;
+  --color-usage-chart-4: #d98276;
+  --color-usage-chart-5: #d9a85c;
+  --color-usage-chart-6: #8ca4be;
+  --color-context-breakdown-1: #5ec2b6;
+  --color-context-breakdown-2: #74cfc4;
+  --color-context-breakdown-3: #7ab8df;
+  --color-context-breakdown-4: #5a87a6;
+  --color-context-breakdown-5: #42647e;
+  --color-context-breakdown-6: #2d4558;
+  --color-context-breakdown-7: #1d2c3a;
+  --color-terminal-bg: #0b0f15;
+  --color-terminal-fg: #dce5f0;
+  --color-terminal-cursor: #5ec2b6;
+  --color-terminal-cursor-accent: #0b0f15;
+  --color-terminal-selection: rgba(94, 194, 182, 0.28);
+  --color-terminal-selection-inactive: rgba(216, 230, 245, 0.16);
+  --color-terminal-black: #222b38;
+  --color-terminal-red: #d98276;
+  --color-terminal-green: #74b98a;
+  --color-terminal-yellow: #d9a85c;
+  --color-terminal-blue: #7ab8df;
+  --color-terminal-magenta: #b8a4e3;
+  --color-terminal-cyan: #5ec2b6;
+  --color-terminal-white: #dce5f0;
+  --color-terminal-bright-black: #6c7f96;
+  --color-terminal-bright-red: #eaa197;
+  --color-terminal-bright-green: #93d0a6;
+  --color-terminal-bright-yellow: #ebd089;
+  --color-terminal-bright-blue: #a2d0ee;
+  --color-terminal-bright-magenta: #d2c4f0;
+  --color-terminal-bright-cyan: #8edbd1;
+  --color-terminal-bright-white: #f2f6fb;
+  --color-toast: #171d27;
+  --color-tooltip: #1c2432;
+  --color-tooltip-foreground: #e4ebf3;
+  --color-tooltip-tag: #242e3f;
+  --color-tooltip-tag-foreground: #9cb2c9;
+  --color-tag: #1e2736;
+  --color-markdown-inline-code: var(--color-tag);
+  --color-icon-purple: #b8a4e3;
+  --color-trajectory-user: #7ab8df;
+  --color-trajectory-assistant: #74b98a;
+  --color-trajectory-reasoning: #b8a4e3;
+  --color-trajectory-tool-call: #d9a85c;
+  --color-trajectory-tool-result: #5ec2b6;
+  --color-popover-foreground: var(--color-foreground);
+  --color-tab-border: var(--color-border);
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-interaction-ask-fill: rgba(94, 194, 182, 0.24);
+  --color-interaction-confirmation-surface: rgba(116, 185, 138, 0.16);
+  --color-interaction-confirmation-foreground: #8ed1a2;
+  --color-success-surface: rgba(116, 185, 138, 0.16);
+  --color-success-surface-foreground: #8ed1a2;
+  --lucide-subtlest-opacity: 0.48;
+  --color-success: #74b98a;
+  --color-success-foreground: #0b1410;
+  --color-idle-task: #b8a4e3;
+  --color-idle-task-surface: rgba(184, 164, 227, 0.15);
+  --color-destructive: #d98276;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-surface: color-mix(in oklab, #d98276 16%, transparent);
+  --color-destructive-surface-foreground: #eba89f;
+  --color-warning: #d9a85c;
+  --color-feedback-privacy-hint: #e2b874;
+  --color-warning-foreground: #0a0d12;
+  --color-warning-surface: color-mix(in oklab, #d9a85c 16%, transparent);
+  --color-warning-surface-foreground: #ebc483;
+  --color-diff-added: #74b98a;
+  --color-diff-added-foreground: #0b1410;
+  --color-diff-removed: #d98276;
+  --color-diff-removed-foreground: #0a0d12;
+  --color-git-none: var(--color-foreground);
+  --color-git-modified: #d9a85c;
+  --color-git-added: #74b98a;
+  --color-git-deleted: #d98276;
+  --color-git-renamed: #7ab8df;
+  --color-git-untracked: #74b98a;
+  --color-git-ignored: var(--color-foreground-subtlest);
+  --color-git-descendant: #d9a85c;
+  --color-remote-ssh-surface: rgba(94, 194, 182, 0.14);
+  --color-remote-ssh-foreground: #8edbd1;
+  --color-remote-ssh-border: rgba(94, 194, 182, 0.34);
+  --color-remote-wsl-surface: rgba(116, 185, 138, 0.14);
+  --color-remote-wsl-foreground: #8ed1a2;
+  --color-remote-wsl-border: rgba(116, 185, 138, 0.34);
+  --color-remote-docker-surface: rgba(122, 184, 223, 0.14);
+  --color-remote-docker-foreground: #9fd0ee;
+  --color-remote-docker-border: rgba(122, 184, 223, 0.34);
+  --color-file-node: rgba(122, 184, 223, 0.16);
+  --color-file-node-hover: rgba(122, 184, 223, 0.22);
+  --color-file-node-foreground: #9fd0ee;
+  --color-skill-node: rgba(184, 164, 227, 0.16);
+  --color-skill-node-hover: rgba(184, 164, 227, 0.22);
+  --color-skill-node-foreground: #cbbcf0;
+  --color-command-node: rgba(140, 164, 190, 0.15);
+  --color-command-node-hover: rgba(140, 164, 190, 0.22);
+  --color-command-node-foreground: #afc3d9;
+  --color-subagent-node: rgba(140, 198, 152, 0.16);
+  --color-subagent-node-hover: rgba(140, 198, 152, 0.22);
+  --color-subagent-node-foreground: #a5daaf;
+  --color-session-node: rgba(94, 194, 182, 0.16);
+  --color-session-node-hover: rgba(94, 194, 182, 0.22);
+  --color-session-node-foreground: #8edbd1;
+  --color-plugin-node: rgba(217, 168, 92, 0.16);
+  --color-plugin-node-hover: rgba(217, 168, 92, 0.22);
+  --color-plugin-node-foreground: #ebc483;
+  --color-plugin-paid-plan-badge: #173a3e;
+  --color-plugin-paid-plan-badge-foreground: #a4e8df;
+  --nibi-user-inset: color-mix(in oklab, #d8e6f5 7.5%, #11161e);
+  --nibi-shadow-panel:
+    0 2px 6px rgba(0, 0, 0, 0.34), 0 16px 38px -16px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(216, 230, 245, 0.065);
+  --nibi-shadow-card:
+    inset 0 1px 0 rgba(216, 230, 245, 0.055), 0 1px 3px rgba(0, 0, 0, 0.36),
+    0 4px 12px -6px rgba(0, 0, 0, 0.48);
+  --nibi-shadow-card-hover:
+    inset 0 1px 0 rgba(216, 230, 245, 0.09), 0 4px 10px -2px rgba(0, 0, 0, 0.46),
+    0 12px 24px -8px rgba(0, 0, 0, 0.6);
+  --nibi-shadow-composer:
+    0 4px 12px rgba(0, 0, 0, 0.38), 0 18px 42px -14px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(216, 230, 245, 0.08);
+  --nibi-shadow-composer-focus:
+    inset 0 1px 0 rgba(216, 230, 245, 0.12), 0 0 0 3px rgba(94, 194, 182, 0.14),
+    0 18px 42px -14px rgba(0, 0, 0, 0.72);
+  --nibi-shadow-popover:
+    inset 0 1px 0 rgba(216, 230, 245, 0.08), 0 6px 16px -2px rgba(0, 0, 0, 0.52),
+    0 22px 48px -10px rgba(0, 0, 0, 0.76);
+  --nibi-shadow-input-inset: inset 0 1px 2px rgba(0, 0, 0, 0.38), 0 1px 0 rgba(216, 230, 245, 0.04);
+  --nibi-shadow-input-focus:
+    inset 0 1px 2px rgba(0, 0, 0, 0.32), 0 0 0 3px rgba(94, 194, 182, 0.18);
+  --nibi-shadow-active-row:
+    0 1px 3px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(216, 230, 245, 0.06);
+  --nibi-shadow-primary-btn:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.4),
+    0 4px 12px -4px rgba(94, 194, 182, 0.28);
+  --nibi-paper-wash: radial-gradient(
+    ellipse 85% 36% at 50% 0%,
+    rgba(94, 194, 182, 0.05),
+    transparent 68%
+  );
+  /* 冷曜石底面：为共轨胶囊与返回钮补足冷调微高光与深影。 */
+  --shadow-composer-soft:
+    0 1px 3px rgba(0, 0, 0, 0.34), 0 6px 16px -4px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(216, 230, 245, 0.07);
+  --shadow-status-panel:
+    0 6px 22px -2px rgba(0, 0, 0, 0.48), 0 18px 44px -12px rgba(0, 0, 0, 0.68);
+  --nibi-feather-1: #5ec2b6;
+  --nibi-feather-2: #7ab8df;
+  --nibi-feather-3: #74b98a;
+  --nibi-feather-4: #8ca4be;
+  --nibi-rail-border: color-mix(in oklab, #5ec2b6 26%, var(--color-border-hover));
+  --nibi-rail-track-bg: linear-gradient(
+    180deg,
+    rgba(94, 194, 182, 0.08),
+    rgba(122, 184, 223, 0.06) 48%,
+    rgba(116, 185, 138, 0.06)
+  );
+  --nibi-rail-fill-start: rgba(140, 164, 190, 0.56);
+  --nibi-rail-fill-mid: rgba(122, 184, 223, 0.6);
+  --nibi-rail-fill-end: rgba(94, 194, 182, 0.72);
+  --nibi-rail-stop-bg: color-mix(in oklab, #e4ebf3 58%, #1c2432);
+}
+
+.theme-nibi-mist {
+  --animated-gradient-text-strong: #171c24;
+  --animated-gradient-text-soft: color-mix(in oklab, #171c24 22%, transparent);
+  --color-background: #fafbfc;
+  --color-background-win-alt: #e8ebef;
+  --color-background-alt: color-mix(in oklab, var(--color-background-win-alt) 78%, transparent);
+  --color-brand: #266161;
+  --color-resize-handle: #266161;
+  --color-accent: #edf0f4;
+  --color-border: color-mix(in oklab, #171c24 7.5%, transparent);
+  --color-border-hover: color-mix(in oklab, #171c24 15%, transparent);
+  --color-hover: color-mix(in oklab, #171c24 4.8%, transparent);
+  --color-selected: rgba(38, 97, 97, 0.11);
+  --color-header: #fafbfc;
+  --color-panel: #e8ebef;
+  --color-sidebar: #e8ebef;
+  --color-surface: color-mix(in oklab, #171c24 3.2%, transparent);
+  --color-surface-hover: color-mix(in oklab, #171c24 5.8%, transparent);
+  --color-card: #ffffff;
+  --color-card-selected: #eef1f5;
+  --color-card-border: var(--color-border);
+  --color-popover: #ffffff;
+  --color-popover-header: #f3f5f8;
+  --color-popover-border: var(--color-border);
+  --color-input: #ffffff;
+  --color-input-focused: #ffffff;
+  --color-input-border: var(--color-border);
+  --color-input-border-hover: var(--color-border-hover);
+  --color-input-border-focused: #266161;
+  --color-ring: #266161;
+  --color-tab: #edf0f4;
+  --color-tab-active: #ffffff;
+  --color-menu: #ffffff;
+  --color-menu-hover: #edf0f4;
+  --color-primary: #266161;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #e4e8ee;
+  --color-muted: #edf0f4;
+  --color-scrollbar-thumb: color-mix(in oklab, #2d3848 22%, transparent);
+  --color-scrollbar-thumb-hover: color-mix(in oklab, #2d3848 42%, transparent);
+  --color-scrollbar-track: transparent;
+  --color-interaction-ask-surface: rgba(38, 97, 97, 0.1);
+  --color-interaction-ask-foreground: #266161;
+  --color-progress-surface: rgba(38, 97, 97, 0.1);
+  --color-progress-surface-foreground: #266161;
+  --color-foreground: #171c24;
+  --color-foreground-subtle: color-mix(in oklab, #171c24 68%, transparent);
+  --color-remote-foreground-muted: #526d7a;
+  --color-foreground-subtlest: color-mix(in oklab, #171c24 58%, transparent);
+  --color-foreground-inverse: #ffffff;
+  --color-feedback-info: #266161;
+  --color-icon-blue: #4a799c;
+  --color-workflow-rule: rgba(23, 28, 36, 0.055);
+  --color-workflow-trace: rgba(23, 28, 36, 0.28);
+  --color-workflow-trace-strong: rgba(23, 28, 36, 0.52);
+  --color-find-highlight: #e3f1ef;
+  --color-find-highlight-active: #74b8b0;
+  --color-usage-heatmap-0: color-mix(in oklab, #266161 0%, var(--color-surface));
+  --color-usage-heatmap-1: color-mix(in oklab, #266161 20%, var(--color-surface));
+  --color-usage-heatmap-2: color-mix(in oklab, #266161 42%, var(--color-surface));
+  --color-usage-heatmap-3: color-mix(in oklab, #266161 66%, var(--color-surface));
+  --color-usage-heatmap-4: color-mix(in oklab, #1a4747 88%, var(--color-surface));
+  --color-usage-chart-1: #266161;
+  --color-usage-chart-2: #4a799c;
+  --color-usage-chart-3: #4d8c68;
+  --color-usage-chart-4: #b25a68;
+  --color-usage-chart-5: #b07a3a;
+  --color-usage-chart-6: #6f7e8f;
+  --color-context-breakdown-1: #266161;
+  --color-context-breakdown-2: #3b7d7d;
+  --color-context-breakdown-3: #529898;
+  --color-context-breakdown-4: #76b2b2;
+  --color-context-breakdown-5: #9cc9c9;
+  --color-context-breakdown-6: #c5dfdf;
+  --color-context-breakdown-7: #e6f2f2;
+  --color-terminal-bg: #161b22;
+  --color-terminal-fg: #e2e7ee;
+  --color-terminal-cursor: #5ec2b6;
+  --color-terminal-cursor-accent: #161b22;
+  --color-terminal-selection: rgba(94, 194, 182, 0.28);
+  --color-terminal-selection-inactive: rgba(226, 231, 238, 0.16);
+  --color-terminal-black: #262e3a;
+  --color-terminal-red: #df858d;
+  --color-terminal-green: #73ba8f;
+  --color-terminal-yellow: #dcb068;
+  --color-terminal-blue: #7ab0db;
+  --color-terminal-magenta: #b8a4e3;
+  --color-terminal-cyan: #5ec2b6;
+  --color-terminal-white: #e2e7ee;
+  --color-terminal-bright-black: #6e7d91;
+  --color-terminal-bright-red: #efa4ab;
+  --color-terminal-bright-green: #93d0ab;
+  --color-terminal-bright-yellow: #eed08e;
+  --color-terminal-bright-blue: #9fc8eb;
+  --color-terminal-bright-magenta: #d2c4f0;
+  --color-terminal-bright-cyan: #8edbd1;
+  --color-terminal-bright-white: #f2f5f9;
+  --color-toast: #ffffff;
+  --color-tooltip: #f0f3f6;
+  --color-tooltip-foreground: #171c24;
+  --color-tooltip-tag: #e3e8ee;
+  --color-tooltip-tag-foreground: #3a4859;
+  --color-tag: #eaeef3;
+  --color-markdown-inline-code: var(--color-tag);
+  --color-icon-purple: #8877b8;
+  --color-trajectory-user: #4a799c;
+  --color-trajectory-assistant: #4d8c68;
+  --color-trajectory-reasoning: #7a6aa6;
+  --color-trajectory-tool-call: #b07a3a;
+  --color-trajectory-tool-result: #266161;
+  --color-popover-foreground: var(--color-foreground);
+  --color-tab-border: var(--color-border);
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted-foreground: var(--color-foreground-subtle);
+  --color-interaction-ask-fill: rgba(38, 97, 97, 0.2);
+  --color-interaction-confirmation-surface: rgba(77, 140, 104, 0.14);
+  --color-interaction-confirmation-foreground: #376d4f;
+  --color-success-surface: rgba(77, 140, 104, 0.14);
+  --color-success-surface-foreground: #376d4f;
+  --lucide-subtlest-opacity: 0.42;
+  --color-success: #4d8c68;
+  --color-success-foreground: #ffffff;
+  --color-idle-task: #7a6aa6;
+  --color-idle-task-surface: rgba(122, 106, 166, 0.12);
+  --color-destructive: #b25a68;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-surface: color-mix(in oklab, #b25a68 12%, transparent);
+  --color-destructive-surface-foreground: #913f4d;
+  --color-warning: #b07a3a;
+  --color-feedback-privacy-hint: #96642a;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: color-mix(in oklab, #b07a3a 12%, transparent);
+  --color-warning-surface-foreground: #845620;
+  --color-diff-added: #4d8c68;
+  --color-diff-added-foreground: #ffffff;
+  --color-diff-removed: #b25a68;
+  --color-diff-removed-foreground: #ffffff;
+  --color-git-none: var(--color-foreground);
+  --color-git-modified: #b07a3a;
+  --color-git-added: #4d8c68;
+  --color-git-deleted: #b25a68;
+  --color-git-renamed: #4a799c;
+  --color-git-untracked: #4d8c68;
+  --color-git-ignored: var(--color-foreground-subtlest);
+  --color-git-descendant: #b07a3a;
+  --color-remote-ssh-surface: rgba(38, 97, 97, 0.1);
+  --color-remote-ssh-foreground: #266161;
+  --color-remote-ssh-border: rgba(38, 97, 97, 0.28);
+  --color-remote-wsl-surface: rgba(77, 140, 104, 0.12);
+  --color-remote-wsl-foreground: #376d4f;
+  --color-remote-wsl-border: rgba(77, 140, 104, 0.3);
+  --color-remote-docker-surface: rgba(74, 121, 156, 0.12);
+  --color-remote-docker-foreground: #365c79;
+  --color-remote-docker-border: rgba(74, 121, 156, 0.3);
+  --color-file-node: rgba(74, 121, 156, 0.11);
+  --color-file-node-hover: rgba(74, 121, 156, 0.18);
+  --color-file-node-foreground: #3b688a;
+  --color-skill-node: rgba(122, 106, 166, 0.11);
+  --color-skill-node-hover: rgba(122, 106, 166, 0.18);
+  --color-skill-node-foreground: #685894;
+  --color-command-node: rgba(82, 109, 122, 0.11);
+  --color-command-node-hover: rgba(82, 109, 122, 0.18);
+  --color-command-node-foreground: #465f6d;
+  --color-subagent-node: rgba(77, 140, 104, 0.11);
+  --color-subagent-node-hover: rgba(77, 140, 104, 0.18);
+  --color-subagent-node-foreground: #376d4f;
+  --color-session-node: rgba(38, 97, 97, 0.11);
+  --color-session-node-hover: rgba(38, 97, 97, 0.18);
+  --color-session-node-foreground: #266161;
+  --color-plugin-node: rgba(176, 122, 58, 0.11);
+  --color-plugin-node-hover: rgba(176, 122, 58, 0.18);
+  --color-plugin-node-foreground: #8f6027;
+  --color-plugin-paid-plan-badge: #dceeed;
+  --color-plugin-paid-plan-badge-foreground: #194545;
+  --nibi-user-inset: color-mix(in oklab, #171c24 5.5%, #f0f3f6);
+  --nibi-shadow-panel:
+    0 1px 2px color-mix(in oklab, #171c24 4%, transparent),
+    0 10px 30px -14px color-mix(in oklab, #171c24 10%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --nibi-shadow-card:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1px 2px color-mix(in oklab, #171c24 4.5%, transparent),
+    0 4px 12px -6px color-mix(in oklab, #171c24 8%, transparent);
+  --nibi-shadow-card-hover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 2px 6px -1px color-mix(in oklab, #171c24 6.5%, transparent),
+    0 12px 24px -10px color-mix(in oklab, #171c24 11%, transparent);
+  --nibi-shadow-composer:
+    0 2px 6px color-mix(in oklab, #171c24 4%, transparent),
+    0 14px 36px -14px color-mix(in oklab, #171c24 11%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+  --nibi-shadow-composer-focus:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 0 0 3px color-mix(in oklab, #266161 12%, transparent),
+    0 14px 36px -14px color-mix(in oklab, #171c24 12%, transparent);
+  --nibi-shadow-popover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 4px 12px -2px color-mix(in oklab, #171c24 7.5%, transparent),
+    0 20px 44px -12px color-mix(in oklab, #171c24 15%, transparent);
+  --nibi-shadow-input-inset:
+    inset 0 1px 2px color-mix(in oklab, #171c24 4.5%, transparent), 0 1px 0 rgba(255, 255, 255, 0.72);
+  --nibi-shadow-input-focus:
+    inset 0 1px 2px color-mix(in oklab, #171c24 4%, transparent),
+    0 0 0 3px color-mix(in oklab, #266161 14%, transparent);
+  --nibi-shadow-active-row:
+    0 1px 3px color-mix(in oklab, #171c24 5%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --nibi-shadow-primary-btn:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.16),
+    0 4px 10px -4px rgba(38, 97, 97, 0.26);
+  --nibi-paper-wash: radial-gradient(
+    ellipse 85% 36% at 50% 0%,
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(255, 255, 255, 0.16) 44%,
+    transparent 74%
+  );
+  /* 石膏灰纸案：补足白纸顶缘高光与冷墨微落影，统一四套主题的共轨胶囊材质。 */
+  --shadow-composer-soft:
+    0 1px 2px rgba(23, 28, 36, 0.045), 0 4px 10px -4px rgba(23, 28, 36, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --shadow-status-panel:
+    0 2px 6px rgba(23, 28, 36, 0.045), 0 12px 28px -6px rgba(23, 28, 36, 0.11);
+  --nibi-feather-1: #266161;
+  --nibi-feather-2: #4b8c8c;
+  --nibi-feather-3: #4d8c68;
+  --nibi-feather-4: #5e7788;
+  --nibi-rail-border: color-mix(in oklab, #266161 24%, var(--color-border-hover));
+  --nibi-rail-track-bg: linear-gradient(
+    180deg,
+    rgba(38, 97, 97, 0.045),
+    rgba(75, 140, 140, 0.055) 48%,
+    rgba(77, 140, 104, 0.04)
+  );
+  --nibi-rail-fill-start: rgba(94, 119, 136, 0.64);
+  --nibi-rail-fill-mid: rgba(75, 140, 140, 0.64);
+  --nibi-rail-fill-end: rgba(38, 97, 97, 0.72);
+  --nibi-rail-stop-bg: color-mix(in oklab, #ffffff 82%, #266161 18%);
+}
+
+/*
+ * 同步浅色 / 暗色主题到 `:root` / 主题容器的原生 `color-scheme`，
+ * 确保 Electron 与浏览器下的原生控件和滚动区域随主题一起切换。
+ */
+:root,
+.theme-nibi-light,
+.theme-nibi-mist {
+  color-scheme: light;
+}
+
+:is(.dark, .theme-nibi-dark, .theme-nibi-obsidian) {
+  color-scheme: dark;
+}
+
+/*
+ * 统一桌面/Web、明暗主题与高对比偏好下的原生滚动条表现，不再沿用低对比 12% 边框色。
+ */
+@media (prefers-contrast: more) {
+  :root,
+  .theme-nibi-light {
+    --color-scrollbar-thumb: #1c2b42;
+    --color-scrollbar-thumb-hover: #0e213d;
+    --color-scrollbar-track: #fcf9f2;
+  }
+
+  .theme-nibi-mist {
+    --color-scrollbar-thumb: #171c24;
+    --color-scrollbar-thumb-hover: #0b0e14;
+    --color-scrollbar-track: #fafbfc;
+  }
+
+  :is(.dark, .theme-nibi-dark) {
+    --color-scrollbar-thumb: #e6e0d6;
+    --color-scrollbar-thumb-hover: #ffffff;
+    --color-scrollbar-track: #181714;
+  }
+
+  .theme-nibi-obsidian {
+    --color-scrollbar-thumb: #e4ebf3;
+    --color-scrollbar-thumb-hover: #ffffff;
+    --color-scrollbar-track: #11161e;
+  }
+}
+
+/* 修复原因：Chromium 一旦声明了标准 scrollbar-color/scrollbar-width 就会禁用 ::-webkit-scrollbar，
+   使浅色桌面端回退到 Windows 带上下箭头的厚滚动条；仅在不支持 ::-webkit-scrollbar 的内核用标准属性。 */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-scrollbar-thumb) var(--color-scrollbar-track);
+  }
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--color-scrollbar-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  min-width: 32px;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background: var(--color-scrollbar-thumb);
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--color-scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/*
+ * 修复原因：xterm 自己的 viewport 会吃到全局滚动条样式，在终端右侧露出一条独立滚动条。
+ * 终端滚动仍交给 xterm 内部处理，这里只隐藏原生滚动条，避免终端面板出现额外视觉噪音。
+ */
+.terminal-xterm-shell .xterm-viewport {
+  scrollbar-width: none;
+}
+
+.terminal-xterm-shell .xterm-viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/*
+ * 修复原因：pptx 幻灯片按固有尺寸渲染后用 transform 缩放展示，文本框等内部元素的轻微溢出
+ * 会命中上面的全局滚动条样式，在幻灯片内部露出滚动条。幻灯片内容不存在用户滚动交互，
+ * 这里整体隐藏渲染表面内部的原生滚动条。
+ */
+[data-nibi-pptx-render-surface] * {
+  scrollbar-width: none;
+}
+
+[data-nibi-pptx-render-surface] *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+@layer utilities {
+  .button-gradient {
+    background-image: linear-gradient(to bottom right, #191a1d, #747689);
+  }
+
+  .dark .button-gradient {
+    background-image: none;
+    background-color: #484a58;
+  }
+
+  .animated-gradient-text {
+    display: inline-block;
+    background: linear-gradient(
+      90deg,
+      var(--animated-gradient-text-strong) 0%,
+      var(--animated-gradient-text-strong) 34%,
+      var(--animated-gradient-text-soft) 50%,
+      var(--animated-gradient-text-strong) 66%,
+      var(--animated-gradient-text-strong) 100%
+    );
+    background-size: 300% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: gradient-flow 4s linear infinite;
+    will-change: background-position;
+    transform: translateZ(0);
+    backface-visibility: hidden;
+  }
+
+  .animated-gradient-text-subtle {
+    --animated-gradient-text-strong: var(--color-foreground-subtle);
+  }
+
+  .cua-group-gradient-text {
+    display: inline-block;
+    background: linear-gradient(
+      90deg,
+      var(--animated-gradient-text-strong) 0%,
+      var(--animated-gradient-text-soft) 40%,
+      var(--animated-gradient-text-soft) 60%,
+      var(--animated-gradient-text-strong) 100%
+    );
+    background-size: 200% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: cua-group-gradient-flow 1s linear infinite;
+    animation-delay: 0.5s;
+    will-change: background-position;
+    transform: translateZ(0);
+    backface-visibility: hidden;
+  }
+
+  @keyframes cua-group-gradient-flow {
+    0% {
+      background-position: 100% 0;
+    }
+
+    100% {
+      background-position: -100% 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animated-gradient-text,
+    .cua-group-gradient-text {
+      animation: none;
+    }
+  }
+
+  @keyframes gradient-flow {
+    0% {
+      background-position: 100% 0;
+    }
+
+    50% {
+      background-position: 0% 0;
+    }
+
+    100% {
+      background-position: 0% 0;
+    }
+  }
+}
+
+/* NIBI 品牌角色（新建会话页动画）：108 帧 12x9 sprite（256x256/帧，4.5s 一轮 step-end）。
+   素材与节奏照搬 NIBI 桌面原型 public/assets/companion/new-conversation/ 与它的
+   new-conversation-loop 关键帧；浅色用 v07，深色用为深底调过的 v18 matte。 */
+/* 直接整帧映射，不做裁剪 —— 与 NIBI 桌面原型的 .new-conversation-loop-sprite 完全一致
+   （256x256 单元、3072x2304 总图、4.5s/108 帧 step-end）。早先我按内容边界裁剪过，
+   结果翅膀外扩的帧紧贴裁剪边界，看起来像被切掉；整帧映射从根上避免这件事。 */
+
+/* 聊天流「生成中」：复用新建会话页的 108 帧 nibi-loop，缩放到 40px。 */
+.nibi-chat-loading-loop {
+  display: block;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+}
+.nibi-chat-loading-loop > .nibi-new-conversation-loop {
+  transform: scale(0.15625);
+  transform-origin: top left;
+}
+
+.nibi-new-conversation-loop {
+  display: block;
+  width: 256px;
+  height: 256px;
+  overflow: hidden;
+  background-image: url("./assets/nibi/nibi-loop-light.webp");
+  background-position: 0 0;
+  background-size: 3072px 2304px;
+  background-repeat: no-repeat;
+  animation: nibi-new-conversation-loop 4.5s step-end infinite;
+}
+
+.theme-nibi-mist .nibi-new-conversation-loop {
+  /* 石膏灰冷调纸面上略微收敛暖米色调，保持品牌插画与冷青底纸融为一体。 */
+  filter: saturate(0.92) contrast(1.03);
+}
+
+.dark .nibi-new-conversation-loop {
+  background-image: url("./assets/nibi/nibi-loop-dark.webp");
+  /* 暗色底上略微提亮外环并压实对比，让鸟环轮廓从暖炭/曜石纸面上清透浮现。 */
+  filter: brightness(1.18) contrast(1.06) drop-shadow(0 0 18px color-mix(in oklab, var(--color-brand) 16%, transparent));
+}
+
+.theme-nibi-obsidian .nibi-new-conversation-loop {
+  filter: brightness(1.24) contrast(1.06) drop-shadow(0 0 20px color-mix(in oklab, var(--color-brand) 20%, transparent));
+}
+
+[data-compact-draft-hero="true"] [data-testid="chat-empty"] > div {
+  margin-bottom: 0.25rem;
+  gap: 0.375rem;
+}
+
+[data-compact-draft-hero="true"] .nibi-new-conversation-loop {
+  transform: scale(0.46);
+  transform-origin: center bottom;
+  margin-top: -104px;
+  margin-bottom: -8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-new-conversation-loop {
+    animation: none;
+    background-position: 0 0;
+  }
+}
+
+@keyframes nibi-new-conversation-loop {
+  0% {
+    background-position: 0px 0px;
+  }
+  0.925926% {
+    background-position: -256px 0px;
+  }
+  1.851852% {
+    background-position: -512px 0px;
+  }
+  2.777778% {
+    background-position: -768px 0px;
+  }
+  3.703704% {
+    background-position: -1024px 0px;
+  }
+  4.62963% {
+    background-position: -1280px 0px;
+  }
+  5.555556% {
+    background-position: -1536px 0px;
+  }
+  6.481481% {
+    background-position: -1792px 0px;
+  }
+  7.407407% {
+    background-position: -2048px 0px;
+  }
+  8.333333% {
+    background-position: -2304px 0px;
+  }
+  9.259259% {
+    background-position: -2560px 0px;
+  }
+  10.185185% {
+    background-position: -2816px 0px;
+  }
+  11.111111% {
+    background-position: 0px -256px;
+  }
+  12.037037% {
+    background-position: -256px -256px;
+  }
+  12.962963% {
+    background-position: -512px -256px;
+  }
+  13.888889% {
+    background-position: -768px -256px;
+  }
+  14.814815% {
+    background-position: -1024px -256px;
+  }
+  15.740741% {
+    background-position: -1280px -256px;
+  }
+  16.666667% {
+    background-position: -1536px -256px;
+  }
+  17.592593% {
+    background-position: -1792px -256px;
+  }
+  18.518519% {
+    background-position: -2048px -256px;
+  }
+  19.444444% {
+    background-position: -2304px -256px;
+  }
+  20.37037% {
+    background-position: -2560px -256px;
+  }
+  21.296296% {
+    background-position: -2816px -256px;
+  }
+  22.222222% {
+    background-position: 0px -512px;
+  }
+  23.148148% {
+    background-position: -256px -512px;
+  }
+  24.074074% {
+    background-position: -512px -512px;
+  }
+  25% {
+    background-position: -768px -512px;
+  }
+  25.925926% {
+    background-position: -1024px -512px;
+  }
+  26.851852% {
+    background-position: -1280px -512px;
+  }
+  27.777778% {
+    background-position: -1536px -512px;
+  }
+  28.703704% {
+    background-position: -1792px -512px;
+  }
+  29.62963% {
+    background-position: -2048px -512px;
+  }
+  30.555556% {
+    background-position: -2304px -512px;
+  }
+  31.481481% {
+    background-position: -2560px -512px;
+  }
+  32.407407% {
+    background-position: -2816px -512px;
+  }
+  33.333333% {
+    background-position: 0px -768px;
+  }
+  34.259259% {
+    background-position: -256px -768px;
+  }
+  35.185185% {
+    background-position: -512px -768px;
+  }
+  36.111111% {
+    background-position: -768px -768px;
+  }
+  37.037037% {
+    background-position: -1024px -768px;
+  }
+  37.962963% {
+    background-position: -1280px -768px;
+  }
+  38.888889% {
+    background-position: -1536px -768px;
+  }
+  39.814815% {
+    background-position: -1792px -768px;
+  }
+  40.740741% {
+    background-position: -2048px -768px;
+  }
+  41.666667% {
+    background-position: -2304px -768px;
+  }
+  42.592593% {
+    background-position: -2560px -768px;
+  }
+  43.518519% {
+    background-position: -2816px -768px;
+  }
+  44.444444% {
+    background-position: 0px -1024px;
+  }
+  45.37037% {
+    background-position: -256px -1024px;
+  }
+  46.296296% {
+    background-position: -512px -1024px;
+  }
+  47.222222% {
+    background-position: -768px -1024px;
+  }
+  48.148148% {
+    background-position: -1024px -1024px;
+  }
+  49.074074% {
+    background-position: -1280px -1024px;
+  }
+  50% {
+    background-position: -1536px -1024px;
+  }
+  50.925926% {
+    background-position: -1792px -1024px;
+  }
+  51.851852% {
+    background-position: -2048px -1024px;
+  }
+  52.777778% {
+    background-position: -2304px -1024px;
+  }
+  53.703704% {
+    background-position: -2560px -1024px;
+  }
+  54.62963% {
+    background-position: -2816px -1024px;
+  }
+  55.555556% {
+    background-position: 0px -1280px;
+  }
+  56.481481% {
+    background-position: -256px -1280px;
+  }
+  57.407407% {
+    background-position: -512px -1280px;
+  }
+  58.333333% {
+    background-position: -768px -1280px;
+  }
+  59.259259% {
+    background-position: -1024px -1280px;
+  }
+  60.185185% {
+    background-position: -1280px -1280px;
+  }
+  61.111111% {
+    background-position: -1536px -1280px;
+  }
+  62.037037% {
+    background-position: -1792px -1280px;
+  }
+  62.962963% {
+    background-position: -2048px -1280px;
+  }
+  63.888889% {
+    background-position: -2304px -1280px;
+  }
+  64.814815% {
+    background-position: -2560px -1280px;
+  }
+  65.740741% {
+    background-position: -2816px -1280px;
+  }
+  66.666667% {
+    background-position: 0px -1536px;
+  }
+  67.592593% {
+    background-position: -256px -1536px;
+  }
+  68.518519% {
+    background-position: -512px -1536px;
+  }
+  69.444444% {
+    background-position: -768px -1536px;
+  }
+  70.37037% {
+    background-position: -1024px -1536px;
+  }
+  71.296296% {
+    background-position: -1280px -1536px;
+  }
+  72.222222% {
+    background-position: -1536px -1536px;
+  }
+  73.148148% {
+    background-position: -1792px -1536px;
+  }
+  74.074074% {
+    background-position: -2048px -1536px;
+  }
+  75% {
+    background-position: -2304px -1536px;
+  }
+  75.925926% {
+    background-position: -2560px -1536px;
+  }
+  76.851852% {
+    background-position: -2816px -1536px;
+  }
+  77.777778% {
+    background-position: 0px -1792px;
+  }
+  78.703704% {
+    background-position: -256px -1792px;
+  }
+  79.62963% {
+    background-position: -512px -1792px;
+  }
+  80.555556% {
+    background-position: -768px -1792px;
+  }
+  81.481481% {
+    background-position: -1024px -1792px;
+  }
+  82.407407% {
+    background-position: -1280px -1792px;
+  }
+  83.333333% {
+    background-position: -1536px -1792px;
+  }
+  84.259259% {
+    background-position: -1792px -1792px;
+  }
+  85.185185% {
+    background-position: -2048px -1792px;
+  }
+  86.111111% {
+    background-position: -2304px -1792px;
+  }
+  87.037037% {
+    background-position: -2560px -1792px;
+  }
+  87.962963% {
+    background-position: -2816px -1792px;
+  }
+  88.888889% {
+    background-position: 0px -2048px;
+  }
+  89.814815% {
+    background-position: -256px -2048px;
+  }
+  90.740741% {
+    background-position: -512px -2048px;
+  }
+  91.666667% {
+    background-position: -768px -2048px;
+  }
+  92.592593% {
+    background-position: -1024px -2048px;
+  }
+  93.518519% {
+    background-position: -1280px -2048px;
+  }
+  94.444444% {
+    background-position: -1536px -2048px;
+  }
+  95.37037% {
+    background-position: -1792px -2048px;
+  }
+  96.296296% {
+    background-position: -2048px -2048px;
+  }
+  97.222222% {
+    background-position: -2304px -2048px;
+  }
+  98.148148% {
+    background-position: -2560px -2048px;
+  }
+  99.074074% {
+    background-position: -2816px -2048px;
+  }
+}
+/* NIBI 空状态品牌角色的呼吸节奏，数值取自 NIBI 桌面原型的 behavior-perch-breathe。 */
+.nibi-empty-state-bird {
+  animation: nibi-perch-breathe 3.3s ease-in-out infinite;
+  filter: drop-shadow(0 11px 13px rgba(31, 49, 73, 0.14));
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-empty-state-bird {
+    animation: none;
+    will-change: auto;
+  }
+}
+
+@keyframes nibi-perch-breathe {
+  0%,
+  100% {
+    transform: translateY(1px) scale(0.992);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.012);
+  }
+}
+
+/* 启动/引导品牌图标的呼吸式明暗：与旧的 Z 字标 SVG 动画语义一致（3s 后开始、1.8s 一轮）。 */
+@keyframes nibi-startup-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* 工具摘要行细进度条的 indeterminate 扫光（ToolCallProgressIndicator，第三批 R7）。 */
+.tool-call-progress-indeterminate {
+  left: 0;
+  will-change: transform;
+  animation: tool-call-progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes tool-call-progress-indeterminate {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+
+  100% {
+    transform: translate3d(300%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-call-progress-indeterminate {
+    animation: none;
+    left: 0;
+    transform: none;
+    width: 100%;
+    will-change: auto;
+  }
+}
+
+@keyframes nibi-stream-text-in {
+  0% {
+    opacity: 0;
+  }
+
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes nibi-draft-prompt-waterfall {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(-12px);
+  }
+
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nibi-draft-prompt-waterfall {
+    animation: nibi-draft-prompt-waterfall 280ms ease-out
+      var(--nibi-draft-prompt-waterfall-delay, 0ms) both;
+    animation-timing-function: linear(0, 0.42 14%, 0.88 32%, 1.04 52%, 0.99 74%, 1);
+  }
+}
+
+@keyframes markdown-image-loading-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.markdown-image-loading-shimmer {
+  background-color: var(--color-card);
+  background-image: linear-gradient(
+    135deg,
+    var(--color-card) 0%,
+    var(--color-background) 50%,
+    var(--color-card) 100%
+  );
+  background-size: 240% 100%;
+  animation: markdown-image-loading-shimmer 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown-image-loading-shimmer {
+    animation: none;
+  }
+}
+
+@keyframes nibi-stream-marker-in {
+  0% {
+    color: transparent;
+  }
+
+  100% {
+    color: var(--color-foreground-subtlest);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-nibi-stream-animate="true"] {
+    animation: nibi-stream-text-in 900ms cubic-bezier(0.16, 1, 0.3, 1)
+      var(--nibi-stream-animation-delay, 0ms) both;
+  }
+
+  [data-nibi-stream-marker-animate="true"]::marker {
+    animation: nibi-stream-marker-in 900ms cubic-bezier(0.16, 1, 0.3, 1)
+      var(--nibi-stream-animation-delay, 0ms) both;
+  }
+
+  [data-nibi-tool-stream-animate="true"],
+  [data-nibi-chat-loading-animate="true"] {
+    animation: nibi-stream-text-in 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+/* Bugfix: Radix Collapsible 在测量 closed 高度时会写入 inline animation-name:none。
+   assistant 历史区自动结束收起需要在延迟卸载期间继续播放高度动画，
+   所以这里用 !important 覆盖 Radix 的 inline style，只作用于显式标记的收起窗口。 */
+[data-nibi-collapsible-animate-close="true"][data-state="closed"] {
+  animation: nibi-collapsible-up 300ms ease-in-out forwards !important;
+}
+
+[data-nibi-collapsible-animate-close="true"][data-state="closed"] > * {
+  animation: nibi-collapsible-fade-out 300ms ease-in-out forwards !important;
+}
+
+@keyframes nibi-collapsible-up {
+  from {
+    height: var(--radix-collapsible-content-height);
+  }
+
+  to {
+    height: 0;
+  }
+}
+
+@keyframes nibi-collapsible-fade-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-nibi-stream-animate="true"],
+  [data-nibi-stream-marker-animate="true"]::marker,
+  [data-nibi-tool-stream-animate="true"],
+  [data-nibi-chat-loading-animate="true"],
+  [data-nibi-collapsible-animate-close="true"][data-state="closed"],
+  [data-nibi-collapsible-animate-close="true"][data-state="closed"] > * {
+    animation: none;
+  }
+}
+
+/* 点赞/点踩选中时的反馈动画：参考微信/X 的做法，只做图标回弹 + 细小粒子飞散两段，
+   粒子用 box-shadow 画在 ::after 上且跟随 currentColor，零额外 DOM、不引入新颜色。 */
+.nibi-reaction-burst {
+  position: relative;
+  display: inline-flex;
+}
+
+.nibi-reaction-burst::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nibi-reaction-burst > svg {
+    animation: nibi-reaction-pop 450ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .nibi-reaction-burst::after {
+    animation: nibi-reaction-particles 560ms cubic-bezier(0.16, 1, 0.3, 1) 60ms forwards;
+  }
+
+  .animate-nibi-alarm-ring {
+    animation: nibi-alarm-ring 600ms ease-in-out infinite;
+  }
+}
+
+@keyframes nibi-alarm-ring {
+  0%,
+  100% {
+    transform: rotate(-10deg);
+  }
+
+  50% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes nibi-reaction-pop {
+  0% {
+    transform: scale(0);
+  }
+
+  45% {
+    transform: scale(1.3);
+  }
+
+  70% {
+    transform: scale(0.95);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes nibi-reaction-particles {
+  0% {
+    opacity: 0;
+    box-shadow:
+      7.7px 2.1px 0 0,
+      2.1px 7.7px 0 0,
+      -5.7px 5.7px 0 0,
+      -7.7px -2.1px 0 0,
+      -2.1px -7.7px 0 0,
+      5.7px -5.7px 0 0;
+  }
+
+  20% {
+    opacity: 0.7;
+  }
+
+  100% {
+    opacity: 0;
+    box-shadow:
+      15.5px 4.1px 0 -1px,
+      4.1px 15.5px 0 -1px,
+      -11.3px 11.3px 0 -1px,
+      -15.5px -4.1px 0 -1px,
+      -4.1px -15.5px 0 -1px,
+      11.3px -11.3px 0 -1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-reaction-burst > svg,
+  .nibi-reaction-burst::after {
+    animation: none;
+  }
+}
+
+@keyframes workspace-remote-connecting-breathe {
+  0%,
+  100% {
+    background-color: color-mix(in oklab, var(--color-brand) 10%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 10%, transparent);
+  }
+
+  50% {
+    background-color: color-mix(in oklab, var(--color-brand) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 18%, transparent);
+  }
+}
+
+@keyframes nibi-task-interaction-countdown {
+  from {
+    transform: scaleX(var(--nibi-interaction-progress, 1));
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.nibi-task-interaction-countdown-fill {
+  animation: nibi-task-interaction-countdown var(--nibi-interaction-remaining-ms, 240000ms) linear
+    forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-task-interaction-countdown-fill {
+    animation: none;
+    transform: scaleX(var(--nibi-interaction-progress, 1));
+  }
+}
+
+.workspace-remote-connecting-breathe {
+  animation: workspace-remote-connecting-breathe 1.8s ease-in-out infinite;
+}
+
+.nibi-update-charge-progress [data-slot="progress-indicator"] {
+  position: relative;
+  overflow: hidden;
+}
+
+.nibi-update-charge-progress [data-slot="progress-indicator"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  top: 0;
+  width: min(3.5rem, 70%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--color-primary-foreground) 62%, transparent),
+    transparent
+  );
+  animation: nibi-update-charge-sweep 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  transform: translateX(-120%);
+}
+
+@keyframes nibi-update-charge-sweep {
+  0% {
+    opacity: 0.35;
+    transform: translateX(-120%);
+  }
+
+  50% {
+    opacity: 0.9;
+  }
+
+  100% {
+    opacity: 0.35;
+    transform: translateX(260%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-update-charge-progress [data-slot="progress-indicator"]::after {
+    animation: none;
+    opacity: 0.2;
+    transform: none;
+  }
+}
+
+/*
+ * Bugfix: 通用 animate-pulse 只让 14px 的 SVG 以 2 秒周期改变透明度，运行时虽然处于 running，
+ * 但视觉上几乎像静止。把专用呼吸动画挂到图标外层，同时改变透明度和缩放，确保操作状态可感知。
+ */
+@keyframes browser-use-operation-breathe {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.9);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.browser-use-operation-breathe {
+  transform-origin: center;
+  animation: browser-use-operation-breathe 900ms ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+/*
+ * Browser Use 执行期间发生 resize 时，直接降低 webview guest 的亮度，让提示不会只浮在复杂网页上。
+ * filter 不增加点击遮罩，地址栏也不在该节点内，因此自动操作与用户控制仍保持可用。
+ */
+.browser-use-viewport {
+  transition: filter 160ms ease-out;
+}
+
+.browser-use-viewport[data-browser-resize-dimmed="true"] {
+  filter: brightness(0.88);
+  will-change: filter;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-use-operation-breathe {
+    animation: none;
+    opacity: 1;
+    transform: none;
+    will-change: auto;
+  }
+
+  .browser-use-viewport {
+    transition: none;
+  }
+}
+
+@keyframes task-search-result-highlight {
+  0% {
+    background-color: color-mix(in oklab, var(--color-brand) 20%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 28%, transparent);
+  }
+
+  45% {
+    background-color: color-mix(in oklab, var(--color-brand) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 20%, transparent);
+  }
+
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+.task-search-result-highlight {
+  animation: task-search-result-highlight 1.2s ease-out both;
+}
+
+@keyframes fork-highlight-pulse {
+  0% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+  20% {
+    background-color: color-mix(in oklab, var(--color-brand) 24%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 32%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+[data-fork-highlight="true"] {
+  animation: fork-highlight-pulse 1.6s ease-out 1;
+  border-radius: 0.5rem;
+}
+
+/* Bug 原因：走马灯文字从两侧进出时只保留右侧渐隐，左边缘会出现硬切。 */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .task-title-marquee:hover .task-title-marquee-track {
+    will-change: transform;
+  }
+}
+
+/* 工作流图·行进边（docs/dynamic-workflow/presentation.md「Rails and arcs」）：控制流进入正在运行的站所走的
+ * 那条边**亮着、不动**——它说的是过去（控制流走了这条边），动作属于正在运行的灯（下面的 wf-beat）。
+ * 光是灯的颜色，在灯那一头最亮、朝控制流来的方向淡去，像灯照亮了自己来的路。之前是一条沿边滚动的
+ * 警示色虚线，读起来像「还在从上一站往这一站赶路」。
+ * 平轨道是一条 border，光叠在 ::after 上：1.5px、圆头，从远端的全透明到 80% 处的满色，右端越过轨道
+ * 末端 4px 好贴到光晕上。SVG 里的边（弧、分叉与汇合曲线、脊线的曲线）由 WorkflowMarchLight.tsx 画一条
+ * .wf-lit 路径，描边是沿路径首尾铺的渐变。全是静止的墨，reduced-motion 下无需改动。 */
+.wf-rail-march::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: -4px;
+  top: -1.25px;
+  height: 1.5px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, var(--color-warning) 80%);
+}
+.wf-lit {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+/* 流轨（docs/dynamic-workflow/presentation.md「Stream rails」）：站头行上的流轨把 border 变透明，线改由
+ * ::before 画，正中留出 22px 的缺口给三枚 chevron（WorkflowStreamChevrons.tsx）。线本身不动、不亮；
+ * 正在流的 chevron 沿流向依次亮起（wf-stream-flow，每枚相隔 0.15s）——这是边上唯一允许的动作，因为
+ * 它说的正是「东西此刻正从上一站往下一站走」。reduced-motion 下停在满色。 */
+.wf-rail-stream {
+  border-top-color: transparent;
+}
+.wf-rail-stream::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 1px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    var(--color-foreground-subtlest) calc(50% - 11px),
+    transparent calc(50% - 11px) calc(50% + 11px),
+    var(--color-foreground-subtlest) calc(50% + 11px)
+  );
+}
+@keyframes wf-stream-flow {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wf-stream-flow {
+    animation: wf-stream-flow 1.2s var(--wf-ease, ease-in-out) infinite;
+  }
+}
+
+/* 侧栏脊线（docs/dynamic-workflow/presentation.md「The spine」）：行进段是两截 1.5px 的竖条，按
+ * data-rail-position 选渐变——上一节的下半截从透明淡入到七成，运行那一节的上半截从七成涨到满、一直亮进
+ * 灯里，整节穿过的 full 是平的七成。脊线的灯与卡上的灯同一个类（wf-lamp-running），一起搏动。 */
+.wf-spine-march[data-rail-position="below"] {
+  background: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in oklab, var(--color-warning) 70%, transparent)
+  );
+}
+.wf-spine-march[data-rail-position="above"] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--color-warning) 70%, transparent),
+    var(--color-warning)
+  );
+}
+.wf-spine-march[data-rail-position="full"] {
+  background: color-mix(in oklab, var(--color-warning) 70%, transparent);
+}
+
+/* 工作流时间线·运动词汇（docs/dynamic-workflow/presentation.md「The pill」）：四个时长
+ * 一条曲线，卡片、确认窗与侧栏清单共用。到场 / 弹入 / 展开 / 换词只动 opacity 与 transform，
+ * 灯与墨迹只动颜色；从不动布局属性。reduced-motion 下全部归零，循环停在静止帧。 */
+.wf-motion {
+  --wf-t-fast: 120ms;
+  --wf-t-base: 160ms;
+  --wf-t-enter: 200ms;
+  --wf-t-ink: 320ms;
+  --wf-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  /* 正在运行的灯的心跳周期；脊线与卡共用。 */
+  --wf-beat: 1.6s;
+}
+.wf-pill {
+  box-shadow: inset 0 0 0 1px transparent;
+  transition:
+    background-color var(--wf-t-base) var(--wf-ease),
+    box-shadow var(--wf-t-base) var(--wf-ease),
+    transform var(--wf-t-fast) var(--wf-ease);
+}
+.wf-pill-avatar {
+  transition:
+    transform var(--wf-t-base) var(--wf-ease),
+    background-color var(--wf-t-base) var(--wf-ease);
+}
+.wf-pill-name {
+  transition: color var(--wf-t-base) var(--wf-ease);
+}
+.wf-pill-go {
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity var(--wf-t-base) var(--wf-ease),
+    transform var(--wf-t-base) var(--wf-ease),
+    color var(--wf-t-base) var(--wf-ease);
+}
+.wf-pill-open:hover,
+.wf-pill-open:focus-visible {
+  background-color: var(--color-surface-hover);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklab, var(--wf-avatar, var(--color-border-hover)) 35%, transparent);
+}
+/* 代理胶囊仅用底色反馈悬停，避免彩色描边抢占状态层级。 */
+.wf-agent-pill:hover {
+  box-shadow: none;
+}
+.wf-pill-open:hover .wf-pill-avatar,
+.wf-pill-open:focus-visible .wf-pill-avatar {
+  transform: scale(1.08);
+  background-color: color-mix(
+    in oklab,
+    var(--wf-avatar, var(--color-border-hover)) 30%,
+    transparent
+  );
+}
+.wf-pill-open:hover .wf-pill-name,
+.wf-pill-open:focus-visible .wf-pill-name {
+  color: var(--color-foreground);
+}
+.wf-pill-open:hover .wf-pill-go,
+.wf-pill-open:focus-visible .wf-pill-go {
+  opacity: 1;
+  transform: none;
+  color: var(--color-foreground-subtle);
+}
+/* 产物药丸的方形瓦片（追记「产物药丸」）：墨灰，悬停时抬到 hover 色、字形转前景色；不像头像那样
+ * 放大——形状说「什么」，不抢颜色说「谁」的戏。 */
+.wf-pill-tile {
+  transition:
+    background-color var(--wf-t-base) var(--wf-ease),
+    color var(--wf-t-base) var(--wf-ease);
+}
+.wf-pill-open:hover .wf-pill-tile,
+.wf-pill-open:focus-visible .wf-pill-tile {
+  background-color: var(--color-hover);
+  color: var(--color-foreground);
+}
+/* 尾槽里 ↗ 顶替状态标记：标记缩出、箭头缩入，同一格、同一拍。 */
+.wf-pill-open:hover .wf-mark,
+.wf-pill-open:focus-visible .wf-mark {
+  opacity: 0;
+  transform: scale(0.6);
+}
+.wf-pill-open:active {
+  transform: scale(0.985);
+}
+/* 「还有 n 个」那一行（追记「五枚药丸与一扇门」）：三张脸叠成一叠、各带一圈底色描边好分开，悬停时
+ * 扇开两格。它是一扇门不是状态，所以 ↗ 不等悬停就在（没有状态标记可让位，空尾槽读作「没东西」）。 */
+.wf-more-face {
+  border-radius: 35%;
+  box-shadow: 0 0 0 1.5px var(--color-background);
+  transition: margin-left var(--wf-t-base) var(--wf-ease);
+}
+.wf-more-deck > * + * {
+  margin-left: -5px;
+}
+.wf-more-row:hover .wf-more-deck > * + *,
+.wf-more-row:focus-visible .wf-more-deck > * + * {
+  margin-left: -2px;
+}
+.wf-pill-go-rest {
+  opacity: 1;
+  transform: none;
+}
+/* 迷你量条（追记「阶段名册」）的段宽随计数过渡，读作「又结算了几个」。 */
+.wf-meter-seg {
+  transition: flex-grow var(--wf-t-ink) var(--wf-ease);
+}
+/* 完成卡的产物瓦片（docs/dynamic-workflow/transcript-and-notifications.md「Artifact tiles」）：悬停时预览框的边
+ * 抬到 hover 色、说明行的 kind 瓦片与名字转前景、尾槽里 ↗ 顶替版本号——与药丸同一套语法，
+ * 只是「抬起」落在预览框上而不是整块底色上。
+ * 结构（WorkflowArtifactTile 文件头的 Bug 原因）：预览框是按钮的**兄弟**，按钮用 ::after 铺满整张瓦片
+ * 接住点击；所以框的悬停态从瓦片容器上用 :has() 读按钮的状态，焦点环也画在容器上。 */
+.wf-tile-hit::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 0.5rem;
+}
+.wf-tile:has(.wf-tile-hit:focus-visible) {
+  outline: 2px solid color-mix(in oklab, var(--color-ring) 40%, transparent);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+.wf-tile-frame {
+  transition:
+    border-color var(--wf-t-base) var(--wf-ease),
+    transform var(--wf-t-fast) var(--wf-ease);
+}
+.wf-tile:has(.wf-tile-open:hover) .wf-tile-frame,
+.wf-tile:has(.wf-tile-open:focus-visible) .wf-tile-frame {
+  border-color: var(--color-border-hover);
+}
+.wf-tile-open:hover .wf-pill-tile,
+.wf-tile-open:focus-visible .wf-pill-tile {
+  background-color: var(--color-hover);
+  color: var(--color-foreground);
+}
+.wf-tile-open:hover .wf-pill-go,
+.wf-tile-open:focus-visible .wf-pill-go {
+  opacity: 1;
+  transform: none;
+  color: var(--color-foreground-subtle);
+}
+.wf-tile-open:hover .wf-mark,
+.wf-tile-open:focus-visible .wf-mark {
+  opacity: 0;
+  transform: scale(0.6);
+}
+.wf-tile:has(.wf-tile-open:active) .wf-tile-frame {
+  transform: scale(0.99);
+}
+/* 产物索引的行（docs/dynamic-workflow/transcript-and-notifications.md「The index」）：交付物行之后的其余产物是一行行
+ * 文字，不是框。悬停 / 聚焦时整行填 surface-hover（像侧栏行），kind 图标转前景，尾槽里 ↗ 顶替版本号——
+ * 与药丸同一套语法，只是没有底色也没有描边：一行文字的抬起只需要一层填色。「还有 N 个」那一行是
+ * 一扇门，↗ 不等悬停就在（wf-pill-go-rest）。 */
+.wf-line {
+  transition: background-color var(--wf-t-base) var(--wf-ease);
+}
+.wf-line-icon {
+  transition: color var(--wf-t-base) var(--wf-ease);
+}
+.wf-line-open:hover,
+.wf-line-open:focus-visible {
+  background-color: var(--color-surface-hover);
+}
+.wf-line-open:hover .wf-line-icon,
+.wf-line-open:focus-visible .wf-line-icon {
+  color: var(--color-foreground);
+}
+.wf-line-open:hover .wf-pill-go,
+.wf-line-open:focus-visible .wf-pill-go {
+  opacity: 1;
+  transform: none;
+  color: var(--color-foreground-subtle);
+}
+.wf-line-open:hover .wf-mark,
+.wf-line-open:focus-visible .wf-mark {
+  opacity: 0;
+  transform: scale(0.6);
+}
+/* 预览区里的文档缩略：按 2× 排版再缩到一半——是内容的缩略，不是把界面字号调小。
+ * 盒子的宽**和高**都按倍数放大再缩回框内：只放宽不放高，缩后的盒子只盖住框的上半截，下半截空白。 */
+.wf-preview-doc {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 200%;
+  height: 200%;
+  transform: scale(0.5);
+  transform-origin: top left;
+  padding: 22px 26px;
+  overflow: hidden;
+  animation: wf-arrive var(--wf-t-ink, 320ms) var(--wf-ease, ease);
+}
+.wf-station {
+  transition: color var(--wf-t-base) var(--wf-ease);
+}
+.wf-lamp {
+  transition:
+    background-color var(--wf-t-ink) var(--wf-ease),
+    border-color var(--wf-t-ink) var(--wf-ease),
+    box-shadow var(--wf-t-base) var(--wf-ease);
+}
+/* 正在运行的灯（presentation.md「Lamps」）：常亮的 3px 光晕，加每 1.6s 一下心跳（wf-beat）——灯鼓到 1.12 倍
+ * 再落回，同时从光晕边缘放出一圈环，涨到灯外 8px 时淡尽。环是第二层 box-shadow，静止时透明；灯是页面上
+ * 唯一在走时钟的东西。reduced-motion 下只剩常亮的光晕。 */
+.wf-lamp-running {
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--color-warning) 20%, transparent),
+    0 0 0 3px transparent;
+}
+/* 留白（docs/dynamic-workflow/presentation.md「Holes on the timeline」）：等待中的虚线灯带 3px **常亮**的
+ * 警示色光晕——不搏动，那里没有东西在跑，run 在等主代理写代码。尾巴留白的残段向右淡出：脚本的结尾
+ * 还没写下。补全行草稿线上的邻站 40% 墨：它们只是上下文。 */
+.wf-lamp-hole-waiting {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-warning) 20%, transparent);
+}
+.wf-tail-stub {
+  -webkit-mask-image: linear-gradient(90deg, #000, transparent);
+  mask-image: linear-gradient(90deg, #000, transparent);
+}
+.wf-ghost {
+  opacity: 0.4;
+}
+/* 补全的框（docs/dynamic-workflow/presentation.md「Filled with phases」「The stroke」）：一根 1px、轨道同墨的线，
+ * 路径 pathLength = 1。静止时透明、虚线偏移 1；指针或键盘焦点落在头上（data-fill-on）时偏移 420ms 走到 0——
+ * 一笔从名字的右端画出、收在笔上；离开时整根线 160ms 淡出，淡完才把偏移、颜色与线宽拨回去（不倒着擦掉）。
+ * 新鲜的两秒是动画而不是过渡：框在那一帧刚挂载，已经是亮的，没有「之前」可过渡。 */
+.wf-fill-frame {
+  fill: none;
+  stroke: var(--color-workflow-trace);
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition:
+    opacity 160ms var(--wf-ease),
+    stroke-dashoffset 0s linear 160ms,
+    stroke 0s linear 160ms,
+    stroke-width 0s linear 160ms;
+}
+.wf-fill-frame[data-fill-on="true"] {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  transition:
+    stroke-dashoffset 420ms var(--wf-ease),
+    opacity 0s;
+}
+.wf-fill-frame-fresh {
+  stroke: var(--color-warning);
+  stroke-width: 1.5;
+  animation: wf-fill-stroke 420ms var(--wf-ease);
+}
+@keyframes wf-fill-stroke {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.wf-fill-head {
+  transition: color var(--wf-t-base) var(--wf-ease);
+}
+.wf-station-open:hover .wf-lamp[data-lamp="pending"] {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-foreground) 10%, transparent);
+}
+.wf-station-open:hover .wf-lamp[data-lamp="done"] {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-success) 18%, transparent);
+}
+.wf-station-open:hover .wf-lamp[data-lamp="failed"] {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-destructive) 18%, transparent);
+}
+.wf-ink {
+  transition:
+    stroke var(--wf-t-ink) var(--wf-ease),
+    fill var(--wf-t-ink) var(--wf-ease),
+    border-color var(--wf-t-ink) var(--wf-ease);
+}
+/* 入场动画不带 fill：只声明 from 帧，播完即交还给悬停过渡（标记让位、按下缩放）。 */
+.wf-arrive {
+  animation: wf-arrive var(--wf-t-enter) var(--wf-ease);
+}
+.wf-mark {
+  transform-origin: center;
+  animation: wf-mark 180ms var(--wf-ease);
+  transition:
+    opacity var(--wf-t-base) var(--wf-ease),
+    transform var(--wf-t-base) var(--wf-ease);
+}
+.wf-unfold {
+  animation: wf-unfold var(--wf-t-enter) var(--wf-ease);
+}
+.wf-swap {
+  display: inline-block;
+  animation: wf-swap var(--wf-t-enter) var(--wf-ease);
+}
+.wf-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: wf-draw 420ms var(--wf-ease) forwards;
+}
+.wf-caret {
+  animation: wf-caret 1s step-end infinite;
+}
+/* 草稿的笔（追记「书写效果」）：轨道段从左伸出、灯落地，然后名字逐字写出。 */
+.wf-rail-grow {
+  transform-origin: left center;
+  animation: wf-rail-grow var(--wf-t-base) var(--wf-ease);
+}
+.wf-land {
+  animation: wf-land var(--wf-t-enter) var(--wf-ease);
+}
+/* 补全的生长（docs/dynamic-workflow/presentation.md「Holes on the timeline」的「Growth」）：插入列右侧的站
+ * 从 −插入宽度（`--wf-slide`）滑到布局位置，320ms；播完即是布局位置，无需再提交。 */
+.wf-slide {
+  animation: wf-slide 320ms var(--wf-ease);
+}
+/* 轮尾摘要（追记「轮尾摘要」）：展开 / 收起时外框高度在两个值之间过渡；展开时药丸挂载、依次
+ * 落地（wf-arrive + 30 ms 错位），收起时只收高度。 */
+.wf-digest-plot {
+  transition: height var(--wf-t-ink) var(--wf-ease);
+}
+/* 边檐（docs/dynamic-workflow/presentation.md「Overflow: the ledge」）：时间线自由滚动，原生滚动条隐藏；
+ * 折到檐上的站在内容里淡出（160 ms 后 visibility 才切，淡出期间不可点也不可聚焦）；檐上的灯悬停
+ * 放大 1.25；底部 2px 滚动条静止时隐形，指针在时间线上或正在滚 / 拖时露出，悬停轨道加粗到 4px。 */
+.wf-scroller {
+  scrollbar-width: none;
+}
+.wf-scroller::-webkit-scrollbar {
+  display: none;
+}
+.wf-foldable {
+  transition:
+    opacity var(--wf-t-base) var(--wf-ease),
+    visibility 0s linear 0s;
+}
+.wf-folded {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--wf-t-base) var(--wf-ease),
+    visibility 0s linear var(--wf-t-base);
+}
+.wf-ledge-lamp {
+  transition: transform var(--wf-t-base) var(--wf-ease);
+}
+.wf-ledge-lamp:hover,
+.wf-ledge-lamp:focus-visible {
+  transform: scale(1.25);
+}
+.wf-sb {
+  opacity: 0;
+  transition:
+    opacity var(--wf-t-base) var(--wf-ease),
+    height var(--wf-t-fast) var(--wf-ease);
+}
+.wf-timeline:hover .wf-sb,
+.wf-sb[data-scrolling="true"],
+.wf-sb[data-dragging="true"] {
+  opacity: 1;
+}
+.wf-sb:hover,
+.wf-sb[data-dragging="true"] {
+  height: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wf-lamp-running {
+    animation: wf-beat var(--wf-beat, 1.6s) var(--wf-ease, ease-in-out) infinite;
+  }
+}
+/* 工作区 transcript（docs/dynamic-workflow/presentation.md「The pill」视觉修订）：
+ * 条目依次到场（wf-arrive + 每张错 24 ms，封顶 360 ms）；章头的横线从左长出；命令输出的尾巴
+ * 与展开面板从上方落下；落点那个条目到位后底色亮一下再退回（一次，不是常驻的焦点带）；
+ * 运行中的动词扫光；状态词换值时旧词退场新词进场（wf-swap）。全部只动 opacity / transform /
+ * background-color；reduced-motion 下到场、落点与扫光都归零。 */
+.wf-ws-entry {
+  transition: background-color var(--wf-t-base) var(--wf-ease);
+}
+.wf-ws-landed {
+  animation: wf-ws-land 1.4s var(--wf-ease) 1;
+}
+/* 详情页的落点（追记「五枚药丸与一扇门」）：节头到位后底色持 400 ms 再用 800 ms 退回，一次。 */
+.wf-landed {
+  animation: wf-land 1.2s var(--wf-ease) 1;
+}
+@keyframes wf-land {
+  0%,
+  33% {
+    background-color: var(--color-surface-hover);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-landed {
+    animation: none;
+  }
+}
+.wf-ws-body {
+  animation: wf-unfold var(--wf-t-enter) var(--wf-ease);
+}
+.wf-ws-peek {
+  animation: wf-unfold var(--wf-t-enter) var(--wf-ease);
+  -webkit-mask-image:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.35), #000 40%),
+    linear-gradient(90deg, #000 82%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.35), #000 40%),
+    linear-gradient(90deg, #000 82%, transparent);
+  mask-composite: intersect;
+}
+.wf-ws-rule {
+  transform-origin: left center;
+  animation: wf-rail-grow var(--wf-t-ink) var(--wf-ease);
+}
+.wf-ws-shine {
+  color: transparent;
+  background: linear-gradient(
+    90deg,
+    var(--color-foreground-subtle) 0%,
+    var(--color-foreground) 40%,
+    var(--color-foreground-subtle) 80%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: wf-ws-shine 2.4s linear infinite;
+}
+@keyframes wf-ws-land {
+  0% {
+    background-color: transparent;
+  }
+  20% {
+    background-color: var(--color-surface-hover);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+@keyframes wf-ws-shine {
+  to {
+    background-position: 200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-ws-landed,
+  .wf-ws-body,
+  .wf-ws-peek,
+  .wf-ws-rule {
+    animation: none;
+  }
+  .wf-ws-shine {
+    animation: none;
+    color: var(--color-foreground-subtle);
+    background: none;
+  }
+}
+/* 瓦片脸：身份色不随表情改变，动作只作用于眼睛，机身始终静止。 */
+.wf-face {
+  min-width: 20px;
+  min-height: 20px;
+  flex-shrink: 0;
+  --wf-face-body: #54b9a6;
+  --wf-face-eye: #ffffff;
+  --wf-face-x: 0px;
+  --wf-face-y: 0px;
+}
+.wf-face-eyes {
+  transform: translate(var(--wf-face-x), var(--wf-face-y));
+  transition: transform 360ms ease-in-out;
+}
+.wf-face-lids {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.wf-face [data-eye-expression] {
+  display: none;
+}
+.wf-face[data-expression="dots"] [data-eye-expression="dots"],
+.wf-face[data-expression="pill"] [data-eye-expression="pill"] {
+  display: inline;
+}
+.wf-face[data-expression="happy"] [data-eye-expression="happy"] {
+  display: inline;
+}
+.wf-face[data-expression="sleepy"] [data-eye-expression="sleepy"] {
+  display: inline;
+}
+.wf-face[data-expression="focused"] [data-eye-expression="focused"] {
+  display: inline;
+}
+.wf-face[data-expression="sad"] [data-eye-expression="sad"] {
+  display: inline;
+}
+.wf-face[data-expression="confused"] [data-eye-expression="confused"] {
+  display: inline;
+}
+
+.wf-face[data-motion="blink"] .wf-face-lids {
+  animation: wf-face-blink var(--wf-face-blink-time, 230ms) ease-in-out var(--wf-face-blinks, 2);
+}
+.wf-face[data-motion="morph"] .wf-face-lids {
+  animation: wf-face-morph 180ms ease-in-out;
+}
+.wf-face[data-motion="hop"] .wf-face-bounce {
+  animation: wf-face-hop 240ms ease-in-out var(--wf-face-hops, 2);
+}
+.wf-face-closed {
+  opacity: 0;
+}
+.wf-face[data-motion="blink"] .wf-face-closed {
+  animation: wf-face-closed-blink var(--wf-face-blink-time, 230ms) ease-in-out
+    var(--wf-face-blinks, 2);
+}
+.wf-face[data-motion="morph"] .wf-face-closed {
+  animation: wf-face-closed-morph 180ms ease-in-out;
+}
+@keyframes wf-face-blink {
+  0%,
+  70%,
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  35% {
+    transform: scaleY(0.333333);
+    opacity: 0;
+  }
+}
+@keyframes wf-face-closed-blink {
+  0%,
+  70%,
+  100% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+@keyframes wf-face-morph {
+  0%,
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  40%,
+  50% {
+    transform: scaleY(0.333333);
+    opacity: 0;
+  }
+}
+@keyframes wf-face-closed-morph {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  40%,
+  50% {
+    opacity: 1;
+  }
+}
+.wf-face[data-motion="float"] .wf-face-bounce {
+  animation: wf-face-float 600ms ease-in-out var(--wf-face-floats, 1);
+}
+.wf-face[data-motion="shake"] .wf-face-bounce {
+  animation: wf-face-shake 90ms linear var(--wf-face-shakes, 3);
+}
+@keyframes wf-face-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-0.5px);
+  }
+  70% {
+    transform: translateY(0.5px);
+  }
+}
+@keyframes wf-face-shake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(-0.9px, -0.35px);
+  }
+  75% {
+    transform: translate(0.9px, 0.35px);
+  }
+}
+.wf-face[data-motion="dots-wave"] [data-eye-expression="dots"] circle {
+  animation: wf-face-dot-float 500ms ease-in-out both;
+}
+.wf-face[data-motion="dots-wave"] [data-eye-expression="dots"] circle:nth-child(2) {
+  animation-delay: 200ms;
+}
+.wf-face[data-motion="dots-wave"] [data-eye-expression="dots"] circle:nth-child(3) {
+  animation-delay: 400ms;
+}
+@keyframes wf-face-dot-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+@keyframes wf-face-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  35% {
+    transform: translateY(-1px);
+  }
+  70% {
+    transform: translateY(0.7px);
+  }
+}
+@keyframes wf-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes wf-mark {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes wf-unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+@keyframes wf-swap {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@keyframes wf-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes wf-caret {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes wf-rail-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes wf-land {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes wf-slide {
+  from {
+    transform: translateX(var(--wf-slide, 0px));
+  }
+}
+@keyframes wf-beat {
+  0% {
+    transform: scale(1);
+    box-shadow:
+      0 0 0 3px color-mix(in oklab, var(--color-warning) 20%, transparent),
+      0 0 0 3px color-mix(in oklab, var(--color-warning) 35%, transparent);
+  }
+  12% {
+    transform: scale(1.12);
+  }
+  40% {
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    box-shadow:
+      0 0 0 3px color-mix(in oklab, var(--color-warning) 20%, transparent),
+      0 0 0 8px color-mix(in oklab, var(--color-warning) 0%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-arrive,
+  .wf-mark,
+  .wf-unfold,
+  .wf-swap,
+  .wf-draw,
+  .wf-caret,
+  .wf-rail-grow,
+  .wf-land,
+  .wf-slide,
+  .wf-fill-frame-fresh {
+    animation: none;
+  }
+  .wf-draw {
+    stroke-dashoffset: 0;
+  }
+  .wf-pill,
+  .wf-pill-avatar,
+  .wf-pill-tile,
+  .wf-pill-name,
+  .wf-pill-go,
+  .wf-mark,
+  .wf-station,
+  .wf-lamp,
+  .wf-ink,
+  .wf-tile-frame,
+  .wf-line,
+  .wf-line-icon,
+  .wf-meter-seg,
+  .wf-digest-plot,
+  .wf-foldable,
+  .wf-folded,
+  .wf-ledge-lamp,
+  .wf-fill-frame,
+  .wf-fill-head,
+  .wf-sb {
+    transition: none;
+  }
+  /* 框的亮态选择器更具体，得单独关掉：reduced-motion 下框整根出现、整根消失，不画笔。 */
+  .wf-fill-frame[data-fill-on="true"] {
+    transition: none;
+  }
+  .wf-preview-doc {
+    animation: none;
+  }
+  /* 瓦片脸：动作归零、不跟随指针；表情本身仍按状态显示——它是信息不是装饰。 */
+  .wf-face [data-eye-expression="dots"] circle,
+  .wf-face-body,
+  .wf-face-lids,
+  .wf-face-closed,
+  .wf-face-eyes,
+  .wf-face-bounce {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Mention 图标不进入 TextNode DOM，避免首部 img/svg 截断 Lexical 原生选区映射。 */
+.prompt-mention::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  background: var(--mention-icon-color, transparent) var(--mention-image, none) center / contain
+    no-repeat;
+  mask: var(--mention-mask, none) center / contain no-repeat;
+}
+
+.prompt-mention[data-mention-category="plugins"]::before {
+  border-radius: var(--radius-sm);
+}
+
+/* 文件视图保留任务面板用于位移动效，延伸横线必须随原面板一起隐藏。 */
+[data-workspace-shell]:has([data-project-sidebar-panel="navigation"][aria-hidden="true"])
+  [data-sidebar-divider-extension] {
+  display: none;
+}
+
+/* ── 登录 / 引导 Hero 的栖息鸟与羽迹点缀（第 2 批） ───────────────── */
+.nibi-hero-creature {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.nibi-hero-perched {
+  position: absolute;
+  left: clamp(8px, 6vw, 96px);
+  bottom: clamp(10px, 3vh, 44px);
+  width: clamp(150px, 18vw, 260px);
+  height: auto;
+  opacity: 0.96;
+  filter: drop-shadow(0 18px 30px rgba(20, 45, 82, 0.18));
+  transform-origin: 50% 88%;
+  animation: nibi-hero-breathe 6.4s cubic-bezier(0.42, 0, 0.26, 1) infinite;
+  will-change: transform;
+}
+.nibi-hero-creature--dark .nibi-hero-perched {
+  opacity: 0.92;
+  filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.6))
+    drop-shadow(0 0 26px rgba(232, 196, 145, 0.16));
+}
+.theme-nibi-obsidian .nibi-hero-creature--dark .nibi-hero-perched {
+  filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.64))
+    drop-shadow(0 0 26px rgba(94, 194, 182, 0.14));
+}
+.nibi-hero-feather {
+  position: absolute;
+  width: clamp(20px, 2.6vw, 40px);
+  height: auto;
+  opacity: 0.7;
+  animation: nibi-hero-feather-drift 9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+.nibi-hero-feather--orange {
+  right: 12%;
+  top: 18%;
+  animation-delay: -2.4s;
+}
+.nibi-hero-feather--purple {
+  right: 24%;
+  top: 34%;
+  width: clamp(18px, 2.2vw, 34px);
+  animation-delay: -5.1s;
+}
+.nibi-hero-feather--sage {
+  left: 28%;
+  top: 12%;
+  animation-delay: -7.2s;
+}
+
+@keyframes nibi-hero-breathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-0.4deg) scale(1);
+  }
+  45% {
+    transform: translate3d(2px, -6px, 0) rotate(0.5deg) scale(1.012);
+  }
+  70% {
+    transform: translate3d(-1px, -2px, 0) rotate(-0.1deg) scale(1.002);
+  }
+}
+
+@keyframes nibi-hero-feather-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 0.45;
+  }
+  35% {
+    transform: translate3d(8px, -14px, 0) rotate(10deg);
+    opacity: 0.78;
+  }
+  70% {
+    transform: translate3d(-6px, 8px, 0) rotate(-8deg);
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-hero-perched,
+  .nibi-hero-feather {
+    animation: none !important;
+    will-change: auto;
+  }
+}
+
+@media (max-width: 860px) {
+  .nibi-hero-creature {
+    display: none;
+  }
+}
+
+/* Composer 切模型掠光：纸墨工坊金箔琥珀丝绸扫光；深浅主题各自调校透明度与叠加混合。 */
+.composer-model-sweep {
+  position: absolute;
+  z-index: 6;
+  inset: 1px;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 34%,
+    color-mix(in oklab, #e08a3e 22%, transparent) 44%,
+    color-mix(in oklab, #f5c378 38%, transparent) 50%,
+    color-mix(in oklab, #4a79b8 16%, transparent) 56%,
+    transparent 66%,
+    transparent 100%
+  );
+  background-size: 260% 100%;
+  pointer-events: none;
+  animation: composer-model-sweep 1100ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.theme-nibi-mist .composer-model-sweep {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 34%,
+    color-mix(in oklab, #4a799c 18%, transparent) 44%,
+    color-mix(in oklab, #5ec2b6 30%, transparent) 50%,
+    color-mix(in oklab, #266161 18%, transparent) 56%,
+    transparent 66%,
+    transparent 100%
+  );
+  background-size: 260% 100%;
+}
+
+:is(.dark, .theme-nibi-dark) .composer-model-sweep {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 32%,
+    rgba(232, 196, 145, 0.12) 44%,
+    rgba(246, 214, 162, 0.28) 50%,
+    rgba(207, 152, 92, 0.14) 56%,
+    transparent 68%,
+    transparent 100%
+  );
+  background-size: 260% 100%;
+  mix-blend-mode: screen;
+}
+
+.theme-nibi-obsidian .composer-model-sweep {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 32%,
+    rgba(122, 184, 223, 0.12) 44%,
+    rgba(94, 194, 182, 0.26) 50%,
+    rgba(142, 219, 209, 0.14) 56%,
+    transparent 68%,
+    transparent 100%
+  );
+  background-size: 260% 100%;
+  mix-blend-mode: screen;
+}
+
+@keyframes composer-model-sweep {
+  from {
+    opacity: 0;
+    background-position: 145% 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    background-position: -145% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-model-sweep {
+    display: none;
+  }
+}
+
+/* 左下角统一头像：透明鸟头直显，无框无底，随主题切换。 */
+.nibi-footer-avatar {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+}
+.nibi-footer-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.nibi-footer-avatar-dark {
+  display: none;
+}
+:is(.dark, .theme-nibi-dark, .theme-nibi-obsidian) .nibi-footer-avatar-light {
+  display: none;
+}
+:is(.dark, .theme-nibi-dark, .theme-nibi-obsidian) .nibi-footer-avatar-dark {
+  display: block;
+}
+
+/* 界面动效关闭时，CSS 驱动的扫光与新建会话循环必须一起停。 */
+html[data-nibi-motion="off"] .composer-model-sweep {
+  display: none !important;
+}
+html[data-nibi-motion="off"] .nibi-new-conversation-loop {
+  animation: none !important;
+  background-position: 0 0;
+}
+
+html[data-nibi-motion="off"] .animated-gradient-text,
+html[data-nibi-motion="off"] .cua-group-gradient-text,
+html[data-nibi-motion="off"] .composer-thinking-sheen,
+html[data-nibi-motion="off"] .composer-thinking-wisp,
+html[data-nibi-motion="off"] .composer-thinking-leaf,
+html[data-nibi-motion="off"] .nibi-empty-state-bird,
+html[data-nibi-motion="off"] .nibi-hero-perched,
+html[data-nibi-motion="off"] .nibi-hero-feather {
+  animation: none !important;
+}
+html[data-nibi-motion="off"] .composer-thinking-leaf.is-active {
+  opacity: 0.7;
+  transform: translate3d(0, 0, 0) rotate(var(--leaf-rotate)) scale(var(--leaf-scale));
+}
+
+/* 运行中状态点：8px 品牌色圆点 + 柔和呼吸光晕；不承载文字/头像。 */
+.running-status-dot {
+  position: relative;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+  border-radius: 999px;
+  background: var(--color-brand);
+  animation: running-status-breathe 1.8s ease-in-out infinite;
+}
+.running-status-dot::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--color-brand) 24%, transparent);
+  opacity: 0.45;
+  animation: running-status-halo 1.8s ease-in-out infinite;
+}
+.running-status-dot--row {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+}
+.running-status-dot--row::after {
+  inset: -3.5px;
+}
+@keyframes running-status-breathe {
+  0%,
+  100% {
+    transform: scale(0.82);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+@keyframes running-status-halo {
+  0%,
+  100% {
+    transform: scale(0.7);
+    opacity: 0.18;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.42;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .running-status-dot,
+  .running-status-dot::after {
+    animation: none !important;
+  }
+}
+html[data-nibi-motion="off"] .running-status-dot,
+html[data-nibi-motion="off"] .running-status-dot::after {
+  animation: none !important;
+}
+
+/* ── 羽汐掠墨：消息流运行态「五瓣斜锋羽阵 + 灵羽暖晕 + 人文衬线流光」工作指示器 ─── */
+.nibi-working-indicator {
+  --nibi-working-indigo: #3a5066;
+  --_nibi-tempo: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 22px;
+  padding-block: 2px;
+}
+
+:is(.dark, .theme-nibi-dark) .nibi-working-indicator {
+  --nibi-working-indigo: #8ba1b7;
+}
+
+.theme-nibi-mist .nibi-working-indicator {
+  --nibi-working-indigo: #526d7a;
+}
+
+.theme-nibi-obsidian .nibi-working-indicator {
+  --nibi-working-indigo: #8ca4be;
+}
+
+.nibi-working-indicator[data-working-phase="starting"] {
+  --_nibi-tempo: 0.92;
+}
+.nibi-working-indicator[data-working-phase="thinking"] {
+  --_nibi-tempo: 1.08;
+}
+.nibi-working-indicator[data-working-phase="tooling"] {
+  --_nibi-tempo: 0.84;
+}
+.nibi-working-indicator[data-working-phase="generating"] {
+  --_nibi-tempo: 1;
+}
+
+.nibi-working-indicator--compact {
+  gap: 6px;
+  min-height: 18px;
+  padding-block: 0;
+}
+
+.nibi-working-indicator--compact .nibi-working-emblem {
+  width: 22px;
+  height: 18px;
+  flex: 0 0 22px;
+  transform: scale(0.84);
+  transform-origin: center;
+}
+
+.nibi-working-emblem {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 22px;
+  flex: 0 0 28px;
+  isolation: isolate;
+}
+
+.nibi-working-glow {
+  position: absolute;
+  inset: -2px -3px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    ellipse 72% 68% at 50% 54%,
+    color-mix(in oklab, var(--color-brand) 22%, transparent) 0%,
+    transparent 74%
+  );
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.nibi-working-lattice {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 20px;
+  gap: 2.2px;
+  overflow: visible;
+}
+
+.nibi-working-vane {
+  display: block;
+  width: 3.2px;
+  border-radius: 2px;
+  clip-path: polygon(50% 0%, 100% 34%, 72% 100%, 28% 100%, 0% 34%);
+  transform-origin: center 75%;
+  transform: translate3d(0, var(--_y, 0px), 0) rotate(var(--_tilt, 0deg));
+  opacity: 0.88;
+  will-change: transform, opacity;
+}
+
+.nibi-working-vane--1 {
+  height: 10px;
+  --_tilt: -11deg;
+  --_y: 2px;
+  background: var(--nibi-working-indigo);
+}
+
+.nibi-working-vane--2 {
+  height: 14px;
+  --_tilt: -5deg;
+  --_y: 0.5px;
+  background: color-mix(in oklab, var(--color-primary) 58%, var(--nibi-working-indigo));
+}
+
+.nibi-working-vane--3 {
+  height: 17px;
+  --_tilt: 0deg;
+  --_y: -0.5px;
+  background: var(--color-primary);
+}
+
+.nibi-working-vane--4 {
+  height: 14px;
+  --_tilt: 5deg;
+  --_y: 0.5px;
+  background: color-mix(in oklab, var(--color-brand) 68%, var(--color-primary));
+}
+
+.nibi-working-vane--5 {
+  height: 10px;
+  --_tilt: 11deg;
+  --_y: 2px;
+  background: var(--nibi-working-indigo);
+}
+
+.nibi-working-label {
+  display: inline-block;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  line-height: 1.35;
+  background-image: linear-gradient(
+    102deg,
+    var(--color-foreground-subtle) 0%,
+    var(--color-foreground-subtle) 35%,
+    var(--color-primary) 48%,
+    var(--color-foreground) 54%,
+    var(--color-foreground-subtle) 68%,
+    var(--color-foreground-subtle) 100%
+  );
+  background-size: 260% 100%;
+  background-position: 100% 0;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  will-change: background-position;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nibi-working-glow {
+    animation: nibi-working-glow-breathe calc(2.6s * var(--_nibi-tempo, 1)) ease-in-out infinite;
+  }
+  .nibi-working-vane {
+    animation: nibi-working-vane-tide calc(1.75s * var(--_nibi-tempo, 1))
+      cubic-bezier(0.45, 0.05, 0.35, 0.95) infinite;
+  }
+  [data-working-phase="starting"] .nibi-working-vane--1 { animation-delay: 0ms; }
+  [data-working-phase="starting"] .nibi-working-vane--2 { animation-delay: 90ms; }
+  [data-working-phase="starting"] .nibi-working-vane--3 { animation-delay: 180ms; }
+  [data-working-phase="starting"] .nibi-working-vane--4 { animation-delay: 90ms; }
+  [data-working-phase="starting"] .nibi-working-vane--5 { animation-delay: 0ms; }
+
+  [data-working-phase="thinking"] .nibi-working-vane--3 { animation-delay: 0ms; }
+  [data-working-phase="thinking"] .nibi-working-vane--2,
+  [data-working-phase="thinking"] .nibi-working-vane--4 { animation-delay: 150ms; }
+  [data-working-phase="thinking"] .nibi-working-vane--1,
+  [data-working-phase="thinking"] .nibi-working-vane--5 { animation-delay: 300ms; }
+
+  [data-working-phase="tooling"] .nibi-working-vane--1 { animation-delay: 0ms; }
+  [data-working-phase="tooling"] .nibi-working-vane--2 { animation-delay: 110ms; }
+  [data-working-phase="tooling"] .nibi-working-vane--3 { animation-delay: 220ms; }
+  [data-working-phase="tooling"] .nibi-working-vane--4 { animation-delay: 330ms; }
+  [data-working-phase="tooling"] .nibi-working-vane--5 { animation-delay: 440ms; }
+
+  [data-working-phase="generating"] .nibi-working-vane--1 { animation-delay: 0ms; }
+  [data-working-phase="generating"] .nibi-working-vane--2 { animation-delay: 135ms; }
+  [data-working-phase="generating"] .nibi-working-vane--3 { animation-delay: 270ms; }
+  [data-working-phase="generating"] .nibi-working-vane--4 { animation-delay: 405ms; }
+  [data-working-phase="generating"] .nibi-working-vane--5 { animation-delay: 540ms; }
+
+  .nibi-working-label {
+    animation: nibi-working-label-glint calc(2.7s * var(--_nibi-tempo, 1))
+      cubic-bezier(0.36, 0.08, 0.24, 1) infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-working-glow {
+    animation: none;
+    opacity: 0.45;
+  }
+  .nibi-working-vane {
+    animation: nibi-working-vane-tide 6.4s ease-in-out infinite;
+  }
+  .nibi-working-vane--2 { animation-delay: 280ms; }
+  .nibi-working-vane--3 { animation-delay: 560ms; }
+  .nibi-working-vane--4 { animation-delay: 840ms; }
+  .nibi-working-vane--5 { animation-delay: 1120ms; }
+  .nibi-working-label {
+    animation: nibi-working-label-glint 7.5s linear infinite;
+  }
+}
+
+html[data-nibi-motion="off"] .nibi-working-glow,
+html[data-nibi-motion="off"] .nibi-working-vane,
+html[data-nibi-motion="off"] .nibi-working-label {
+  animation: none !important;
+  will-change: auto;
+}
+
+html[data-nibi-motion="off"] .nibi-hero-perched,
+html[data-nibi-motion="off"] .nibi-hero-feather,
+html[data-nibi-motion="off"] .browser-use-operation-breathe,
+html[data-nibi-motion="off"] .tool-call-progress-indeterminate,
+html[data-nibi-motion="off"] .markdown-image-loading-shimmer,
+html[data-nibi-motion="off"] [data-nibi-stream-animate="true"],
+html[data-nibi-motion="off"] [data-nibi-stream-marker-animate="true"]::marker,
+html[data-nibi-motion="off"] [data-nibi-tool-stream-animate="true"],
+html[data-nibi-motion="off"] [data-nibi-chat-loading-animate="true"] {
+  animation: none !important;
+  will-change: auto;
+}
+
+html[data-nibi-motion="off"] .nibi-working-label {
+  background: none;
+  background-clip: border-box;
+  -webkit-background-clip: border-box;
+  color: var(--color-foreground-subtle);
+  -webkit-text-fill-color: var(--color-foreground-subtle);
+}
+
+@media (forced-colors: active) {
+  .nibi-working-vane {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .nibi-working-glow {
+    display: none;
+  }
+  .nibi-working-label {
+    background: none;
+    background-clip: border-box;
+    -webkit-background-clip: border-box;
+    color: CanvasText;
+    -webkit-text-fill-color: CanvasText;
+  }
+}
+
+@keyframes nibi-working-glow-breathe {
+  0%,
+  100% {
+    transform: scale(0.84);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.95;
+  }
+}
+
+@keyframes nibi-working-vane-tide {
+  0%,
+  100% {
+    transform: translate3d(0, calc(var(--_y, 0px) + 1.2px), 0) rotate(var(--_tilt, 0deg))
+      scaleY(0.76);
+    opacity: 0.36;
+  }
+  45% {
+    transform: translate3d(0, calc(var(--_y, 0px) - 1.8px), 0)
+      rotate(calc(var(--_tilt, 0deg) * 0.65)) scaleY(1.1);
+    opacity: 1;
+  }
+}
+
+@keyframes nibi-working-label-glint {
+  0% {
+    background-position: 110% 0;
+  }
+  58%,
+  100% {
+    background-position: -55% 0;
+  }
+}
+
+/* ── 纸墨工坊 · 立体器物材质、输入舱与编辑级排版 ─────────────────── */
+.nibi-atelier-panel {
+  isolation: isolate;
+  box-shadow: var(--nibi-shadow-panel);
+  background-image: var(--nibi-paper-wash);
+}
+
+.nibi-sheet-top-feather {
+  background: linear-gradient(
+    to bottom,
+    var(--color-background) 28%,
+    color-mix(in oklab, var(--color-background) 80%, transparent) 66%,
+    transparent 100%
+  );
+}
+
+.nibi-atelier-composer {
+  box-shadow: var(--nibi-shadow-composer);
+  transition:
+    border-color 180ms ease-out,
+    background-color 180ms ease-out,
+    box-shadow 220ms ease-out;
+}
+
+.nibi-atelier-composer:focus-within {
+  box-shadow: var(--nibi-shadow-composer-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-atelier-composer {
+    transition:
+      border-color 180ms ease-out,
+      background-color 180ms ease-out;
+  }
+}
+
+.nibi-new-task-hero {
+  background-color: var(--color-card);
+  border-color: color-mix(in oklab, var(--color-foreground) 11%, transparent);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--color-foreground) 5%, transparent),
+    0 4px 10px -6px color-mix(in oklab, var(--color-foreground) 9%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--color-card) 94%, transparent);
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    box-shadow 180ms ease-out,
+    transform 120ms ease-out;
+}
+
+.nibi-new-task-hero:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 34%, var(--color-border));
+  box-shadow:
+    0 2px 5px color-mix(in oklab, var(--color-foreground) 7%, transparent),
+    0 6px 14px -6px color-mix(in oklab, var(--color-primary) 16%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--color-card) 98%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-new-task-hero {
+    transition:
+      background-color 150ms ease-out,
+      border-color 150ms ease-out;
+  }
+}
+
+.nibi-bento-tile {
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--color-card) 70%, transparent);
+  transition:
+    background-color 160ms ease-out,
+    border-color 160ms ease-out,
+    box-shadow 180ms ease-out,
+    transform 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-bento-tile {
+    transition:
+      background-color 160ms ease-out,
+      border-color 160ms ease-out;
+  }
+}
+
+[data-v4-draft-greeting="true"] {
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+[data-streamdown="heading-1"] {
+  font-family: var(--font-display);
+  font-size: calc(var(--ui-font-size) + 8px);
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+[data-streamdown="heading-2"] {
+  font-family: var(--font-display);
+  font-size: calc(var(--ui-font-size) + 5px);
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--color-border) 72%, transparent);
+}
+
+[data-streamdown="heading-3"] {
+  font-family: var(--font-display);
+  font-size: calc(var(--ui-font-size) + 2px);
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+[data-streamdown="heading-4"] {
+  font-family: var(--font-display);
+  font-size: calc(var(--ui-font-size) + 1px);
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+
+:is([data-streamdown="blockquote"], [data-markdown-blockquote]) {
+  font-family: var(--font-display);
+  font-weight: 450;
+  line-height: 1.72;
+  text-wrap: pretty;
+  color: var(--color-foreground-subtle);
+  border-top-width: 0;
+  border-right-width: 0;
+  border-bottom-width: 0;
+  border-left: 2.5px solid color-mix(in oklab, var(--color-primary) 52%, transparent);
+  background: color-mix(in oklab, var(--nibi-user-inset) 60%, transparent);
+  padding: 0.6rem 0.95rem;
+  border-radius: 0 0.65rem 0.65rem 0;
+}
+
+[data-streamdown="table"] thead th {
+  background-color: var(--color-surface);
+  font-family: var(--font-display);
+  font-size: var(--text-ui-caption);
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+  color: var(--color-foreground-subtle);
+}
+
+[data-streamdown="table"] caption {
+  font-family: var(--font-display);
+  font-size: var(--text-ui-caption);
+  line-height: 1.45;
+  color: var(--color-foreground-subtle);
+  caption-side: bottom;
+  padding-top: 0.5rem;
+}
+
+[data-streamdown="table"] tbody tr:hover td {
+  background-color: var(--color-hover);
+}
+
+[data-streamdown] hr {
+  border-color: var(--color-border);
+  margin-block: 1.25rem;
+}
+
+/* 主题切换时的 View Transition 交叉淡入 */
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 220ms;
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+html[data-nibi-motion="off"] [data-motion-transition],
+html[data-nibi-motion="off"] .nibi-atelier-composer,
+html[data-nibi-motion="off"] .nibi-status-capsule,
+html[data-nibi-motion="off"] .nibi-capsule-rail > [data-status-capsule]::before {
+  transition: none !important;
+}
+
+html[data-nibi-motion="off"] .nibi-draft-prompt-waterfall {
+  animation: none !important;
+}
+
+/* ── 纸墨工坊 · 共轨灵动胶囊舱与纯净详情浮层 ─────────────────────────────── */
+.nibi-capsule-rail {
+  background: color-mix(in oklab, var(--color-surface) 64%, var(--color-card));
+  border-color: color-mix(in oklab, var(--color-border-hover) 68%, var(--color-input-border));
+  box-shadow: var(--shadow-composer-soft);
+}
+
+.nibi-status-capsule {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nibi-status-capsule:hover {
+  background: color-mix(in oklab, var(--color-hover) 75%, transparent);
+}
+
+/* 多胶囊共轨时仅在真实相邻渲染的段之间绘制 12px 发丝分隔线；单胶囊不出现多余竖线，
+   悬停或展开的当前段两侧发丝平滑隐去，避免高亮内药丸与分割线碰撞。 */
+.nibi-capsule-rail > [data-status-capsule]:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  left: -1.5px;
+  top: 50%;
+  width: 1px;
+  height: 12px;
+  transform: translateY(-50%);
+  background: color-mix(in oklab, var(--color-border-hover) 64%, transparent);
+  pointer-events: none;
+  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nibi-capsule-rail > [data-status-capsule][data-state="open"]::before,
+.nibi-capsule-rail > [data-status-capsule][data-state="open"] + [data-status-capsule]::before,
+.nibi-capsule-rail > [data-status-capsule]:hover::before,
+.nibi-capsule-rail > [data-status-capsule]:hover + [data-status-capsule]::before {
+  opacity: 0;
+}
+
+@container (max-width: 420px) {
+  .nibi-capsule-rail > [data-status-capsule]:not(:first-child)::before {
+    display: none;
+  }
+}
+
+.nibi-status-capsule[data-capsule-tone="idle"] {
+  opacity: 0.78;
+}
+
+.nibi-status-capsule[data-capsule-tone="idle"]:hover,
+.nibi-status-capsule[data-capsule-tone="idle"][data-state="open"] {
+  opacity: 1;
+}
+
+.nibi-status-capsule[data-capsule-tone="verified"] {
+  background: color-mix(in oklab, var(--color-success) 9%, transparent);
+}
+
+.nibi-status-capsule[data-capsule-tone="warning"] {
+  background: color-mix(in oklab, var(--color-warning) 9%, transparent);
+}
+
+.nibi-status-capsule[data-capsule-tone="destructive"] {
+  background: color-mix(in oklab, var(--color-destructive) 9%, transparent);
+}
+
+.nibi-status-capsule[data-state="open"] {
+  background: var(--color-card);
+  box-shadow:
+    0 1px 3px rgba(28, 43, 66, 0.1),
+    0 0 0 1px color-mix(in oklab, var(--color-primary) 28%, var(--color-border-hover));
+}
+
+:is(.dark, .theme-nibi-dark, .theme-nibi-obsidian) .nibi-status-capsule[data-state="open"] {
+  background: color-mix(in oklab, var(--color-hover) 62%, var(--color-card));
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 0 0 1px color-mix(in oklab, var(--color-primary) 34%, var(--color-border-hover));
+}
+
+.nibi-status-capsule[data-capsule-tone="verified"][data-state="open"] {
+  background: color-mix(in oklab, var(--color-success) 13%, var(--color-card));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-success) 42%, var(--color-border-hover));
+}
+
+.nibi-status-capsule[data-capsule-tone="warning"][data-state="open"] {
+  background: color-mix(in oklab, var(--color-warning) 12%, var(--color-card));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-warning) 44%, var(--color-border-hover));
+}
+
+.nibi-status-capsule[data-capsule-tone="destructive"][data-state="open"] {
+  background: color-mix(in oklab, var(--color-destructive) 12%, var(--color-card));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-destructive) 44%, var(--color-border-hover));
+}
+
+.composer-status-popover {
+  background: color-mix(in oklab, var(--color-popover) 97%, var(--color-card));
+  border-color: color-mix(in oklab, var(--color-border-hover) 55%, var(--color-popover-border));
+}
+
+/* 不设标准 scrollbar-width，避免 Chromium 121+ 禁用自定义细滚动条，让溢出内容始终可见细刻度滑块。 */
+.composer-status-popover::-webkit-scrollbar {
+  width: 5px;
+}
+
+.composer-status-popover::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.composer-status-popover::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--color-foreground-subtlest) 42%, transparent);
+}
+
+.composer-status-popover::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--color-foreground-subtlest) 65%, transparent);
+}
+
+.nibi-capsule-popover-header {
+  border-bottom: 1px solid color-mix(in oklab, var(--color-border) 55%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nibi-status-capsule,
+  .nibi-capsule-rail > [data-status-capsule]::before {
+    transition: none;
+  }
+}

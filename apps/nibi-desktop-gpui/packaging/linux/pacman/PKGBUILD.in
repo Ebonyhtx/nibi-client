@@ -1,13 +1,13 @@
 # Maintainer: NIBI Contributors <nibi@users.noreply.github.com>
-# Reference Arch Linux PKGBUILD for NIBI Desktop (GPUI native client).
+# Reference Arch Linux PKGBUILD for NIBI Desktop (Pure-Rust WebView native client).
 pkgname={{PACKAGE_NAME}}
 pkgver={{PACMAN_VERSION}}
 pkgrel=1
-pkgdesc="NIBI Desktop (GPUI native client)"
+pkgdesc="NIBI Desktop (Pure-Rust WebView native client)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Ebonyhtx/nibi-client"
 license=('Apache-2.0')
-depends=('libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'xdg-utils')
+depends=('gtk3' 'webkit2gtk-4.1' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'fontconfig' 'xdg-utils')
 options=('!strip')
 
 package() {

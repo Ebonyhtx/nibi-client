@@ -1,70 +1,10 @@
-//! 快捷键命令表、解析/生效表/冲突检测与 GPUI 按键互转（W2-01）。
+//! 快捷键命令表、解析/生效表与冲突检测（W2-01）。
 //!
 //! 命令表与绑定串格式对齐旧桌面 `packages/shared/src/shortcutCommands.ts`：
 //! `CmdOrCtrl`/`Ctrl`/`Alt`/`Shift`/`AltGr` + 单字符白名单/命名键，持久化在
-//! `setting.json.shortcutBindings`。本模块主要承载纯逻辑，GPUI action 定义放在
-//! `shortcut_actions` 子模块，由窗口层登记全局处理器与动态重建 keymap。
+//! `setting.json.shortcutBindings`。
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use gpui_kit::Keystroke;
-
-pub mod shortcut_actions {
-    use gpui_kit::actions;
-
-    actions!(
-        nibi_shortcuts,
-        [
-            OpenCommandCenter,
-            OpenSettings,
-            FindInTask,
-            ToggleSidebar,
-            SwitchTheme,
-            ToggleTerminal,
-            ToggleSidePane,
-            ToggleSidePaneFullView,
-            PreviousConversation,
-            NextConversation,
-            NavigateBack,
-            NavigateForward,
-            OpenModelMenu,
-            CycleSessionMode,
-            CycleThoughtLevel,
-            NewTask,
-            OpenWorkspace,
-            CloseActiveContext,
-            ZoomIn,
-            ZoomOut,
-            ResetZoom,
-            ComposerSend,
-            ComposerInsertNewline,
-            ToggleInterfaceMode,
-            OpenOnboarding
-        ]
-    );
-}
-
-pub mod shell_actions {
-    use gpui_kit::actions;
-
-    actions!(
-        nibi_shell,
-        [
-            ShowAbout,
-            CheckForUpdates,
-            ShowPreinstalledTools,
-            ShowModelTrajectory,
-            ShowResourceManager,
-            ShowFeedbackCenter,
-            ExportLogs,
-            ToggleFullScreen,
-            MinimizeWindow,
-            QuitNibi
-        ]
-    );
-}
-
-use shortcut_actions::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShortcutScope {
@@ -821,7 +761,7 @@ pub fn to_gpui_keystroke(binding: &str, platform: ShortcutPlatform) -> Option<St
     Some(parts.join("-"))
 }
 
-/// 录制输入（与 GPUI Keystroke 解耦，便于单测）。
+/// 录制输入（纯数据，与界面层解耦，便于单测）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutKeyInput {
     pub key: String,
@@ -831,20 +771,6 @@ pub struct ShortcutKeyInput {
     pub platform: bool,
     pub function: bool,
     pub is_held: bool,
-}
-
-impl ShortcutKeyInput {
-    pub fn from_gpui(keystroke: &Keystroke, is_held: bool) -> Self {
-        Self {
-            key: keystroke.key.clone(),
-            control: keystroke.modifiers.control,
-            alt: keystroke.modifiers.alt,
-            shift: keystroke.modifiers.shift,
-            platform: keystroke.modifiers.platform,
-            function: keystroke.modifiers.function,
-            is_held,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -985,42 +911,6 @@ fn is_gpui_modifier_key(key: &str) -> bool {
             | "opt"
             | "function"
     )
-}
-
-pub fn action_for(command: ShortcutCommand) -> Box<dyn gpui_kit::Action> {
-    match command {
-        ShortcutCommand::OpenCommandCenter => Box::new(OpenCommandCenter),
-        ShortcutCommand::OpenSettings => Box::new(OpenSettings),
-        ShortcutCommand::FindInTask => Box::new(FindInTask),
-        ShortcutCommand::ToggleSidebar => Box::new(ToggleSidebar),
-        ShortcutCommand::SwitchTheme => Box::new(SwitchTheme),
-        ShortcutCommand::ToggleTerminal => Box::new(ToggleTerminal),
-        ShortcutCommand::ToggleSidePane => Box::new(ToggleSidePane),
-        ShortcutCommand::ToggleSidePaneFullView => Box::new(ToggleSidePaneFullView),
-        ShortcutCommand::PreviousConversation => Box::new(PreviousConversation),
-        ShortcutCommand::NextConversation => Box::new(NextConversation),
-        ShortcutCommand::NavigateBack => Box::new(NavigateBack),
-        ShortcutCommand::NavigateForward => Box::new(NavigateForward),
-        ShortcutCommand::OpenModelMenu => Box::new(OpenModelMenu),
-        ShortcutCommand::CycleSessionMode => Box::new(CycleSessionMode),
-        ShortcutCommand::CycleThoughtLevel => Box::new(CycleThoughtLevel),
-        ShortcutCommand::NewTask => Box::new(NewTask),
-        ShortcutCommand::OpenWorkspace => Box::new(OpenWorkspace),
-        ShortcutCommand::CloseActiveContext => Box::new(CloseActiveContext),
-        ShortcutCommand::ZoomIn => Box::new(ZoomIn),
-        ShortcutCommand::ZoomOut => Box::new(ZoomOut),
-        ShortcutCommand::ResetZoom => Box::new(ResetZoom),
-        ShortcutCommand::ComposerSend => Box::new(ComposerSend),
-        ShortcutCommand::ComposerInsertNewline => Box::new(ComposerInsertNewline),
-        ShortcutCommand::ToggleInterfaceMode => Box::new(ToggleInterfaceMode),
-        ShortcutCommand::OpenOnboarding => Box::new(OpenOnboarding),
-    }
-}
-
-pub fn is_shell_action(action: &dyn gpui_kit::Action) -> bool {
-    ShortcutCommand::ALL
-        .into_iter()
-        .any(|command| action.partial_eq(&*action_for(command)))
 }
 
 #[cfg(test)]
@@ -1499,8 +1389,11 @@ mod tests {
     }
 
     #[test]
-    fn identifies_shell_actions_for_keymap_preservation() {
-        assert!(is_shell_action(&*action_for(ShortcutCommand::NewTask)));
-        assert!(!is_shell_action(&gpui_kit::NoAction));
+    fn shortcut_command_ids_are_unique() {
+        let mut seen = BTreeSet::new();
+        for command in ShortcutCommand::ALL {
+            assert!(seen.insert(command.id()), "duplicate command id");
+        }
+        assert_eq!(seen.len(), 25);
     }
 }

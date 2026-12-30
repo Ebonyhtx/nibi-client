@@ -4,10 +4,9 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use gpui_kit::{Image, ImageFormat};
 use serde_json::Value;
 
-use crate::attachments::AttachmentPreview;
+use crate::attachments::{AttachmentPreview, PreviewImage, PreviewImageFormat};
 use crate::documents::{
     DocumentKind, MAX_DOCUMENT_PREVIEW_BYTES, MediaKind, media_preview_format,
     preview_document_bytes,
@@ -108,7 +107,7 @@ where
 {
     let mime = artifact_mime(artifact);
     if mime.starts_with("image/") {
-        let Some(format) = ImageFormat::from_mime_type(&mime) else {
+        let Some(format) = PreviewImageFormat::from_mime_type(&mime) else {
             return Ok(AttachmentPreview::Unsupported {
                 message: format!("暂不支持内嵌预览 {mime} 图片。"),
             });
@@ -128,7 +127,7 @@ where
             return Err("产物内容为空。".to_owned());
         }
         return Ok(AttachmentPreview::Image {
-            image: Arc::new(Image::from_bytes(format, bytes)),
+            image: Arc::new(PreviewImage::from_bytes(format, bytes)),
             mime: format.mime_type().to_owned(),
             total_bytes,
         });
@@ -235,11 +234,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::{MAX_TEXT_PREVIEW_BYTES, load_preview_with, normalized_mime};
-    use crate::attachments::AttachmentPreview;
+    use crate::attachments::{AttachmentPreview, PreviewImageFormat};
     use crate::workflows::WorkflowArtifact;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
-    use gpui_kit::ImageFormat;
     use serde_json::{Value, json};
     use std::io::{Cursor, Write as _};
 
@@ -358,7 +356,7 @@ mod tests {
                 mime,
                 total_bytes,
             } => {
-                assert_eq!(image.format, ImageFormat::Png);
+                assert_eq!(image.format, PreviewImageFormat::Png);
                 assert_eq!(image.bytes, png_header);
                 assert_eq!(mime, "image/png");
                 assert_eq!(total_bytes, png_header.len() as u64);

@@ -1,4 +1,4 @@
-> **2026-11-15 现状校正**：内置已无 `image-search`；四件套真源为 `NIBI-Plugins/plugins/`，客户端内置副本版本 documents 0.2.2 / pdf 0.2.3 / presentations 0.2.2 / spreadsheets 0.2.2；缓存市场 id 为 `nibi-official`。下文 0.1.8、`nibi-plugins-test`、`image-search` 等内容是 2026-10 的历史快照。
+> **2026-11-15 现状校正**：内置已无 `image-search`；四件套源自历史内置插件集 `plugins/`，客户端内置副本版本 documents 0.2.2 / pdf 0.2.3 / presentations 0.2.2 / spreadsheets 0.2.2；缓存市场 id 为 `nibi-official`。下文 0.1.8、历史测试源、`image-search` 等内容是 2026-10 的历史快照。
 
 
 # 文档类官方插件
@@ -12,7 +12,7 @@
 | presentations | pptx  | `apps/nibi-cli/packages/presentations-plugin` |
 | spreadsheets  | xlsx  | `apps/nibi-cli/packages/spreadsheets-plugin`  |
 
-同步来源为内部插件仓库 `nibi-marketplace/nibi-plugins-test`，
+同步来源为历史内部插件测试源，
 `origin/main` 提交 `e19dca8be86cf981ed2e0c2b4855c6ee6ee15265` 的对应 `plugins/<插件名>` 目录。
 四个内置发布版本均为 `0.1.8`（高于旧聚合插件 `0.1.5`）。导入目录逐字节对齐上游，
 仅允许 package.json 与根 plugin.json 的内置版本字段差异；本次内容差异均来自上游导出，版本字段按内置发布序列升版。

@@ -1,19 +1,15 @@
 //! 工作区文件面板：目录浏览、文件操作、搜索、基础预览与本地文件链接解析（W1-10）。
 
 use std::cell::RefCell;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
-use std::hash::{Hash, Hasher};
 use std::io::Read;
-use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{HighlightStyle, Image, ImageFormat};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use crate::attachments::AttachmentPreview;
+use crate::attachments::{AttachmentPreview, PreviewImage, PreviewImageFormat};
 use crate::documents::{
     DocumentKind, MAX_DOCUMENT_PREVIEW_BYTES, media_preview_format, preview_document_bytes,
 };
@@ -755,7 +751,7 @@ pub fn read_file_preview(path: &Path, root: &Path) -> Result<FilePreview, String
     }
     let size_bytes = metadata.len();
     if let Some(image_mime) = guess_image_mime(path) {
-        let Some(format) = ImageFormat::from_mime_type(image_mime) else {
+        let Some(format) = PreviewImageFormat::from_mime_type(image_mime) else {
             return Ok(FilePreview {
                 preview: AttachmentPreview::Unsupported {
                     message: format!("暂不支持内嵌预览 {image_mime} 图片。"),
@@ -785,7 +781,7 @@ pub fn read_file_preview(path: &Path, root: &Path) -> Result<FilePreview, String
         }
         return Ok(FilePreview {
             preview: AttachmentPreview::Image {
-                image: Arc::new(Image::from_bytes(format, bytes)),
+                image: Arc::new(PreviewImage::from_bytes(format, bytes)),
                 mime: image_mime.to_owned(),
                 total_bytes: size_bytes,
             },
@@ -900,11 +896,9 @@ pub fn create_directory(path: &Path, root: &Path) -> Result<(), String> {
     fs::create_dir(&target).map_err(|error| format!("新建文件夹失败：{error}"))
 }
 
-// ── 多级文件树状态、语言识别、Tree-sitter 高亮缓存与视觉快照夹具 ──
+// ── 多级文件树状态、语言识别与视觉快照夹具 ──
 
 const MAX_TREE_DEPTH: usize = 16;
-const MAX_HIGHLIGHT_BYTES: usize = 256 * 1024;
-const MAX_HIGHLIGHT_LINES: usize = 4_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FileTreeGitStatus {
@@ -1112,26 +1106,11 @@ pub struct VisibleFileTreeRow {
     pub is_demo_fixture: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct HighlightedCodeLine {
-    pub text: String,
-    pub highlights: Vec<(Range<usize>, HighlightStyle)>,
-}
-
-struct CachedSyntaxHighlight {
-    path: PathBuf,
-    lang: &'static str,
-    content_hash: u64,
-    theme_key: u8,
-    lines: Arc<Vec<HighlightedCodeLine>>,
-}
-
 #[derive(Default)]
 struct FileTreeWorkspaceState {
     expanded_dirs: BTreeSet<String>,
     children_cache: HashMap<String, Vec<FileEntry>>,
     demo_tree: Option<Vec<FileTreeNode>>,
-    highlight_cache: Option<CachedSyntaxHighlight>,
 }
 
 thread_local! {
@@ -1599,111 +1578,6 @@ pub fn visible_file_tree_rows(
     })
 }
 
-fn hash_content(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// 以 Tree-sitter 同步高亮文本预览并按 `(workspace, path, lang, content_hash, theme_key)` 缓存。
-pub fn highlight_code_lines(
-    workspace: &Path,
-    path: &Path,
-    text: &str,
-    theme_key: u8,
-    highlight_theme: &gpui_kit::component::highlighter::HighlightTheme,
-) -> Arc<Vec<HighlightedCodeLine>> {
-    let (lang, _) = detect_syntax_language(path);
-    let content_hash = hash_content(text);
-    let workspace_key = workspace.to_path_buf();
-    let cached = FILE_TREE_UI_STATE.with(|map| {
-        map.borrow()
-            .get(&workspace_key)
-            .and_then(|state| state.highlight_cache.as_ref())
-            .filter(|entry| {
-                entry.path == path
-                    && entry.lang == lang
-                    && entry.content_hash == content_hash
-                    && entry.theme_key == theme_key
-            })
-            .map(|entry| Arc::clone(&entry.lines))
-    });
-    if let Some(lines) = cached {
-        return lines;
-    }
-
-    let raw_lines: Vec<String> = text
-        .split('\n')
-        .map(|line| line.trim_end_matches('\r').to_owned())
-        .collect();
-    let highlighted: Vec<HighlightedCodeLine> = if lang == "text"
-        || text.len() > MAX_HIGHLIGHT_BYTES
-        || raw_lines.len() > MAX_HIGHLIGHT_LINES
-    {
-        raw_lines
-            .into_iter()
-            .map(|line| HighlightedCodeLine {
-                text: line,
-                highlights: Vec::new(),
-            })
-            .collect()
-    } else {
-        let normalized = raw_lines.join("\n");
-        let rope = gpui_kit::component::Rope::from_str(&normalized);
-        let mut highlighter = gpui_kit::component::highlighter::SyntaxHighlighter::new(lang);
-        highlighter.update(None, &rope, None);
-        let mut offset = 0usize;
-        raw_lines
-            .into_iter()
-            .map(|line| {
-                let line_len = line.len();
-                let line_start = offset;
-                let line_end = line_start + line_len;
-                offset = line_end + 1;
-                let mut spans = Vec::new();
-                if line_len > 0 {
-                    let raw_styles = highlighter.styles(&(line_start..line_end), highlight_theme);
-                    let mut cursor = 0usize;
-                    for (span, style) in raw_styles {
-                        if style == HighlightStyle::default() {
-                            continue;
-                        }
-                        let start = span
-                            .start
-                            .saturating_sub(line_start)
-                            .min(line_len)
-                            .max(cursor);
-                        let end = span.end.saturating_sub(line_start).min(line_len);
-                        if start < end && line.is_char_boundary(start) && line.is_char_boundary(end)
-                        {
-                            spans.push((start..end, style));
-                            cursor = end;
-                        }
-                    }
-                }
-                HighlightedCodeLine {
-                    text: line,
-                    highlights: spans,
-                }
-            })
-            .collect()
-    };
-
-    let arc = Arc::new(highlighted);
-    FILE_TREE_UI_STATE.with(|map| {
-        let mut map = map.borrow_mut();
-        let state = map.entry(workspace_key).or_default();
-        state.highlight_cache = Some(CachedSyntaxHighlight {
-            path: path.to_path_buf(),
-            lang,
-            content_hash,
-            theme_key,
-            lines: Arc::clone(&arc),
-        });
-    });
-    arc
-}
-
 pub fn save_text_file(path: &Path, root: &Path, content: &str) -> Result<(), String> {
     if !is_within_root(path, root) {
         return Err("路径不在当前工作区内。".to_owned());
@@ -1932,8 +1806,7 @@ mod tests {
         relative_label, rename_path, resolve_file_link, save_text_file, save_text_file_as,
         search_workspace_files,
     };
-    use crate::attachments::AttachmentPreview;
-    use gpui_kit::ImageFormat;
+    use crate::attachments::{AttachmentPreview, PreviewImageFormat};
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -2166,7 +2039,7 @@ mod tests {
         assert!(!image.editable);
         match image.preview {
             AttachmentPreview::Image { image, mime, .. } => {
-                assert_eq!(image.format, ImageFormat::Png);
+                assert_eq!(image.format, PreviewImageFormat::Png);
                 assert_eq!(mime, "image/png");
             }
             other => panic!("unexpected preview: {other:?}"),

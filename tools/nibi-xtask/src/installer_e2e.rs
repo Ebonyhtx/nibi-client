@@ -105,9 +105,16 @@ pub fn assert_no_forbidden_node_in_listing(listing: &str, label: &str) -> Result
             .next()
             .unwrap_or("")
             .to_ascii_lowercase();
-        if leaf == "node" || leaf == "node.exe" || leaf.ends_with(".cjs") {
+        if leaf == "node"
+            || leaf == "node.exe"
+            || leaf == "electron"
+            || leaf == "electron.exe"
+            || leaf.ends_with(".cjs")
+            || leaf.ends_with(".asar")
+            || leaf.ends_with(".asar.unpacked")
+        {
             return Err(format!(
-                "{label} listing contains forbidden Node/CJS file: {path_part}"
+                "{label} listing contains forbidden Node/Electron/CJS/ASAR file: {path_part}"
             ));
         }
     }

@@ -1415,7 +1415,7 @@ mod tests {
     #[test]
     fn site_permission_store_policy_and_persistence() {
         let dir = std::env::temp_dir().join(format!(
-            "nibi-site-perm-{}-{}",
+            "nibi-browser-perm-{}-{}",
             std::process::id(),
             now_millis()
         ));

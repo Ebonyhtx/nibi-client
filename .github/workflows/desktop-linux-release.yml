@@ -1,6 +1,6 @@
 name: desktop-linux-release
 
-# 发布用纯 Rust GPUI Linux AppImage 构建（workflow_dispatch，零 Node / 零 FUSE）。
+# 发布用 Route B 纯 Rust 桌面宿主 Linux AppImage 构建（workflow_dispatch，零 Node 运行时 / 零 FUSE）。
 # 产物只上传 AppImage（公开分发），deb/rpm/pacman 仍由 gpui-desktop-package 门禁验证。
 # 所有 action 必须钉到完整 commit SHA（public-repo-policy 要求）。
 
@@ -27,6 +27,18 @@ jobs:
           VERSION="$(tr -d '[:space:]' < VERSION)"
           test -n "$VERSION"
           echo "NIBI_RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - name: Build static renderer bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm run build:renderer
+          test -s packages/desktop/out/renderer/index.html
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.95.0"
@@ -41,8 +53,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
-            libwayland-dev libvulkan-dev libfontconfig1-dev pkg-config
+            libgtk-3-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev \
+            libxkbcommon-dev libx11-dev libxcb1-dev libfontconfig1-dev pkg-config
       - name: Build GPUI desktop binary (release)
         working-directory: apps/nibi-desktop-gpui
         env:

@@ -247,13 +247,20 @@ pub fn find_forbidden_node_artifacts(stage_dir: &Path) -> Vec<String> {
             } else {
                 format!("{prefix}/{name}")
             };
+            let lower = name.to_ascii_lowercase();
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                walk(&entry.path(), &rel, out);
-            } else {
-                let lower = name.to_ascii_lowercase();
-                if lower == "node" || lower == "node.exe" || lower.ends_with(".cjs") {
-                    out.push(rel);
+                if lower.ends_with(".asar") || lower.ends_with(".asar.unpacked") {
+                    out.push(rel.clone());
                 }
+                walk(&entry.path(), &rel, out);
+            } else if lower == "node"
+                || lower == "node.exe"
+                || lower == "electron"
+                || lower == "electron.exe"
+                || lower.ends_with(".cjs")
+                || lower.ends_with(".asar")
+            {
+                out.push(rel);
             }
         }
     }
@@ -1347,7 +1354,7 @@ pub fn verify_gpui_release_compliance(opts: &ComplianceOpts) -> Result<String, V
         if !opts.allow_legacy_node_bundle {
             for bad in find_forbidden_node_artifacts(stage_dir) {
                 violations.push(format!(
-                    "Stage directory contains forbidden Node/CJS artifact (zero-Node gate): {bad}"
+                    "Stage directory contains forbidden Node/Electron/CJS/ASAR artifact (zero-Node/Electron gate): {bad}"
                 ));
             }
         }
@@ -1889,10 +1896,17 @@ mod tests {
         assert!(find_forbidden_node_artifacts(&tmp).is_empty());
 
         fs::write(tmp.join("resources/legacy.cjs"), "module.exports = {};").expect("write cjs");
+        fs::write(tmp.join("resources/app.asar"), "asar").expect("write asar");
         fs::write(tmp.join("node.exe"), "node").expect("write node");
+        fs::write(tmp.join("electron.exe"), "electron").expect("write electron");
         assert_eq!(
             find_forbidden_node_artifacts(&tmp),
-            vec!["node.exe".to_owned(), "resources/legacy.cjs".to_owned()]
+            vec![
+                "electron.exe".to_owned(),
+                "node.exe".to_owned(),
+                "resources/app.asar".to_owned(),
+                "resources/legacy.cjs".to_owned(),
+            ]
         );
         let _ = fs::remove_dir_all(&tmp);
     }

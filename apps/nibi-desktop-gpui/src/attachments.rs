@@ -1,10 +1,9 @@
-//! 会话用户附件预览：分块读取 `v4/conversation/attachmentRead`，图片解码为 GPUI 图像，纯文本按 UTF-8 展示。
+//! 会话用户附件预览：分块读取 `v4/conversation/attachmentRead`，图片保留原始字节与格式，纯文本按 UTF-8 展示。
 
 use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use gpui_kit::{Image, ImageFormat};
 use serde_json::Value;
 
 use crate::documents::{
@@ -13,6 +12,61 @@ use crate::documents::{
 };
 use crate::kernel::KernelClient;
 use crate::model::{AttachmentEntry, format_attachment_bytes};
+
+/// 内嵌图片预览格式（不依赖任何 GUI 框架）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewImageFormat {
+    Png,
+    Jpeg,
+    Webp,
+    Gif,
+    Svg,
+    Bmp,
+    Tiff,
+    Ico,
+}
+
+impl PreviewImageFormat {
+    pub fn from_mime_type(mime: &str) -> Option<Self> {
+        match mime.trim().to_ascii_lowercase().as_str() {
+            "image/png" => Some(Self::Png),
+            "image/jpeg" | "image/jpg" => Some(Self::Jpeg),
+            "image/webp" => Some(Self::Webp),
+            "image/gif" => Some(Self::Gif),
+            "image/svg+xml" => Some(Self::Svg),
+            "image/bmp" | "image/x-ms-bmp" => Some(Self::Bmp),
+            "image/tiff" => Some(Self::Tiff),
+            "image/x-icon" | "image/vnd.microsoft.icon" => Some(Self::Ico),
+            _ => None,
+        }
+    }
+
+    pub fn mime_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Webp => "image/webp",
+            Self::Gif => "image/gif",
+            Self::Svg => "image/svg+xml",
+            Self::Bmp => "image/bmp",
+            Self::Tiff => "image/tiff",
+            Self::Ico => "image/x-icon",
+        }
+    }
+}
+
+/// 纯数据图片预览载荷。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewImage {
+    pub format: PreviewImageFormat,
+    pub bytes: Vec<u8>,
+}
+
+impl PreviewImage {
+    pub fn from_bytes(format: PreviewImageFormat, bytes: Vec<u8>) -> Self {
+        Self { format, bytes }
+    }
+}
 
 /// `v4/conversation/attachmentRead` 单次请求上限（协议 512 KiB）。
 pub const ATTACHMENT_CHUNK_BYTES: u64 = 512 * 1024;
@@ -24,7 +78,7 @@ pub const MAX_TEXT_PREVIEW_BYTES: u64 = 128 * 1024;
 #[derive(Debug, Clone)]
 pub enum AttachmentPreview {
     Image {
-        image: Arc<Image>,
+        image: Arc<PreviewImage>,
         mime: String,
         total_bytes: u64,
     },
@@ -133,7 +187,7 @@ where
 {
     let mime = entry.normalized_mime();
     if mime.starts_with("image/") {
-        let Some(format) = ImageFormat::from_mime_type(&mime) else {
+        let Some(format) = PreviewImageFormat::from_mime_type(&mime) else {
             return Ok(AttachmentPreview::Unsupported {
                 message: format!("暂不支持内嵌预览 {mime} 图片。"),
             });
@@ -152,7 +206,7 @@ where
             return Err("附件内容为空。".to_owned());
         }
         return Ok(AttachmentPreview::Image {
-            image: Arc::new(Image::from_bytes(format, bytes)),
+            image: Arc::new(PreviewImage::from_bytes(format, bytes)),
             mime: format.mime_type().to_owned(),
             total_bytes,
         });
@@ -277,13 +331,12 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        ATTACHMENT_CHUNK_BYTES, AttachmentPreview, MAX_TEXT_PREVIEW_BYTES, collect_chunks,
-        load_preview_with,
+        ATTACHMENT_CHUNK_BYTES, AttachmentPreview, MAX_TEXT_PREVIEW_BYTES, PreviewImageFormat,
+        collect_chunks, load_preview_with,
     };
     use crate::model::AttachmentEntry;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
-    use gpui_kit::ImageFormat;
     use serde_json::{Value, json};
     use std::io::{Cursor, Write as _};
 
@@ -371,7 +424,7 @@ mod tests {
                 mime,
                 total_bytes,
             } => {
-                assert_eq!(image.format, ImageFormat::Png);
+                assert_eq!(image.format, PreviewImageFormat::Png);
                 assert_eq!(image.bytes, png_header);
                 assert_eq!(mime, "image/png");
                 assert_eq!(total_bytes, png_header.len() as u64);

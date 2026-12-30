@@ -114,7 +114,7 @@ NIBI 在桌面端与内核层面对自建中继强制执行以下安全门禁：
 | 能力 | 开源默认行为 | 自托管覆盖方式 |
 | --- | --- | --- |
 | 模型推理 | 用户自有 API Key / 自定义 Base URL / 本地模型 | 桌面端「设置 → 模型提供方」 |
-| 插件市场目录 | 公开 GitHub 仓 `Ebonyhtx/nibi-plugin-catalog`（Raw + jsDelivr 回退） | 插件页「添加源」（支持任意 `https://` 清单 URL 或本地目录） |
+| 插件市场目录 | 无内置默认远端目录（免费内置技能离线开箱即用，零后台目录请求） | 插件页「添加源」（支持任意自定义 GitHub / `https://` 清单 URL 或本地目录，保留 SHA-256 校验） |
 | 自动更新 | GitHub Releases (`Ebonyhtx/nibi-client/releases/latest`) + 哈希校验 | `NIBI_UPDATE_FEED_URL`（支持自定义 YAML feed） |
 | 会话分享 | 导出脱敏本地单文件 HTML / Markdown | `NIBI_SHARE_API_ORIGIN` / `NIBI_SHARE_WEB_ORIGIN` |
 | 问题反馈 | 导出本地脱敏诊断 `.zip` + 打开 GitHub Issues | `NIBI_FEEDBACK_API_BASE` |
