@@ -3699,7 +3699,7 @@ mod tests {
 ## Reasoning\n\n思考\n\n\
 ## Assistant\n\n回答\n\n\
 ## Tool: Bash\n\n### Input\n\n```\necho hi\n```\n\n### Output\n\n```\nhi\n\n```\n\n\
-## Timeline\n\n```\n{\"type\":\"compact\",\"status\":\"done\"}\n```\n\n\
+## Timeline\n\n```\n{\"status\":\"done\",\"type\":\"compact\"}\n```\n\n\
 ## Artifact: a.txt\n- Path: .nibi-share/s1/shared-artifacts/a.txt\n- MIME: text/plain\n- SHA-256: abc\n";
         assert_eq!(document.markdown, expected);
         assert_eq!(document.markdown_sha256, sha256_hex(expected.as_bytes()));
