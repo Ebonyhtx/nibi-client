@@ -64,11 +64,15 @@ fn main() {
     let product_version = resolve_product_version(&manifest_dir);
     println!("cargo:rustc-env=NIBI_PRODUCT_VERSION={product_version}");
 
-    #[cfg(not(windows))]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
-        // 非 Windows 平台不需要可执行文件资源；winresource 也只在 Windows 构建依赖里。
-        let _ = std::env::var_os("CARGO_CFG_TARGET_OS");
+        // Windows MSVC 默认主线程栈仅 1 MB；GPUI debug 构建下 `NibiDesktopApp::new` 与
+        // 深层视图树渲染极易触发 `STATUS_STACK_OVERFLOW`，统一提升主线程栈至 16 MB。
+        println!("cargo:rustc-link-arg-bins=/STACK:16777216");
+        println!("cargo:rustc-link-arg-tests=/STACK:16777216");
     }
+
     #[cfg(windows)]
     {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {

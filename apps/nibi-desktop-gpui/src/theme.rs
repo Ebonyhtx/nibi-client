@@ -689,22 +689,34 @@ pub fn sync_gpui_component_theme(
     window: Option<&mut Window>,
     cx: &mut App,
 ) {
+    if !cx.has_global::<ComponentTheme>() && !cx.has_global::<ThemeRegistry>() {
+        return;
+    }
     let target_mode = if kind.is_dark() {
         ThemeMode::Dark
     } else {
         ThemeMode::Light
     };
-    if !cx.has_global::<ComponentTheme>() {
-        if !cx.has_global::<ThemeRegistry>() {
-            return;
-        }
-        ComponentTheme::change(target_mode, window, cx);
-    } else if ComponentTheme::global(cx).mode != target_mode {
+    let sans = font_sans();
+    let mono = font_mono();
+    // 先登记本次同步键再触发 `ComponentTheme::change/update`，防止任何平台同步重入刷新导致递归。
+    let sync_key = ComponentThemeSyncKey {
+        kind,
+        high_contrast: appearance.high_contrast,
+        ui_font_size_px: appearance.ui_font_size_px,
+        code_font_size_px: appearance.code_font_size_px,
+        reduced_motion: appearance.reduced_motion,
+        font_sans: sans.clone(),
+        font_mono: mono.clone(),
+    };
+    LAST_SYNCED_COMPONENT_THEME.with(|cell| {
+        *cell.borrow_mut() = Some(sync_key);
+    });
+
+    if !cx.has_global::<ComponentTheme>() || ComponentTheme::global(cx).mode != target_mode {
         ComponentTheme::change(target_mode, window, cx);
     }
 
-    let sans = font_sans();
-    let mono = font_mono();
     let is_dark = kind.is_dark();
 
     let paper = hsla_rgb(palette.paper);
@@ -946,19 +958,6 @@ pub fn sync_gpui_component_theme(
     });
 
     cx.set_reduce_motion(appearance.reduced_motion);
-
-    let key = ComponentThemeSyncKey {
-        kind,
-        high_contrast: appearance.high_contrast,
-        ui_font_size_px: appearance.ui_font_size_px,
-        code_font_size_px: appearance.code_font_size_px,
-        reduced_motion: appearance.reduced_motion,
-        font_sans: sans,
-        font_mono: mono,
-    };
-    LAST_SYNCED_COMPONENT_THEME.with(|cell| {
-        *cell.borrow_mut() = Some(key);
-    });
 }
 
 /// 仅当主题、高对比度、字号、减少动效或已探测字体变化时同步 `gpui_component::Theme`，避免每帧重刷。

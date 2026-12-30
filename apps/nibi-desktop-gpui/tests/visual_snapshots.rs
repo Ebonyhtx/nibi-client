@@ -54,6 +54,7 @@ fn main() -> ExitCode {
 #[cfg(target_os = "windows")]
 mod windows_snapshots {
     use std::ffi::c_void;
+    use std::io::Write as _;
     use std::mem::size_of;
     use std::path::{Path, PathBuf};
     use std::sync::{
@@ -108,6 +109,11 @@ mod windows_snapshots {
         pub(super) luma_stddev: f64,
         pub(super) distinct_colors: usize,
         pub(super) capture_path: &'static str,
+    }
+
+    fn log_stage(stage: &str) {
+        println!("[visual-snapshot] stage: {stage}");
+        let _ = std::io::stdout().flush();
     }
 
     pub(super) fn run(output_dir: &Path) -> Result<Vec<CaptureReport>, String> {
@@ -173,8 +179,11 @@ mod windows_snapshots {
         gpui_kit::application()
             .with_assets(nibi_desktop_gpui::NibiAssets)
             .run(move |cx| {
+                log_stage("gpui_kit::init");
                 gpui_kit::init(cx);
+                log_stage("register_bundled_fonts");
                 nibi_desktop_gpui::register_bundled_fonts(cx);
+                log_stage("sync_initial_theme");
                 let initial_theme = nibi_desktop_gpui::theme::ThemeKind::Light;
                 let initial_appearance =
                     nibi_desktop_gpui::appearance::AppearanceSettings::default();
@@ -189,9 +198,11 @@ mod windows_snapshots {
 
                 let slot = Arc::clone(&slot_for_app);
                 let out_dir = out_dir_for_app.clone();
+                log_stage("spawn_capture_task");
                 cx.spawn(async move |cx| {
                     let outcome = capture_all_snapshots(&out_dir, cx).await;
                     *slot.lock().unwrap_or_else(|err| err.into_inner()) = Some(outcome);
+                    log_stage("quit");
                     cx.update(|cx| cx.quit());
                 })
                 .detach();
@@ -289,6 +300,7 @@ mod windows_snapshots {
             ..Default::default()
         };
 
+        log_stage(&format!("open_window({width_px}x{height_px})"));
         let opening = cx.update(|cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
                 let launch = AppLaunch {
@@ -303,13 +315,18 @@ mod windows_snapshots {
         let (handle, entity) = opening
             .await
             .map_err(|error| format!("gpui_kit::open_window failed: {error:#}"))?;
+        log_stage(&format!("window_opened({width_px}x{height_px})"));
 
-        // 强制精确设置客户区像素尺寸（规避受限虚拟显示器对窗口尺寸的裁剪）。
-        let _ = handle.update(cx, |_, window, cx| {
-            force_exact_client_size(window, width_px, height_px);
-            window.refresh();
-            window.render_frame(cx);
-        });
+        // 先读取 HWND 与 DPI，退出 handle.update 释放 AppCell 借用后再调用 SetWindowPos，
+        // 避免同步 WM_SIZE / WM_WINDOWPOSCHANGED 重入正在借用 AppCell 的闭包。
+        let hwnd_and_scale = handle
+            .update(cx, |_, window, _| {
+                (extract_hwnd(window), window.scale_factor())
+            })
+            .ok();
+        if let Some((Some(hwnd), scale)) = hwnd_and_scale {
+            force_exact_client_size_hwnd(hwnd, scale, width_px, height_px);
+        }
 
         // 给 Win32 WM_SIZE 与 Direct3D 11 渲染目标重建留出消息循环时间。
         for delay_ms in [50u64, 50] {
@@ -318,7 +335,6 @@ mod windows_snapshots {
                 .await;
             let _ = handle.update(cx, |_, window, cx| {
                 window.simulate_next_frame(cx);
-                window.refresh();
                 window.render_frame(cx);
             });
         }
@@ -349,18 +365,19 @@ mod windows_snapshots {
         entity: &Entity<NibiDesktopApp>,
         cx: &mut AsyncApp,
     ) -> Result<CaptureReport, String> {
+        log_stage(&format!("apply_scene({})", spec.file_name));
         let app_entity = entity.clone();
         handle
             .update(cx, |_, window, cx| {
                 app_entity.update(cx, |app, cx| {
                     app.apply_visual_snapshot_scene(spec.scene, spec.theme, window, cx);
                 });
-                window.refresh();
                 window.render_frame(cx);
             })
             .map_err(|error| format!("apply scene {} failed: {error:#}", spec.file_name))?;
 
         // 泵多帧并等待后台 Tree-sitter DiffState / 语法高亮解析任务落盘完成。
+        log_stage(&format!("render_frame({})", spec.file_name));
         for delay_ms in [40u64, 150, 90] {
             cx.background_executor()
                 .timer(Duration::from_millis(delay_ms))
@@ -368,15 +385,14 @@ mod windows_snapshots {
             handle
                 .update(cx, |_, window, cx| {
                     window.simulate_next_frame(cx);
-                    window.refresh();
                     window.render_frame(cx);
                 })
                 .map_err(|error| format!("pump frame {} failed: {error:#}", spec.file_name))?;
         }
 
+        log_stage(&format!("render_to_image({})", spec.file_name));
         let (image, scale_factor, capture_path) = handle
             .update(cx, |_, window, cx| {
-                window.refresh();
                 window.render_frame(cx);
                 let scale = window.scale_factor();
                 match window.render_to_image() {
@@ -443,7 +459,7 @@ mod windows_snapshots {
         let mut opaque_count = 0u64;
         let mut luma_sum = 0.0f64;
         let mut luma_sq_sum = 0.0f64;
-        let mut color_buckets = [false; 4096];
+        let mut color_buckets = vec![false; 4096];
 
         // 每隔 2px 采样全画面，既覆盖细微矢量图标/文字，又保持 1080P 下毫秒级耗时。
         let step_y = 2u32.min(height.max(1));
@@ -556,17 +572,15 @@ mod windows_snapshots {
     }
 
     /// 通过 `SetWindowPos(..., SWP_NOSENDCHANGING)` 精确设定客户区物理尺寸，绕开受限虚拟屏追踪上限。
-    fn force_exact_client_size(window: &Window, logical_w: u32, logical_h: u32) {
-        let Some(hwnd) = extract_hwnd(window) else {
-            return;
-        };
-        let scale = window.scale_factor().max(1.0);
+    /// 调用方必须在释放 `AppCell` / `Window` 借用后调用，避免同步 `WM_SIZE` 重入。
+    fn force_exact_client_size_hwnd(hwnd: HWND, scale_factor: f32, logical_w: u32, logical_h: u32) {
+        let scale = scale_factor.max(1.0);
         let desired_client_w = ((logical_w as f32) * scale).round() as i32;
         let desired_client_h = ((logical_h as f32) * scale).round() as i32;
 
         let mut win_rect = RECT::default();
         let mut client_rect = RECT::default();
-        let (extra_w, extra_h) = unsafe {
+        let (extra_w, extra_h, already_matches) = unsafe {
             if GetWindowRect(hwnd, &mut win_rect).is_ok()
                 && GetClientRect(hwnd, &mut client_rect).is_ok()
             {
@@ -577,11 +591,15 @@ mod windows_snapshots {
                 (
                     (cur_win_w - cur_client_w).max(0),
                     (cur_win_h - cur_client_h).max(0),
+                    cur_client_w == desired_client_w && cur_client_h == desired_client_h,
                 )
             } else {
-                (0, 0)
+                (0, 0, false)
             }
         };
+        if already_matches {
+            return;
+        }
 
         let target_outer_w = desired_client_w + extra_w;
         let target_outer_h = desired_client_h + extra_h;
