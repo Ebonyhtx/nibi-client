@@ -78,11 +78,17 @@ export function OccupationOnboarding({
   const savingRef = useRef(false);
   const [error, setError] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
+    if (typeof window === "undefined") {
+      return false;
+    }
     const host = (window as Window & { __NIBI_RUST_HOST__?: { snapshotScene?: string | null } })
       .__NIBI_RUST_HOST__;
     return Boolean(host?.snapshotScene);
   });
   useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
     const onSnapshotScene = () => {
       setDismissed(true);
       setRequested(false);

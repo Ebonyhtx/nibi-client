@@ -1064,6 +1064,9 @@ export function App({
           break;
       }
     };
+    if (typeof window === "undefined") {
+      return;
+    }
     window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
     return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
   }, [

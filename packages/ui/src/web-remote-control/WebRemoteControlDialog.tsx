@@ -107,7 +107,7 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
 }) {
   const platform = usePlatform();
   const { intl, locale } = useNibiIntl();
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const isZh = typeof locale === "string" && locale.toLowerCase().startsWith("zh");
   const [status, setStatus] = useState<WebRemoteControlStatus>({
     status: "idle",
   });
@@ -138,61 +138,6 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
     [intl.formatMessage, status],
   );
   const statusDotClassName = getStatusDotClassName(status);
-
-  const startSession = useCallback(
-    async (overrideRelayUrl?: string, overrideToken?: string) => {
-      const targetRelayUrl = (overrideRelayUrl ?? relayUrl).trim();
-      const targetRelayToken = (overrideToken ?? relayToken).trim();
-      setLoading(true);
-      try {
-        saveByoRelayUrl(targetRelayUrl);
-        const startResult = await platform.startWebRemoteControl({
-          workspacePath,
-          workspaceIdentity,
-          remoteSessionId,
-          initialTaskId,
-          ...(targetRelayUrl ? { relayUrl: targetRelayUrl } : {}),
-          ...(targetRelayToken ? { relayToken: targetRelayToken } : {}),
-        });
-        const nextStatus: WebRemoteControlStatus =
-          startResult.status === "cancelled" ? { status: "idle" } : startResult;
-        setStatus(nextStatus);
-        if (nextStatus.relayUrl && !targetRelayUrl) {
-          setRelayUrl(nextStatus.relayUrl);
-        }
-        logger.info("[WebRemoteControlDialog] BYO-Relay 远控会话已启动", {
-          workspacePath,
-          status: nextStatus.status,
-          sessionId: nextStatus.sessionId ?? "none",
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        setStatus({
-          status: "error",
-          workspacePath,
-          remoteSessionId,
-          error: message,
-        });
-        toast(intl.formatMessage({ id: "webRemoteControl.startFailed" }, { error: message }));
-        logger.error("[WebRemoteControlDialog] 启动 BYO-Relay 远控失败", {
-          workspacePath,
-          error: message,
-        });
-      } finally {
-        setLoading(false);
-      }
-    },
-    [
-      initialTaskId,
-      intl,
-      platform,
-      relayToken,
-      relayUrl,
-      remoteSessionId,
-      workspaceIdentity,
-      workspacePath,
-    ],
-  );
 
   useEffect(() => {
     if (!open) {
@@ -295,6 +240,61 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
       window.clearInterval(intervalId);
     };
   }, [initialTaskId, open, platform, remoteSessionId, workspaceIdentity, workspacePath]);
+
+  const startSession = useCallback(
+    async (overrideRelayUrl?: string, overrideToken?: string) => {
+      const targetRelayUrl = (overrideRelayUrl ?? relayUrl).trim();
+      const targetRelayToken = (overrideToken ?? relayToken).trim();
+      setLoading(true);
+      try {
+        saveByoRelayUrl(targetRelayUrl);
+        const startResult = await platform.startWebRemoteControl({
+          workspacePath,
+          workspaceIdentity,
+          remoteSessionId,
+          initialTaskId,
+          ...(targetRelayUrl ? { relayUrl: targetRelayUrl } : {}),
+          ...(targetRelayToken ? { relayToken: targetRelayToken } : {}),
+        });
+        const nextStatus: WebRemoteControlStatus =
+          startResult.status === "cancelled" ? { status: "idle" } : startResult;
+        setStatus(nextStatus);
+        if (nextStatus.relayUrl && !targetRelayUrl) {
+          setRelayUrl(nextStatus.relayUrl);
+        }
+        logger.info("[WebRemoteControlDialog] BYO-Relay 远控会话已启动", {
+          workspacePath,
+          status: nextStatus.status,
+          sessionId: nextStatus.sessionId ?? "none",
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setStatus({
+          status: "error",
+          workspacePath,
+          remoteSessionId,
+          error: message,
+        });
+        toast(intl.formatMessage({ id: "webRemoteControl.startFailed" }, { error: message }));
+        logger.error("[WebRemoteControlDialog] 启动 BYO-Relay 远控失败", {
+          workspacePath,
+          error: message,
+        });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      initialTaskId,
+      intl,
+      platform,
+      relayToken,
+      relayUrl,
+      remoteSessionId,
+      workspaceIdentity,
+      workspacePath,
+    ],
+  );
 
   useEffect(() => {
     if (!effectiveQrUrl) {

@@ -276,6 +276,9 @@ export function SettingsPage({
   // 保留当前分区 + 最近访问的一个；首次访问才挂载，正常切换不重建。
   const retainedSettingsSections = useRetainedSettingsSections(activeSection);
   useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
     const onSnapshotScene = (event: Event) => {
       const detail = (event as CustomEvent<{ scene?: string }>).detail;
       if (detail?.scene === "settings-theme-gallery") {

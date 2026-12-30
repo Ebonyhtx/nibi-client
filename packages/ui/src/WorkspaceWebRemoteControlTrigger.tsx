@@ -136,6 +136,9 @@ function WorkspaceWebRemoteControlTriggerContent({
   const currentRemoteSessionId = mappedRemoteSessionId ?? undefined;
   const [webRemoteControlOpen, setWebRemoteControlOpen] = useState(false);
   useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
     const onSnapshotScene = (event: Event) => {
       const detail = (event as CustomEvent<{ scene?: string }>).detail;
       if (!detail?.scene) return;

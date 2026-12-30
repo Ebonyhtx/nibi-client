@@ -10,11 +10,6 @@ const forkIsolatedTests = [
 const waitForDefaults = fileURLToPath(new URL("./vitest.wait-for-defaults.ts", import.meta.url));
 
 export default defineConfig({
-  define: {
-    __NIBI_ARMS_RUM_ENDPOINT__: JSON.stringify(""),
-    __NIBI_TELEMETRY_REPORT_ENDPOINT__: JSON.stringify(""),
-    __NIBI_AUTO_UPDATE_ENABLED__: JSON.stringify(true),
-  },
   resolve: {
     alias: {
       "@": resolve(import.meta.dirname, "packages/ui/src"),

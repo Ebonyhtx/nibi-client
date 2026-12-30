@@ -225,10 +225,15 @@ function RootInner({
 
   useEffect(() => {
     registerBaseWorkspaceServices(services);
-    (window as Window & { __NIBI_SNAPSHOT_READY__?: boolean }).__NIBI_SNAPSHOT_READY__ = true;
+    if (typeof window !== "undefined") {
+      (window as Window & { __NIBI_SNAPSHOT_READY__?: boolean }).__NIBI_SNAPSHOT_READY__ = true;
+    }
   }, [services]);
 
   useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
     const onSnapshotScene = (event: Event) => {
       const detail = (event as CustomEvent<{ scene?: string; theme?: Theme }>).detail;
       if (!detail) return;
