@@ -23,9 +23,10 @@ use crate::http::{HttpRequest, HttpResponse, HttpTransport, MultipartPart};
 use crate::logging::{redact_feedback_diagnostic_text, redact_feedback_text};
 
 pub const NIBI_ACCESS_TOKEN_KEY: &str = "oauth:nibi:access_token";
-pub const FEEDBACK_LOGIN_REQUIRED_MESSAGE: &str = "请先登录 NIBI 账号后再提交或查看反馈";
-pub const DEFAULT_API_ORIGIN: &str = "https://api.nibistudio.cn";
-pub const TEST_API_ORIGIN: &str = "https://api-test.nibistudio.cn";
+pub const FEEDBACK_LOGIN_REQUIRED_MESSAGE: &str = "请先登录自建反馈服务账号后再提交或查看工单";
+pub const DEFAULT_API_ORIGIN: &str = "";
+pub const TEST_API_ORIGIN: &str = "";
+pub const GITHUB_NEW_ISSUE_URL: &str = "https://github.com/Ebonyhtx/nibi-client/issues/new";
 pub const DEFAULT_FEEDBACK_TITLE_FALLBACK: &str = "用户反馈";
 pub const DEFAULT_FEEDBACK_TYPE: TicketType = TicketType::Bug;
 pub const DEFAULT_FEEDBACK_SEVERITY: Severity = Severity::P2Medium;
@@ -693,11 +694,38 @@ fn normalized_env(get: impl Fn(&str) -> Option<String>, name: &str) -> Option<St
         .filter(|value| !value.is_empty())
 }
 
-/// 与 `packages/shared/src/nibiEndpoint.ts` 的运行时解析保持一致：
-/// `NIBI_ENV=test` 默认测试 origin，其余默认生产 origin；`NIBI_BASE_URL` /
-/// `NIBI_ENDPOINT_ORIGIN` 优先于按环境区分的 base URL。
+/// 解析自建反馈服务端点；开源版默认返回空字符串（默认走本地脱敏诊断包导出 + GitHub Issues，
+/// 仅当用户显式配置 `NIBI_FEEDBACK_API_BASE` / `NIBI_BASE_URL` / `NIBI_ENDPOINT_ORIGIN` 时启用在线工单）。
 pub fn resolve_feedback_api_base_url() -> String {
     resolve_feedback_api_base_url_with(|name| std::env::var(name).ok())
+}
+
+pub fn has_custom_feedback_endpoint() -> bool {
+    !resolve_feedback_api_base_url().is_empty()
+}
+
+fn percent_encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.as_bytes() {
+        let unreserved = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        if unreserved {
+            out.push(*byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// 构造指向公开 GitHub 仓库的问题反馈链接（附带脱敏后的版本号与平台模板）。
+pub fn build_github_issue_url(version: &str, os: &str, arch: &str) -> String {
+    let body = format!(
+        "### Environment\n- NIBI version: {version}\n- OS / Arch: {os} / {arch}\n\n### Description\n\n### Steps to reproduce\n1. \n\n### Diagnostics\n(Optional: attach the locally exported redacted diagnostic `.zip` bundle if helpful.)\n"
+    );
+    format!(
+        "{GITHUB_NEW_ISSUE_URL}?labels=bug&body={}",
+        percent_encode_query_component(&body)
+    )
 }
 
 pub fn resolve_feedback_api_base_url_with(get: impl Fn(&str) -> Option<String>) -> String {
@@ -723,6 +751,9 @@ pub fn resolve_feedback_api_base_url_with(get: impl Fn(&str) -> Option<String>) 
             }
         });
     let trimmed = origin.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
     if trimmed.ends_with("/api/v1") {
         trimmed.to_owned()
     } else {
@@ -1649,6 +1680,12 @@ impl<'a> FeedbackClient<'a> {
         if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             return Err(FeedbackError::canceled());
         }
+        if self.api_base_url.trim().is_empty() {
+            return Err(FeedbackError::new(
+                "unconfigured",
+                "未配置自建反馈服务，请使用「导出脱敏诊断包」与 GitHub Issues。",
+            ));
+        }
         let mut headers = if include_auth {
             self.auth_headers()?
         } else {
@@ -1701,6 +1738,12 @@ impl<'a> FeedbackClient<'a> {
         };
         if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             return Err(FeedbackError::canceled());
+        }
+        if self.api_base_url.trim().is_empty() {
+            return Err(FeedbackError::new(
+                "unconfigured",
+                "未配置自建反馈服务，请使用「导出脱敏诊断包」与 GitHub Issues。",
+            ));
         }
         if !(200..300).contains(&response.status) {
             return Err(FeedbackError::new("http", parse_error_message(&response))
@@ -1890,6 +1933,12 @@ impl<'a> FeedbackClient<'a> {
         if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             return Err(FeedbackError::canceled());
         }
+        if self.api_base_url.trim().is_empty() {
+            return Err(FeedbackError::new(
+                "unconfigured",
+                "未配置自建反馈服务，请使用「导出脱敏诊断包」与 GitHub Issues。",
+            ));
+        }
         let size = data.len() as u64;
         let max_bytes = kind.max_bytes();
         if size > max_bytes {
@@ -1911,6 +1960,12 @@ impl<'a> FeedbackClient<'a> {
         }
         if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             return Err(FeedbackError::canceled());
+        }
+        if self.api_base_url.trim().is_empty() {
+            return Err(FeedbackError::new(
+                "unconfigured",
+                "未配置自建反馈服务，请使用「导出脱敏诊断包」与 GitHub Issues。",
+            ));
         }
         upload_oss_form(
             self.transport,
@@ -2723,11 +2778,8 @@ mod tests {
                     .map(|(_, value)| (*value).to_owned())
             })
         };
-        assert_eq!(resolve(&[]), "https://api.nibistudio.cn/api/v1");
-        assert_eq!(
-            resolve(&[("NIBI_ENV", "test")]),
-            "https://api-test.nibistudio.cn/api/v1"
-        );
+        assert_eq!(resolve(&[]), "");
+        assert_eq!(resolve(&[("NIBI_ENV", "test")]), "");
         assert_eq!(
             resolve(&[
                 ("NIBI_ENV", "test"),
@@ -2735,6 +2787,10 @@ mod tests {
             ]),
             "https://test.example/api/v1"
         );
+        let issue_url = build_github_issue_url("4.3.0", "linux", "x86_64");
+        assert!(issue_url.starts_with(GITHUB_NEW_ISSUE_URL));
+        assert!(issue_url.contains("4.3.0"));
+        assert!(issue_url.contains("linux"));
         assert_eq!(
             resolve(&[("NIBI_BASE_URL", "https://base.example/api/v1/")]),
             "https://base.example/api/v1"

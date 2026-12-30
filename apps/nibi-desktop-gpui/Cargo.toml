@@ -12,7 +12,24 @@ base64 = "0.22"
 bytes = "1"
 cbc = "0.1.2"
 flate2 = "1"
-gpui-kit = "1.0.0"
+gpui-kit = { version = "1.0.0", features = [
+    "tree-sitter-rust",
+    "tree-sitter-typescript",
+    "tree-sitter-tsx",
+    "tree-sitter-javascript",
+    "tree-sitter-python",
+    "tree-sitter-go",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-css",
+    "tree-sitter-html",
+    "tree-sitter-markdown",
+    "tree-sitter-toml",
+    "tree-sitter-yaml",
+    "tree-sitter-bash",
+    "tree-sitter-diff",
+    "tree-sitter-sql",
+] }
 http = "1"
 ignore = "0.4"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
@@ -75,7 +92,15 @@ libc = "0.2"
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
+[dev-dependencies]
+gpui-kit = { version = "1.0.0", features = ["test-support"] }
+
 [[test]]
 name = "fake_kernel_contract"
 path = "tests/fake_kernel_contract.rs"
+harness = false
+
+[[test]]
+name = "visual_snapshots"
+path = "tests/visual_snapshots.rs"
 harness = false

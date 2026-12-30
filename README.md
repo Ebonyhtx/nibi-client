@@ -3,53 +3,73 @@
 <div align="center">
   <img src="public/logo/icons/1024x1024.png" alt="NIBI" width="120" height="120" />
 
-  <p><strong>把长时间、高密度的开发工作，收进一个窗口。</strong></p>
+  <p><strong>100% 纯 Rust、本地优先、完全开源的通用桌面 AI 工作台。</strong></p>
 
   <p>
     <a href="README.en.md">English</a> ·
+    <a href="SELF_HOSTING.md">自托管指南</a> ·
+    <a href="ROADMAP.md">路线图</a> ·
     <a href="docs/README.md">文档</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="docs/release-process.md">发版流程</a>
   </p>
 </div>
 
-NIBI 是一个面向真实开发工作的 100% 纯 Rust AI 工作台。原生 GPUI 桌面端与 `nibi-rs` 内核直接协同，将对话、终端、文件、Git、插件、远程工作区和手机远控收进同一个低开销上下文，不需要在多个窗口或重型浏览器运行时之间反复搬运状态。
+NIBI 是一个独立开源、100% 纯 Rust 构建的桌面 AI 工作台与通用智能体客户端。原生 GPUI 桌面端与 `nibi-rs` 内核直接协同，将对话、代码编辑与 Diff 审查、终端、文件树、Git、MCP/插件、远程工作区和自建中继手机远控收进同一个低开销本地窗口——零 Electron、零 Node.js 运行时、零中心化官方服务器、零遥测上报、零付费插件锁。
 
-它适合长时间运行的编码任务，也适合需要同时处理多个项目、多个会话和多台机器的开发者。
+所有模型请求均 100% 直连你自己配置的 API Key、自定义 OpenAI/Anthropic 兼容 Base URL 或本地模型（Ollama / vLLM / llama.cpp 等）。
 
 ## 下载与安装
 
-- 官方下载：<https://nibistudio.cn>
-- Windows：NSIS 安装包（纯 Rust 随包内核，零 Node.js 运行时）
-- Linux：零 FUSE 纯 Rust AppImage、`.deb`、`.rpm`、`.pkg.tar.zst`（零 `curl`、零 Node.js 依赖）
-- 命令行工具（Linux / macOS / Windows）：`npm install -g @nibi-studio/cli`（分发纯 Rust `nibi-rs` 预编译二进制）
-- Android npm 平台包自 4.1.1 起停止发布（NIBI-GO 自建内核）。
+- **开源发行渠道**：[GitHub Releases](https://github.com/Ebonyhtx/nibi-client/releases)（自动更新默认直连 GitHub Releases，并支持通过 `NIBI_UPDATE_FEED_URL` 指定自建镜像源）
+- **Windows（x64）**：NSIS 安装包（内置纯 Rust `nibi-rs` 内核，零 Node.js 运行时）
+- **Linux（x64）**：零 FUSE 纯 Rust `.AppImage`、`.deb`、`.rpm`、`.pkg.tar.zst`（零 `curl`、零 Node.js 依赖）
+- **远端服务端 Source Server（Linux `x64` / `arm64`）**：独立 `nibi-rs serve` 发行归档，见 [SELF_HOSTING.md](SELF_HOSTING.md)
+- **命令行工具（Linux `x64`/`arm64` 与 Windows `x64`）**：`npm install -g @nibi-studio/cli`（分发纯 Rust `nibi-rs` 预编译二进制；不再发布 macOS 与 Android 平台包）
 
-版本变更见 [CHANGELOG.md](CHANGELOG.md)，历史版本见 [GitHub Releases](https://github.com/Ebonyhtx/nibi-client/releases)。
+版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+
+### 完整性校验（`SHA256SUMS.txt`）与 Windows SmartScreen 说明
+
+作为独立开源项目，NIBI **已取消购买商业 Windows 代码签名证书计划（原 `W4-04` 证书采购项）**。所有公开安装包均由 GitHub Actions 公开工作流构建，并随 Release 一同发布 `SHA256SUMS.txt` 校验清单与 CycloneDX SBOM。下载后强烈建议先核对 SHA-256：
+
+- **Windows（PowerShell）**：
+  ```powershell
+  Get-FileHash .\NIBI-*-windows-x64-setup.exe -Algorithm SHA256
+  # 或使用 certutil：
+  certutil -hashfile .\NIBI-*-windows-x64-setup.exe SHA256
+  ```
+  将输出的哈希值与对应 Release 页 `SHA256SUMS.txt` 中的记录逐字符比对。
+- **Linux**：
+  ```bash
+  sha256sum -c SHA256SUMS.txt --ignore-missing
+  ```
+- **Windows SmartScreen 提示**：由于安装包未购买商业 EV/OV 代码签名证书，首次运行安装程序时 Windows Defender SmartScreen 可能弹出「Windows 已保护你的电脑 / Windows protected your PC」提示。确认 `SHA256SUMS.txt` 哈希完全一致后，点击 **「更多信息 / More info」→「仍要运行 / Run anyway」** 即可继续安装，或直接按下方指南从源码自行编译。
 
 ## 为什么是 NIBI
 
-- **从对话直接进入工作**：读取文件、运行命令、查看 diff、预览产物，不必把结果复制到另一个工具里继续。
-- **长时间会话不散**：任务、队列、子代理、后台执行、自动化调度和恢复都在同一个工作区里管理。
-- **本地与远程同一套体验**：本地项目、SSH、WSL、Docker 和纯 Rust `nibi-rs serve` 远端工作区共享同一套会话与权限语义。
-- **离开电脑也能继续**：手机扫码通过 Relay V2 连接桌面会话，查看进度、回复问题和处理等待中的任务。
-- **按你的方式扩展**：纯 Rust 插件沙箱、内置 Host MCP 桥（`nibi-rs __internal-host-mcp`）、技能、Hook 和纯 Rust 动态工作流引擎（`RustWorkflowEngine`）。
-- **全栈纯 Rust 架构**：GPUI 原生桌面壳 + `nibi-rs` 内核 + 零依赖 `tools/nibi-xtask` 构建与发布工具链，零 Electron / 零 Node.js 运行时开销。
+- **完全去中心化、本地优先**：无强制账号登录、无中心化云端轮询、无默认遥测上报；会话分享默认导出脱敏后的本地单文件 HTML / Markdown，问题反馈默认一键导出脱敏本地诊断包并跳转 GitHub Issues。
+- **从对话直接进入工作**：读取文件、运行命令、查看带语法高亮的 Diff、预览产物，不必在多个窗口间来回搬运上下文。
+- **长时间会话不散**：任务、队列、子代理、后台执行、定时自动化和中断恢复都在同一个工作区里管理。
+- **本地与远程同一套体验**：本地项目、SSH、WSL、Docker 与纯 Rust `nibi-rs serve` 远端工作区共享同一套会话与权限语义。
+- **BYO-Relay / 局域网 / Tailscale 手机远控**：零官方中继依赖，支持自建 `wss://` 中继、局域网 `ws://192.168.x.x` 与 Tailscale（`100.x.y.z` / `*.ts.net`）直连，扫码仅携带一次性 CSPRNG 配对票据（不含任何长期密钥）。详见 [SELF_HOSTING.md](SELF_HOSTING.md)。
+- **开放且免费的扩展生态**：纯 Rust 插件沙箱、内置 Host MCP 桥（`nibi-rs __internal-host-mcp`）、技能、Hook 与纯 Rust 动态工作流引擎（`RustWorkflowEngine`）；默认插件目录直连公开 GitHub 仓库 [`Ebonyhtx/nibi-plugin-catalog`](https://github.com/Ebonyhtx/nibi-plugin-catalog)（支持 GitHub Raw + jsDelivr 回退及用户自定义源），完整保留包 SHA-256 完整性校验、撤销列表与本地权限开关。
+- **全栈纯 Rust 架构**：GPUI 原生桌面壳 + `nibi-rs` 内核 + 零依赖 `tools/nibi-xtask` 构建与发布工具链。
 
 ## 你可以用它做什么
 
-| 场景           | NIBI 能做什么                                      |
-| -------------- | -------------------------------------------------- |
-| 写代码与改 bug | 在对话里定位、修改、运行和验证，不用频繁切换上下文 |
-| 维护大型代码库 | 多工作区标签、任务与会话并行，保留每一步的线索     |
-| 处理长任务     | 队列、子代理、后台执行、定时自动化、恢复与通知     |
-| 远程开发       | SSH、WSL、Docker 与纯 Rust `nibi-rs serve` 统一接入 |
-| 随时接续       | 手机远控查看任务、回复问题和处理等待中的操作       |
-| 扩展工作流     | 插件、MCP、技能、Hook、CUA 原生操控与动态工作流    |
+| 场景           | NIBI 能做什么                                                     |
+| -------------- | ----------------------------------------------------------------- |
+| 写代码与改 bug | 在对话里定位、修改、运行和验证，内联查看语法高亮 Diff             |
+| 维护大型代码库 | 多工作区标签、多级文件树、Git 变更检查器与任务会话并行            |
+| 处理长任务     | 队列、子代理、后台执行、定时自动化、恢复与通知                    |
+| 远程与自托管   | SSH、WSL、Docker 与纯 Rust `nibi-rs serve` 统一接入               |
+| 随时接续       | 通过自建中继 / 局域网 / Tailscale 扫码连接 NIBI-GO 手机远控       |
+| 开放生态扩展   | 公开插件目录、MCP、技能、Hook、CUA 原生操控与动态工作流           |
 
 ## 产品原则
 
-- **本地优先**：项目、会话和配置默认留在你的设备上；远程连接是明确动作。
+- **本地优先、数据自持**：项目、会话和配置默认留在你的设备上；所有远程连接、在线分享与自建端点均为显式自愿配置。
 - **结果要能被检查**：工具调用、文件变更和执行结果都可回看，不把“模型说完成了”当成完成。
 - **能力有边界**：不可用的能力会明确说明，不伪造成功，也不偷偷换一条路径继续。
 - **可恢复**：长任务、会话和子代理有恢复路径，不要求你从头再来。
@@ -62,15 +82,15 @@ NIBI 是一个面向真实开发工作的 100% 纯 Rust AI 工作台。原生 GP
 | `kernel/` | 纯 Rust `nibi-rs` 内核（CLI / TUI / `app-server` / `serve` 零 Node 网关与 Web UI / `__internal-host-mcp` 内置 MCP 桥 / `RustWorkflowEngine`） | Rust `1.95.0` |
 | `tools/nibi-xtask/` | 零外部依赖纯 `std` 构建、打包（NSIS / `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` / Source Server）、CycloneDX SBOM、合规、安装 E2E 与策略门禁 CLI | Rust `1.100.0` |
 | `VERSION` | 仓库唯一产品版本号来源（当前 `4.3.0`） | — |
-| `scripts/rust-cli/npm/` | `@nibi-studio/cli` npm OIDC 分发启动器模板与打包脚本 | npm 发布专用 |
+| `scripts/rust-cli/npm/` | `@nibi-studio/cli` npm OIDC 分发启动器模板与打包脚本（`linux-x64` / `linux-arm64` / `win32-x64`） | npm 发布专用 |
 
-> 历史 Electron / TypeScript / Node.js 桌面壳代码已按 `W4-07` 完成退役并归档至 `NIBI-Client-archive`，本公开仓库仅保留纯 Rust 架构及 `@nibi-studio/cli` npm OIDC 启动器。
+> 历史 Electron / TypeScript / Node.js 桌面壳代码已按 `W4-07` 完成退役并归档，本公开仓库仅保留纯 Rust 架构及 `@nibi-studio/cli` npm OIDC 启动器。
 
-## 平台
+## 支持平台
 
-- Windows（x64）与 Linux（x64 / Source Server x64 & arm64）提供桌面与服务端构建。
-- macOS 支持源码构建与 CI 校验，安装包发布暂缓。
-- 公开源码构建未签名；正式分发以官方发布渠道为准。
+- **Windows（x64）**：桌面 NSIS 安装包与 `@nibi-studio/cli` CLI 预编译二进制。
+- **Linux（x64 / arm64）**：桌面 `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst`（x64）、`nibi-rs serve` Source Server 归档（x64 & arm64）与 `@nibi-studio/cli` CLI 预编译二进制（x64 & arm64）。
+- **macOS**：当前开源版聚焦 Windows 与 Linux 平台，CI 矩阵与预编译分发不再包含 macOS/Darwin 构建。
 
 ## 从源码开始
 
@@ -96,19 +116,19 @@ NIBI_DATA_BASE_DIR="$HOME/.nibi-dev" cargo run --release
 
 | 命令 | 用途 |
 | --- | --- |
-| `cd tools/nibi-xtask && cargo run --locked -- check-policy` | 公开仓安全、纯 Rust 洁净度、Action SHA 钉死与 CHANGELOG 节奏门禁 |
-| `cd tools/nibi-xtask && cargo run --locked -- package-desktop --os linux --arch x64` | Linux 打包（零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` + SBOM + 合规） |
-| `cd tools/nibi-xtask && cargo run --locked -- package-desktop --os windows --arch x64` | Windows NSIS 打包 + SBOM + 零 Node 合规门禁 |
+| `cd tools/nibi-xtask && cargo run --locked -- check-policy` | 公开仓安全、纯 Rust 洁净度、退役中心化域名拦截、Action SHA 钉死与 CHANGELOG 节奏门禁 |
+| `cd tools/nibi-xtask && cargo run --locked -- package-desktop --os linux --arch x64` | Linux 打包（零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` + `SHA256SUMS.txt` + SBOM + 合规） |
+| `cd tools/nibi-xtask && cargo run --locked -- package-desktop --os windows --arch x64` | Windows NSIS 打包 + `SHA256SUMS.txt` + SBOM + 零 Node 合规门禁 |
 | `cd tools/nibi-xtask && cargo run --locked -- package-server --target linux-x64 --kernel ../../kernel/target/release/nibi-rs --out ../../dist-server --smoke` | 纯 Rust `nibi-rs serve` Source Server 发行包与 manifest 冒烟 |
 | `cd tools/nibi-xtask && cargo run --locked -- generate-notices --write ../../THIRD-PARTY-NOTICES.md` | 生成统一纯 Rust 第三方许可声明 |
 
 Linux 从源码编译 GPUI 桌面端前需安装系统开发库：`libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig1-dev pkg-config`。
 
-详见 [apps/nibi-desktop-gpui/README.md](apps/nibi-desktop-gpui/README.md)、[GPUI 迁移实施计划](docs/desktop/gpui-desktop-migration-plan.md) 与 [本地交接与真机验收指南](docs/desktop/gpui-local-handoff.md)。
-
 ## 文档
 
-- [开发文档](docs/README.md)
+- [自托管与 BYO-Relay 指南](SELF_HOSTING.md)
+- [开源演进路线图](ROADMAP.md)
+- [开发文档索引](docs/README.md)
 - [GPUI 桌面端说明](apps/nibi-desktop-gpui/README.md)
 - [Phase 4 发布合规与产物门禁](docs/desktop/gpui-phase4-release-compliance.md)
 - [发版流程](docs/release-process.md)
@@ -116,7 +136,7 @@ Linux 从源码编译 GPUI 桌面端前需安装系统开发库：`libxkbcommon-
 ## 参与贡献
 
 - 提交前阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [AGENTS.md](AGENTS.md)。
-- 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
+- 安全问题请按 [SECURITY.md](SECURITY.md) 通过 GitHub Security Advisories 私下报告，不要开公开 issue。
 - 行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 
 ## 许可证

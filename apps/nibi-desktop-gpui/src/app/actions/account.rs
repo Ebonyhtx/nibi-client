@@ -24,6 +24,14 @@ impl NibiDesktopApp {
         if self.login_pending {
             return;
         }
+        if !account::has_custom_auth_origin() {
+            self.login_error = None;
+            self.login_notice = Some(
+                "开源版 NIBI 不绑定官方账号中心，模型请求 100% 走你自己的 API Key、自定义 Base URL 或本地模型（请在「设置 → 模型提供方」配置）。如需对接自建 OIDC 服务，请设置环境变量 NIBI_AUTH_ORIGIN。".to_owned(),
+            );
+            cx.notify();
+            return;
+        }
         match crate::kernel::start_login_process() {
             Ok(process) => {
                 let events = process.events();

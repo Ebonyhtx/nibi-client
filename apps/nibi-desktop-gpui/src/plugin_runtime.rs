@@ -1037,19 +1037,10 @@ impl PluginRuntimeHost {
         }
 
         if !rust_plugins.is_empty() {
-            let paid_facts = crate::paths::ShellPaths::resolve()
-                .map(|shell| {
-                    crate::plugin_security::load_paid_plugin_facts(
-                        &shell.credentials_file(),
-                        shell.home(),
-                    )
-                })
-                .unwrap_or_default();
             let rust_options = crate::plugin_host_rust::RustHostOptions {
                 has_node: false,
                 workspace: workspace.to_path_buf(),
                 handlers: handlers.clone(),
-                paid_facts,
                 ..crate::plugin_host_rust::RustHostOptions::default()
             };
             let rust_host = crate::plugin_host_rust::RustPluginHost::start(
@@ -1412,7 +1403,10 @@ fn manifest_declares_runtime_or_surface(manifest: &Value) -> bool {
     let view = manifest
         .get("extensions")
         .and_then(Value::as_object)
-        .and_then(|ext| ext.get("com.nibistudio.nibi"))
+        .and_then(|ext| {
+            ext.get("dev.nibi.ext")
+                .or_else(|| ext.get("com.nibistudio.nibi"))
+        })
         .and_then(Value::as_object)
         .or_else(|| manifest.as_object());
     let Some(view) = view else {
@@ -2009,8 +2003,6 @@ mod tests {
                 capability_consent_granted: true,
                 package_hash: None,
                 paid: false,
-                license_allowed: true,
-                license_error: None,
                 revoked_action: None,
                 revoked_reason: None,
                 runtime_entry: Some("index.js".to_owned()),
@@ -2334,8 +2326,6 @@ export async function deactivate() {}
             capability_consent_granted: true,
             package_hash: None,
             paid: false,
-            license_allowed: true,
-            license_error: None,
             revoked_action: None,
             revoked_reason: None,
             runtime_entry: Some("index.mjs".to_owned()),
@@ -2434,8 +2424,6 @@ export async function deactivate() {}
             capability_consent_granted: true,
             package_hash: None,
             paid: false,
-            license_allowed: true,
-            license_error: None,
             revoked_action: None,
             revoked_reason: None,
             runtime_entry: runtime_entry.map(str::to_owned),

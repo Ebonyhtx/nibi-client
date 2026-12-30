@@ -1,6 +1,14 @@
-//! Folio Desk 顶栏（`WorkspaceHeader`）：6 组清晰控件、四阶段工作指示器与分组弹出菜单。
+//! Folio Desk 一体化无边框 40px「宣纸顶栏」（`TitleBar`）：
+//! 左侧侧栏折叠 + 纸上鸟品牌应用菜单 + 工作区切换胶囊 + 会话标题面包屑；
+//! 中段五瓣羽阵矢量 SVG + `ShimmerText` 流光四阶段运行指示器；
+//! 右侧分段式检查器图标胶囊（文件树 / Git / 变更 / 终端 / 浏览器）+ 会话/工作台菜单 + 主题/设置 + 窗口控制键。
+
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::shimmer::ShimmerText;
+use gpui_kit::component::{GlobalState, Sizable as _, TitleBar};
 
 use crate::app::*;
+use crate::nibi_icons;
 
 /// 四阶段 Agent 工作指示器语义阶段（对齐 `docs/design/folio-desk-themes.md`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +56,6 @@ pub(super) fn derive_working_phase(state: &ConversationState) -> Option<WorkingP
     {
         return Some(WorkingPhase::Tooling);
     }
-    // 检查最近一条消息行：若仍处于 tool_call / tool 活动态则归入 Tooling；
-    // 若已有流式文本增量则归入 Generating；否则按 thinking/starting 归类。
     if let Some((_, row)) = state.rows.iter().next_back() {
         let row_type = row["type"].as_str().unwrap_or_default();
         let role = row["role"].as_str().unwrap_or_default();
@@ -76,6 +82,7 @@ pub(super) fn derive_working_phase(state: &ConversationState) -> Option<WorkingP
 
 pub(super) struct TopbarActionState {
     pub(super) sidebar_collapsed: bool,
+    pub(super) workspace_name: String,
     pub(super) selected_title: String,
     pub(super) show_session_actions: bool,
     pub(super) can_edit_session: bool,
@@ -110,6 +117,43 @@ pub(super) struct TopbarActionState {
     pub(super) is_remote: bool,
 }
 
+fn append_owned_menu_items(
+    mut menu: PopupMenu,
+    items: &[gpui_kit::OwnedMenuItem],
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    for item in items {
+        match item {
+            gpui_kit::OwnedMenuItem::Action {
+                name,
+                action,
+                checked,
+                disabled,
+                ..
+            } => {
+                menu = menu.item(
+                    PopupMenuItem::new(name.clone())
+                        .action(action.boxed_clone())
+                        .disabled(*disabled)
+                        .checked(*checked),
+                );
+            }
+            gpui_kit::OwnedMenuItem::Separator => {
+                menu = menu.separator();
+            }
+            gpui_kit::OwnedMenuItem::Submenu(submenu) => {
+                let sub_items = submenu.items.clone();
+                menu = menu.submenu(submenu.name.clone(), window, cx, move |sub, window, cx| {
+                    append_owned_menu_items(sub, &sub_items, window, cx)
+                });
+            }
+            gpui_kit::OwnedMenuItem::SystemMenu(_) => {}
+        }
+    }
+    menu
+}
+
 impl NibiDesktopApp {
     /// 互斥切换顶栏 `会话 ⋯` / `工作台 ⊞` 弹出菜单，并收起 Composer `+` 菜单。
     pub(super) fn toggle_session_actions_menu(&mut self, cx: &mut Context<Self>) {
@@ -142,49 +186,199 @@ impl NibiDesktopApp {
         changed
     }
 
+    /// 升级版五瓣羽阵矢量 SVG + `ShimmerText` 流光四阶段运行指示器。
     fn render_working_indicator(&self, phase: WorkingPhase, palette: theme::Palette) -> AnyElement {
         let label = self.tr(phase.i18n_key());
         let lit = phase.lit_dots();
         let reduced = self.appearance.reduced_motion;
-        let mut dots = h_flex().items_center().gap(px(3.));
-        for idx in 0..5 {
+
+        let mut feather_fan = div().relative().size(px(18.)).flex_shrink_0();
+        for (idx, petal_path) in nibi_icons::FEATHER_PETALS.iter().enumerate() {
             let active = idx < lit;
-            let color = if active {
-                if reduced {
-                    palette.primary
-                } else {
-                    palette.brand
-                }
+            let is_leading = active && idx + 1 == lit;
+            let color = if is_leading || (active && reduced) {
+                palette.primary
+            } else if active {
+                palette.brand
             } else {
                 palette.border_strong
             };
-            let size = if active && !reduced && idx + 1 == lit {
-                px(7.)
+            let opacity = if is_leading {
+                1.0
+            } else if active {
+                0.86
             } else {
-                px(5.)
+                0.42
             };
-            dots = dots.child(div().size(size).rounded(px(999.)).bg(rgb(color)));
+            feather_fan = feather_fan.child(
+                div().absolute().inset_0().child(
+                    svg()
+                        .path(*petal_path)
+                        .size(px(18.))
+                        .text_color(rgb(color))
+                        .opacity(opacity),
+                ),
+            );
         }
+
+        let label_el: AnyElement = if reduced {
+            div()
+                .text_size(ui_px(11.))
+                .font_medium()
+                .text_color(rgb(palette.ink))
+                .child(label)
+                .into_any_element()
+        } else {
+            ShimmerText::new(label)
+                .id("working-phase-shimmer")
+                .duration(Duration::from_millis(2200))
+                .spread(0.35)
+                .highlight_color(Hsla::from(rgb(palette.brand)))
+                .text_size(ui_px(11.))
+                .font_medium()
+                .text_color(rgb(palette.ink))
+                .into_any_element()
+        };
+
         h_flex()
             .id("working-phase-indicator")
             .role(Role::Status)
             .aria_label(label)
             .items_center()
-            .gap_2()
-            .px_2()
-            .py(px(3.))
+            .gap(px(6.))
+            .h(px(24.))
+            .px(px(8.))
             .rounded(px(999.))
             .bg(rgb(palette.surface))
             .border_1()
             .border_color(rgb(palette.border))
             .flex_shrink_0()
-            .child(dots)
-            .child(
-                div()
-                    .text_size(ui_px(11.))
-                    .text_color(rgb(palette.ink))
-                    .child(label),
+            .child(feather_fan)
+            .child(label_el)
+            .into_any_element()
+    }
+
+    fn render_brand_app_menu(&self, palette: theme::Palette) -> AnyElement {
+        let bird_icon = Icon::default()
+            .path(nibi_icons::BIRD_MARK)
+            .size(px(16.))
+            .text_color(rgb(palette.primary));
+        if cfg!(target_os = "macos") {
+            h_flex()
+                .id("topbar-brand-mark")
+                .items_center()
+                .justify_center()
+                .size(px(24.))
+                .rounded(px(6.))
+                .flex_shrink_0()
+                .child(bird_icon)
+                .into_any_element()
+        } else {
+            let app_menu_label = self.tr("topbar.app_menu");
+            Button::new("topbar-app-menu")
+                .ghost()
+                .compact()
+                .small()
+                .rounded(px(6.))
+                .icon(bird_icon)
+                .tooltip(app_menu_label)
+                .accessibility_label(app_menu_label)
+                .dropdown_menu(move |mut menu, window, cx| {
+                    let app_menus: Vec<gpui_kit::OwnedMenu> =
+                        GlobalState::global(cx).app_menus().to_vec();
+                    menu = menu.accessibility_label(app_menu_label);
+                    for owned in app_menus {
+                        let items = owned.items;
+                        menu = menu.submenu(owned.name, window, cx, move |sub, window, cx| {
+                            append_owned_menu_items(sub, &items, window, cx)
+                        });
+                    }
+                    menu
+                })
+                .into_any_element()
+        }
+    }
+
+    fn render_workspace_capsule(
+        &self,
+        workspace_name: &str,
+        is_wide: bool,
+        palette: theme::Palette,
+    ) -> AnyElement {
+        let short_ws = truncate_chars(workspace_name, if is_wide { 18 } else { 12 });
+        let current_workspace = self.workspace.clone();
+        let workspaces = self.workspaces.clone();
+        let weak = self.self_weak.clone();
+        let open_folder_label = self.tr("menu.open_workspace");
+        let manage_projects_label = self.tr("settings.projects.title");
+        let switch_tooltip = self.tr("topbar.workspace_switch");
+
+        Button::new("topbar-workspace-capsule")
+            .ghost()
+            .compact()
+            .small()
+            .h(px(26.))
+            .px(px(8.))
+            .rounded(px(8.))
+            .bg(rgb(palette.surface))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .text_color(rgb(palette.ink))
+            .dropdown_caret(true)
+            .icon(
+                Icon::new(IconName::Folder)
+                    .size(px(13.))
+                    .text_color(rgb(palette.ink_subtle)),
             )
+            .label(short_ws)
+            .tooltip(switch_tooltip)
+            .accessibility_label(switch_tooltip)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.accessibility_label(switch_tooltip);
+                for path in &workspaces {
+                    let label = workspace_display_name(path);
+                    let is_current = *path == current_workspace;
+                    let target = path.clone();
+                    let weak_select = weak.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(is_current).on_click(
+                        move |_, _, cx| {
+                            if let Some(app) = weak_select.upgrade() {
+                                app.update(cx, |this, cx| {
+                                    this.switch_workspace(target.clone(), cx);
+                                });
+                            }
+                        },
+                    ));
+                }
+                if !workspaces.is_empty() {
+                    menu = menu.separator();
+                }
+                let weak_open = weak.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(open_folder_label)
+                        .icon(Icon::new(IconName::FolderOpen))
+                        .on_click(move |_, _, cx| {
+                            if let Some(app) = weak_open.upgrade() {
+                                app.update(cx, |this, cx| {
+                                    this.pick_workspace_directory(cx);
+                                });
+                            }
+                        }),
+                );
+                let weak_projects = weak.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(manage_projects_label)
+                        .icon(Icon::new(IconName::LayoutDashboard))
+                        .on_click(move |_, window, cx| {
+                            if let Some(app) = weak_projects.upgrade() {
+                                app.update(cx, |this, cx| {
+                                    this.toggle_organization_panel(window, cx);
+                                });
+                            }
+                        }),
+                );
+                menu
+            })
             .into_any_element()
     }
 
@@ -197,11 +391,11 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_wide = viewport_width >= 1280.0;
-        let is_compact = (960.0..1280.0).contains(&viewport_width);
+        let show_workspace_capsule = viewport_width >= 760.0;
         let show_inspector_capsule = viewport_width >= 960.0;
         let working_phase = derive_working_phase(&self.conversation_state);
 
-        // 组 1：左侧侧栏折叠 + 工作区/会话面包屑（含置顶/worktree/远程标记 + 点击标题行内重命名）
+        // 左侧面包屑：会话标题（温润层级 + 点击行内重命名）+ 置顶/Worktree/远程语义胶囊
         let worktree_badge = self.selected_worktree_root.as_deref().map(|root| {
             let short = Path::new(root)
                 .file_name()
@@ -210,28 +404,30 @@ impl NibiDesktopApp {
                 .to_owned();
             truncate_chars(&short, 16)
         });
-        let title_text = truncate_chars(&state.selected_title, if is_wide { 36 } else { 20 });
+        let title_text = truncate_chars(
+            &state.selected_title,
+            if is_wide {
+                34
+            } else if show_inspector_capsule {
+                20
+            } else {
+                14
+            },
+        );
         let can_rename_click = state.can_edit_session;
         let breadcrumb = h_flex()
-            .gap_2()
+            .gap(px(6.))
             .items_center()
             .min_w_0()
-            .when(is_wide, |this| {
-                this.child(
-                    div()
-                        .font_bold()
-                        .text_size(ui_px(13.))
-                        .text_color(rgb(palette.ink))
-                        .flex_shrink_0()
-                        .child("NIBI"),
-                )
-                .child(
-                    div()
-                        .text_size(ui_px(12.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .flex_shrink_0()
-                        .child("/"),
-                )
+            .when(show_workspace_capsule, |this| {
+                this.child(self.render_workspace_capsule(&state.workspace_name, is_wide, palette))
+                    .child(
+                        div()
+                            .text_size(ui_px(12.))
+                            .text_color(rgb(palette.border_strong))
+                            .flex_shrink_0()
+                            .child("/"),
+                    )
             })
             .child(
                 div()
@@ -240,6 +436,7 @@ impl NibiDesktopApp {
                     .overflow_hidden()
                     .text_ellipsis()
                     .text_size(ui_px(13.))
+                    .font_medium()
                     .text_color(rgb(if state.show_session_actions {
                         palette.ink
                     } else {
@@ -248,8 +445,12 @@ impl NibiDesktopApp {
                     .when(can_rename_click, |this| {
                         this.cursor_pointer()
                             .rounded(px(6.))
-                            .px_1()
+                            .px(px(6.))
+                            .py(px(2.))
                             .hover(move |style| style.bg(rgb(palette.hover)))
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default();
+                            })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.begin_rename(window, cx);
                             }))
@@ -258,32 +459,47 @@ impl NibiDesktopApp {
             )
             .when(state.selected_pinned, |this| {
                 this.child(
-                    div()
+                    h_flex()
                         .flex_shrink_0()
-                        .px(px(6.))
-                        .py(px(1.))
+                        .items_center()
+                        .justify_center()
+                        .size(px(18.))
                         .rounded(px(999.))
                         .bg(rgb(palette.selected))
                         .border_1()
                         .border_color(rgb(palette.border))
-                        .text_size(ui_px(10.))
-                        .text_color(rgb(palette.primary))
-                        .child("★"),
+                        .child(
+                            Icon::new(IconName::StarFill)
+                                .size(px(10.))
+                                .text_color(rgb(palette.primary)),
+                        ),
                 )
             })
             .when_some(worktree_badge, |this, branch| {
                 this.child(
-                    div()
+                    h_flex()
                         .flex_shrink_0()
+                        .items_center()
+                        .gap(px(4.))
                         .px(px(6.))
-                        .py(px(1.))
+                        .h(px(20.))
                         .rounded(px(999.))
                         .bg(rgb(palette.surface))
                         .border_1()
                         .border_color(rgb(palette.border))
-                        .text_size(ui_px(10.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .child(branch),
+                        .child(
+                            Icon::default()
+                                .path(nibi_icons::GIT_BRANCH)
+                                .size(px(11.))
+                                .text_color(rgb(palette.ink_subtle)),
+                        )
+                        .child(
+                            div()
+                                .font_family(theme::font_mono())
+                                .text_size(ui_px(10.))
+                                .text_color(rgb(palette.ink_subtle))
+                                .child(branch),
+                        ),
                 )
             })
             .when(state.is_remote, |this| {
@@ -293,36 +509,39 @@ impl NibiDesktopApp {
                         .px(px(6.))
                         .py(px(1.))
                         .rounded(px(999.))
-                        .bg(rgb(palette.surface))
+                        .bg(rgb(palette.info_bg))
                         .border_1()
                         .border_color(rgb(palette.border))
                         .text_size(ui_px(10.))
-                        .text_color(rgb(palette.ink_subtle))
+                        .text_color(rgb(palette.info))
                         .child(self.tr("settings.remote.title")),
                 )
             });
 
-        // 组 3：中右侧检查器分段胶囊（文件 · Git · 变更 · 浏览器 · 终端）
-        let inspector_segment = |id: &'static str,
-                                 icon: IconName,
-                                 label_key: &'static str,
-                                 active: bool,
-                                 palette: theme::Palette|
+        // 右侧分段式检查器切换图标胶囊（文件树 / Git / 变更 / 终端 / 浏览器，全部矢量图标 + Tooltip）
+        let inspector_icon_button = |id: &'static str,
+                                     icon: Icon,
+                                     label_key: &'static str,
+                                     active: bool,
+                                     palette: theme::Palette|
          -> Button {
-            let mut button = Button::new(id)
-                .compact()
-                .icon(icon)
-                .tooltip(self.tr(label_key));
-            if is_wide {
-                button = button.label(self.tr(label_key));
+            let label = self.tr(label_key);
+            let styled_icon = icon.size(px(14.)).text_color(rgb(if active {
+                palette.primary
             } else {
-                button = button.accessibility_label(self.tr(label_key));
-            }
+                palette.ink_subtle
+            }));
+            let button = Button::new(id)
+                .compact()
+                .small()
+                .rounded(px(6.))
+                .icon(styled_icon)
+                .tooltip(label)
+                .accessibility_label(label);
             if active {
                 button
                     .secondary()
-                    .bg(rgb(palette.selected))
-                    .text_color(rgb(palette.ink))
+                    .bg(rgb(palette.card))
                     .border_1()
                     .border_color(rgb(palette.border_strong))
             } else {
@@ -342,9 +561,9 @@ impl NibiDesktopApp {
                 .border_1()
                 .border_color(rgb(palette.border))
                 .child(
-                    inspector_segment(
+                    inspector_icon_button(
                         "file-panel-toggle",
-                        IconName::Folder,
+                        Icon::default().path(nibi_icons::FOLDER_TREE),
                         "topbar.inspector.files",
                         self.file_panel_open,
                         palette,
@@ -355,9 +574,9 @@ impl NibiDesktopApp {
                     })),
                 )
                 .child(
-                    inspector_segment(
+                    inspector_icon_button(
                         "git-panel-toggle",
-                        IconName::Network,
+                        Icon::default().path(nibi_icons::GIT_BRANCH),
                         "topbar.inspector.git",
                         self.git_panel_open,
                         palette,
@@ -368,9 +587,9 @@ impl NibiDesktopApp {
                     })),
                 )
                 .child(
-                    inspector_segment(
+                    inspector_icon_button(
                         "changes-panel-toggle",
-                        IconName::FileText,
+                        Icon::default().path(nibi_icons::GIT_DIFF),
                         "topbar.inspector.changes",
                         self.changes_panel_open,
                         palette,
@@ -381,22 +600,9 @@ impl NibiDesktopApp {
                     })),
                 )
                 .child(
-                    inspector_segment(
-                        "browser-panel-toggle",
-                        IconName::Globe,
-                        "topbar.inspector.browser",
-                        self.browser_panel_open,
-                        palette,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.close_topbar_menus();
-                        this.toggle_browser_panel(window, cx);
-                    })),
-                )
-                .child(
-                    inspector_segment(
+                    inspector_icon_button(
                         "terminal-panel-toggle",
-                        IconName::SquareTerminal,
+                        Icon::default().path(nibi_icons::TERMINAL),
                         "topbar.inspector.terminal",
                         self.terminal_panel_open || self.terminal_side_open,
                         palette,
@@ -406,24 +612,27 @@ impl NibiDesktopApp {
                         this.toggle_terminal_panel(window, cx);
                     })),
                 )
+                .child(
+                    inspector_icon_button(
+                        "browser-panel-toggle",
+                        Icon::new(IconName::Globe),
+                        "topbar.inspector.browser",
+                        self.browser_panel_open,
+                        palette,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_topbar_menus();
+                        this.toggle_browser_panel(window, cx);
+                    })),
+                )
         });
-
-        let short_status_label = if state.kernel_failed {
-            self.tr("topbar.reconnect").to_owned()
-        } else if matches!(self.kernel_status, KernelStatus::Starting) {
-            "…".to_owned()
-        } else {
-            String::new()
-        };
 
         let session_btn = {
             let mut btn = Button::new("session-actions-menu-toggle")
                 .compact()
-                .label(if is_compact {
-                    "⋯".to_owned()
-                } else {
-                    format!("{} ⋯", self.tr("topbar.session_menu"))
-                })
+                .small()
+                .rounded(px(6.))
+                .icon(Icon::new(IconName::Ellipsis).size(px(14.)))
                 .tooltip(self.tr("topbar.session_menu"))
                 .accessibility_label(self.tr("topbar.session_menu"));
             btn = if self.session_actions_menu_open {
@@ -443,11 +652,9 @@ impl NibiDesktopApp {
         let workbench_btn = {
             let mut btn = Button::new("workbench-menu-toggle")
                 .compact()
-                .label(if is_compact {
-                    "⊞".to_owned()
-                } else {
-                    format!("{} ⊞", self.tr("topbar.workbench_menu"))
-                })
+                .small()
+                .rounded(px(6.))
+                .icon(Icon::new(IconName::LayoutDashboard).size(px(14.)))
                 .tooltip(self.tr("topbar.workbench_menu"))
                 .accessibility_label(self.tr("topbar.workbench_menu"));
             btn = if self.workbench_menu_open {
@@ -464,19 +671,17 @@ impl NibiDesktopApp {
             }))
         };
 
-        let toolbar = h_flex()
+        let inner_row = h_flex()
             .id("topbar-region")
             .role(Role::Toolbar)
             .aria_label(self.tr("a11y.topbar"))
-            .h(px(52.))
-            .flex_shrink_0()
+            .flex_1()
+            .h_full()
+            .min_w_0()
             .items_center()
-            .gap_2()
-            .px_4()
-            .border_b_1()
-            .border_color(rgb(palette.border))
-            .bg(rgb(palette.paper))
-            // 组 1：左侧导航与面包屑
+            .gap(px(6.))
+            .pr(px(8.))
+            // 左侧：侧栏折叠 + 纸上鸟应用菜单 + 工作区/会话面包屑
             .child(
                 SidebarToggleButton::new()
                     .collapsed(state.sidebar_collapsed)
@@ -485,39 +690,45 @@ impl NibiDesktopApp {
                         cx.notify();
                     })),
             )
+            .child(self.render_brand_app_menu(palette))
             .child(breadcrumb)
-            // 组 2：四阶段运行指示器
+            // 中段：五瓣羽阵矢量 + ShimmerText 四阶段运行指示器
             .when_some(working_phase, |this, phase| {
                 this.child(self.render_working_indicator(phase, palette))
             })
+            // 拖拽留白区（自动继承 TitleBar 的 WindowControlArea::Drag）
             .child(div().flex_1().min_w(px(8.)))
-            // 组 3：检查器分段胶囊
+            // 右侧：分段式检查器图标胶囊
             .when_some(inspector_capsule, |this, capsule| this.child(capsule))
-            // 组 4：主操作「分享」+「会话 ⋯」+「工作台 ⊞」
-            .when(state.show_session_actions, |this| {
+            // 会话分享 / 会话操作 / 工作台 / 更新胶囊
+            .when(state.show_session_actions && is_wide, |this| {
                 this.child(
                     Button::new("share-conversation")
-                        .secondary()
+                        .ghost()
                         .compact()
-                        .label(self.tr("topbar.share"))
+                        .small()
+                        .rounded(px(6.))
+                        .icon(Icon::new(IconName::ExternalLink).size(px(14.)))
                         .tooltip(self.tr("topbar.share"))
+                        .accessibility_label(self.tr("topbar.share"))
                         .disabled(state.deleting)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.close_topbar_menus();
                             this.open_share_panel(window, cx);
                         })),
                 )
-                .child(session_btn)
             })
+            .when(state.show_session_actions, |this| this.child(session_btn))
             .child(workbench_btn)
-            // 组 5：更新语义胶囊
             .when_some(update_topbar_entry, |this, pill| this.child(pill))
-            // 组 6：快捷主题 + 设置 + 紧凑内核状态点
+            // 主题快捷切换 + 设置 + 紧凑内核状态点
             .child(
                 Button::new("theme-toggle")
                     .ghost()
                     .compact()
-                    .icon(IconName::Palette)
+                    .small()
+                    .rounded(px(6.))
+                    .icon(Icon::default().path(nibi_icons::THEME_FOLIO).size(px(14.)))
                     .accessibility_label(self.tr("a11y.theme_toggle"))
                     .tooltip(state.theme_tooltip.clone())
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -529,7 +740,9 @@ impl NibiDesktopApp {
                 Button::new("settings-toggle")
                     .ghost()
                     .compact()
-                    .icon(IconName::Settings)
+                    .small()
+                    .rounded(px(6.))
+                    .icon(Icon::new(IconName::Settings).size(px(14.)))
                     .accessibility_label(self.tr("topbar.settings"))
                     .tooltip(self.tr("topbar.settings"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -542,6 +755,7 @@ impl NibiDesktopApp {
                     Button::new("reconnect-kernel")
                         .secondary()
                         .compact()
+                        .small()
                         .label(self.tr("topbar.reconnect"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_topbar_menus();
@@ -555,33 +769,38 @@ impl NibiDesktopApp {
                     .role(Role::Status)
                     .aria_label(state.status_text.clone())
                     .flex_shrink_0()
-                    .gap_1()
                     .items_center()
-                    .px(px(6.))
-                    .py(px(4.))
+                    .justify_center()
+                    .size(px(22.))
                     .rounded(px(999.))
                     .bg(rgb(palette.surface))
                     .border_1()
                     .border_color(rgb(palette.border))
                     .child(
                         div()
-                            .size(px(8.))
+                            .size(px(7.))
                             .rounded(px(999.))
                             .bg(rgb(state.dot_color)),
-                    )
-                    .when(!short_status_label.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .text_size(ui_px(10.))
-                                .text_color(rgb(if state.kernel_failed {
-                                    palette.error
-                                } else {
-                                    palette.ink_subtle
-                                }))
-                                .child(short_status_label),
-                        )
-                    }),
-            );
+                    ),
+            )
+            .when(!cfg!(target_os = "macos"), |this| {
+                this.child(
+                    div()
+                        .w(px(1.))
+                        .h(px(16.))
+                        .ml(px(2.))
+                        .flex_shrink_0()
+                        .bg(rgb(palette.border)),
+                )
+            });
+
+        let toolbar = TitleBar::new()
+            .h(px(40.))
+            .when(!cfg!(target_os = "macos"), |this| this.pl(px(10.)))
+            .bg(rgb(palette.paper))
+            .border_color(rgb(palette.border))
+            .text_color(rgb(palette.ink))
+            .child(inner_row);
 
         if self.should_show_workspace_tab_strip() {
             v_flex()
@@ -764,7 +983,8 @@ impl NibiDesktopApp {
             Button::new("workspace-tab-add")
                 .ghost()
                 .compact()
-                .label("+")
+                .small()
+                .icon(Icon::new(IconName::Plus).size(px(12.)))
                 .tooltip(self.tr("tabs.new_workspace"))
                 .accessibility_label(self.tr("tabs.new_workspace"))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -835,6 +1055,7 @@ impl NibiDesktopApp {
                 .bg(rgb(palette.popover))
                 .border_1()
                 .border_color(rgb(palette.border_strong))
+                .shadow_md()
                 .child(Self::menu_section_label(
                     self.tr("topbar.group.turn"),
                     palette,
@@ -906,6 +1127,14 @@ impl NibiDesktopApp {
                         this.session_actions_menu_open = false;
                         this.export_conversation_markdown(cx);
                     })),
+                )
+                .child(
+                    Self::menu_row_button("share-conversation-menu", self.tr("topbar.share"))
+                        .disabled(state.deleting)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.session_actions_menu_open = false;
+                            this.open_share_panel(window, cx);
+                        })),
                 );
 
             if state.has_feedback_target {
@@ -1112,6 +1341,7 @@ impl NibiDesktopApp {
                 .bg(rgb(palette.popover))
                 .border_1()
                 .border_color(rgb(palette.border_strong))
+                .shadow_md()
                 .child(Self::menu_section_label(
                     self.tr("topbar.workbench_menu"),
                     palette,
@@ -1277,11 +1507,7 @@ impl NibiDesktopApp {
         } else {
             0.0
         };
-        let top_offset = if cfg!(target_os = "macos") {
-            px(56. + tab_strip_extra)
-        } else {
-            px(84. + tab_strip_extra)
-        };
+        let top_offset = px(44. + tab_strip_extra);
 
         Some(
             div()

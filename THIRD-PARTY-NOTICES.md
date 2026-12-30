@@ -1354,7 +1354,13 @@ This document provides unified third-party attributions across the pure-Rust rep
 - **数学建模 Python 环境** (`nibi-math-venv`): PSF-2.0 + pip package licenses (BSD/MIT/Apache) — https://www.python.org/downloads/release/python-31210/ (wheel dist-info licenses shipped in archive)
 - **数学建模 TeX Live** (`nibi-math-tex`): TeX Live mixed (mostly LPPL) — https://mirrors.tuna.tsinghua.edu.cn/CTAN/systems/texlive/tlnet (per-package license declarations shipped in archive)
 
-## 4. Embedded Kernel & Copied Source Notices (`kernel/vendor/THIRD-PARTY-NOTICES.txt`)
+## 4. Bundled OFL Fonts (`apps/nibi-desktop-gpui/assets/fonts/`)
+
+- **Inter Variable** (`apps/nibi-desktop-gpui/assets/fonts/Inter-Variable.ttf`): SIL Open Font License 1.1 (`OFL-1.1`) — Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter) — full license in `apps/nibi-desktop-gpui/assets/fonts/OFL-Inter.txt`
+- **Newsreader Variable** (`apps/nibi-desktop-gpui/assets/fonts/Newsreader-Variable.ttf`): SIL Open Font License 1.1 (`OFL-1.1`) — Copyright 2020 The Newsreader Project Authors (http://github.com/productiontype/Newsreader) — full license in `apps/nibi-desktop-gpui/assets/fonts/OFL-Newsreader.txt`
+- **JetBrains Mono Variable** (`apps/nibi-desktop-gpui/assets/fonts/JetBrainsMono-Variable.ttf`): SIL Open Font License 1.1 (`OFL-1.1`) — Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) — full license in `apps/nibi-desktop-gpui/assets/fonts/OFL-JetBrainsMono.txt`
+
+## 5. Embedded Kernel & Copied Source Notices (`kernel/vendor/THIRD-PARTY-NOTICES.txt`)
 
 ```text
 Third-party software embedded in NIBI (rg, bfs, ugrep), and source files copied from other projects.

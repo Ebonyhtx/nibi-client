@@ -5,6 +5,8 @@ use super::artifacts::{
 };
 use super::sidebar::group_color_hex;
 use crate::app::*;
+use crate::nibi_icons;
+use gpui_kit::component::Sizable as _;
 
 struct ModalFrame {
     id: &'static str,
@@ -63,8 +65,16 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (viewport_width, viewport_height) = frame.viewport;
-        let card_max_w = (viewport_width - 32.0).clamp(320.0, frame.max_w_px);
-        let card_max_h = (viewport_height - 48.0).clamp(240.0, 760.0);
+        let is_narrow = viewport_width < 640.0;
+        let card_max_w =
+            (viewport_width - if is_narrow { 20.0 } else { 32.0 }).clamp(300.0, frame.max_w_px);
+        let card_max_h =
+            (viewport_height - if is_narrow { 32.0 } else { 48.0 }).clamp(240.0, 780.0);
+        let backdrop_scrim = if self.theme.is_dark() {
+            rgba(0x00000073)
+        } else {
+            rgba(0x1c2b424d)
+        };
         let id = frame.id;
         let title = frame.title;
         h_flex()
@@ -73,8 +83,8 @@ impl NibiDesktopApp {
             .inset_0()
             .items_center()
             .justify_center()
-            .p_4()
-            .bg(rgba(0x00000059))
+            .p(px(if is_narrow { 10. } else { 16. }))
+            .bg(backdrop_scrim)
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -99,6 +109,7 @@ impl NibiDesktopApp {
                     .border_1()
                     .border_color(rgb(palette.border_strong))
                     .bg(rgb(palette.card))
+                    .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
@@ -108,15 +119,16 @@ impl NibiDesktopApp {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .px_5()
+                            .px(px(if is_narrow { 16. } else { 20. }))
                             .py_3()
                             .bg(rgb(palette.surface))
                             .border_b_1()
                             .border_color(rgb(palette.border))
                             .child(
                                 div()
-                                    .font_bold()
-                                    .text_size(ui_px(15.))
+                                    .font_family(theme::font_display())
+                                    .font_semibold()
+                                    .text_size(ui_px(16.))
                                     .text_color(rgb(palette.ink))
                                     .child(title),
                             )
@@ -124,7 +136,11 @@ impl NibiDesktopApp {
                                 Button::new(format!("{id}-close"))
                                     .ghost()
                                     .compact()
-                                    .label(self.tr("common.close"))
+                                    .small()
+                                    .rounded(px(6.))
+                                    .icon(Icon::new(IconName::Close).size(px(14.)))
+                                    .tooltip(self.tr("common.close"))
+                                    .accessibility_label(self.tr("common.close"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.close_topmost_modal_drawer() {
                                             cx.notify();
@@ -138,7 +154,7 @@ impl NibiDesktopApp {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .p_4()
+                            .p(px(if is_narrow { 12. } else { 20. }))
                             .child(body),
                     ),
             )
@@ -5554,25 +5570,44 @@ impl NibiDesktopApp {
                 &[("step", &(step.min(1) + 1).to_string()), ("total", "2")],
             );
             let mut body = v_flex()
-                .w(px(560.))
-                .gap_3()
-                .p_8()
+                .w_full()
+                .max_w(px(560.))
+                .gap_4()
+                .p_6()
                 .rounded(px(16.))
                 .border_1()
-                .border_color(rgb(palette.border))
+                .border_color(rgb(palette.border_strong))
                 .bg(rgb(palette.card))
+                .shadow_lg()
+                .occlude()
                 .child(
                     h_flex()
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(div().text_size(ui_px(22.)).font_bold().child(self.tr(
-                            if step == 0 {
-                                "onboarding.title"
-                            } else {
-                                "onboarding.preferences_title"
-                            },
-                        )))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    Icon::default()
+                                        .path(nibi_icons::APP_MARK)
+                                        .size(px(28.))
+                                        .text_color(rgb(palette.primary)),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(theme::font_display())
+                                        .text_size(ui_px(20.))
+                                        .font_semibold()
+                                        .text_color(rgb(palette.ink))
+                                        .child(self.tr(if step == 0 {
+                                            "onboarding.title"
+                                        } else {
+                                            "onboarding.preferences_title"
+                                        })),
+                                ),
+                        )
                         .child(
                             h_flex()
                                 .items_center()
@@ -5587,7 +5622,10 @@ impl NibiDesktopApp {
                                     Button::new("onboarding-close")
                                         .ghost()
                                         .compact()
-                                        .label(self.tr("onboarding.close"))
+                                        .small()
+                                        .icon(Icon::new(IconName::Close).size(px(14.)))
+                                        .tooltip(self.tr("onboarding.close"))
+                                        .accessibility_label(self.tr("onboarding.close"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.close_onboarding(cx);
                                         })),
@@ -5773,9 +5811,11 @@ impl NibiDesktopApp {
                 .aria_label(self.tr("onboarding.title"))
                 .absolute()
                 .inset_0()
+                .p_4()
                 .items_center()
                 .justify_center()
                 .bg(rgb(palette.paper))
+                .occlude()
                 .child(body)
                 .into_any_element()
         });
@@ -5852,29 +5892,52 @@ impl NibiDesktopApp {
                             &[("env", about.environment.as_str())],
                         )),
                 );
+            let scrim = if self.theme.is_dark() {
+                rgba(0x00000073)
+            } else {
+                rgba(0x1c2b424d)
+            };
             h_flex()
                 .id("about-overlay")
                 .role(Role::Dialog)
                 .aria_label(self.tr("about.title"))
                 .absolute()
                 .inset_0()
+                .p_4()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x00000066))
+                .bg(scrim)
+                .occlude()
                 .child(
                     v_flex()
-                        .w(px(360.))
-                        .gap_3()
+                        .w_full()
+                        .max_w(px(380.))
+                        .gap_4()
                         .p_6()
-                        .rounded(px(14.))
+                        .rounded(px(16.))
                         .border_1()
-                        .border_color(rgb(palette.border))
+                        .border_color(rgb(palette.border_strong))
                         .bg(rgb(palette.card))
+                        .shadow_lg()
+                        .occlude()
                         .child(
-                            div()
-                                .font_bold()
-                                .text_size(ui_px(15.))
-                                .child(self.tr("about.title")),
+                            h_flex()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    Icon::default()
+                                        .path(nibi_icons::APP_MARK)
+                                        .size(px(32.))
+                                        .text_color(rgb(palette.primary)),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(theme::font_display())
+                                        .font_semibold()
+                                        .text_size(ui_px(18.))
+                                        .text_color(rgb(palette.ink))
+                                        .child(self.tr("about.title")),
+                                ),
                         )
                         .child(details)
                         .child(

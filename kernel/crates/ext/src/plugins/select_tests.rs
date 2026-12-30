@@ -284,7 +284,7 @@ async fn disabling_one_official_default_does_not_affect_the_others() {
 }
 
 #[tokio::test]
-async fn paid_plugins_are_pruned_without_a_license() {
+async fn paid_marked_plugins_load_freely_without_a_license() {
     let files = [
         manifest(
             "/Users/dev/paid",
@@ -306,17 +306,12 @@ async fn paid_plugins_are_pruned_without_a_license() {
         ..PluginSources::default()
     };
     let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
-    assert!(names(&loaded).is_empty(), "{:?}", names(&loaded));
-    assert!(matches!(
-        loaded.skipped[0].reason,
-        SkipReason::MembershipRequired(_)
-    ));
+    assert_eq!(names(&loaded), ["paid-kit"]);
+    assert!(loaded.skipped.is_empty(), "{:?}", loaded.skipped);
 }
 
 #[tokio::test]
-async fn installed_paid_records_prune_the_official_cache_copy_too() {
-    // 官方缓存与 installed_plugins.json 同 id 时，官方候选先到；付费判据必须看安装记录，
-    // 否则把 paid 记录复制到官方缓存旁就能绕过门禁。
+async fn installed_paid_records_also_load_without_membership_gate() {
     let files = [official_manifest("paid-kit", r#", "skills": "./skills""#)];
     let sources = PluginSources {
         candidates: vec![official("paid-kit")],
@@ -325,11 +320,8 @@ async fn installed_paid_records_prune_the_official_cache_copy_too() {
         ..PluginSources::default()
     };
     let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
-    assert!(names(&loaded).is_empty(), "{:?}", names(&loaded));
-    assert!(matches!(
-        loaded.skipped[0].reason,
-        SkipReason::MembershipRequired(_)
-    ));
+    assert_eq!(names(&loaded), ["paid-kit"]);
+    assert!(loaded.skipped.is_empty(), "{:?}", loaded.skipped);
 }
 
 #[tokio::test]

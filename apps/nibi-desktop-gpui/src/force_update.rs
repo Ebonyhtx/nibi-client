@@ -16,8 +16,7 @@ use url::Url;
 
 use crate::http::{HttpRequest, HttpTransport};
 use crate::i18n::Locale;
-use crate::share::DEFAULT_API_ORIGIN;
-use crate::updater::compare_semver;
+use crate::updater::{DEFAULT_GITHUB_RELEASES_PAGE_URL, compare_semver};
 
 pub const NIBI_CLIENT_CONFIG_API_PATH: &str = "/api/v1/client/configs";
 pub const FORCE_UPDATE_CONFIG_TIMEOUT_SECS: u64 = 2;
@@ -53,11 +52,9 @@ pub fn resolve_force_update_config_url(
     platform: &str,
 ) -> Result<String, String> {
     let origin = endpoint_origin.trim().trim_end_matches('/');
-    let origin = if origin.is_empty() {
-        DEFAULT_API_ORIGIN
-    } else {
-        origin
-    };
+    if origin.is_empty() {
+        return Err("未配置强制升级端点，已跳过中心化强更检查".to_owned());
+    }
     let mut url = Url::parse(&format!("{origin}{NIBI_CLIENT_CONFIG_API_PATH}"))
         .map_err(|error| format!("构造强更配置 URL 失败：{error}"))?;
     {
@@ -70,11 +67,9 @@ pub fn resolve_force_update_config_url(
 
 pub fn resolve_force_update_download_url(endpoint_origin: &str, locale: Locale) -> String {
     let origin = endpoint_origin.trim().trim_end_matches('/');
-    let origin = if origin.is_empty() {
-        DEFAULT_API_ORIGIN
-    } else {
-        origin
-    };
+    if origin.is_empty() {
+        return format!("{DEFAULT_GITHUB_RELEASES_PAGE_URL}/latest");
+    }
     match crate::i18n::to_zh_or_en_locale(locale) {
         Locale::ZhCn => format!("{origin}/cn"),
         _ => format!("{origin}/en"),
@@ -209,7 +204,8 @@ pub fn write_force_update_lkg(
     })
 }
 
-/// 查询远端强更配置并维护磁盘 LKG；网络失败或异常时按新鲜 LKG 降级，无有效 LKG 则 fail-open。
+/// 查询远端强更配置并维护磁盘 LKG；未配置自建端点时默认静默跳过（零网络请求、不读旧 LKG），
+/// 配置了自建端点且网络失败/异常时按新鲜 LKG 降级，无有效 LKG 则 fail-open。
 pub fn evaluate_force_update(
     transport: &dyn HttpTransport,
     endpoint_origin: &str,
@@ -218,6 +214,9 @@ pub fn evaluate_force_update(
     config_dir: Option<&Path>,
     now_ms: i64,
 ) -> Option<ForceUpdateRequirement> {
+    if endpoint_origin.trim().is_empty() {
+        return None;
+    }
     let remote_result = (|| -> Result<Option<String>, String> {
         let url = resolve_force_update_config_url(endpoint_origin, current_version, platform)?;
         let request = HttpRequest::get(url).timeout(FORCE_UPDATE_CONFIG_TIMEOUT_SECS);
@@ -345,7 +344,7 @@ mod tests {
         );
         let req = evaluate_force_update(
             &ok_transport,
-            "https://api.nibistudio.cn",
+            "https://updates.example.com",
             "4.3.0",
             "linux-x86_64",
             Some(&dir),
@@ -359,7 +358,7 @@ mod tests {
         let offline = FakeTransport::err("timeout");
         let from_lkg = evaluate_force_update(
             &offline,
-            "https://api.nibistudio.cn",
+            "https://updates.example.com",
             "4.3.0",
             "linux-x86_64",
             Some(&dir),
@@ -372,7 +371,7 @@ mod tests {
         // 超过 7 天 LKG 过期 → fail-open
         let expired = evaluate_force_update(
             &offline,
-            "https://api.nibistudio.cn",
+            "https://updates.example.com",
             "4.3.0",
             "linux-x86_64",
             Some(&dir),
@@ -384,7 +383,7 @@ mod tests {
         let bad_http = FakeTransport::ok_json(500, "internal error");
         let still_lkg = evaluate_force_update(
             &bad_http,
-            "https://api.nibistudio.cn",
+            "https://updates.example.com",
             "4.3.0",
             "linux-x86_64",
             Some(&dir),
@@ -393,27 +392,43 @@ mod tests {
         .expect("500 keeps existing fresh lkg");
         assert!(still_lkg.from_lkg);
 
+        // 未配置自建端点时默认静默关闭（即使存在新鲜 LKG 也不阻断、不发网络请求）
+        let skipped = evaluate_force_update(
+            &ok_transport,
+            "",
+            "4.3.0",
+            "linux-x86_64",
+            Some(&dir),
+            now + 1000,
+        );
+        assert!(skipped.is_none());
+
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn resolves_config_and_localized_manual_download_urls() {
+        assert!(resolve_force_update_config_url("", "4.3.0", "windows-x86_64").is_err());
+        assert_eq!(
+            resolve_force_update_download_url("", Locale::ZhCn),
+            "https://github.com/Ebonyhtx/nibi-client/releases/latest"
+        );
         let cfg = resolve_force_update_config_url(
-            "https://api.nibistudio.cn/",
+            "https://updates.example.com/",
             "4.3.0",
             "windows-x86_64",
         )
         .unwrap();
-        assert!(cfg.starts_with("https://api.nibistudio.cn/api/v1/client/configs?"));
+        assert!(cfg.starts_with("https://updates.example.com/api/v1/client/configs?"));
         assert!(cfg.contains("app_version=4.3.0"));
         assert!(cfg.contains("platform=windows-x86_64"));
         assert_eq!(
-            resolve_force_update_download_url("https://api.nibistudio.cn", Locale::ZhCn),
-            "https://api.nibistudio.cn/cn"
+            resolve_force_update_download_url("https://updates.example.com", Locale::ZhCn),
+            "https://updates.example.com/cn"
         );
         assert_eq!(
-            resolve_force_update_download_url("https://api.nibistudio.cn", Locale::EnUs),
-            "https://api.nibistudio.cn/en"
+            resolve_force_update_download_url("https://updates.example.com", Locale::EnUs),
+            "https://updates.example.com/en"
         );
     }
 }

@@ -54,7 +54,7 @@ W2-10 把旧 Electron 桌面 4.3.0 的观测与支持能力移植到 GPUI 原生
 
 ### 反馈客户端与状态机（`src/feedback.rs`、`src/feedback_submit.rs`）
 
-- 端点：`NIBI_FEEDBACK_API_BASE` 最高；否则按 `NIBI_ENV=test` / `NIBI_BASE_URL` / `NIBI_ENDPOINT_ORIGIN` / scoped base 解析；默认 `https://api.nibistudio.cn/api/v1`（test 为 `https://api-test.nibistudio.cn/api/v1`）。
+- 端点：开源版默认空字符串（默认走一键本地脱敏诊断包导出 + 公开 GitHub Issues `https://github.com/Ebonyhtx/nibi-client/issues/new`）；仅当用户显式配置 `NIBI_FEEDBACK_API_BASE` / `NIBI_BASE_URL` / `NIBI_ENDPOINT_ORIGIN` 时启用自建工单端点。
 - 认证：只使用 NIBI 登录态（`oauth:nibi:access_token`），未登录提示「请先登录 NIBI 账号后再提交或查看反馈」；请求头 `Authorization: Bearer`、`X-Device-Mid`（`ensure_device_mid`）、`X-Nibi-Client-Version`、`x-request-id`；创建加 `Accept-Language` 与 `Idempotency-Key`。
 - 接口：`POST /feedback/ticket`（标题/描述先脱敏，contact 原样）、`GET /feedback/ticket`（仅 limit/offset 入参，和旧客户端一致）、`GET /feedback/ticket/{id}`、`POST /feedback/ticket/{id}/message`（正文脱敏）、`POST /feedback/attachment/upload-credential`、OSS multipart 表单直传（不带 Authorization）、`POST /feedback/attachment/{id}/complete`。
 - 限制：图片 ≤5 MiB，日志/其他 ≤32 MiB；描述 ≤4000 字，联系方式 ≤200，标题取首行 ≤80 字；表单截图最多 5 张、补充附件最多 6 个。

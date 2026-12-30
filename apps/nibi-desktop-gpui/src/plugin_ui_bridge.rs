@@ -84,7 +84,11 @@ fn manifest_view(raw: &Value) -> Option<&Map<String, Value>> {
     if let Some(extension) = object
         .get("extensions")
         .and_then(Value::as_object)
-        .and_then(|extensions| extensions.get("com.nibistudio.nibi"))
+        .and_then(|extensions| {
+            extensions
+                .get("dev.nibi.ext")
+                .or_else(|| extensions.get("com.nibistudio.nibi"))
+        })
         .and_then(Value::as_object)
     {
         return Some(extension);
@@ -898,8 +902,6 @@ mod tests {
             capability_consent_granted: true,
             package_hash: None,
             paid: false,
-            license_allowed: true,
-            license_error: None,
             revoked_action: None,
             revoked_reason: None,
             runtime_entry: None,

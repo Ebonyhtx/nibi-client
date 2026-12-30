@@ -2,7 +2,7 @@
 //! 以及手工输入分享码/链接的 `.nibi-share` 导入入口。
 
 use crate::app::*;
-use crate::share::AccessMode;
+use crate::share::{AccessMode, LocalExportFormat, resolve_share_api_origin};
 use gpui_kit::component::StyledExt as _;
 
 fn access_mode_label(mode: AccessMode, locale: crate::i18n::Locale) -> &'static str {
@@ -107,14 +107,16 @@ impl NibiDesktopApp {
             );
         }
         sections.push(header.into_any_element());
+        let online_origin = resolve_share_api_origin();
+        let online_configured = !online_origin.is_empty();
         sections.push(
             div()
                 .text_size(ui_px(11.))
                 .text_color(rgb(palette.ink_subtle))
                 .child(if zh {
-                    "选择已完成的轮次生成公开投影（本地路径与私有引用会被剥离），上传产物后返回分享链接；发布需要登录 NIBI 账号。"
+                    "选择已完成轮次导出脱敏后的本地独立单文件 HTML 或 Markdown（本地路径与私有引用自动剥离，零云端依赖）；如需在线分享，可通过环境变量 NIBI_SHARE_API_ORIGIN 配置自建分享服务。"
                 } else {
-                    "Pick completed turns to build a public projection (local paths and private refs are stripped). Publishing requires a NIBI account."
+                    "Select completed turns to export a redacted standalone HTML or Markdown file locally (local paths and private refs stripped, zero cloud dependency). Set NIBI_SHARE_API_ORIGIN to enable self-hosted online sharing."
                 })
                 .into_any_element(),
         );
@@ -185,60 +187,145 @@ impl NibiDesktopApp {
             );
         }
         sections.push(turns_box.into_any_element());
-        sections.push(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(ui_px(11.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .child(if zh { "权限模式" } else { "Access mode" }),
-                )
-                .child(
-                    Button::new("share-access-mode")
-                        .secondary()
-                        .compact()
-                        .label(access_mode_label(self.share_access_mode, self.locale))
-                        .disabled(self.share_busy)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.cycle_share_access_mode(cx);
-                        })),
-                )
-                .into_any_element(),
-        );
         let selected_count = self.share_selected_turns.len();
-        let can_publish = !self.share_busy
+        let can_export = !self.share_busy
             && selected_count > 0
             && !self.share_turns.is_empty()
             && self.kernel.is_some();
-        let mut publish_row = h_flex().items_center().gap_2().child(
-            Button::new("share-publish")
-                .primary()
-                .compact()
-                .bg(rgb(palette.primary))
-                .text_color(rgb(palette.primary_foreground))
-                .label(if self.share_busy {
-                    if zh { "发布中…" } else { "Publishing…" }
-                } else if zh {
-                    "预检并发布分享"
-                } else {
-                    "Preflight & publish"
-                })
-                .disabled(!can_publish)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.publish_share_from_input(cx);
-                })),
-        );
+        let mut local_export_row = h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("share-export-html")
+                    .primary()
+                    .compact()
+                    .bg(rgb(palette.primary))
+                    .text_color(rgb(palette.primary_foreground))
+                    .label(if self.share_busy {
+                        if zh { "导出中…" } else { "Exporting…" }
+                    } else if zh {
+                        "导出独立 HTML"
+                    } else {
+                        "Export standalone HTML"
+                    })
+                    .disabled(!can_export)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_current_share_local(LocalExportFormat::Html, cx);
+                    })),
+            )
+            .child(
+                Button::new("share-export-markdown")
+                    .secondary()
+                    .compact()
+                    .label(if zh {
+                        "导出 Markdown"
+                    } else {
+                        "Export Markdown"
+                    })
+                    .disabled(!can_export)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_current_share_local(LocalExportFormat::Markdown, cx);
+                    })),
+            )
+            .child(
+                Button::new("share-open-exports-dir")
+                    .ghost()
+                    .compact()
+                    .label(if zh {
+                        "打开导出目录"
+                    } else {
+                        "Open exports folder"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_local_share_exports_dir(cx);
+                    })),
+            );
         if let Some(phase) = &self.share_phase {
-            publish_row = publish_row.child(
+            local_export_row = local_export_row.child(
                 div()
                     .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(phase.clone()),
             );
         }
-        sections.push(publish_row.into_any_element());
+        sections.push(local_export_row.into_any_element());
+
+        if online_configured {
+            sections.push(
+                div()
+                    .my_1()
+                    .h(px(1.))
+                    .w_full()
+                    .bg(rgb(palette.border))
+                    .into_any_element(),
+            );
+            sections.push(
+                div()
+                    .font_bold()
+                    .text_size(ui_px(12.))
+                    .child(if zh {
+                        format!("自建在线分享（{online_origin}）")
+                    } else {
+                        format!("Self-hosted online share ({online_origin})")
+                    })
+                    .into_any_element(),
+            );
+            sections.push(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(if zh { "权限模式" } else { "Access mode" }),
+                    )
+                    .child(
+                        Button::new("share-access-mode")
+                            .secondary()
+                            .compact()
+                            .label(access_mode_label(self.share_access_mode, self.locale))
+                            .disabled(self.share_busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cycle_share_access_mode(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("share-publish")
+                            .secondary()
+                            .compact()
+                            .label(if self.share_busy {
+                                if zh { "发布中…" } else { "Publishing…" }
+                            } else if zh {
+                                "发布到自建分享端"
+                            } else {
+                                "Publish to self-hosted server"
+                            })
+                            .disabled(!can_export)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.publish_share_from_input(cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        } else {
+            sections.push(
+                div()
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .text_size(ui_px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(if zh {
+                        "开源版默认采用本地单文件导出，不向任何中心化服务器上传对话。如需在线分享或分享码导入，请配置环境变量 NIBI_SHARE_API_ORIGIN 指向你的自建分享服务。"
+                    } else {
+                        "Open-source NIBI defaults to local single-file export and uploads nothing to centralized servers. Set NIBI_SHARE_API_ORIGIN to enable self-hosted online sharing and code import."
+                    })
+                    .into_any_element(),
+            );
+        }
         if let Some(record) = &self.share_result {
             let localized = crate::share::localize_share_url(&record.share_url, zh);
             let url_for_copy = localized.clone();
@@ -337,86 +424,88 @@ impl NibiDesktopApp {
                     .into_any_element(),
             );
         }
-        sections.push(
-            div()
-                .my_1()
-                .h(px(1.))
-                .w_full()
-                .bg(rgb(palette.border))
-                .into_any_element(),
-        );
-        sections.push(
-            div()
-                .font_bold()
-                .text_size(ui_px(12.))
-                .child(if zh {
-                    "从分享链接/分享码导入（.nibi-share）"
-                } else {
-                    "Import from share link/code (.nibi-share)"
-                })
-                .into_any_element(),
-        );
-        if let Some(error) = self.share_import_error.clone() {
+        if online_configured {
             sections.push(
                 div()
-                    .text_size(ui_px(11.))
-                    .text_color(rgb(palette.error))
-                    .child(error)
+                    .my_1()
+                    .h(px(1.))
+                    .w_full()
+                    .bg(rgb(palette.border))
                     .into_any_element(),
             );
-        }
-        if let Some(notice) = self.share_import_notice.clone() {
             sections.push(
                 div()
-                    .text_size(ui_px(11.))
-                    .text_color(rgb(palette.success))
-                    .child(notice)
+                    .font_bold()
+                    .text_size(ui_px(12.))
+                    .child(if zh {
+                        "从自建分享链接/分享码导入（.nibi-share）"
+                    } else {
+                        "Import from self-hosted share link/code (.nibi-share)"
+                    })
                     .into_any_element(),
             );
-        }
-        sections.push(self.share_input_field(
-            if zh {
-                "分享链接或分享码".to_owned()
-            } else {
-                "Share link or code".to_owned()
-            },
-            &self.share_import_code_input,
-            palette,
-        ));
-        sections.push(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    Button::new("share-import-run")
-                        .primary()
-                        .compact()
-                        .bg(rgb(palette.primary))
-                        .text_color(rgb(palette.primary_foreground))
-                        .label(if self.share_import_busy {
-                            if zh { "导入中…" } else { "Importing…" }
-                        } else if zh {
-                            "导入分享并继续对话"
-                        } else {
-                            "Import & continue"
-                        })
-                        .disabled(self.share_import_busy || self.kernel.is_none())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.import_share_from_input(cx);
-                        })),
-                )
-                .child(
+            if let Some(error) = self.share_import_error.clone() {
+                sections.push(
                     div()
-                        .text_size(ui_px(10.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .child(if zh {
-                            "导入会在当前工作区创建会话并保留共享上下文，首条消息发送时自动附加。"
-                        } else {
-                            "Import creates a session in the current workspace; shared context attaches on your first message."
-                        }),
-                )
-                .into_any_element(),
-        );
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.error))
+                        .child(error)
+                        .into_any_element(),
+                );
+            }
+            if let Some(notice) = self.share_import_notice.clone() {
+                sections.push(
+                    div()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.success))
+                        .child(notice)
+                        .into_any_element(),
+                );
+            }
+            sections.push(self.share_input_field(
+                if zh {
+                    "分享链接或分享码".to_owned()
+                } else {
+                    "Share link or code".to_owned()
+                },
+                &self.share_import_code_input,
+                palette,
+            ));
+            sections.push(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("share-import-run")
+                            .primary()
+                            .compact()
+                            .bg(rgb(palette.primary))
+                            .text_color(rgb(palette.primary_foreground))
+                            .label(if self.share_import_busy {
+                                if zh { "导入中…" } else { "Importing…" }
+                            } else if zh {
+                                "导入分享并继续对话"
+                            } else {
+                                "Import & continue"
+                            })
+                            .disabled(self.share_import_busy || self.kernel.is_none())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.import_share_from_input(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(ui_px(10.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(if zh {
+                                "导入会在当前工作区创建会话并保留共享上下文，首条消息发送时自动附加。"
+                            } else {
+                                "Import creates a session in the current workspace; shared context attaches on your first message."
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
 
         h_flex()
             .id("share-overlay")

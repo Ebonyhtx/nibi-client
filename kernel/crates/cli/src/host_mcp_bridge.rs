@@ -604,18 +604,22 @@ fn extract_context_string<'a>(
     arguments: &'a Value,
     field: &str,
 ) -> Option<&'a str> {
-    meta.and_then(|value| value.get("com.nibistudio.nibi/request-context"))
-        .and_then(|ctx| ctx.get(field))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            arguments
-                .get(field)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        })
+    meta.and_then(|value| {
+        value
+            .get("dev.nibi.ext/request-context")
+            .or_else(|| value.get("com.nibistudio.nibi/request-context"))
+    })
+    .and_then(|ctx| ctx.get(field))
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|value| !value.is_empty())
+    .or_else(|| {
+        arguments
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    })
 }
 
 async fn call_browser_broker(

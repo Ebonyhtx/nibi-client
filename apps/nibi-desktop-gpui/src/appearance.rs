@@ -70,6 +70,10 @@ impl AppearanceSettings {
         f32::from(self.ui_font_size_px) / f32::from(DEFAULT_UI_FONT_SIZE_PX)
     }
 
+    pub fn ui_text_scale(&self) -> crate::theme::UiTextScale {
+        crate::theme::UiTextScale::from_base_px(self.ui_font_size_px)
+    }
+
     #[cfg(test)]
     pub fn next_ui_font_size(&self) -> u16 {
         match self.ui_font_size_px {

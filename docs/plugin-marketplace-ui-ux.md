@@ -1,4 +1,4 @@
-> **2026-11-15 校正**：官方市场 id 现为 `nibi-official`，目录源为 `https://api.nibistudio.cn/plugins/marketplace.json`；文中 `nibi-official`（已全局替换）与 `cdn-zcode.z.ai` 资源路径只作历史。
+> **2026-12-30 开源去中心化校正**：官方目录 id 为 `nibi-official`，默认目录源已切换至公开 GitHub 仓库 `https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json`（含 jsDelivr 回退与用户自定义源），所有付费插件门禁已移除。文中历史资源路径只作历史参考。
 # Plugin Marketplace UI/UX 规格 V2 —— 插件商店化重设计
 
 > 2026-07-14 全面重写。本版将插件设置页重做为展示型的"插件商店页"，
@@ -26,7 +26,7 @@
   不在信息区直出。
 
 公开与社区分段共同使用官方市场 `nibi-official`（内置插件 + CDN zip 插件，目录源
-`https://api.nibistudio.cn/plugins/marketplace.json`），按发布条目 `publisherType` 区分维护归属；个人分段承载其余一切
+`https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json`），按发布条目 `publisherType` 区分维护归属；个人分段承载其余一切
 个人来源（claude-plugins-official、用户自加市场、inline）。
 
 ### 官方市场单一身份与合并合同

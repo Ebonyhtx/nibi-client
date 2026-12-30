@@ -18,7 +18,6 @@
         "packages": [
           "@nibi-studio/cli-linux-x64-gnu",
           "@nibi-studio/cli-linux-arm64-gnu",
-          "@nibi-studio/cli-darwin-arm64",
           "@nibi-studio/cli-win32-x64-msvc"
         ],
         "meta": "@nibi-studio/cli"
@@ -35,7 +34,7 @@
       ],
       "check": {
         "kind": "source-server",
-        "descriptorUrl": "https://dl.nibistudio.cn/releases/electron/{version}/source-server-release.json",
+        "descriptorUrl": "https://github.com/Ebonyhtx/nibi-client/releases/download/v{version}/source-server-release.json",
         "targets": [
           "linux-x64",
           "linux-arm64"
@@ -54,8 +53,8 @@
       ],
       "check": {
         "kind": "desktop",
-        "manifestUrl": "https://api.nibistudio.cn/api/v1/releases/electron/manifest",
-        "downloadsUrl": "https://api.nibistudio.cn/api/v1/releases/electron/downloads",
+        "releaseApiUrl": "https://api.github.com/repos/Ebonyhtx/nibi-client/releases/latest",
+        "releasesUrl": "https://github.com/Ebonyhtx/nibi-client/releases",
         "channel": "stable",
         "platforms": [
           "windows-x86_64",
@@ -70,8 +69,7 @@
       "verifyAlways": true,
       "check": {
         "kind": "plugin-market",
-        "catalogUrl": "https://api.nibistudio.cn/plugins/marketplace.json",
-        "plugin": "math-modeling"
+        "catalogUrl": "https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json"
       }
     }
   ]

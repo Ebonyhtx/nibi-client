@@ -1340,11 +1340,15 @@ impl NibiDesktopApp {
                 .as_deref()
                 .map(redact_url_for_log)
                 .unwrap_or_else(|| {
-                    redact_url_for_log(&format!(
-                        "{}{}",
-                        cfg.endpoint_origin.trim_end_matches('/'),
-                        crate::updater::ELECTRON_MANIFEST_API_PATH
-                    ))
+                    let origin = cfg.endpoint_origin.trim().trim_end_matches('/');
+                    if origin.is_empty() {
+                        crate::updater::DEFAULT_GITHUB_RELEASES_LATEST_URL.to_owned()
+                    } else {
+                        redact_url_for_log(&format!(
+                            "{origin}{}",
+                            crate::updater::ELECTRON_MANIFEST_API_PATH
+                        ))
+                    }
                 });
             let skipped = machine.skipped_versions.get(&machine.channel).cloned();
             let current_channel = machine.channel;

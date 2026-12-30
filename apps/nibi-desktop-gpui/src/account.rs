@@ -113,6 +113,13 @@ pub fn credentials_path() -> Option<PathBuf> {
     crate::paths::ShellPaths::resolve().map(|paths| paths.credentials_file())
 }
 
+/// 开源版默认不绑定官方账号中心；仅当显式配置 `NIBI_AUTH_ORIGIN` 时才启用自建 OIDC 登录。
+pub fn has_custom_auth_origin() -> bool {
+    std::env::var("NIBI_AUTH_ORIGIN")
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
 /// 本机凭据文件里是否已有 NIBI 账号条目（不读取令牌内容，只判断键是否存在）。
 pub fn local_credentials_present() -> bool {
     let Some(path) = credentials_path() else {

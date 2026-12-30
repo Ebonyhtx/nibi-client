@@ -2,7 +2,7 @@
 
 ## 背景
 
-App 层访问 NIBI endpoint（默认 `https://api.nibistudio.cn`；上游原值 `https://zcode.z.ai` 仅作历史参考；或当前 `NIBI_BASE_URL` / `NIBI_PRODUCTION_BASE_URL` 派生 endpoint）时，需要统一携带设备标识 header，便于后端把 OAuth、client configs、billing、snapshot 等请求和既有 telemetry/ARMS 设备维度对齐。
+App 层仅在用户显式配置自建 endpoint（`NIBI_BASE_URL` / `NIBI_PRODUCTION_BASE_URL`；开源版默认为空，不向已退役官服发请求）时，按需携带设备标识 header，便于自建后端对齐请求维度。
 
 ## 设计
 

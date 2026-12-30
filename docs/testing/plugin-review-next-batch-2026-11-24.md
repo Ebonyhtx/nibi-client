@@ -62,8 +62,8 @@
   页面无错误；真实官方市场内容（NIBI 数模工作台）正常展示。
 - 截图：`.e2e-artifacts/plugin-management/plm-lc-019/auto-refreshed-on-enter.png`。
 - 修正：E2E fixture 之前写死了上游 CDN `https://cdn-zcode.z.ai/nibi/official-plugin/marketplace.json`，
-  该路径已 404。现改为从产品默认源 `DEFAULT_PLUGIN_MARKETPLACES` 派生（当前为
-  `https://api.nibistudio.cn/plugins/marketplace.json`），不再自己维护第二份 URL。
+  该路径已 404。现改为从产品默认公开目录源派生（开源版已切换为
+  `https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json`），不再自己维护第二份 URL。
 
 ## 代码改动（仅 pending spec / 共享 helper）
 

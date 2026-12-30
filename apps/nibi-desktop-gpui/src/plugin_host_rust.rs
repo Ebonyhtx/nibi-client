@@ -4,8 +4,8 @@
 //! - 支持三类纯 Rust 执行形态：`NativeBinary`（受限子进程 stdio NDJSON）、
 //!   `McpStdio`（标准 MCP stdio JSON-RPC 桥）、`DeclarativeSurface`（仅解析
 //!   `ui.surfaces[]` 声明式投影，不启动子进程）；
-//! - 启动与执行前强制复用 [`crate::plugin_security`] 的内容签名、成对验签撤销快照、
-//!   包内容 hash 与付费 License 门禁（fail-closed）；
+//! - 启动与执行前强制复用 [`crate::plugin_security`] 的内容签名、成对验签撤销快照与
+//!   包内容 SHA-256 hash 校验（fail-closed）；开源版无付费 License 阻断；
 //! - 子进程环境严格白名单清洗，拒绝透传 `NIBI_API_KEY`、`AWS_*`、`GITHUB_TOKEN`
 //!   及带敏感后缀的 `NIBI_PLUGIN_*` 凭据，并调用 [`crate::platform::hide_console`]；
 //! - 父进程 [`RustCapabilityBroker`] 唯一裁决 5 项能力，复核 `plugin-grants.json`
@@ -33,10 +33,9 @@ use crate::plugin_runtime::{
     plugin_grants_cover, read_plugin_grants, requested_capability_grants, runtime_tier,
 };
 use crate::plugin_security::{
-    CONTENT_SIGNING_DEFAULT_KID, CONTENT_SIGNING_PUBLIC_KEYS, LICENSE_PUBLIC_KEYS,
-    PLUGIN_PACKAGE_HASH_PREFIX, PaidPluginFacts, REVOCATIONS_FILE, REVOCATIONS_SIGNATURE_FILE,
-    RevocationAction, RevocationDocument, compute_plugin_package_hash, evaluate_paid_plugin,
-    evaluate_revocation, load_signed_revocations_with_keys, now_ms,
+    CONTENT_SIGNING_DEFAULT_KID, CONTENT_SIGNING_PUBLIC_KEYS, PLUGIN_PACKAGE_HASH_PREFIX,
+    REVOCATIONS_FILE, REVOCATIONS_SIGNATURE_FILE, RevocationAction, RevocationDocument,
+    compute_plugin_package_hash, evaluate_revocation, load_signed_revocations_with_keys, now_ms,
     verify_content_signature_with_keys,
 };
 use crate::plugin_ui_bridge::{PluginUiSurface, parse_manifest_ui_surfaces};
@@ -122,7 +121,11 @@ fn manifest_view(raw: &Value) -> Option<&Map<String, Value>> {
     if let Some(extension) = object
         .get("extensions")
         .and_then(Value::as_object)
-        .and_then(|extensions| extensions.get("com.nibistudio.nibi"))
+        .and_then(|extensions| {
+            extensions
+                .get("dev.nibi.ext")
+                .or_else(|| extensions.get("com.nibistudio.nibi"))
+        })
         .and_then(Value::as_object)
     {
         return Some(extension);
@@ -318,21 +321,17 @@ pub struct SecurityGateContext<'a> {
     pub plugin_root: &'a Path,
     pub revocation_keys: &'a [(&'a str, &'a str)],
     pub revocation_default_kid: &'a str,
-    pub license_keys: &'a [(&'a str, &'a str)],
-    pub paid_facts: &'a PaidPluginFacts,
     pub manifest_payload: Option<&'a [u8]>,
     pub manifest_signature: Option<&'a str>,
     pub now_ms: u64,
 }
 
 impl<'a> SecurityGateContext<'a> {
-    pub fn production(plugin_root: &'a Path, paid_facts: &'a PaidPluginFacts) -> Self {
+    pub fn production(plugin_root: &'a Path) -> Self {
         Self {
             plugin_root,
             revocation_keys: CONTENT_SIGNING_PUBLIC_KEYS,
             revocation_default_kid: CONTENT_SIGNING_DEFAULT_KID,
-            license_keys: LICENSE_PUBLIC_KEYS,
-            paid_facts,
             manifest_payload: None,
             manifest_signature: None,
             now_ms: now_ms(),
@@ -496,17 +495,6 @@ pub fn verify_plugin_security_gate(
                     .reason
                     .or_else(|| Some(format!("插件 {} 命中撤销警告", plugin.id)));
             }
-        }
-    }
-
-    if plugin.paid {
-        let decision =
-            evaluate_paid_plugin(ctx.paid_facts, &plugin.name, ctx.now_ms, ctx.license_keys);
-        if !decision.allowed {
-            return Err(gate_fail(
-                decision.reason.unwrap_or("license_denied"),
-                decision.message,
-            ));
         }
     }
 
@@ -1147,8 +1135,6 @@ pub struct RustHostOptions {
     pub handlers: RuntimeHandlers,
     pub revocation_keys: &'static [(&'static str, &'static str)],
     pub revocation_default_kid: &'static str,
-    pub license_keys: &'static [(&'static str, &'static str)],
-    pub paid_facts: PaidPluginFacts,
     /// 可选清单签名映射（`plugin_id -> (raw_payload, signature)`）。
     ///
     /// 当前 [`PluginRecord`] 不携带清单签名字段；调用方若需在 `start()` 阶段强制验签，
@@ -1166,8 +1152,6 @@ impl Default for RustHostOptions {
             handlers: RuntimeHandlers::default(),
             revocation_keys: CONTENT_SIGNING_PUBLIC_KEYS,
             revocation_default_kid: CONTENT_SIGNING_DEFAULT_KID,
-            license_keys: LICENSE_PUBLIC_KEYS,
-            paid_facts: PaidPluginFacts::default(),
             manifest_signatures: HashMap::new(),
             now_ms_override: None,
             extra_plugin_env: Vec::new(),
@@ -1231,8 +1215,6 @@ impl RustPluginHost {
                 plugin_root,
                 revocation_keys: options.revocation_keys,
                 revocation_default_kid: options.revocation_default_kid,
-                license_keys: options.license_keys,
-                paid_facts: &options.paid_facts,
                 manifest_payload,
                 manifest_signature,
                 now_ms: options.now_ms_override.unwrap_or_else(now_ms),
@@ -2244,7 +2226,7 @@ fn self_start_mcp_stdio(
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::engine::general_purpose::STANDARD;
     use ring::rand::SystemRandom;
     use ring::signature::{Ed25519KeyPair, KeyPair};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2285,15 +2267,6 @@ mod tests {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
-    fn sign_license(keypair: &Ed25519KeyPair, kid: &str, payload: Value) -> String {
-        let header = URL_SAFE_NO_PAD
-            .encode(serde_json::to_string(&json!({"alg": "Ed25519", "kid": kid})).expect("header"));
-        let body = URL_SAFE_NO_PAD.encode(serde_json::to_string(&payload).expect("payload"));
-        let input = format!("{header}.{body}");
-        let sig = keypair.sign(input.as_bytes());
-        format!("{header}.{body}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref()))
-    }
-
     fn sample_plugin(id: &str, trust: &str, root: PathBuf, capabilities: &[&str]) -> PluginRecord {
         let name = id.split('@').next().unwrap_or(id).to_owned();
         PluginRecord {
@@ -2320,8 +2293,6 @@ mod tests {
             capability_consent_granted: true,
             package_hash: None,
             paid: false,
-            license_allowed: true,
-            license_error: None,
             revoked_action: None,
             revoked_reason: None,
             runtime_entry: None,
@@ -2702,30 +2673,24 @@ mod tests {
     }
 
     #[test]
-    fn security_gate_fails_closed_on_revocation_bad_sig_and_paid_license() {
+    fn security_gate_fails_closed_on_revocation_bad_sig_and_package_hash() {
         let dir = temp_dir("security-gate");
         let plugin_root = dir.join("plugins");
-        let pkg_dir = plugin_root.join("paid-demo");
+        let pkg_dir = plugin_root.join("demo-plugin");
         fs::create_dir_all(&pkg_dir).expect("pkg");
-        fs::write(pkg_dir.join("plugin.json"), b"{\"name\":\"paid-demo\"}").expect("manifest");
+        fs::write(pkg_dir.join("plugin.json"), b"{\"name\":\"demo-plugin\"}").expect("manifest");
 
         let rev_key = test_keypair();
         let rev_spki = spki_base64(rev_key.public_key().as_ref());
         let rev_keys = [("k-test", rev_spki.as_str())];
-        let lic_key = test_keypair();
-        let lic_pub = STANDARD.encode(lic_key.public_key().as_ref());
-        let lic_keys = [("lic-1", lic_pub.as_str())];
 
-        let mut plugin = sample_plugin("paid-demo@market", "official", pkg_dir.clone(), &[]);
-        plugin.paid = true;
+        let mut plugin = sample_plugin("demo-plugin@market", "official", pkg_dir.clone(), &[]);
         plugin.package_hash = Some(compute_plugin_package_hash(&pkg_dir).expect("hash"));
 
         let invalid_rev_ctx = SecurityGateContext {
             plugin_root: &plugin_root,
             revocation_keys: &rev_keys,
             revocation_default_kid: "k-test",
-            license_keys: &lic_keys,
-            paid_facts: &PaidPluginFacts::default(),
             manifest_payload: None,
             manifest_signature: None,
             now_ms: 1_800_000_000_000,
@@ -2765,7 +2730,7 @@ mod tests {
             "revision": 1,
             "issuedAt": "2026-12-28T00:00:00Z",
             "entries": [{
-                "pluginId": "paid-demo@market",
+                "pluginId": "demo-plugin@market",
                 "versions": ["=1.0.0"],
                 "action": "block",
                 "reason": "compromised"
@@ -2785,7 +2750,7 @@ mod tests {
             "plugin_revoked"
         );
 
-        // 换用不包含当前插件的合法撤销快照后，检查 License 门禁。
+        // 换用不包含当前插件的合法撤销快照 + 合法内容签名 -> 通过（开源版无付费 License 阻断）。
         let clean_body = serde_json::to_vec(&json!({
             "revision": 2,
             "issuedAt": "2026-12-28T00:00:00Z",
@@ -2798,40 +2763,11 @@ mod tests {
             format!("k-test:{}", to_hex(rev_key.sign(&clean_body).as_ref())),
         )
         .expect("write clean sig");
-        assert_eq!(
-            verify_plugin_security_gate(&plugin, &invalid_rev_ctx)
-                .expect_err("no license")
-                .code,
-            "no_license"
-        );
-
-        // 有效 License + 合法内容签名 -> 通过。
-        let now = 1_800_000_000_000u64;
-        let token = sign_license(
-            &lic_key,
-            "lic-1",
-            json!({
-                "iss": "nibi-license",
-                "sub": "u1",
-                "uid": "u1",
-                "dev": "d1",
-                "plugins": ["paid-demo"],
-                "exp": now / 1000 + 3600,
-            }),
-        );
-        let facts = PaidPluginFacts {
-            token,
-            device_id: Some("d1".to_owned()),
-            refusal: None,
-            account_identity: Some("u1".to_owned()),
-        };
-        let manifest_bytes = b"{\"name\":\"paid-demo\"}";
+        let manifest_bytes = b"{\"name\":\"demo-plugin\"}";
         let manifest_sig = format!("k-test:{}", to_hex(rev_key.sign(manifest_bytes).as_ref()));
         let valid_ctx = SecurityGateContext {
             manifest_payload: Some(manifest_bytes),
             manifest_signature: Some(&manifest_sig),
-            paid_facts: &facts,
-            now_ms: now,
             ..invalid_rev_ctx
         };
         assert!(verify_plugin_security_gate(&plugin, &valid_ctx).is_ok());

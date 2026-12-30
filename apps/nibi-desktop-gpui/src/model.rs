@@ -1,13 +1,30 @@
-//! 原生壳的会话数据模型与 Markdown 渲染。
+//! 原生壳的会话数据模型、结构化卡片投影、Unified Diff 合成与 Markdown 导出。
 //!
 //! 帧格式来自 `packages/shared/src/nibi-protocol-v4/`：会话快照整体替换，增量按
 //! `row.appended` / `row.upserted` / `row.removed` / `row.delta` / `state.updated` 施加。
 
 use std::cell::{Ref, RefCell};
-use std::collections::BTreeMap;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
 
+use gpui_kit::component::diff::{DiffFile, DiffMode, DiffParseOptions, DiffState};
+use gpui_kit::component::text::TextViewState;
+use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
+
+use crate::i18n::{self, Locale};
+
+#[inline]
+fn tr(key: &'static str) -> &'static str {
+    i18n::t(i18n::active_ui_locale(), key)
+}
+
+#[inline]
+fn tr_fmt(key: &'static str, args: &[(&str, &str)]) -> String {
+    i18n::format(i18n::active_ui_locale(), key, args)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSummary {
@@ -31,7 +48,7 @@ impl SessionSummary {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|title| !title.is_empty())
-            .unwrap_or("未命名任务")
+            .unwrap_or_else(|| tr("model.untitled_task"))
             .to_owned();
         let phase = value
             .get("phase")
@@ -86,10 +103,10 @@ impl SessionFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "全部",
-            Self::Running => "运行中",
-            Self::Pending => "待交互",
-            Self::Archived => "归档",
+            Self::All => tr("model.filter.all"),
+            Self::Running => tr("model.filter.running"),
+            Self::Pending => tr("model.filter.pending"),
+            Self::Archived => tr("model.filter.archived"),
         }
     }
 
@@ -117,22 +134,22 @@ pub struct BackgroundWork {
 impl BackgroundWork {
     pub fn status_label(&self) -> &str {
         match self.status.as_str() {
-            "running" => "运行中",
-            "resultPending" => "等待结果投递",
-            "failed" => "失败",
-            "cancelled" => "已取消",
+            "running" => tr("chat.tool.status.running"),
+            "resultPending" => tr("chat.bg.status.result_pending"),
+            "failed" => tr("chat.tool.status.error"),
+            "cancelled" => tr("chat.tool.status.cancelled"),
             other if !other.is_empty() => other,
-            _ => "未知",
+            _ => tr("chat.tool.status.unknown"),
         }
     }
 
     pub fn kind_label(&self) -> &str {
         match self.kind.as_str() {
-            "bash" => "命令",
-            "subagent" => "子代理",
-            "workflow" => "工作流",
+            "bash" => tr("chat.bg.kind.bash"),
+            "subagent" => tr("chat.bg.kind.subagent"),
+            "workflow" => tr("chat.bg.kind.workflow"),
             other if !other.is_empty() => other,
-            _ => "后台任务",
+            _ => tr("chat.bg.kind.default"),
         }
     }
 }
@@ -153,12 +170,12 @@ impl BackgroundOutputView {
         let status = self.status.as_deref()?;
         Some(
             match status {
-                "running" => "运行中",
-                "completed" => "已完成",
-                "failed" => "失败",
-                "cancelled" => "已取消",
-                "timed_out" => "已超时",
-                "spawn_error" => "启动失败",
+                "running" => tr("chat.tool.status.running"),
+                "completed" => tr("model.phase.completed"),
+                "failed" => tr("chat.tool.status.error"),
+                "cancelled" => tr("chat.tool.status.cancelled"),
+                "timed_out" => tr("chat.hook.outcome.timed_out"),
+                "spawn_error" => tr("chat.bg.status.spawn_error"),
                 other => other,
             }
             .to_owned(),
@@ -167,11 +184,13 @@ impl BackgroundOutputView {
 
     pub fn message(&self) -> Option<String> {
         match self.kind.as_str() {
-            "unavailable" => Some("后台任务输出不可用（任务可能已结束或不存在）。".to_owned()),
-            "unsupported" => Some("当前环境不支持读取后台任务输出。".to_owned()),
+            "unavailable" => Some(tr("chat.bg.msg.unavailable").to_owned()),
+            "unsupported" => Some(tr("chat.bg.msg.unsupported").to_owned()),
             "read_failed" => Some(match self.code.as_deref() {
-                Some(code) if !code.is_empty() => format!("读取后台任务输出失败（{code}）。"),
-                _ => "读取后台任务输出失败。".to_owned(),
+                Some(code) if !code.is_empty() => {
+                    tr_fmt("chat.bg.msg.read_failed_code", &[("code", code)])
+                }
+                _ => tr("chat.bg.msg.read_failed").to_owned(),
             }),
             _ => None,
         }
@@ -226,13 +245,13 @@ pub struct ContextBreakdownItem {
 impl ContextBreakdownItem {
     pub fn source_label(&self) -> &str {
         match self.source.as_str() {
-            "system_prompt" => "系统提示",
-            "meta_user_context" => "用户上下文元信息",
-            "skills" => "技能",
-            "tool_prompt" => "工具提示",
-            "system_tool_schemas" => "系统工具定义",
-            "mcp_tool_schemas" => "MCP 工具定义",
-            "messages" => "消息",
+            "system_prompt" => tr("model.context.system_prompt"),
+            "meta_user_context" => tr("model.context.meta_user_context"),
+            "skills" => tr("model.context.skills"),
+            "tool_prompt" => tr("model.context.tool_prompt"),
+            "system_tool_schemas" => tr("model.context.system_tool_schemas"),
+            "mcp_tool_schemas" => tr("model.context.mcp_tool_schemas"),
+            "messages" => tr("model.context.messages"),
             other => other,
         }
     }
@@ -251,14 +270,14 @@ pub struct ArtifactEntry {
 impl ArtifactEntry {
     pub fn type_label(&self) -> &str {
         match self.artifact_type.as_str() {
-            "file" => "文件",
+            "file" => tr("model.artifact_type.file"),
             "markdown" => "Markdown",
-            "chart" => "图表",
-            "table" => "表格",
-            "metrics" => "指标",
-            "board" => "看板",
+            "chart" => tr("model.artifact_type.chart"),
+            "table" => tr("model.artifact_type.table"),
+            "metrics" => tr("model.artifact_type.metrics"),
+            "board" => tr("model.artifact_type.board"),
             other if !other.is_empty() => other,
-            _ => "产物",
+            _ => tr("chat.artifact.title"),
         }
     }
 
@@ -312,7 +331,7 @@ impl AttachmentEntry {
         let mut parts = Vec::new();
         let mime = self.normalized_mime();
         parts.push(if mime.is_empty() {
-            "未知类型".to_owned()
+            tr("chat.user.attachment_unknown_mime").to_owned()
         } else {
             mime
         });
@@ -332,11 +351,11 @@ pub struct PlanItem {
 impl PlanItem {
     pub fn status_label(&self) -> &str {
         match self.status.as_str() {
-            "completed" => "已完成",
-            "inProgress" => "进行中",
-            "pending" => "待办",
+            "completed" => tr("chat.plan.status.completed"),
+            "inProgress" => tr("chat.plan.status.in_progress"),
+            "pending" => tr("chat.plan.status.pending"),
             other if !other.is_empty() => other,
-            _ => "待办",
+            _ => tr("chat.plan.status.pending"),
         }
     }
 }
@@ -354,12 +373,11 @@ pub struct TurnChangeEntry {
 
 impl TurnChangeEntry {
     pub fn summary(&self) -> String {
-        let base = format!(
-            "{} 个文件 · +{} −{}",
-            self.files, self.additions, self.deletions
-        );
+        let files_str = self.files.to_string();
+        let files_label = tr_fmt("chat.changes.files_count", &[("files", &files_str)]);
+        let base = format!("{files_label} · +{} −{}", self.additions, self.deletions);
         if self.reverted {
-            format!("{base} · 已回退")
+            format!("{base} · {}", tr("chat.changes.reverted"))
         } else {
             base
         }
@@ -378,13 +396,14 @@ pub struct FileChangeDetail {
 
 impl FileChangeDetail {
     pub fn tools_label(&self) -> String {
+        let count_str = self.write_count.to_string();
         if self.tool_names.is_empty() {
-            format!("写入 {} 次", self.write_count)
+            tr_fmt("chat.changes.writes", &[("count", &count_str)])
         } else {
-            format!(
-                "写入 {} 次 · {}",
-                self.write_count,
-                self.tool_names.join(" / ")
+            let tools = self.tool_names.join(" / ");
+            tr_fmt(
+                "chat.changes.writes_tools",
+                &[("count", &count_str), ("tools", &tools)],
             )
         }
     }
@@ -450,22 +469,22 @@ pub struct RewindFileEntry {
 impl RewindFileEntry {
     pub fn action_label(&self) -> &str {
         match self.action.as_str() {
-            "restore" => "恢复内容",
-            "delete" => "删除文件",
+            "restore" => tr("model.rewind.restore"),
+            "delete" => tr("model.rewind.delete"),
             other if !other.is_empty() => other,
-            _ => "回退",
+            _ => tr("model.rewind.default"),
         }
     }
 
     pub fn reason_label(&self) -> Option<&str> {
         let reason = self.reason.as_deref()?;
         Some(match reason {
-            "checkpoint_missing" => "缺少检查点",
-            "checkpoint_unreadable" => "检查点不可读",
-            "external_modified" => "文件已被外部修改",
-            "file_read_failed" => "读取文件失败",
-            "unsupported_checkpoint" => "不支持的回退检查点",
-            "bash_ignored" => "Shell 写入，未跟踪检查点",
+            "checkpoint_missing" => tr("model.rewind.reason.checkpoint_missing"),
+            "checkpoint_unreadable" => tr("model.rewind.reason.checkpoint_unreadable"),
+            "external_modified" => tr("model.rewind.reason.external_modified"),
+            "file_read_failed" => tr("model.rewind.reason.file_read_failed"),
+            "unsupported_checkpoint" => tr("model.rewind.reason.unsupported_checkpoint"),
+            "bash_ignored" => tr("model.rewind.reason.bash_ignored"),
             other => other,
         })
     }
@@ -532,9 +551,9 @@ pub struct QueueEditLock {
 impl QueueEditLock {
     pub fn origin_label(&self) -> &'static str {
         match self.input_origin.as_deref() {
-            Some("mobile") => "移动端",
-            Some("desktop") => "桌面端",
-            _ => "其他端",
+            Some("mobile") => tr("chat.queue.origin.mobile"),
+            Some("desktop") => tr("chat.queue.origin.desktop"),
+            _ => tr("chat.queue.origin.other"),
         }
     }
 }
@@ -554,12 +573,12 @@ impl SharedContextImport {
 
     pub fn status_label(&self) -> &str {
         match self.status.as_str() {
-            "pending" => "待附加",
-            "reserved" => "已预留",
-            "attached" => "已附加",
-            "discarded" => "已忽略",
+            "pending" => tr("model.shared.pending"),
+            "reserved" => tr("model.shared.reserved"),
+            "attached" => tr("model.shared.attached"),
+            "discarded" => tr("model.shared.discarded"),
             other if !other.is_empty() => other,
-            _ => "未知",
+            _ => tr("chat.tool.status.unknown"),
         }
     }
 }
@@ -591,7 +610,7 @@ pub fn parse_shared_context_import(value: &Value) -> Option<SharedContextImport>
     Some(SharedContextImport {
         context_id: context_id.to_owned(),
         title: if title.is_empty() {
-            "共享会话".to_owned()
+            tr("model.shared.default_title").to_owned()
         } else {
             title
         },
@@ -600,7 +619,9 @@ pub fn parse_shared_context_import(value: &Value) -> Option<SharedContextImport>
     })
 }
 
-pub const EMPTY_CONVERSATION_MARKDOWN: &str = "这个会话还没有消息。在下方输入第一条任务开始对话。";
+pub fn empty_conversation_markdown() -> &'static str {
+    tr("chat.empty_conversation")
+}
 
 /// 跨会话来源（U30）：新数据写 `source.kind=session`；`originMeta.senderSessionId` 是
 /// mailbox/后台回复持久化的同一事实。
@@ -646,8 +667,6 @@ pub struct SessionSourceHint {
     pub navigable: bool,
 }
 
-pub const UNKNOWN_SESSION_SOURCE_LABEL: &str = "另一个会话";
-
 /// 来源会话 → 提示模型：标题按「当前会话列表 → 旧快照 → 兜底」回落；只有当前列表里仍存在
 /// 来源会话时才可点击，避免猜路径/跳错会话。
 pub fn resolve_session_source_hint(
@@ -667,7 +686,7 @@ pub fn resolve_session_source_hint(
                 .map(str::trim)
                 .filter(|title| !title.is_empty())
         })
-        .unwrap_or(UNKNOWN_SESSION_SOURCE_LABEL)
+        .unwrap_or_else(|| tr("chat.user.unknown_session"))
         .to_owned();
     SessionSourceHint {
         name,
@@ -731,7 +750,7 @@ fn escape_markdown_link_label(label: &str) -> String {
 ///
 /// 流式 token 通常只改最后一行：只重渲染受影响行并只拼接该行之后的后缀，避免每帧
 /// 遍历全部行做 `serde_json::Value` 取值与格式化。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct MarkdownCache {
     segments: BTreeMap<u64, String>,
     ends: BTreeMap<u64, usize>,
@@ -741,6 +760,22 @@ struct MarkdownCache {
     row_render_count: usize,
     /// 来源会话解析只依赖会话 id 与标题；仅这两者变化时全量重渲染。
     source_signature: Vec<(String, String)>,
+    locale: Locale,
+}
+
+impl Default for MarkdownCache {
+    fn default() -> Self {
+        Self {
+            segments: BTreeMap::new(),
+            ends: BTreeMap::new(),
+            full: String::new(),
+            valid: false,
+            dirty_from: None,
+            row_render_count: 0,
+            source_signature: Vec::new(),
+            locale: Locale::ZhCn,
+        }
+    }
 }
 
 impl MarkdownCache {
@@ -772,13 +807,15 @@ impl MarkdownCache {
     }
 
     fn ensure(&mut self, rows: &BTreeMap<u64, Value>, sessions: &[SessionSummary]) {
+        let locale = i18n::active_ui_locale();
         let mut signature: Vec<(String, String)> = sessions
             .iter()
             .map(|session| (session.id.clone(), session.title.clone()))
             .collect();
         signature.sort();
-        if self.source_signature != signature {
+        if self.source_signature != signature || self.locale != locale {
             self.source_signature = signature;
+            self.locale = locale;
             self.invalidate_all();
         }
         if !self.valid {
@@ -827,10 +864,249 @@ impl MarkdownCache {
 
     fn display(&self) -> &str {
         if self.full.trim().is_empty() {
-            EMPTY_CONVERSATION_MARKDOWN
+            empty_conversation_markdown()
         } else {
             self.full.trim_end()
         }
+    }
+}
+
+/// 独立高颜值交互卡片流投影树（GPUI 路线 A）：
+/// 将 V4 协议 `rows` 结构化投影为独立卡片序列，供 `render/conversation.rs` 直接渲染。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConversationCard {
+    UserBubble(UserBubbleCard),
+    Reasoning(ReasoningCard),
+    ToolCall(ToolCallCard),
+    AssistantReply(AssistantReplyCard),
+    Subagent(SubagentCard),
+    Artifact(ArtifactCard),
+    TurnChanges(TurnChangesCard),
+    TimelineMarker(TimelineMarkerCard),
+    HookInvocation(HookInvocationCard),
+    WorkflowEvent(WorkflowEventCard),
+    Unreadable(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserAttachmentChip {
+    pub row_id: u64,
+    pub index: usize,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub reference: String,
+    pub is_image: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserBubbleCard {
+    pub row_id: u64,
+    pub card_id: String,
+    pub entity_id: String,
+    pub is_real_user: bool,
+    pub text: String,
+    pub attachments: Vec<UserAttachmentChip>,
+    pub raw_attachments: Vec<Value>,
+    pub session_source: Option<(RowSessionSource, SessionSourceHint)>,
+    pub content_hash: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReasoningCard {
+    pub row_id: u64,
+    pub card_id: String,
+    pub text: String,
+    pub streaming: bool,
+    pub duration_ms: Option<u64>,
+    pub started_at_ms: Option<u64>,
+    pub summary_line: Option<String>,
+    pub content_hash: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolKind {
+    Edit,
+    Write,
+    Read,
+    Bash,
+    Search,
+    Web,
+    Workflow,
+    Mcp,
+    Generic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCallStatus {
+    InputStreaming,
+    PendingApproval,
+    Running,
+    Success,
+    Error,
+    Cancelled,
+    Unknown,
+}
+
+impl ToolCallStatus {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::InputStreaming | Self::Running)
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::InputStreaming => "chat.tool.status.preparing",
+            Self::PendingApproval => "chat.tool.status.pending_approval",
+            Self::Running => "chat.tool.status.running",
+            Self::Success => "chat.tool.status.success",
+            Self::Error => "chat.tool.status.error",
+            Self::Cancelled => "chat.tool.status.cancelled",
+            Self::Unknown => "chat.tool.status.unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolDiffPayload {
+    pub file_path: String,
+    pub unified_diff: String,
+    pub additions: usize,
+    pub deletions: usize,
+    pub line_count: usize,
+    pub file_count: usize,
+    pub content_hash: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolCallCard {
+    pub row_id: u64,
+    pub card_id: String,
+    pub tool_name: String,
+    pub tool_kind: ToolKind,
+    pub status: ToolCallStatus,
+    pub target_label: Option<String>,
+    pub input_text: Option<String>,
+    pub output_text: Option<String>,
+    pub error_text: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub diff: Option<ToolDiffPayload>,
+    pub workflow_summary: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssistantReplyCard {
+    pub row_id: u64,
+    pub card_id: String,
+    pub model: Option<String>,
+    pub text: String,
+    pub streaming: bool,
+    pub feedback: Option<String>,
+    pub content_hash: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentCard {
+    pub row_id: u64,
+    pub label: String,
+    pub subagent_type: Option<String>,
+    pub status: String,
+    pub summary_text: Option<String>,
+    pub child_session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactCard {
+    pub row_id: u64,
+    pub name: String,
+    pub artifact_type: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnChangesCard {
+    pub row_id: u64,
+    pub card_id: String,
+    pub files: u64,
+    pub additions: u64,
+    pub deletions: u64,
+    pub reverted: bool,
+    pub inline_diff: Option<ToolDiffPayload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineMarkerCard {
+    pub row_id: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookExecutionEntry {
+    pub name: String,
+    pub outcome: Option<String>,
+    pub block_reason: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookInvocationCard {
+    pub row_id: u64,
+    pub event_name: String,
+    pub state: String,
+    pub hook_count: u64,
+    pub executions: Vec<HookExecutionEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowEventCard {
+    pub row_id: u64,
+    pub card_id: String,
+    pub markdown: String,
+    pub content_hash: u64,
+}
+
+struct CachedTextView {
+    content_hash: u64,
+    entity: Entity<TextViewState>,
+}
+
+struct CachedDiffView {
+    content_hash: u64,
+    mode: DiffMode,
+    file_count: usize,
+    entity: Entity<DiffState>,
+}
+
+#[derive(Default)]
+struct ConversationCardCache {
+    expanded_reasoning_ids: BTreeSet<String>,
+    expanded_tool_ids: BTreeSet<String>,
+    collapsed_tool_ids: BTreeSet<String>,
+    tool_diff_modes: BTreeMap<String, DiffMode>,
+    text_views: BTreeMap<String, CachedTextView>,
+    diff_views: BTreeMap<String, CachedDiffView>,
+    cards_valid: bool,
+    cards_source_signature: Vec<(String, String)>,
+    cards_locale: Option<Locale>,
+    cards: Vec<ConversationCard>,
+}
+
+impl std::fmt::Debug for ConversationCardCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConversationCardCache")
+            .field("expanded_reasoning_ids", &self.expanded_reasoning_ids.len())
+            .field("expanded_tool_ids", &self.expanded_tool_ids.len())
+            .field("collapsed_tool_ids", &self.collapsed_tool_ids.len())
+            .field("text_views", &self.text_views.len())
+            .field("diff_views", &self.diff_views.len())
+            .field("cards_valid", &self.cards_valid)
+            .field("cards", &self.cards.len())
+            .finish()
+    }
+}
+
+impl ConversationCardCache {
+    fn invalidate_cards(&mut self) {
+        self.cards_valid = false;
     }
 }
 
@@ -858,6 +1134,7 @@ pub struct ConversationState {
     pub first_row_id: Option<u64>,
     pub rows: BTreeMap<u64, Value>,
     markdown_cache: RefCell<MarkdownCache>,
+    card_cache: RefCell<ConversationCardCache>,
 }
 
 impl ConversationState {
@@ -909,6 +1186,7 @@ impl ConversationState {
         self.first_row_id = snapshot["rows"]["firstRowId"].as_u64();
         self.rows.clear();
         self.markdown_cache.borrow_mut().invalidate_all();
+        self.card_cache.borrow_mut().invalidate_cards();
         if let Some(window) = snapshot["rows"]["window"].as_array() {
             for row in window {
                 if let Some(row_id) = row["rowId"].as_u64() {
@@ -932,6 +1210,7 @@ impl ConversationState {
             }
             self.rows.insert(row_id, row.clone());
             self.markdown_cache.borrow_mut().invalidate_row(row_id);
+            self.card_cache.borrow_mut().invalidate_cards();
             changed = true;
         }
         changed
@@ -960,6 +1239,7 @@ impl ConversationState {
                     {
                         self.rows.insert(row_id, row.clone());
                         self.markdown_cache.borrow_mut().invalidate_row(row_id);
+                        self.card_cache.borrow_mut().invalidate_cards();
                         changed = true;
                     }
                 }
@@ -969,6 +1249,7 @@ impl ConversationState {
                         self.markdown_cache
                             .borrow_mut()
                             .invalidate_from(from_row_id);
+                        self.card_cache.borrow_mut().invalidate_cards();
                         changed = true;
                     }
                 }
@@ -982,6 +1263,7 @@ impl ConversationState {
                         let appended = append_row_text(row, path, append);
                         if appended {
                             self.markdown_cache.borrow_mut().invalidate_row(row_id);
+                            self.card_cache.borrow_mut().invalidate_cards();
                         }
                         changed |= appended;
                     }
@@ -1266,7 +1548,7 @@ impl ConversationState {
         let provider = self.provider().trim();
         let model = self.model().trim();
         if provider.is_empty() || model.is_empty() {
-            "未选择模型".to_owned()
+            tr("model.no_model_selected").to_owned()
         } else {
             format!("{provider}/{model}")
         }
@@ -1318,7 +1600,10 @@ impl ConversationState {
                         }
                         let text = item["text"].as_str().unwrap_or_default().trim();
                         let label = if text.is_empty() {
-                            item["kind"].as_str().unwrap_or("输入").to_owned()
+                            item["kind"]
+                                .as_str()
+                                .unwrap_or_else(|| tr("chat.export.input_fallback"))
+                                .to_owned()
                         } else {
                             let preview: String = text.chars().take(80).collect();
                             if preview.chars().count() < text.chars().count() {
@@ -1524,17 +1809,22 @@ impl ConversationState {
         }
         let attempt = retry["attempt"].as_u64()?;
         let max_attempts = retry["maxAttempts"].as_u64()?;
-        Some(format!("模型接口重试中 · 第 {attempt}/{max_attempts} 次"))
+        let attempt_str = attempt.to_string();
+        let max_str = max_attempts.to_string();
+        Some(tr_fmt(
+            "chat.banner.api_retry",
+            &[("attempt", &attempt_str), ("max", &max_str)],
+        ))
     }
 
     pub fn phase_label(&self) -> &'static str {
         match self.phase.as_str() {
-            "running" | "prewarming" => "运行中",
-            "draft" => "草稿",
-            "completedSuccess" => "已完成",
-            "completedInterrupted" => "已中断",
-            "error" => "出错",
-            _ => "空闲",
+            "running" | "prewarming" => tr("model.phase.running"),
+            "draft" => tr("model.phase.draft"),
+            "completedSuccess" => tr("model.phase.completed"),
+            "completedInterrupted" => tr("model.phase.interrupted"),
+            "error" => tr("model.phase.error"),
+            _ => tr("model.phase.idle"),
         }
     }
 
@@ -1554,10 +1844,15 @@ impl ConversationState {
         } else {
             format!("{percent:.1}%")
         };
-        Some(format!(
-            "上下文 {percent_text} · {}/{}",
-            compact_tokens(used),
-            compact_tokens(max)
+        let used_text = compact_tokens(used);
+        let max_text = compact_tokens(max);
+        Some(tr_fmt(
+            "model.context_usage",
+            &[
+                ("percent", &percent_text),
+                ("used", &used_text),
+                ("max", &max_text),
+            ],
         ))
     }
 
@@ -1654,7 +1949,10 @@ impl ConversationState {
                     .map(str::trim)
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned)
-                    .unwrap_or_else(|| format!("附件 {}", index + 1));
+                    .unwrap_or_else(|| {
+                        let idx = (index + 1).to_string();
+                        tr_fmt("chat.user.attachment_fallback", &[("index", &idx)])
+                    });
                 entries.push(AttachmentEntry {
                     row_id,
                     entity_id: entity_id.to_owned(),
@@ -1735,16 +2033,13 @@ impl ConversationState {
         } else {
             ""
         };
+        let header = tr_fmt("chat.goal.header", &[("status", &goal.status_label)]);
         if goal.iteration > 0 {
-            Some(format!(
-                "目标 · {} · 第 {} 轮 · {objective}{suffix}",
-                goal.status_label, goal.iteration
-            ))
+            let round_str = goal.iteration.to_string();
+            let round = tr_fmt("chat.goal.round", &[("round", &round_str)]);
+            Some(format!("{header} · {round} · {objective}{suffix}"))
         } else {
-            Some(format!(
-                "目标 · {} · {objective}{suffix}",
-                goal.status_label
-            ))
+            Some(format!("{header} · {objective}{suffix}"))
         }
     }
 
@@ -1757,7 +2052,12 @@ impl ConversationState {
             .iter()
             .filter(|item| item["status"].as_str() == Some("completed"))
             .count();
-        Some(format!("计划 {completed}/{}", items.len()))
+        let completed_str = completed.to_string();
+        let total_str = items.len().to_string();
+        Some(tr_fmt(
+            "chat.plan.short",
+            &[("completed", &completed_str), ("total", &total_str)],
+        ))
     }
 
     pub fn plan_items(&self) -> Vec<PlanItem> {
@@ -1803,6 +2103,214 @@ impl ConversationState {
 
     pub fn markdown_with_sessions(&self, sessions: &[SessionSummary]) -> String {
         self.markdown_text_with_sessions(sessions).to_owned()
+    }
+
+    /// 将当前 `rows` 投影为结构化交互卡片流（带签名缓存）。
+    pub fn projected_cards(&self, sessions: &[SessionSummary]) -> Vec<ConversationCard> {
+        let locale = i18n::active_ui_locale();
+        let mut signature: Vec<(String, String)> = sessions
+            .iter()
+            .map(|session| (session.id.clone(), session.title.clone()))
+            .collect();
+        signature.sort();
+        {
+            let cache = self.card_cache.borrow();
+            if cache.cards_valid
+                && cache.cards_source_signature == signature
+                && cache.cards_locale == Some(locale)
+            {
+                return cache.cards.clone();
+            }
+        }
+        let cards: Vec<ConversationCard> = self
+            .rows
+            .values()
+            .filter_map(|row| project_row_to_card(row, sessions))
+            .collect();
+        let mut cache = self.card_cache.borrow_mut();
+        cache.cards = cards.clone();
+        cache.cards_source_signature = signature;
+        cache.cards_locale = Some(locale);
+        cache.cards_valid = true;
+        cards
+    }
+
+    pub fn is_reasoning_expanded(&self, id: &str) -> bool {
+        self.card_cache.borrow().expanded_reasoning_ids.contains(id)
+    }
+
+    pub fn set_reasoning_expanded(&self, id: &str, expanded: bool) {
+        let mut cache = self.card_cache.borrow_mut();
+        if expanded {
+            cache.expanded_reasoning_ids.insert(id.to_owned());
+        } else {
+            cache.expanded_reasoning_ids.remove(id);
+        }
+    }
+
+    pub fn toggle_reasoning_expanded(&self, id: &str) -> bool {
+        let next = !self.is_reasoning_expanded(id);
+        self.set_reasoning_expanded(id, next);
+        next
+    }
+
+    pub fn is_tool_expanded(&self, id: &str, default_expanded: bool) -> bool {
+        let cache = self.card_cache.borrow();
+        if cache.expanded_tool_ids.contains(id) {
+            true
+        } else if cache.collapsed_tool_ids.contains(id) {
+            false
+        } else {
+            default_expanded
+        }
+    }
+
+    pub fn set_tool_expanded(&self, id: &str, expanded: bool) {
+        let mut cache = self.card_cache.borrow_mut();
+        if expanded {
+            cache.collapsed_tool_ids.remove(id);
+            cache.expanded_tool_ids.insert(id.to_owned());
+        } else {
+            cache.expanded_tool_ids.remove(id);
+            cache.collapsed_tool_ids.insert(id.to_owned());
+        }
+    }
+
+    pub fn toggle_tool_expanded(&self, id: &str, default_expanded: bool) -> bool {
+        let next = !self.is_tool_expanded(id, default_expanded);
+        self.set_tool_expanded(id, next);
+        next
+    }
+
+    pub fn tool_diff_mode(&self, id: &str) -> DiffMode {
+        self.card_cache
+            .borrow()
+            .tool_diff_modes
+            .get(id)
+            .copied()
+            .unwrap_or(DiffMode::Unified)
+    }
+
+    pub fn set_tool_diff_mode(&self, id: &str, mode: DiffMode) {
+        self.card_cache
+            .borrow_mut()
+            .tool_diff_modes
+            .insert(id.to_owned(), mode);
+    }
+
+    pub fn toggle_tool_diff_mode(&self, id: &str) -> DiffMode {
+        let next = match self.tool_diff_mode(id) {
+            DiffMode::Unified => DiffMode::Split,
+            _ => DiffMode::Unified,
+        };
+        self.set_tool_diff_mode(id, next);
+        next
+    }
+
+    /// 按卡片键与内容哈希复用 `Entity<TextViewState>`，不在 `RefMut` 持有期间调用 GPUI `update/new`。
+    pub fn ensure_text_view(
+        &self,
+        cache_key: &str,
+        content_hash: u64,
+        markdown: &str,
+        cx: &mut App,
+    ) -> Entity<TextViewState> {
+        let existing = {
+            let cache = self.card_cache.borrow();
+            cache
+                .text_views
+                .get(cache_key)
+                .map(|entry| (entry.content_hash, entry.entity.clone()))
+        };
+        if let Some((prev_hash, entity)) = existing {
+            if prev_hash != content_hash {
+                entity.update(cx, |state, cx| state.set_text(markdown, cx));
+                if let Some(entry) = self.card_cache.borrow_mut().text_views.get_mut(cache_key) {
+                    entry.content_hash = content_hash;
+                }
+            }
+            return entity;
+        }
+        let entity = cx.new(|cx| TextViewState::markdown(markdown, cx));
+        self.card_cache.borrow_mut().text_views.insert(
+            cache_key.to_owned(),
+            CachedTextView {
+                content_hash,
+                entity: entity.clone(),
+            },
+        );
+        entity
+    }
+
+    /// 按卡片键与内容哈希复用 `Entity<DiffState>`（支持 Unified/Split 切换与后台 Tree-sitter 高亮）。
+    pub fn ensure_diff_view(
+        &self,
+        cache_key: &str,
+        content_hash: u64,
+        unified_diff: &str,
+        mode: DiffMode,
+        cx: &mut App,
+    ) -> Option<(Entity<DiffState>, usize)> {
+        let existing = {
+            let cache = self.card_cache.borrow();
+            cache.diff_views.get(cache_key).map(|entry| {
+                (
+                    entry.content_hash,
+                    entry.mode,
+                    entry.file_count,
+                    entry.entity.clone(),
+                )
+            })
+        };
+        if let Some((prev_hash, prev_mode, mut file_count, entity)) = existing {
+            if prev_hash != content_hash {
+                let parsed = parse_unified_diff_files(unified_diff)?;
+                file_count = parsed.len();
+                entity.update(cx, |state, cx| {
+                    state.set_files(parsed, cx);
+                    state.set_mode(mode, cx);
+                });
+                if let Some(entry) = self.card_cache.borrow_mut().diff_views.get_mut(cache_key) {
+                    entry.content_hash = content_hash;
+                    entry.mode = mode;
+                    entry.file_count = file_count;
+                }
+            } else if prev_mode != mode {
+                entity.update(cx, |state, cx| state.set_mode(mode, cx));
+                if let Some(entry) = self.card_cache.borrow_mut().diff_views.get_mut(cache_key) {
+                    entry.mode = mode;
+                }
+            }
+            return Some((entity, file_count));
+        }
+        let parsed = parse_unified_diff_files(unified_diff)?;
+        let file_count = parsed.len();
+        let entity = cx.new(|cx| DiffState::new(parsed, cx).with_mode(mode));
+        self.card_cache.borrow_mut().diff_views.insert(
+            cache_key.to_owned(),
+            CachedDiffView {
+                content_hash,
+                mode,
+                file_count,
+                entity: entity.clone(),
+            },
+        );
+        Some((entity, file_count))
+    }
+
+    /// 清理已从 `rows` 移除卡片的缓存实体，避免长会话回退/删除后泄漏。
+    pub fn prune_card_entities(
+        &self,
+        active_text_keys: &BTreeSet<String>,
+        active_diff_keys: &BTreeSet<String>,
+    ) {
+        let mut cache = self.card_cache.borrow_mut();
+        cache
+            .text_views
+            .retain(|key, _| active_text_keys.contains(key));
+        cache
+            .diff_views
+            .retain(|key, _| active_diff_keys.contains(key));
     }
 }
 
@@ -1861,17 +2369,21 @@ fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
             if text.is_empty() && !has_attachments {
                 return String::new();
             }
-            let _ = write!(out, "### 你\n\n");
+            let _ = write!(out, "### {}\n\n", tr("chat.user.label"));
             if !text.is_empty() {
                 let _ = writeln!(out, "{text}");
             }
             if let Some(attachments) = attachments {
-                for attachment in attachments {
+                for (index, attachment) in attachments.iter().enumerate() {
+                    let fallback = {
+                        let idx = (index + 1).to_string();
+                        tr_fmt("chat.user.attachment_fallback", &[("index", &idx)])
+                    };
                     let name = attachment["fileName"]
                         .as_str()
                         .map(str::trim)
                         .filter(|name| !name.is_empty())
-                        .unwrap_or("附件");
+                        .unwrap_or(&fallback);
                     let mime = attachment["mime"].as_str().unwrap_or_default().trim();
                     let bytes = attachment["bytes"].as_u64().unwrap_or(0);
                     let mut meta: Vec<String> = Vec::new();
@@ -1882,23 +2394,36 @@ fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
                         meta.push(format_attachment_bytes(bytes));
                     }
                     if meta.is_empty() {
-                        let _ = writeln!(out, "- 附件：{name}");
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            tr_fmt("chat.export.attachment_line", &[("name", name)])
+                        );
                     } else {
-                        let _ = writeln!(out, "- 附件：{name}（{}）", meta.join(" · "));
+                        let meta_str = meta.join(" · ");
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            tr_fmt(
+                                "chat.export.attachment_line_meta",
+                                &[("name", name), ("meta", &meta_str)]
+                            )
+                        );
                     }
                 }
             }
             if let Some(source) = read_row_session_source(row) {
                 let hint = resolve_session_source_hint(&source, sessions);
                 let label = escape_markdown_link_label(&hint.name);
+                let from_text = tr_fmt("chat.user.from_session", &[("name", &label)]);
                 if hint.navigable {
                     let _ = writeln!(
                         out,
-                        "\n[来自会话 {label}]({})",
+                        "\n[{from_text}]({})",
                         session_link_target(&source.session_id)
                     );
                 } else {
-                    let _ = writeln!(out, "\n来自会话 {label}");
+                    let _ = writeln!(out, "\n{from_text}");
                 }
             }
             let _ = writeln!(out, "\n---\n");
@@ -1918,40 +2443,48 @@ fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
             if text.is_empty() {
                 return String::new();
             }
-            let preview = truncate_chars(text, 800);
-            let _ = writeln!(out, "> **思考**");
-            for line in preview.lines() {
+            let _ = writeln!(out, "> **{}**", tr("chat.export.reasoning_label"));
+            for line in text.lines() {
                 let _ = writeln!(out, "> {line}");
             }
             out.push('\n');
         }
         "toolCall" => {
-            let name = row["toolName"].as_str().unwrap_or("未知工具");
-            let status = match row["status"].as_str().unwrap_or_default() {
-                "inputStreaming" => "准备中",
-                "pendingApproval" => "等待审批",
-                "running" => "运行中",
-                "success" => "成功",
-                "error" => "失败",
-                "cancelled" => "已取消",
-                _ => "未知状态",
-            };
-            let _ = writeln!(out, "> **工具 · {name}** · {status}");
+            let name = row["toolName"]
+                .as_str()
+                .unwrap_or_else(|| tr("chat.tool.unknown"));
+            let status = parse_tool_status(row["status"].as_str().unwrap_or_default());
+            let _ = writeln!(
+                out,
+                "> **{} · {name}** · {}",
+                tr("chat.export.tool_label"),
+                tr(status.label_key())
+            );
             if let Some(message) = row["error"]["message"].as_str() {
-                let _ = writeln!(out, "> 错误：{message}");
+                let _ = writeln!(out, "> {}: {message}", tr("chat.tool.error"));
             }
             if let Some(input) = row["inputText"]
                 .as_str()
                 .map(str::trim)
                 .filter(|input| !input.is_empty())
             {
-                let _ = writeln!(out, "> 输入：{}", truncate_chars(input, 300));
+                let _ = writeln!(
+                    out,
+                    "> {}: {}",
+                    tr("chat.tool.input"),
+                    truncate_chars(input, 300)
+                );
             }
             if let Some(text) = tool_output_text(row)
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
             {
-                let _ = writeln!(out, "> 输出：{}", truncate_chars(text, 300));
+                let _ = writeln!(
+                    out,
+                    "> {}: {}",
+                    tr("chat.tool.output"),
+                    truncate_chars(text, 300)
+                );
             }
             out.push('\n');
         }
@@ -1962,16 +2495,24 @@ fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
                 let additions = changes["additions"].as_u64().unwrap_or(0);
                 let deletions = changes["deletions"].as_u64().unwrap_or(0);
                 let reverted = changes["state"].as_str() == Some("reverted");
-                let suffix = if reverted { " · 已回退" } else { "" };
+                let files_str = files.to_string();
+                let files_label = tr_fmt("chat.changes.files_count", &[("files", &files_str)]);
+                let suffix = if reverted {
+                    format!(" · {}", tr("chat.changes.reverted"))
+                } else {
+                    String::new()
+                };
                 let _ = writeln!(
                     out,
-                    "> **改动** · {files} 个文件 · +{additions} −{deletions}{suffix}
-"
+                    "> **{}** · {files_label} · +{additions} −{deletions}{suffix}\n",
+                    tr("chat.export.changes_label")
                 );
             }
         }
         "artifact" => {
-            let name = row["displayName"].as_str().unwrap_or("未命名产物");
+            let name = row["displayName"]
+                .as_str()
+                .unwrap_or_else(|| tr("chat.artifact.unnamed"));
             let kind = row["artifactType"].as_str().unwrap_or("file");
             let mut details: Vec<String> = Vec::new();
             if let Some(mime) = row["mimeType"]
@@ -1985,11 +2526,16 @@ fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
                 details.push(format_attachment_bytes(size));
             }
             if details.is_empty() {
-                let _ = writeln!(out, "> **产物** · {name}（{kind}）\n");
+                let _ = writeln!(
+                    out,
+                    "> **{}** · {name}（{kind}）\n",
+                    tr("chat.artifact.title")
+                );
             } else {
                 let _ = writeln!(
                     out,
-                    "> **产物** · {name}（{kind} · {}）\n",
+                    "> **{}** · {name}（{kind} · {}）\n",
+                    tr("chat.artifact.title"),
                     details.join(" · ")
                 );
             }
@@ -1999,18 +2545,22 @@ fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
                 .as_str()
                 .or_else(|| row["agentName"].as_str())
                 .or_else(|| row["subagentType"].as_str())
-                .unwrap_or("子代理");
+                .unwrap_or_else(|| tr("chat.subagent.title"));
             let status_label = match row["status"].as_str().unwrap_or_default() {
-                "running" => "运行中",
-                "success" => "成功",
-                "failed" => "失败",
-                "cancelled" => "已取消",
+                "running" => tr("chat.tool.status.running"),
+                "success" | "completed" => tr("chat.tool.status.success"),
+                "failed" => tr("chat.tool.status.error"),
+                "cancelled" => tr("chat.tool.status.cancelled"),
                 _ => "",
             };
             if status_label.is_empty() {
-                let _ = writeln!(out, "> **子代理** · {label}");
+                let _ = writeln!(out, "> **{}** · {label}", tr("chat.subagent.title"));
             } else {
-                let _ = writeln!(out, "> **子代理** · {label} · {status_label}");
+                let _ = writeln!(
+                    out,
+                    "> **{}** · {label} · {status_label}",
+                    tr("chat.subagent.title")
+                );
             }
             if let Some(summary) = row["summaryText"]
                 .as_str()
@@ -2029,33 +2579,39 @@ fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
         "hookInvocation" => {
             let event = row["hookEventName"].as_str().unwrap_or("Hook");
             let state = match row["state"].as_str().unwrap_or_default() {
-                "running" => "运行中",
-                "completed" => "完成",
-                "failed" => "失败",
-                _ => "未知",
+                "running" => tr("chat.hook.state.running"),
+                "completed" => tr("chat.hook.state.completed"),
+                "failed" => tr("chat.hook.state.failed"),
+                _ => tr("chat.tool.status.unknown"),
             };
             let count = row["hookCount"].as_u64().unwrap_or(0);
-            let _ = writeln!(out, "> **钩子 · {event}** · {state} · {count} 项");
+            let count_str = count.to_string();
+            let _ = writeln!(
+                out,
+                "> **{}** · {state} · {}",
+                tr_fmt("chat.hook.title", &[("event", event)]),
+                tr_fmt("chat.hook.count", &[("count", &count_str)])
+            );
             if let Some(executions) = row["executions"].as_array() {
                 for execution in executions {
                     let name = execution["displayName"]
                         .as_str()
                         .or_else(|| execution["toolName"].as_str())
-                        .unwrap_or("钩子");
+                        .unwrap_or("Hook");
                     let exec_state = match execution["state"].as_str().unwrap_or_default() {
-                        "running" => "运行中",
-                        "completed" => "完成",
-                        "failed" => "失败",
-                        _ => "未知",
+                        "running" => tr("chat.hook.state.running"),
+                        "completed" => tr("chat.hook.state.completed"),
+                        "failed" => tr("chat.hook.state.failed"),
+                        _ => tr("chat.tool.status.unknown"),
                     };
                     let mut line = format!("> - {name} · {exec_state}");
                     if let Some(outcome) = execution["outcome"].as_str() {
                         let label = match outcome {
-                            "success" => "成功",
-                            "blocked" => "已阻止",
-                            "failed" => "失败",
-                            "cancelled" => "已取消",
-                            "timed_out" => "已超时",
+                            "success" => tr("chat.tool.status.success"),
+                            "blocked" => tr("chat.hook.outcome.blocked"),
+                            "failed" => tr("chat.tool.status.error"),
+                            "cancelled" => tr("chat.tool.status.cancelled"),
+                            "timed_out" => tr("chat.hook.outcome.timed_out"),
                             _ => "",
                         };
                         if !label.is_empty() {
@@ -2078,7 +2634,7 @@ fn render_row_markdown(row: &Value, sessions: &[SessionSummary]) -> String {
             out.push('\n');
         }
         "unreadable" => {
-            let _ = writeln!(out, "> 有一条消息无法解析。\n");
+            let _ = writeln!(out, "> {}\n", tr("chat.unreadable"));
         }
         _ => {}
     }
@@ -2090,19 +2646,19 @@ fn timeline_marker_text(row: &Value) -> Option<String> {
     match marker["type"].as_str()? {
         "compact" => {
             let origin = match marker["origin"].as_str() {
-                Some("auto") => "自动",
-                Some("manual") => "手动",
+                Some("auto") => tr("chat.timeline.compact.auto"),
+                Some("manual") => tr("chat.timeline.compact.manual"),
                 _ => "",
             };
             let status = match marker["status"].as_str() {
-                Some("running") => "进行中",
-                Some("success") => "已完成",
-                Some("failed") => "失败",
-                Some("noop") => "无需压缩",
-                Some("cancelled") => "已取消",
-                _ => "未知",
+                Some("running") => tr("chat.goal.status.active"),
+                Some("success") => tr("model.phase.completed"),
+                Some("failed") => tr("chat.tool.status.error"),
+                Some("noop") => tr("chat.timeline.compact.noop"),
+                Some("cancelled") => tr("chat.tool.status.cancelled"),
+                _ => tr("chat.tool.status.unknown"),
             };
-            let mut text = String::from("**上下文压缩**");
+            let mut text = format!("**{}**", tr("chat.timeline.compact"));
             if !origin.is_empty() {
                 text.push_str(" · ");
                 text.push_str(origin);
@@ -2132,7 +2688,9 @@ fn timeline_marker_text(row: &Value) -> Option<String> {
                 (_, Some(model)) if !model.is_empty() => model.to_owned(),
                 _ => "∅".to_owned(),
             };
-            let to_model = marker["toModel"].as_str().unwrap_or("未知模型");
+            let to_model = marker["toModel"]
+                .as_str()
+                .unwrap_or_else(|| tr("chat.export.unknown_model"));
             let to_provider = marker["toProvider"].as_str().unwrap_or_default();
             let to = if to_provider.is_empty() {
                 to_model.to_owned()
@@ -2142,23 +2700,33 @@ fn timeline_marker_text(row: &Value) -> Option<String> {
             let thought = marker["toThought"]
                 .as_str()
                 .filter(|thought| !thought.is_empty())
-                .map(|thought| format!("（思考 {thought}）"))
+                .map(|thought| {
+                    format!(
+                        "（{}）",
+                        tr_fmt("chat.timeline.thought_level", &[("level", thought)])
+                    )
+                })
                 .unwrap_or_default();
-            Some(format!("**切换模型** · {from} → {to}{thought}"))
+            Some(format!(
+                "**{}** · {from} → {to}{thought}",
+                tr("chat.timeline.model_change")
+            ))
         }
         "goalSet" => Some(format!(
-            "**目标设置** · {}",
+            "**{}** · {}",
+            tr("chat.timeline.goal_set"),
             marker["objective"].as_str().unwrap_or("").trim()
         )),
         "goalVerify" => {
             let outcome = match marker["outcome"].as_str() {
-                Some("running") => "验证中",
-                Some("pass") => "通过",
-                Some("notSatisfied") => "未满足",
-                Some("failed") => "失败",
-                _ => "未知",
+                Some("running") => tr("chat.goal.status.verifying"),
+                Some("pass") => tr("chat.timeline.goal_pass"),
+                Some("notSatisfied") => tr("chat.timeline.goal_not_satisfied"),
+                Some("failed") => tr("chat.tool.status.error"),
+                _ => tr("chat.tool.status.unknown"),
             };
             let iteration = marker["iteration"].as_u64().unwrap_or(0);
+            let iter_str = iteration.to_string();
             let detail = marker["detail"]
                 .as_str()
                 .map(str::trim)
@@ -2166,24 +2734,36 @@ fn timeline_marker_text(row: &Value) -> Option<String> {
                 .map(|detail| format!(" · {}", truncate_chars(detail, 120)))
                 .unwrap_or_default();
             Some(format!(
-                "**目标验证 · 第 {iteration} 次** · {outcome}{detail}"
+                "**{}** · {outcome}{detail}",
+                tr_fmt("chat.timeline.goal_verify", &[("iteration", &iter_str)])
             ))
         }
-        "retryNotice" => Some(format!(
-            "**重试** · 第 {} 次（{}）",
-            marker["attempt"].as_u64().unwrap_or(0),
-            marker["reasonCode"].as_str().unwrap_or("未知原因")
-        )),
+        "retryNotice" => {
+            let attempt = marker["attempt"].as_u64().unwrap_or(0).to_string();
+            let reason = marker["reasonCode"]
+                .as_str()
+                .unwrap_or_else(|| tr("chat.export.unknown_reason"));
+            Some(format!(
+                "**{}**",
+                tr_fmt(
+                    "chat.timeline.retry",
+                    &[("attempt", &attempt), ("reason", reason)]
+                )
+            ))
+        }
         "forkNotice" => Some(format!(
-            "**分叉自会话** · {}",
+            "**{}** · {}",
+            tr("chat.timeline.fork_from"),
             marker["parentSessionId"].as_str().unwrap_or("")
         )),
         "forkCreated" => Some(format!(
-            "**已分叉子会话** · {}",
+            "**{}** · {}",
+            tr("chat.timeline.fork_created"),
             marker["childSessionId"].as_str().unwrap_or("")
         )),
         "checkpointRestored" => Some(format!(
-            "**已恢复检查点** · {}",
+            "**{}** · {}",
+            tr("chat.timeline.checkpoint_restored"),
             marker["checkpointId"].as_str().unwrap_or("")
         )),
         "worktreeCreated" => {
@@ -2193,9 +2773,1145 @@ fn timeline_marker_text(row: &Value) -> Option<String> {
                 .filter(|value| !value.is_empty())
                 .map(|value| format!("（{value}）"))
                 .unwrap_or_default();
-            Some(format!("**已创建工作树** · {path}{reference}"))
+            Some(format!(
+                "**{}** · {path}{reference}",
+                tr("chat.timeline.worktree_created")
+            ))
         }
         _ => None,
+    }
+}
+
+fn content_hash_str(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn parse_tool_status(raw: &str) -> ToolCallStatus {
+    match raw {
+        "inputStreaming" => ToolCallStatus::InputStreaming,
+        "pendingApproval" => ToolCallStatus::PendingApproval,
+        "running" => ToolCallStatus::Running,
+        "success" | "completed" => ToolCallStatus::Success,
+        "error" | "failed" => ToolCallStatus::Error,
+        "cancelled" | "canceled" => ToolCallStatus::Cancelled,
+        _ => ToolCallStatus::Unknown,
+    }
+}
+
+fn classify_tool_kind(tool_name: &str) -> ToolKind {
+    let lower = tool_name.trim().to_ascii_lowercase();
+    if matches!(
+        tool_name,
+        "CreateWorkflow"
+            | "AmendWorkflow"
+            | "SaveWorkflow"
+            | "FillWorkflowHole"
+            | "ResolveWorkflowQuestion"
+            | "EvalWorkflowSnippet"
+            | "ResumeWorkflowRun"
+            | "ListSavedWorkflows"
+            | "GetWorkflowRun"
+            | "ListWorkflowRuns"
+    ) {
+        return ToolKind::Workflow;
+    }
+    if lower.starts_with("mcp__") || lower.contains(':') {
+        return ToolKind::Mcp;
+    }
+    if lower.contains("patch")
+        || lower.contains("edit")
+        || lower.contains("replace")
+        || lower.contains("diff")
+    {
+        ToolKind::Edit
+    } else if lower == "write"
+        || lower.contains("write_file")
+        || lower.contains("writefile")
+        || lower.contains("create_file")
+        || lower.contains("write_to_file")
+    {
+        ToolKind::Write
+    } else if lower == "read"
+        || lower.contains("read_file")
+        || lower.contains("readfile")
+        || lower.contains("view_file")
+        || lower.contains("open_file")
+    {
+        ToolKind::Read
+    } else if lower.contains("bash")
+        || lower.contains("shell")
+        || lower.contains("terminal")
+        || lower.contains("command")
+        || lower == "exec"
+    {
+        ToolKind::Bash
+    } else if lower.contains("grep")
+        || lower.contains("glob")
+        || lower.contains("search")
+        || lower.contains("find")
+        || lower.contains("list_dir")
+    {
+        ToolKind::Search
+    } else if lower.contains("web") || lower.contains("fetch") || lower.contains("browser") {
+        ToolKind::Web
+    } else {
+        ToolKind::Generic
+    }
+}
+
+fn parse_tool_input_object(row: &Value) -> Option<Value> {
+    if let Some(obj) = row.get("input").filter(|v| v.is_object()) {
+        return Some(obj.clone());
+    }
+    row["inputText"]
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(|v| v.is_object())
+}
+
+fn first_non_empty_str<'a>(obj: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(val) = obj.get(*key).and_then(Value::as_str).map(str::trim)
+            && !val.is_empty()
+        {
+            return Some(val);
+        }
+    }
+    None
+}
+
+fn extract_tool_target_label(
+    tool_kind: ToolKind,
+    row: &Value,
+    input_obj: Option<&Value>,
+) -> Option<String> {
+    if let Some(obj) = input_obj {
+        let keys: &[&str] = match tool_kind {
+            ToolKind::Bash => &["command", "cmd", "CommandLine", "script"],
+            ToolKind::Search => &["pattern", "query", "glob", "path", "dir"],
+            ToolKind::Web => &["url", "query", "href"],
+            _ => &[
+                "file_path",
+                "filePath",
+                "path",
+                "target_file",
+                "TargetFile",
+                "filename",
+                "file",
+                "command",
+                "query",
+                "url",
+                "name",
+            ],
+        };
+        if let Some(label) = first_non_empty_str(obj, keys) {
+            return Some(label.lines().next().unwrap_or(label).trim().to_owned());
+        }
+    }
+    for candidate in [
+        row["target"].as_str(),
+        row["filePath"].as_str(),
+        row["path"].as_str(),
+        row["display"]["path"].as_str(),
+        row["display"]["filePath"].as_str(),
+        row["display"]["title"].as_str(),
+        row["title"].as_str(),
+    ] {
+        if let Some(label) = candidate.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(label.lines().next().unwrap_or(label).trim().to_owned());
+        }
+    }
+    None
+}
+
+fn format_tool_input_preview(row: &Value, input_obj: Option<&Value>) -> Option<String> {
+    if let Some(obj) = input_obj {
+        if let Some(cmd) = first_non_empty_str(obj, &["command", "cmd", "CommandLine"]) {
+            return Some(cmd.to_owned());
+        }
+        if let Ok(pretty) = serde_json::to_string_pretty(obj)
+            && !pretty.trim().is_empty()
+            && pretty != "{}"
+        {
+            return Some(pretty);
+        }
+    }
+    row["inputText"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn normalize_diff_path(path: &str) -> String {
+    let cleaned = path.trim().replace('\\', "/");
+    let cleaned = cleaned.trim_start_matches("./");
+    if cleaned.is_empty() {
+        "file.txt".to_owned()
+    } else {
+        cleaned.to_owned()
+    }
+}
+
+fn parse_unified_diff_files(patch: &str) -> Option<Vec<DiffFile>> {
+    let files = DiffFile::parse_with(patch, DiffParseOptions::new().truncated_hunks(true)).ok()?;
+    (!files.is_empty()).then_some(files)
+}
+
+fn build_diff_payload(raw_patch: String, fallback_path: &str) -> Option<ToolDiffPayload> {
+    let files = parse_unified_diff_files(&raw_patch)?;
+    let additions: usize = files.iter().map(DiffFile::additions).sum();
+    let deletions: usize = files.iter().map(DiffFile::deletions).sum();
+    let line_count: usize = files
+        .iter()
+        .map(|file| file.source_lines().count())
+        .sum::<usize>()
+        .max(1);
+    let file_path = files
+        .first()
+        .map(|file| file.path().to_string())
+        .filter(|path| !path.trim().is_empty())
+        .unwrap_or_else(|| normalize_diff_path(fallback_path));
+    let content_hash = content_hash_str(&raw_patch);
+    Some(ToolDiffPayload {
+        file_path,
+        unified_diff: raw_patch,
+        additions,
+        deletions,
+        line_count,
+        file_count: files.len(),
+        content_hash,
+    })
+}
+
+fn split_diff_lines(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let normalized = text.replace("\r\n", "\n");
+    let trimmed = normalized.strip_suffix('\n').unwrap_or(&normalized);
+    if trimmed.is_empty() && normalized == "\n" {
+        return vec![String::new()];
+    }
+    trimmed.split('\n').map(str::to_owned).collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineEditOp {
+    Equal(usize, usize),
+    Delete(usize),
+    Insert(usize),
+}
+
+fn compute_line_diff_ops(old: &[String], new: &[String]) -> Vec<LineEditOp> {
+    let mut prefix = 0;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix + prefix < old.len()
+        && suffix + prefix < new.len()
+        && old[old.len() - 1 - suffix] == new[new.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let old_mid = &old[prefix..old.len() - suffix];
+    let new_mid = &new[prefix..new.len() - suffix];
+
+    let mut ops = Vec::with_capacity(old.len() + new.len());
+    for i in 0..prefix {
+        ops.push(LineEditOp::Equal(i, i));
+    }
+
+    let n = old_mid.len();
+    let m = new_mid.len();
+    if n == 0 {
+        for j in 0..m {
+            ops.push(LineEditOp::Insert(prefix + j));
+        }
+    } else if m == 0 {
+        for i in 0..n {
+            ops.push(LineEditOp::Delete(prefix + i));
+        }
+    } else if n.saturating_mul(m) <= 200_000 {
+        let cols = m + 1;
+        let mut dp = vec![0u32; (n + 1) * cols];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                dp[i * cols + j] = if old_mid[i] == new_mid[j] {
+                    dp[(i + 1) * cols + (j + 1)] + 1
+                } else {
+                    dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+                };
+            }
+        }
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < n && j < m {
+            if old_mid[i] == new_mid[j] {
+                ops.push(LineEditOp::Equal(prefix + i, prefix + j));
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+                ops.push(LineEditOp::Delete(prefix + i));
+                i += 1;
+            } else {
+                ops.push(LineEditOp::Insert(prefix + j));
+                j += 1;
+            }
+        }
+        while i < n {
+            ops.push(LineEditOp::Delete(prefix + i));
+            i += 1;
+        }
+        while j < m {
+            ops.push(LineEditOp::Insert(prefix + j));
+            j += 1;
+        }
+    } else {
+        for i in 0..n {
+            ops.push(LineEditOp::Delete(prefix + i));
+        }
+        for j in 0..m {
+            ops.push(LineEditOp::Insert(prefix + j));
+        }
+    }
+
+    for k in 0..suffix {
+        ops.push(LineEditOp::Equal(
+            old.len() - suffix + k,
+            new.len() - suffix + k,
+        ));
+    }
+    ops
+}
+
+/// 由旧/新文本片段合成标准 Unified Diff（带行号、上下文与严格校验的 hunk 计数）。
+pub(crate) fn synthesize_unified_diff(
+    file_path: &str,
+    old_text: &str,
+    new_text: &str,
+    start_line: usize,
+) -> Option<String> {
+    let clean_path = normalize_diff_path(file_path);
+    let old_lines = split_diff_lines(old_text);
+    let new_lines = split_diff_lines(new_text);
+    if old_lines == new_lines {
+        return None;
+    }
+    if old_lines.is_empty() {
+        let mut out = format!(
+            "--- /dev/null\n+++ b/{clean_path}\n@@ -0,0 +1,{} @@\n",
+            new_lines.len()
+        );
+        for line in &new_lines {
+            out.push('+');
+            out.push_str(line);
+            out.push('\n');
+        }
+        return Some(out);
+    }
+    if new_lines.is_empty() {
+        let mut out = format!(
+            "--- a/{clean_path}\n+++ /dev/null\n@@ -1,{} +0,0 @@\n",
+            old_lines.len()
+        );
+        for line in &old_lines {
+            out.push('-');
+            out.push_str(line);
+            out.push('\n');
+        }
+        return Some(out);
+    }
+
+    let base_line = start_line.max(1);
+    let ops = compute_line_diff_ops(&old_lines, &new_lines);
+    let changed_indices: Vec<usize> = ops
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, op)| (!matches!(op, LineEditOp::Equal(_, _))).then_some(ix))
+        .collect();
+    if changed_indices.is_empty() {
+        return None;
+    }
+
+    const CONTEXT: usize = 3;
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for idx in changed_indices {
+        let start = idx.saturating_sub(CONTEXT);
+        let end = (idx + CONTEXT + 1).min(ops.len());
+        if let Some(last) = ranges.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+        } else {
+            ranges.push((start, end));
+        }
+    }
+
+    let mut out = format!("--- a/{clean_path}\n+++ b/{clean_path}\n");
+    for (range_start, range_end) in ranges {
+        let slice = &ops[range_start..range_end];
+        let mut old_count = 0usize;
+        let mut new_count = 0usize;
+        let mut first_old: Option<usize> = None;
+        let mut first_new: Option<usize> = None;
+        for op in slice {
+            match *op {
+                LineEditOp::Equal(o, n) => {
+                    first_old.get_or_insert(o);
+                    first_new.get_or_insert(n);
+                    old_count += 1;
+                    new_count += 1;
+                }
+                LineEditOp::Delete(o) => {
+                    first_old.get_or_insert(o);
+                    old_count += 1;
+                }
+                LineEditOp::Insert(n) => {
+                    first_new.get_or_insert(n);
+                    new_count += 1;
+                }
+            }
+        }
+        let old_start = if old_count == 0 {
+            base_line.saturating_sub(1)
+        } else {
+            base_line + first_old.unwrap_or(0)
+        };
+        let new_start = if new_count == 0 {
+            base_line.saturating_sub(1)
+        } else {
+            base_line + first_new.unwrap_or(0)
+        };
+        let _ = writeln!(
+            out,
+            "@@ -{old_start},{old_count} +{new_start},{new_count} @@"
+        );
+        for op in slice {
+            match *op {
+                LineEditOp::Equal(o, _) => {
+                    out.push(' ');
+                    out.push_str(&old_lines[o]);
+                    out.push('\n');
+                }
+                LineEditOp::Delete(o) => {
+                    out.push('-');
+                    out.push_str(&old_lines[o]);
+                    out.push('\n');
+                }
+                LineEditOp::Insert(n) => {
+                    out.push('+');
+                    out.push_str(&new_lines[n]);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+fn convert_apply_patch_to_unified(raw: &str) -> Option<String> {
+    if !raw.contains("*** Begin Patch")
+        && !raw.contains("*** Update File:")
+        && !raw.contains("*** Add File:")
+    {
+        return None;
+    }
+    let mut out = String::new();
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut ix = 0usize;
+    while ix < lines.len() {
+        let line = lines[ix];
+        if let Some(path) = line.strip_prefix("*** Update File:") {
+            let clean = normalize_diff_path(path);
+            ix += 1;
+            let mut hunks: Vec<(Option<String>, Vec<&str>)> = Vec::new();
+            let mut current_ctx: Option<String> = None;
+            let mut current_lines: Vec<&str> = Vec::new();
+            while ix < lines.len() && !lines[ix].starts_with("*** ") {
+                let entry = lines[ix];
+                if let Some(rest) = entry.strip_prefix("@@") {
+                    if !current_lines.is_empty() {
+                        hunks.push((current_ctx.take(), std::mem::take(&mut current_lines)));
+                    }
+                    let trimmed = rest.trim();
+                    current_ctx = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                } else if entry.starts_with(' ') || entry.starts_with('+') || entry.starts_with('-')
+                {
+                    current_lines.push(entry);
+                }
+                ix += 1;
+            }
+            if !current_lines.is_empty() {
+                hunks.push((current_ctx.take(), current_lines));
+            }
+            if !hunks.is_empty() {
+                let _ = writeln!(out, "--- a/{clean}");
+                let _ = writeln!(out, "+++ b/{clean}");
+                let mut old_cursor = 1usize;
+                let mut new_cursor = 1usize;
+                for (ctx, body) in hunks {
+                    let old_count = body.iter().filter(|l| !l.starts_with('+')).count();
+                    let new_count = body.iter().filter(|l| !l.starts_with('-')).count();
+                    match ctx {
+                        Some(ctx) => {
+                            let _ = writeln!(
+                                out,
+                                "@@ -{old_cursor},{old_count} +{new_cursor},{new_count} @@ {ctx}"
+                            );
+                        }
+                        None => {
+                            let _ = writeln!(
+                                out,
+                                "@@ -{old_cursor},{old_count} +{new_cursor},{new_count} @@"
+                            );
+                        }
+                    }
+                    for body_line in &body {
+                        out.push_str(body_line);
+                        out.push('\n');
+                    }
+                    old_cursor += old_count.max(1) + 1;
+                    new_cursor += new_count.max(1) + 1;
+                }
+            }
+            continue;
+        }
+        if let Some(path) = line.strip_prefix("*** Add File:") {
+            let clean = normalize_diff_path(path);
+            ix += 1;
+            let mut added: Vec<&str> = Vec::new();
+            while ix < lines.len() && !lines[ix].starts_with("*** ") {
+                if let Some(content) = lines[ix].strip_prefix('+') {
+                    added.push(content);
+                }
+                ix += 1;
+            }
+            if !added.is_empty() {
+                let _ = writeln!(out, "--- /dev/null");
+                let _ = writeln!(out, "+++ b/{clean}");
+                let _ = writeln!(out, "@@ -0,0 +1,{} @@", added.len());
+                for content in added {
+                    out.push('+');
+                    out.push_str(content);
+                    out.push('\n');
+                }
+            }
+            continue;
+        }
+        if let Some(path) = line.strip_prefix("*** Delete File:") {
+            let clean = normalize_diff_path(path);
+            let _ = writeln!(out, "--- a/{clean}");
+            let _ = writeln!(out, "+++ /dev/null");
+            ix += 1;
+            continue;
+        }
+        ix += 1;
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn normalize_raw_unified_diff(raw: &str, fallback_path: &str) -> Option<String> {
+    let trimmed = raw.trim_matches('\u{feff}');
+    if trimmed.trim().is_empty() {
+        return None;
+    }
+    if let Some(converted) = convert_apply_patch_to_unified(trimmed) {
+        return Some(converted);
+    }
+    let clean_path = normalize_diff_path(fallback_path);
+    if trimmed.starts_with("diff --git ") || trimmed.starts_with("--- ") {
+        let mut owned = trimmed.to_owned();
+        if !owned.ends_with('\n') {
+            owned.push('\n');
+        }
+        return Some(owned);
+    }
+    if trimmed.starts_with("@@ ") {
+        let mut out = format!("--- a/{clean_path}\n+++ b/{clean_path}\n{trimmed}");
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        return Some(out);
+    }
+    None
+}
+
+fn synthesize_from_patch_lines(file_path: &str, patches: &[Value]) -> Option<String> {
+    let clean_path = normalize_diff_path(file_path);
+    let mut out = format!("--- a/{clean_path}\n+++ b/{clean_path}\n");
+    let mut emitted = false;
+    let mut old_cursor = 1usize;
+    let mut new_cursor = 1usize;
+    for patch in patches {
+        let Some(lines_arr) = patch["lines"].as_array() else {
+            continue;
+        };
+        let lines: Vec<&str> = lines_arr
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|line| line.starts_with(' ') || line.starts_with('+') || line.starts_with('-'))
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let old_count = lines.iter().filter(|l| !l.starts_with('+')).count();
+        let new_count = lines.iter().filter(|l| !l.starts_with('-')).count();
+        let old_start = patch["oldStart"]
+            .as_u64()
+            .map(|v| v as usize)
+            .unwrap_or(old_cursor)
+            .max(usize::from(old_count > 0));
+        let new_start = patch["newStart"]
+            .as_u64()
+            .map(|v| v as usize)
+            .unwrap_or(new_cursor)
+            .max(usize::from(new_count > 0));
+        let _ = writeln!(
+            out,
+            "@@ -{old_start},{old_count} +{new_start},{new_count} @@"
+        );
+        for line in &lines {
+            out.push_str(line);
+            out.push('\n');
+        }
+        old_cursor = old_start + old_count.max(1) + 1;
+        new_cursor = new_start + new_count.max(1) + 1;
+        emitted = true;
+    }
+    emitted.then_some(out)
+}
+
+fn extract_tool_diff(
+    tool_kind: ToolKind,
+    row: &Value,
+    input_obj: Option<&Value>,
+    target_label: Option<&str>,
+) -> Option<ToolDiffPayload> {
+    let fallback_path = target_label.unwrap_or("file.txt");
+
+    // 1. 显式 Unified Diff / Patch 字段（支持行顶层、display、output 与 input）
+    let explicit_candidates = [
+        row["diff"].as_str(),
+        row["unifiedDiff"].as_str(),
+        row["patch"].as_str(),
+        row["display"]["diff"].as_str(),
+        row["display"]["unifiedDiff"].as_str(),
+        row["display"]["patch"].as_str(),
+        row["output"]["diff"].as_str(),
+        row["output"]["unifiedDiff"].as_str(),
+        row["output"]["patch"].as_str(),
+        input_obj.and_then(|o| o["patch"].as_str()),
+        input_obj.and_then(|o| o["diff"].as_str()),
+        input_obj.and_then(|o| o["unifiedDiff"].as_str()),
+        input_obj.and_then(|o| o["input"].as_str()),
+    ];
+    for candidate in explicit_candidates.into_iter().flatten() {
+        if let Some(normalized) = normalize_raw_unified_diff(candidate, fallback_path)
+            && let Some(payload) = build_diff_payload(normalized, fallback_path)
+        {
+            return Some(payload);
+        }
+    }
+
+    // 2. 结构化 patches 数组（与 FileChangeDetail 同构）
+    for patches_val in [
+        &row["patches"],
+        &row["display"]["patches"],
+        &row["output"]["patches"],
+    ] {
+        if let Some(patches) = patches_val.as_array()
+            && let Some(unified) = synthesize_from_patch_lines(fallback_path, patches)
+            && let Some(payload) = build_diff_payload(unified, fallback_path)
+        {
+            return Some(payload);
+        }
+    }
+
+    // 3. Edit / MultiEdit / StrReplace 的 old_string + new_string 合成标准 Unified Diff
+    if let Some(obj) = input_obj {
+        let start_line = obj["start_line"]
+            .as_u64()
+            .or_else(|| obj["startLine"].as_u64())
+            .or_else(|| obj["StartLine"].as_u64())
+            .or_else(|| row["display"]["startLine"].as_u64())
+            .unwrap_or(1) as usize;
+        let old_new_pairs: [(&str, &str); 7] = [
+            ("old_string", "new_string"),
+            ("oldString", "newString"),
+            ("old_str", "new_str"),
+            ("oldText", "newText"),
+            ("oldContent", "newContent"),
+            ("before", "after"),
+            ("TargetContent", "ReplacementContent"),
+        ];
+        for (old_k, new_k) in old_new_pairs {
+            if let (Some(old_s), Some(new_s)) = (obj[old_k].as_str(), obj[new_k].as_str())
+                && let Some(unified) =
+                    synthesize_unified_diff(fallback_path, old_s, new_s, start_line)
+                && let Some(payload) = build_diff_payload(unified, fallback_path)
+            {
+                return Some(payload);
+            }
+        }
+        if let Some(edits) = obj["edits"].as_array() {
+            let mut combined_old = String::new();
+            let mut combined_new = String::new();
+            for edit in edits {
+                let old_s = edit["old_string"]
+                    .as_str()
+                    .or_else(|| edit["oldString"].as_str())
+                    .or_else(|| edit["old_str"].as_str())
+                    .or_else(|| edit["oldText"].as_str());
+                let new_s = edit["new_string"]
+                    .as_str()
+                    .or_else(|| edit["newString"].as_str())
+                    .or_else(|| edit["new_str"].as_str())
+                    .or_else(|| edit["newText"].as_str());
+                if let (Some(old_s), Some(new_s)) = (old_s, new_s) {
+                    if !combined_old.is_empty() {
+                        combined_old.push('\n');
+                    }
+                    if !combined_new.is_empty() {
+                        combined_new.push('\n');
+                    }
+                    combined_old.push_str(old_s);
+                    combined_new.push_str(new_s);
+                }
+            }
+            if (!combined_old.is_empty() || !combined_new.is_empty())
+                && let Some(unified) =
+                    synthesize_unified_diff(fallback_path, &combined_old, &combined_new, start_line)
+                && let Some(payload) = build_diff_payload(unified, fallback_path)
+            {
+                return Some(payload);
+            }
+        }
+
+        // 4. Write / CreateFile 新建文件 diff 合成（截断在 400 行以保持丝滑渲染）
+        if matches!(tool_kind, ToolKind::Write | ToolKind::Edit)
+            && let Some(content) = first_non_empty_str(
+                obj,
+                &["content", "new_content", "CodeContent", "text", "body"],
+            )
+            && target_label.is_some()
+        {
+            let capped: String = content.lines().take(400).collect::<Vec<_>>().join("\n");
+            if let Some(unified) = synthesize_unified_diff(fallback_path, "", &capped, 1)
+                && let Some(payload) = build_diff_payload(unified, fallback_path)
+            {
+                return Some(payload);
+            }
+        }
+    }
+
+    None
+}
+
+fn extract_turn_changes_diff(changes: &Value) -> Option<ToolDiffPayload> {
+    if let Some(raw) = changes["diff"]
+        .as_str()
+        .or_else(|| changes["unifiedDiff"].as_str())
+        && let Some(normalized) = normalize_raw_unified_diff(raw, "changes.diff")
+        && let Some(payload) = build_diff_payload(normalized, "changes.diff")
+    {
+        return Some(payload);
+    }
+    let items = changes["items"].as_array()?;
+    let mut combined = String::new();
+    for item in items {
+        let Some(path) = item["path"]
+            .as_str()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
+        if let Some(patches) = item["patches"].as_array()
+            && let Some(part) = synthesize_from_patch_lines(path, patches)
+        {
+            combined.push_str(&part);
+        }
+    }
+    if combined.is_empty() {
+        None
+    } else {
+        build_diff_payload(combined, "changes.diff")
+    }
+}
+
+fn project_row_to_card(row: &Value, sessions: &[SessionSummary]) -> Option<ConversationCard> {
+    let row_id = row["rowId"].as_u64().unwrap_or(0);
+    let kind = row["kind"].as_str().unwrap_or_default();
+    let entity_id = row["entityId"]
+        .as_str()
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_owned();
+
+    match kind {
+        "userInput" => {
+            // 动态工作流后台通知/启动行作为独立 WorkflowEventCard 渲染，不混入普通用户气泡。
+            let is_workflow_row = (row["origin"].as_str() == Some("backgroundResult")
+                && row["originMeta"]["backgroundSource"].as_str() == Some("workflow"))
+                || row.get("workflowLaunch").is_some_and(Value::is_object)
+                || row["origin"].as_str() == Some("workflowLaunch");
+            if is_workflow_row
+                && let Some(markdown) = crate::workflow_transcript::render_workflow_row(row)
+            {
+                let card_id = if entity_id.is_empty() {
+                    format!("workflow-{row_id}")
+                } else {
+                    entity_id
+                };
+                let content_hash = content_hash_str(&markdown);
+                return Some(ConversationCard::WorkflowEvent(WorkflowEventCard {
+                    row_id,
+                    card_id,
+                    markdown,
+                    content_hash,
+                }));
+            }
+            let text = row["text"].as_str().unwrap_or_default().trim().to_owned();
+            let raw_attachments = row["attachments"].as_array().cloned().unwrap_or_default();
+            let mut attachments = Vec::new();
+            for (index, att) in raw_attachments.iter().enumerate() {
+                let fallback_name = {
+                    let idx = (index + 1).to_string();
+                    tr_fmt("chat.user.attachment_fallback", &[("index", &idx)])
+                };
+                let file_name = att["fileName"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or(fallback_name);
+                let mime = att["mime"].as_str().unwrap_or_default().trim().to_owned();
+                let lower_mime = mime.to_ascii_lowercase();
+                let lower_name = file_name.to_ascii_lowercase();
+                let is_image = lower_mime.starts_with("image/")
+                    || lower_name.ends_with(".png")
+                    || lower_name.ends_with(".jpg")
+                    || lower_name.ends_with(".jpeg")
+                    || lower_name.ends_with(".webp")
+                    || lower_name.ends_with(".gif");
+                let reference = att["previewRef"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| att["ref"].as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .unwrap_or_default()
+                    .to_owned();
+                attachments.push(UserAttachmentChip {
+                    row_id,
+                    index,
+                    file_name,
+                    size_bytes: att["bytes"].as_u64().unwrap_or(0),
+                    reference,
+                    is_image,
+                });
+            }
+            if text.is_empty() && attachments.is_empty() {
+                return None;
+            }
+            let session_source = read_row_session_source(row).map(|source| {
+                let hint = resolve_session_source_hint(&source, sessions);
+                (source, hint)
+            });
+            let card_id = if entity_id.is_empty() {
+                format!("user-{row_id}")
+            } else {
+                entity_id.clone()
+            };
+            let is_real_user = row["origin"].as_str().is_none_or(|o| o == "realUser");
+            let content_hash = content_hash_str(&text);
+            Some(ConversationCard::UserBubble(UserBubbleCard {
+                row_id,
+                card_id,
+                entity_id,
+                is_real_user,
+                text,
+                attachments,
+                raw_attachments,
+                session_source,
+                content_hash,
+            }))
+        }
+        "reasoning" => {
+            let text = row["text"].as_str().unwrap_or_default().trim().to_owned();
+            let streaming = matches!(
+                row["state"].as_str().or_else(|| row["status"].as_str()),
+                Some("streaming" | "running" | "inProgress")
+            ) || row["streaming"].as_bool() == Some(true);
+            if text.is_empty() && !streaming {
+                return None;
+            }
+            let started_at_ms = row["startedAt"]
+                .as_u64()
+                .or_else(|| row["createdAt"].as_u64());
+            let ended_at_ms = row["endedAt"]
+                .as_u64()
+                .or_else(|| row["completedAt"].as_u64());
+            let duration_ms = row["durationMs"]
+                .as_u64()
+                .or_else(|| row["elapsedMs"].as_u64())
+                .or_else(|| {
+                    row["durationSeconds"]
+                        .as_f64()
+                        .or_else(|| row["duration"].as_f64())
+                        .filter(|s| s.is_finite() && *s >= 0.0)
+                        .map(|s| (s * 1000.0).round() as u64)
+                })
+                .or_else(|| match (started_at_ms, ended_at_ms) {
+                    (Some(start), Some(end)) if end >= start => Some(end - start),
+                    _ => None,
+                });
+            let summary_line = text
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| truncate_chars(line, 120));
+            let card_id = if entity_id.is_empty() {
+                format!("reasoning-{row_id}")
+            } else {
+                entity_id
+            };
+            let content_hash = content_hash_str(&text);
+            Some(ConversationCard::Reasoning(ReasoningCard {
+                row_id,
+                card_id,
+                text,
+                streaming,
+                duration_ms,
+                started_at_ms,
+                summary_line,
+                content_hash,
+            }))
+        }
+        "toolCall" => {
+            let tool_name = row["toolName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| tr("chat.tool.unknown"))
+                .to_owned();
+            let tool_kind = classify_tool_kind(&tool_name);
+            let status = parse_tool_status(row["status"].as_str().unwrap_or_default());
+            let input_obj = parse_tool_input_object(row);
+            let target_label = extract_tool_target_label(tool_kind, row, input_obj.as_ref());
+            let diff =
+                extract_tool_diff(tool_kind, row, input_obj.as_ref(), target_label.as_deref());
+            let input_text = format_tool_input_preview(row, input_obj.as_ref());
+            let output_text = tool_output_text(row)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let error_text = row["error"]["message"]
+                .as_str()
+                .or_else(|| row["error"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let duration_ms = row["durationMs"]
+                .as_u64()
+                .or_else(|| row["elapsedMs"].as_u64());
+            let workflow_summary = if tool_kind == ToolKind::Workflow {
+                crate::workflow_transcript::render_workflow_row(row)
+                    .map(|md| {
+                        md.lines()
+                            .skip(1)
+                            .map(|l| l.trim_start_matches("> ").trim())
+                            .filter(|l| !l.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let card_id = row["toolCallId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| (!entity_id.is_empty()).then_some(entity_id))
+                .unwrap_or_else(|| format!("tool-{row_id}"));
+            Some(ConversationCard::ToolCall(ToolCallCard {
+                row_id,
+                card_id,
+                tool_name,
+                tool_kind,
+                status,
+                target_label,
+                input_text,
+                output_text,
+                error_text,
+                duration_ms,
+                diff,
+                workflow_summary,
+            }))
+        }
+        "assistantText" => {
+            let text = row["text"].as_str().unwrap_or_default().trim().to_owned();
+            let streaming = matches!(
+                row["state"].as_str().or_else(|| row["status"].as_str()),
+                Some("streaming" | "running" | "inProgress")
+            ) || row["streaming"].as_bool() == Some(true);
+            if text.is_empty() && !streaming {
+                return None;
+            }
+            let model = row["model"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let feedback = row["feedback"]
+                .as_str()
+                .filter(|f| matches!(*f, "like" | "dislike"))
+                .map(str::to_owned);
+            let card_id = if entity_id.is_empty() {
+                format!("assistant-{row_id}")
+            } else {
+                entity_id
+            };
+            let content_hash = content_hash_str(&text);
+            Some(ConversationCard::AssistantReply(AssistantReplyCard {
+                row_id,
+                card_id,
+                model,
+                text,
+                streaming,
+                feedback,
+                content_hash,
+            }))
+        }
+        "subagent" => {
+            let label = row["title"]
+                .as_str()
+                .or_else(|| row["agentName"].as_str())
+                .or_else(|| row["subagentType"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| tr("chat.subagent.title"))
+                .to_owned();
+            let subagent_type = row["subagentType"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != label)
+                .map(str::to_owned);
+            let status = row["status"].as_str().unwrap_or_default().to_owned();
+            let summary_text = row["summaryText"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let child_session_id = row["childSessionId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            Some(ConversationCard::Subagent(SubagentCard {
+                row_id,
+                label,
+                subagent_type,
+                status,
+                summary_text,
+                child_session_id,
+            }))
+        }
+        "artifact" => {
+            let name = row["displayName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| tr("chat.artifact.unnamed"))
+                .to_owned();
+            Some(ConversationCard::Artifact(ArtifactCard {
+                row_id,
+                name,
+                artifact_type: row["artifactType"].as_str().unwrap_or("file").to_owned(),
+                mime_type: row["mimeType"].as_str().unwrap_or_default().to_owned(),
+                size_bytes: row["sizeBytes"].as_u64().unwrap_or(0),
+            }))
+        }
+        "turnHeader" => {
+            let changes = &row["fileChanges"];
+            let files = changes["files"].as_u64().unwrap_or(0);
+            if files == 0 {
+                return None;
+            }
+            let card_id = if entity_id.is_empty() {
+                format!("turn-changes-{row_id}")
+            } else {
+                format!("turn-changes-{entity_id}")
+            };
+            Some(ConversationCard::TurnChanges(TurnChangesCard {
+                row_id,
+                card_id,
+                files,
+                additions: changes["additions"].as_u64().unwrap_or(0),
+                deletions: changes["deletions"].as_u64().unwrap_or(0),
+                reverted: changes["state"].as_str() == Some("reverted"),
+                inline_diff: extract_turn_changes_diff(changes),
+            }))
+        }
+        "timelineMarker" => {
+            let text = timeline_marker_text(row)?;
+            let plain = text.replace("**", "");
+            Some(ConversationCard::TimelineMarker(TimelineMarkerCard {
+                row_id,
+                text: plain,
+            }))
+        }
+        "hookInvocation" => {
+            let event_name = row["hookEventName"].as_str().unwrap_or("Hook").to_owned();
+            let state = row["state"].as_str().unwrap_or_default().to_owned();
+            let hook_count = row["hookCount"].as_u64().unwrap_or(0);
+            let executions = row["executions"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|exec| HookExecutionEntry {
+                            name: exec["displayName"]
+                                .as_str()
+                                .or_else(|| exec["toolName"].as_str())
+                                .unwrap_or("Hook")
+                                .to_owned(),
+                            outcome: exec["outcome"].as_str().map(str::to_owned),
+                            block_reason: exec["blockReason"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned),
+                            duration_ms: exec["durationMs"].as_u64(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(ConversationCard::HookInvocation(HookInvocationCard {
+                row_id,
+                event_name,
+                state,
+                hook_count,
+                executions,
+            }))
+        }
+        "unreadable" => Some(ConversationCard::Unreadable(row_id)),
+        _ => None,
+    }
+}
+
+pub(crate) fn format_duration_brief(ms: u64) -> String {
+    if ms < 1_000 {
+        format!("{ms}ms")
+    } else if ms < 10_000 {
+        format!("{:.1}s", ms as f64 / 1000.0)
+    } else {
+        format_elapsed(ms / 1000)
     }
 }
 
@@ -2233,6 +3949,7 @@ fn append_to_field(container: &mut Value, field: &str, append: &str) -> bool {
 pub(crate) fn tool_output_text(row: &Value) -> Option<&str> {
     row["output"]["text"]
         .as_str()
+        .or_else(|| row["output"].as_str())
         .or_else(|| row["outputPreview"]["text"].as_str())
 }
 
@@ -2248,13 +3965,13 @@ pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
 
 fn goal_status_label(status: &str) -> &'static str {
     match status {
-        "active" => "进行中",
-        "paused" => "已暂停",
-        "verifying" => "验证中",
-        "verified" => "已验证",
-        "notSatisfied" => "未满足",
-        "failed" => "失败",
-        _ => "进行中",
+        "active" => tr("chat.goal.status.active"),
+        "paused" => tr("chat.goal.status.paused"),
+        "verifying" => tr("chat.goal.status.verifying"),
+        "verified" => tr("chat.goal.status.verified"),
+        "notSatisfied" => tr("chat.goal.status.not_satisfied"),
+        "failed" => tr("chat.goal.status.failed"),
+        _ => tr("chat.goal.status.active"),
     }
 }
 
@@ -3052,7 +4769,7 @@ mod tests {
             "sharedContextImport": {
                 "contextId": "ctx_1",
                 "title": "共享对话",
-                "shareUrl": "https://nibistudio.cn/cn/share/abc",
+                "shareUrl": "https://share.example.invalid/abc",
                 "status": "pending"
             }
         }));
@@ -3066,7 +4783,7 @@ mod tests {
             {"op": "state.updated", "patch": {"sharedContextImport": {
                 "contextId": "ctx_1",
                 "title": "共享对话",
-                "shareUrl": "https://nibistudio.cn/cn/share/abc",
+                "shareUrl": "https://share.example.invalid/abc",
                 "status": "attached"
             }}}
         ]));
@@ -3427,7 +5144,7 @@ mod tests {
             title: None,
         };
         let hint = resolve_session_source_hint(&unknown, &[]);
-        assert_eq!(hint.name, UNKNOWN_SESSION_SOURCE_LABEL);
+        assert_eq!(hint.name, tr("chat.user.unknown_session"));
         assert!(!hint.navigable);
         assert!(!hint.name.contains("sess_deleted"));
 
@@ -3533,5 +5250,155 @@ mod tests {
             stream_elapsed < Duration::from_secs(5),
             "500 streaming deltas over 2000 rows should stay under 5s, took {stream_elapsed:?}"
         );
+    }
+
+    #[test]
+    fn projects_structured_cards_without_reasoning_truncation_and_synthesizes_diffs() {
+        let mut state = ConversationState::default();
+        let long_thought = format!("Step 1: analyze\n{}", "reasoning line\n".repeat(120));
+        assert!(long_thought.chars().count() > 1500);
+        state.apply_snapshot(&json!({
+            "sessionId": "s-cards",
+            "rows": {
+                "window": [
+                    {
+                        "rowId": 1,
+                        "entityId": "u1",
+                        "kind": "userInput",
+                        "origin": "realUser",
+                        "text": "Refactor diff view",
+                        "attachments": [
+                            {"ref": "nibi-artifact://s/spec.png", "fileName": "spec.png", "mime": "image/png", "bytes": 4096}
+                        ]
+                    },
+                    {
+                        "rowId": 2,
+                        "entityId": "r1",
+                        "kind": "reasoning",
+                        "state": "complete",
+                        "durationMs": 3400,
+                        "text": long_thought
+                    },
+                    {
+                        "rowId": 3,
+                        "entityId": "t1",
+                        "toolCallId": "tool-edit-1",
+                        "kind": "toolCall",
+                        "toolName": "Edit",
+                        "status": "success",
+                        "durationMs": 140,
+                        "input": {
+                            "file_path": "src/theme.rs",
+                            "start_line": 12,
+                            "old_string": "fn old_color() -> u32 {\n    0x111111\n}\n",
+                            "new_string": "fn old_color() -> u32 {\n    0xa85014\n}\nfn accent() -> u32 {\n    0xd9843b\n}\n"
+                        }
+                    },
+                    {
+                        "rowId": 4,
+                        "entityId": "t2",
+                        "toolCallId": "tool-write-1",
+                        "kind": "toolCall",
+                        "toolName": "Write",
+                        "status": "success",
+                        "input": {
+                            "file_path": "src/new_file.rs",
+                            "content": "pub fn hello() -> &'static str {\n    \"world\"\n}\n"
+                        }
+                    },
+                    {
+                        "rowId": 5,
+                        "entityId": "t3",
+                        "toolCallId": "tool-patch-1",
+                        "kind": "toolCall",
+                        "toolName": "apply_patch",
+                        "status": "success",
+                        "input": {
+                            "patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@ fn init\n fn init() {\n-    old();\n+    new();\n }\n*** End Patch\n"
+                        }
+                    },
+                    {
+                        "rowId": 6,
+                        "entityId": "a1",
+                        "assistantResponseId": "resp-1",
+                        "kind": "assistantText",
+                        "model": "nibi/claude",
+                        "state": "complete",
+                        "text": "Done refactoring."
+                    }
+                ]
+            }
+        }));
+
+        let cards = state.projected_cards(&[]);
+        assert_eq!(cards.len(), 6);
+
+        match &cards[0] {
+            ConversationCard::UserBubble(u) => {
+                assert_eq!(u.card_id, "u1");
+                assert_eq!(u.attachments.len(), 1);
+                assert!(u.attachments[0].is_image);
+            }
+            other => panic!("expected UserBubble, got {other:?}"),
+        }
+
+        match &cards[1] {
+            ConversationCard::Reasoning(r) => {
+                assert_eq!(r.card_id, "r1");
+                assert_eq!(r.duration_ms, Some(3400));
+                assert_eq!(format_duration_brief(3400), "3.4s");
+                assert_eq!(r.text.chars().count(), long_thought.trim().chars().count());
+            }
+            other => panic!("expected Reasoning, got {other:?}"),
+        }
+
+        match &cards[2] {
+            ConversationCard::ToolCall(t) => {
+                assert_eq!(t.card_id, "tool-edit-1");
+                assert_eq!(t.tool_kind, ToolKind::Edit);
+                let diff = t.diff.as_ref().expect("synthesized edit diff");
+                assert_eq!(diff.file_path, "src/theme.rs");
+                assert_eq!(diff.additions, 4);
+                assert_eq!(diff.deletions, 1);
+                assert!(parse_unified_diff_files(&diff.unified_diff).is_some());
+            }
+            other => panic!("expected Edit ToolCall, got {other:?}"),
+        }
+
+        match &cards[3] {
+            ConversationCard::ToolCall(t) => {
+                assert_eq!(t.tool_kind, ToolKind::Write);
+                let diff = t.diff.as_ref().expect("synthesized write diff");
+                assert_eq!(diff.file_path, "src/new_file.rs");
+                assert_eq!(diff.additions, 3);
+                assert_eq!(diff.deletions, 0);
+            }
+            other => panic!("expected Write ToolCall, got {other:?}"),
+        }
+
+        match &cards[4] {
+            ConversationCard::ToolCall(t) => {
+                let diff = t.diff.as_ref().expect("converted apply_patch diff");
+                assert_eq!(diff.file_path, "src/lib.rs");
+                assert_eq!(diff.additions, 1);
+                assert_eq!(diff.deletions, 1);
+            }
+            other => panic!("expected apply_patch ToolCall, got {other:?}"),
+        }
+
+        // Card expand/collapse & diff mode helpers
+        assert!(!state.is_reasoning_expanded("r1"));
+        state.set_reasoning_expanded("r1", true);
+        assert!(state.is_reasoning_expanded("r1"));
+        assert!(!state.toggle_reasoning_expanded("r1"));
+
+        assert!(state.is_tool_expanded("tool-edit-1", true));
+        state.set_tool_expanded("tool-edit-1", false);
+        assert!(!state.is_tool_expanded("tool-edit-1", true));
+        assert!(state.toggle_tool_expanded("tool-edit-1", true));
+
+        assert_eq!(state.tool_diff_mode("tool-edit-1"), DiffMode::Unified);
+        state.set_tool_diff_mode("tool-edit-1", DiffMode::Split);
+        assert_eq!(state.tool_diff_mode("tool-edit-1"), DiffMode::Split);
     }
 }

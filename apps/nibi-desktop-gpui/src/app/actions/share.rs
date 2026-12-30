@@ -14,10 +14,11 @@ use base64::engine::general_purpose::STANDARD;
 use crate::app::*;
 use crate::http::CurlTransport;
 use crate::share::{
-    AccessMode, ArtifactBytesReader, DEFAULT_API_ORIGIN, DEFAULT_SHARE_ORIGIN, ShareApi,
-    ShareError, SharePublishLimits, ShareRecord, available_product_turns, build_public_projection,
-    cleanup_failed_import, complete_share_import, publish_projection_with_progress,
-    stage_share_import, valid_share_code,
+    AccessMode, ArtifactBytesReader, LocalExportFormat, ShareApi, ShareError, SharePublishLimits,
+    ShareRecord, available_product_turns, build_public_projection, cleanup_failed_import,
+    complete_share_import, export_projection_html, export_projection_markdown,
+    publish_projection_with_progress, resolve_share_api_origin, resolve_share_web_origin,
+    stage_share_import, valid_share_code, write_local_share_export,
 };
 
 const SHARE_IMPORT_CHUNK_BYTES: u64 = 512 * 1024;
@@ -316,8 +317,121 @@ impl NibiDesktopApp {
         cx.notify();
     }
 
+    /// 本地独立单文件导出（HTML / Markdown）：开源版默认分享路径，零账号、零远端请求。
+    pub(in crate::app) fn export_current_share_local(
+        &mut self,
+        format: LocalExportFormat,
+        cx: &mut Context<Self>,
+    ) {
+        if self.share_busy {
+            return;
+        }
+        let Some(client) = self.kernel.clone() else {
+            self.share_error = Some("Rust 内核未连接，无法读取会话内容。".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(session_id) = self.selected_session.clone() else {
+            self.share_error = Some("请先打开一个会话再导出。".to_owned());
+            cx.notify();
+            return;
+        };
+        if self.share_selected_turns.is_empty() {
+            self.share_error = Some("至少选择一个已完成的轮次。".to_owned());
+            cx.notify();
+            return;
+        }
+        let rows: Vec<Value> = self.conversation_state.rows.values().cloned().collect();
+        let selected_turns: Vec<String> = self.share_selected_turns.iter().cloned().collect();
+        let title = {
+            let typed = self.share_title_input.read(cx).value().trim().to_owned();
+            if typed.is_empty() {
+                self.conversation_state.title.trim().to_owned()
+            } else {
+                typed
+            }
+        };
+        let title = if title.is_empty() {
+            "NIBI Conversation".to_owned()
+        } else {
+            title
+        };
+        let workspace = self.workspace.clone();
+        let generation = self.kernel_generation;
+        self.share_busy = true;
+        self.share_phase = Some("正在生成脱敏投影并写入本地文件…".to_owned());
+        self.share_error = None;
+        self.share_notice = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let limits = SharePublishLimits::default();
+                    let mut reader = KernelShareReader {
+                        client,
+                        session_id,
+                        workspace: workspace.clone(),
+                    };
+                    let projection =
+                        build_public_projection(&rows, &selected_turns, &mut reader, &limits)
+                            .map_err(|error| format_share_error(&error))?;
+                    let content = match format {
+                        LocalExportFormat::Html => export_projection_html(&title, &projection),
+                        LocalExportFormat::Markdown => {
+                            export_projection_markdown(&title, &projection)
+                        }
+                    };
+                    write_local_share_export(&workspace, &title, format, &content)
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                if app.kernel_generation != generation {
+                    return;
+                }
+                app.share_busy = false;
+                app.share_phase = None;
+                match result {
+                    Ok(path) => {
+                        let path_text = path.display().to_string();
+                        cx.write_to_clipboard(ClipboardItem::new_string(path_text.clone()));
+                        app.share_error = None;
+                        app.share_notice = Some(format!("已导出到本地并复制路径：{path_text}"));
+                    }
+                    Err(error) => {
+                        app.share_error = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn open_local_share_exports_dir(&mut self, cx: &mut Context<Self>) {
+        let dir = self.workspace.join("nibi-exports");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Err(error) = crate::platform::reveal_in_file_manager(&dir) {
+            self.share_error = Some(format!("打开导出目录失败：{error}"));
+        } else {
+            self.share_error = None;
+        }
+        cx.notify();
+    }
+
     pub(in crate::app) fn publish_current_share(&mut self, cx: &mut Context<Self>) {
         if self.share_busy {
+            return;
+        }
+        let api_origin = resolve_share_api_origin();
+        if api_origin.is_empty() {
+            self.share_error = Some(
+                "未配置自建在线分享服务，请使用「导出独立 HTML / Markdown」，或配置 NIBI_SHARE_API_ORIGIN。".to_owned(),
+            );
+            cx.notify();
             return;
         }
         let Some(client) = self.kernel.clone() else {
@@ -393,7 +507,7 @@ impl NibiDesktopApp {
                 .background_executor()
                 .spawn(async move {
                     let transport = CurlTransport;
-                    let api = ShareApi::new(&transport, DEFAULT_API_ORIGIN, Some(token));
+                    let api = ShareApi::new(&transport, api_origin, Some(token));
                     let _ = phase_tx.try_send("正在读取分享能力…".to_owned());
                     let capabilities = api.capabilities().map_err(|error| {
                         format!("读取分享能力失败：{}", format_share_error(&error))
@@ -477,6 +591,16 @@ impl NibiDesktopApp {
         if self.share_import_busy {
             return;
         }
+        let api_origin = resolve_share_api_origin();
+        if api_origin.is_empty() {
+            self.share_import_error = Some(
+                "未配置自建在线分享服务（NIBI_SHARE_API_ORIGIN），无法通过分享码拉取远端会话。"
+                    .to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        let share_web_origin = resolve_share_web_origin();
         let Some(client) = self.kernel.clone() else {
             self.share_import_error = Some("Rust 内核未连接，无法导入分享。".to_owned());
             cx.notify();
@@ -502,14 +626,14 @@ impl NibiDesktopApp {
                 .background_executor()
                 .spawn(async move {
                     let transport = CurlTransport;
-                    let api = ShareApi::new(&transport, DEFAULT_API_ORIGIN, token);
+                    let api = ShareApi::new(&transport, api_origin, token);
                     let request_id = format!("nibi-desktop-gpui-{}", crate::share::now_ms());
                     let staged = stage_share_import(
                         &api,
                         &code,
                         &workspace,
                         &request_id,
-                        DEFAULT_SHARE_ORIGIN,
+                        &share_web_origin,
                     )
                     .map_err(|error| format!("拉取分享失败：{}", format_share_error(&error)))?;
                     let params = staged.import_create_params(&workspace_display, "", zh);
@@ -633,11 +757,11 @@ mod tests {
     fn extracts_share_code_from_links_and_deep_links() {
         assert_eq!(extract_share_code("Ab_1-2.~").as_deref(), Some("Ab_1-2.~"));
         assert_eq!(
-            extract_share_code("https://nibistudio.cn/cn/share/Ab_1-2?x=1").as_deref(),
+            extract_share_code("https://share.example.com/cn/share/Ab_1-2?x=1").as_deref(),
             Some("Ab_1-2")
         );
         assert_eq!(
-            extract_share_code("https://nibistudio.cn/share/code%5F1#frag").as_deref(),
+            extract_share_code("https://share.example.com/share/code%5F1#frag").as_deref(),
             Some("code_1")
         );
         assert_eq!(

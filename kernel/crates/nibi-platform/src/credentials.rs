@@ -313,10 +313,8 @@ pub fn load_or_create_install_key(path: &Path) -> Result<[u8; KEY_BYTES], Creden
         Ok(()) => read_install_key(path)?
             .ok_or_else(|| CredentialError::InstallKeyVanished(path.to_path_buf())),
         // 另一个进程先发布了完整内容：读回它的钥匙。
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            read_install_key(path)?
-                .ok_or_else(|| CredentialError::InstallKeyVanished(path.to_path_buf()))
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => read_install_key(path)?
+            .ok_or_else(|| CredentialError::InstallKeyVanished(path.to_path_buf())),
         Err(source) => Err(CredentialError::InstallKeyWrite {
             path: path.to_path_buf(),
             source,
@@ -566,10 +564,7 @@ mod tests {
 
     #[test]
     fn fallback_secret_matches_node_shape() {
-        let secret = fallback_v1_secret("win32", Path::new("C:/Users/ebony"), "ebony");
-        assert_eq!(
-            secret,
-            "nibi-credential-fallback:win32:C:/Users/ebony:ebony"
-        );
+        let secret = fallback_v1_secret("win32", Path::new("C:/Users/dev"), "dev");
+        assert_eq!(secret, "nibi-credential-fallback:win32:C:/Users/dev:dev");
     }
 }

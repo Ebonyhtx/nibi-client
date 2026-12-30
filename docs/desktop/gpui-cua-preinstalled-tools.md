@@ -23,7 +23,7 @@
 
 ### 2.2 状态与下载安装
 
-- `read_state_with_env` 计算每工具 `install/update/upToDate`、已安装工具及入口文件是否存在、`entryOutOfSync` 与未纳管入口名；CDN 候选来自 `NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL`（逗号分隔，合法 http/https 候选整体替换，全非法返回空）；默认 `https://dl.nibistudio.cn`，URL 逐段 percent-encode。
+- `read_state_with_env` 计算每工具 `install/update/upToDate`、已安装工具及入口文件是否存在、`entryOutOfSync` 与未纳管入口名；CDN 候选来自 `NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL`（逗号分隔，合法 http/https 候选整体替换，全非法返回空）；开源版默认空列表（不主动请求外部 CDN），URL 逐段 percent-encode。
 - 下载：`DownloadTransport` 抽象 + `CurlDownloadTransport`（系统 `curl --fail --location --silent --show-error --header Accept-Encoding: identity --max-filesize ... --write-out %{http_code}`，复用代理/CA 网络 env 与隐藏控制台）；多候选顺序重试，失败类型 `network` / `interrupted` / `checksum` / `disk-space` / `catalog` / `unsupported`，rank 取最深错误，`disk-space` 终止；下载前检查目标盘可用空间；临时文件校验 sha256 后原子 rename 到 `<toolsDir>/<toolId>/<version>.tar.gz`。
 - 解包：自研 tar.gz 解析（支持 ustar、PAX `x`/`g`、GNU `L` 长路径），校验 header checksum；拒绝绝对路径、`..`、反斜杠/冒号/盘符、符号链接/硬链接/设备/FIFO，长路径上限 64 KiB；Unix 保留 mode。
 - 安装事务阶段：`builtin-catalog` → `local-catalog` → `download` → `unpack` → `rewrite` → `required-files` → `publish` → `runtime-check` → `entries` → `catalog-write`；进度事件 `phase` + `bytes/totalBytes`。

@@ -75,7 +75,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 发布矩阵：linux-x64/arm64、darwin-arm64、win32-x64（Intel Mac 不发布）。
+          # 发布矩阵：linux-x64/arm64、win32-x64（聚焦 Windows 与 Linux，不发布 macOS 平台包）。
           # Android 自 2026-11-17 起不再经 npm 发布：NIBI-GO 已把内核 fork 到本仓，
           # 由 NIBI-GO/kernel 自建；package.mjs 仍保留 Android 打包能力供手动验证，
           # 下方 NDK 步骤因 matrix 无 android 不会运行。
@@ -85,13 +85,7 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             package-id: linux-arm64-gnu
-          # `macos-14` 已不可调度：用它的 job 会零 step 直接被取消（每次都 cancelled，
-          # 不报错也不失败，所以一直没人注意到 darwin 平台包从来没产出过）。改用
-          # `macos-latest`（arm64），与 target 一致，也与本仓其他 workflow 一致。
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            package-id: darwin-arm64
-          # Windows 平台包只服务本机命令行（远端执行器的 `Platform` 仍只有 linux/darwin）。
+          # Windows 平台包只服务本机命令行。
           # runner 直接编 x86_64-pc-windows-msvc，二进制在包内必须叫 `bin/nibi.exe`。
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -246,8 +240,7 @@ jobs:
               EXTRA+=(--shared-lib "$RUNNER_TEMP/libc++_shared.so")
             fi
           fi
-          # macOS runner 自带的是 bash 3.2：`set -u` + 空数组直接展开 `"${EXTRA[@]}"`
-          # 会报 unbound variable（linux runner 的 bash 4.4+ 不会）。用条件展开兼容两者。
+          # 使用条件展开，兼容 `set -u` 下空数组展开。
           node scripts/rust-cli/npm/package.mjs \
             --binary "$BINARY" \
             --target "$TARGET" \
@@ -298,8 +291,6 @@ jobs:
             package-id: linux-x64-gnu
           - os: ubuntu-24.04-arm
             package-id: linux-arm64-gnu
-          - os: macos-latest
-            package-id: darwin-arm64
           - os: windows-latest
             package-id: win32-x64-msvc
     steps:
@@ -401,7 +392,7 @@ jobs:
             --out "$RUNNER_TEMP/meta-pack" | tee "$RUNNER_TEMP/meta-pack.json"
           echo "tarball=$(node -p "require('$RUNNER_TEMP/meta-pack.json').tarball")" >> "$GITHUB_OUTPUT"
 
-      # META 的 optionalDependencies 是精确版本；四个平台包缺一个都不能发 META，
+      # META 的 optionalDependencies 是精确版本；三个平台包缺一个都不能发 META，
       # 否则该平台的 `npm install -g @nibi-studio/cli` 会装出没有 `nibi-rs` 的空壳。
       #
       # npm publish 返回 202 后版本要过恶意扫描才在注册表可见（大二进制包常见几十秒到几分钟），

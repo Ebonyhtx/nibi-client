@@ -5,11 +5,29 @@ use crate::app::*;
 impl NibiDesktopApp {
     pub(in crate::app) fn toggle_git_panel(&mut self, cx: &mut Context<Self>) {
         self.git_panel_open = !self.git_panel_open;
-        if self.git_panel_open {
+        if self.git_panel_open && self.git_status.is_none() {
             self.refresh_git(cx);
-        } else {
+        } else if !self.git_panel_open {
             self.git_branch_menu_open = false;
         }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn set_git_diff_mode(
+        &mut self,
+        mode: gpui_kit::component::diff::DiffMode,
+        cx: &mut Context<Self>,
+    ) {
+        git::set_git_diff_mode(&self.workspace, mode);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_git_section(
+        &mut self,
+        section: git::GitSectionKind,
+        cx: &mut Context<Self>,
+    ) {
+        git::toggle_git_section_collapsed(&self.workspace, section);
         cx.notify();
     }
 

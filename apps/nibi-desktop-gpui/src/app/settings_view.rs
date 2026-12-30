@@ -1,16 +1,18 @@
-//! 设置页分区视图（W2-02）：搜索、分组导航与各分区表单。
+//! Folio Desk 设置页分区视图：搜索、分组导航、五卡宣纸主题画廊与 `setting` 卡片表单。
 //!
-//! 分区/搜索/跳转的纯逻辑在 `settings_nav.rs`；本模块只负责 GPUI 渲染与事件绑定。
-//! 旧桌面 20 个可见分区全部出现在左侧导航；已迁入的设置行完整可操作，其余分区给出
-//! 后续任务编号边界或跳转到已落地的独立面板（Provider、资源、用量、子代理、存储）。
+//! 分区/搜索/跳转的纯逻辑在 `settings_nav.rs`；本模块遵循 `DESIGN.md` 4px 间距与圆角嵌套阶梯
+//! （`rounded-2xl` 模态宿主 -> `rounded-xl` 分组卡片 -> `rounded-lg` 设置行 -> `rounded-md` 控件），
+//! 并支持 `1280px+`、`960px`、`480px` 响应式断点无截断渲染。
 
 use crate::app::*;
 use crate::i18n::{format as i18n_format, t};
 use crate::settings_nav::{
     self, SettingsPlatform, SettingsSearchEntry, SettingsSection, SettingsSectionGroup,
 };
-use gpui_kit::base::{Radio, RadioGroup, Switch};
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::base::{Radio, RadioGroup};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Sizable as _, StyledExt as _};
 
 const THEME_GALLERY_PREFERENCES: [theme::ThemePreference; 5] = [
     theme::ThemePreference::System,
@@ -30,7 +32,9 @@ fn theme_desc_key(pref: theme::ThemePreference) -> &'static str {
     }
 }
 
+/// 单张宣纸主题卡的真实微缩书案预览：侧栏骨架 + 纸面顶栏 + Newsreader 衬线标题微缩样例 + 卡片与强调色胶囊。
 fn render_swatch_half(surface: theme::ThemeSwatchSurface, compact: bool) -> AnyElement {
+    let sidebar_w = if compact { 16. } else { 28. };
     h_flex()
         .flex_1()
         .h_full()
@@ -38,27 +42,41 @@ fn render_swatch_half(surface: theme::ThemeSwatchSurface, compact: bool) -> AnyE
         .bg(rgb(surface.paper))
         .child(
             v_flex()
-                .w(px(if compact { 16. } else { 24. }))
+                .w(px(sidebar_w))
                 .h_full()
                 .flex_shrink_0()
                 .bg(rgb(surface.sidebar))
-                .p_1()
-                .gap_1()
+                .p(px(4.))
+                .gap(px(4.))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(div().size(px(4.)).rounded_full().bg(rgb(surface.accent)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(3.))
+                                .rounded(px(2.))
+                                .bg(rgb(surface.ink))
+                                .opacity(0.55),
+                        ),
+                )
                 .child(
                     div()
                         .h(px(3.))
                         .w_full()
                         .rounded(px(2.))
                         .bg(rgb(surface.ink))
-                        .opacity(0.45),
+                        .opacity(0.28),
                 )
                 .child(
                     div()
                         .h(px(3.))
-                        .w(px(if compact { 8. } else { 12. }))
+                        .w(px(if compact { 8. } else { 14. }))
                         .rounded(px(2.))
                         .bg(rgb(surface.ink))
-                        .opacity(0.28),
+                        .opacity(0.20),
                 ),
         )
         .child(
@@ -66,38 +84,61 @@ fn render_swatch_half(surface: theme::ThemeSwatchSurface, compact: bool) -> AnyE
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .p_1()
-                .gap_1()
+                .p(px(5.))
+                .gap(px(4.))
                 .justify_between()
                 .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .font_family(theme::font_display())
+                                .font_semibold()
+                                .text_size(px(if compact { 10. } else { 12. }))
+                                .text_color(rgb(surface.ink))
+                                .child(if compact { "Aa" } else { "Aa · NIBI" }),
+                        )
+                        .child(div().size(px(5.)).rounded_full().bg(rgb(surface.accent))),
+                )
+                .child(
                     v_flex()
-                        .p_1()
-                        .gap_1()
-                        .rounded(px(4.))
+                        .p(px(4.))
+                        .gap(px(3.))
+                        .rounded(px(5.))
                         .bg(rgb(surface.card))
+                        .border_1()
+                        .border_color(Hsla::from(rgb(surface.ink)).opacity(0.12))
                         .child(
                             div()
                                 .h(px(3.))
                                 .w_full()
                                 .rounded(px(2.))
                                 .bg(rgb(surface.ink))
-                                .opacity(0.75),
+                                .opacity(0.65),
                         )
                         .child(
-                            div()
-                                .h(px(3.))
-                                .w(px(if compact { 12. } else { 20. }))
-                                .rounded(px(2.))
-                                .bg(rgb(surface.ink))
-                                .opacity(0.35),
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(4.))
+                                .child(
+                                    div()
+                                        .h(px(3.))
+                                        .w(px(if compact { 14. } else { 28. }))
+                                        .rounded(px(2.))
+                                        .bg(rgb(surface.ink))
+                                        .opacity(0.28),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(5.))
+                                        .w(px(if compact { 12. } else { 20. }))
+                                        .rounded(px(3.))
+                                        .bg(rgb(surface.accent)),
+                                ),
                         ),
-                )
-                .child(
-                    div()
-                        .h(px(5.))
-                        .w(px(if compact { 14. } else { 22. }))
-                        .rounded(px(3.))
-                        .bg(rgb(surface.accent)),
                 ),
         )
         .into_any_element()
@@ -117,8 +158,8 @@ fn render_theme_swatch_preview(
     };
     let mut frame = h_flex()
         .w_full()
-        .h(px(48.))
-        .rounded(px(6.))
+        .h(px(68.))
+        .rounded(px(8.))
         .border_1()
         .border_color(rgb(palette.border))
         .overflow_hidden();
@@ -142,100 +183,109 @@ fn render_theme_swatch_preview(
 impl NibiDesktopApp {
     pub(in crate::app) fn render_settings_panel(
         &self,
-        _palette: theme::Palette,
+        palette: theme::Palette,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let palette = self
-            .theme
-            .palette_with_contrast(self.appearance.high_contrast);
         let locale = self.locale;
+        let viewport_width = f32::from(window.viewport_size().width);
+        let is_narrow = viewport_width < 760.0;
         let query = self.settings_search_input.read(cx).value();
         let searching = !query.trim().is_empty();
+
+        let search_bar = h_flex()
+            .items_center()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w(px(180.))
+                    .items_center()
+                    .gap_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .px_2()
+                    .py(px(2.))
+                    .child(
+                        Icon::new(IconName::Search)
+                            .size(px(14.))
+                            .text_color(rgb(palette.ink_subtle)),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Textarea::new(&self.settings_search_input)
+                                .aria_label(self.tr("settings.search.placeholder"))
+                                .appearance(false)
+                                .bordered(false)
+                                .h(px(28.)),
+                        ),
+                    ),
+            )
+            .child(
+                Button::new("settings-open-storage")
+                    .secondary()
+                    .compact()
+                    .small()
+                    .icon(Icon::new(IconName::HardDrive).size(px(13.)))
+                    .label(self.tr("settings.storage_cleanup"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_storage_panel_from_settings(cx);
+                    })),
+            );
+
         let mut panel = v_flex()
             .id("settings-panel")
             .role(Role::Region)
             .aria_label(self.tr("a11y.settings"))
+            .w_full()
+            .min_w_0()
             .gap_3()
-            .p_3()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(rgb(palette.border))
-            .bg(rgb(palette.card))
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_bold()
-                            .text_size(ui_px(14.))
-                            .child(self.tr("settings.title")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(rgb(palette.border))
-                            .bg(rgb(palette.paper))
-                            .px_2()
-                            .py_1()
-                            .child(
-                                Textarea::new(&self.settings_search_input)
-                                    .aria_label(self.tr("settings.search.placeholder"))
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .h(px(30.)),
-                            ),
-                    )
-                    .child(
-                        Button::new("settings-open-storage")
-                            .secondary()
-                            .compact()
-                            .label(self.tr("settings.storage_cleanup"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open_storage_panel_from_settings(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("settings-close")
-                            .ghost()
-                            .compact()
-                            .label(self.tr("common.close"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.settings_menu_open = false;
-                                cx.notify();
-                            })),
-                    ),
-            );
+            .child(search_bar);
 
         if searching {
             let results =
                 settings_nav::search_settings(&query, locale, SettingsPlatform::current());
             panel = panel.child(self.render_settings_search_results(palette, results, cx));
+        } else if is_narrow {
+            panel = panel
+                .child(self.render_settings_nav_compact(palette, cx))
+                .child(
+                    v_flex()
+                        .id("settings-section-scroll")
+                        .w_full()
+                        .min_w_0()
+                        .gap_3()
+                        .child(self.render_settings_section(palette, window, cx)),
+                );
         } else {
             panel = panel.child(
                 h_flex()
                     .items_start()
-                    .gap_3()
+                    .gap_4()
+                    .w_full()
+                    .min_w_0()
                     .child(self.render_settings_nav(palette, cx))
                     .child(
                         v_flex()
                             .id("settings-section-scroll")
                             .flex_1()
                             .min_w_0()
-                            .max_h(px(540.))
+                            .max_h(px(560.))
                             .overflow_y_scroll()
-                            .gap_2()
+                            .pr_1()
+                            .gap_3()
                             .child(self.render_settings_section(palette, window, cx)),
                     ),
             );
         }
+
         panel
             .child(
                 div()
+                    .pt_1()
                     .text_size(ui_px(10.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(self.tr("settings.saved_hint")),
@@ -247,16 +297,23 @@ impl NibiDesktopApp {
         let locale = self.locale;
         let mut nav = v_flex()
             .id("settings-nav")
-            .w(px(178.))
+            .w(px(184.))
             .flex_shrink_0()
-            .max_h(px(540.))
+            .max_h(px(560.))
             .overflow_y_scroll()
-            .gap_2();
+            .p_2()
+            .rounded(px(12.))
+            .bg(rgb(palette.surface))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .gap_3();
         for group in SettingsSectionGroup::ALL {
-            let mut group_box = v_flex().gap_1().child(
+            let mut group_box = v_flex().gap(px(2.)).child(
                 div()
-                    .px_1()
+                    .px_2()
+                    .pb(px(2.))
                     .text_size(ui_px(10.))
+                    .font_semibold()
                     .text_color(rgb(palette.ink_subtle))
                     .child(group.title(locale)),
             );
@@ -266,19 +323,27 @@ impl NibiDesktopApp {
                 let label = section.title(locale);
                 let button = if active {
                     Button::new(button_id)
-                        .primary()
+                        .secondary()
                         .compact()
+                        .small()
                         .w_full()
                         .justify_start()
-                        .bg(rgb(palette.primary))
-                        .text_color(rgb(palette.primary_foreground))
+                        .rounded(px(6.))
+                        .bg(rgb(palette.selected))
+                        .border_1()
+                        .border_color(rgb(palette.border_strong))
+                        .text_color(rgb(palette.ink))
+                        .font_semibold()
                         .label(label)
                 } else {
                     Button::new(button_id)
                         .ghost()
                         .compact()
+                        .small()
                         .w_full()
                         .justify_start()
+                        .rounded(px(6.))
+                        .text_color(rgb(palette.ink_subtle))
                         .label(label)
                 };
                 group_box =
@@ -291,6 +356,53 @@ impl NibiDesktopApp {
         nav.into_any_element()
     }
 
+    /// 窄屏断点（`< 760px`，如 `480px`）下的横向滚动分组导航胶囊，避免双栏挤压截断。
+    fn render_settings_nav_compact(
+        &self,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let mut strip = h_flex()
+            .id("settings-nav-compact")
+            .w_full()
+            .overflow_x_scroll()
+            .gap_1()
+            .p_1()
+            .rounded(px(10.))
+            .bg(rgb(palette.surface))
+            .border_1()
+            .border_color(rgb(palette.border));
+        for group in SettingsSectionGroup::ALL {
+            for section in SettingsSection::sections_in_group(group) {
+                let active = self.settings_section == section;
+                let button_id = format!("settings-nav-compact-{}", section.id());
+                let label = section.title(locale);
+                let button = if active {
+                    Button::new(button_id)
+                        .primary()
+                        .compact()
+                        .small()
+                        .rounded(px(6.))
+                        .bg(rgb(palette.primary))
+                        .text_color(rgb(palette.primary_foreground))
+                        .label(label)
+                } else {
+                    Button::new(button_id)
+                        .ghost()
+                        .compact()
+                        .small()
+                        .rounded(px(6.))
+                        .label(label)
+                };
+                strip = strip.child(button.on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_settings_section(section, window, cx);
+                })));
+            }
+        }
+        strip.into_any_element()
+    }
+
     fn render_settings_search_results(
         &self,
         palette: theme::Palette,
@@ -301,16 +413,29 @@ impl NibiDesktopApp {
         let mut list = v_flex()
             .id("settings-search-results")
             .gap_1()
+            .p_2()
+            .rounded(px(12.))
+            .bg(rgb(palette.surface))
+            .border_1()
+            .border_color(rgb(palette.border))
             .max_h(px(520.))
             .overflow_y_scroll()
-            .child(div().font_bold().text_size(ui_px(12.)).child(i18n_format(
-                locale,
-                "settings.search.results_title",
-                &[("count", &results.len().to_string())],
-            )));
+            .child(
+                div()
+                    .px_1()
+                    .font_semibold()
+                    .text_size(ui_px(12.))
+                    .child(i18n_format(
+                        locale,
+                        "settings.search.results_title",
+                        &[("count", &results.len().to_string())],
+                    )),
+            );
         if results.is_empty() {
             list = list.child(
                 div()
+                    .px_1()
+                    .py_2()
                     .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(self.tr("settings.search.no_results")),
@@ -334,10 +459,14 @@ impl NibiDesktopApp {
             let entry_for_click = entry.clone();
             list = list.child(
                 Button::new(format!("settings-search-result-{index}"))
-                    .secondary()
+                    .ghost()
                     .compact()
                     .w_full()
                     .justify_start()
+                    .rounded(px(8.))
+                    .bg(rgb(palette.card))
+                    .border_1()
+                    .border_color(rgb(palette.border))
                     .label(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.activate_settings_search_result(entry_for_click.clone(), window, cx);
@@ -426,16 +555,18 @@ impl NibiDesktopApp {
     ) -> AnyElement {
         let mut card = v_flex()
             .id("settings-placeholder")
-            .gap_2()
+            .gap_3()
             .p_4()
-            .rounded(px(10.))
+            .rounded(px(12.))
             .border_1()
             .border_color(rgb(palette.border))
-            .bg(rgb(palette.paper))
+            .bg(rgb(palette.surface))
             .child(
                 div()
-                    .font_bold()
-                    .text_size(ui_px(14.))
+                    .font_family(theme::font_display())
+                    .font_semibold()
+                    .text_size(ui_px(16.))
+                    .text_color(rgb(palette.ink))
                     .child(self.settings_section.title(self.locale)),
             )
             .child(
@@ -445,11 +576,12 @@ impl NibiDesktopApp {
                     .child(self.tr(message_key)),
             );
         if let Some(action) = action {
-            card = card.child(action);
+            card = card.child(h_flex().child(action));
         }
         card.into_any_element()
     }
 
+    /// `DESIGN.md` 设置行卡片（`rounded-lg`，4px 间距，支持搜索定位高亮与自适应换行）。
     pub(in crate::app) fn settings_row(
         &self,
         palette: &theme::Palette,
@@ -459,43 +591,47 @@ impl NibiDesktopApp {
         control: AnyElement,
     ) -> AnyElement {
         let highlighted = self.settings_highlight.as_deref() == Some(target);
-        let mut left = v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_1()
-            .child(div().text_size(ui_px(12.)).child(title));
+        let mut left = v_flex().flex_1().min_w(px(160.)).gap(px(2.)).child(
+            div()
+                .text_size(ui_px(13.))
+                .font_medium()
+                .text_color(rgb(palette.ink))
+                .child(title),
+        );
         if let Some(description) = description {
             left = left.child(
                 div()
-                    .text_size(ui_px(10.))
+                    .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(description),
             );
         }
         h_flex()
             .id(format!("settings-row-{target}"))
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_3()
-            .px_2()
-            .py_2()
+            .px_3()
+            .py(px(10.))
             .rounded(px(8.))
             .border_1()
             .border_color(rgb(if highlighted {
-                palette.brand
+                palette.focus_ring
             } else {
                 palette.border
             }))
             .bg(rgb(if highlighted {
-                palette.accent
+                palette.selected
             } else {
-                palette.paper
+                palette.card
             }))
             .child(left)
-            .child(div().flex_none().child(control))
+            .child(div().flex_none().max_w_full().child(control))
             .into_any_element()
     }
 
+    /// `DESIGN.md` `setting` 卡片分组（外层 `rounded-xl` 柔和纸面容器 + 内嵌 `rounded-lg` 设置行）。
     pub(in crate::app) fn settings_group(
         &self,
         palette: &theme::Palette,
@@ -503,24 +639,40 @@ impl NibiDesktopApp {
         description: Option<&'static str>,
         children: Vec<AnyElement>,
     ) -> AnyElement {
-        let mut group = v_flex()
-            .id(format!("settings-group-{title}"))
-            .gap_1()
-            .child(
-                div()
-                    .font_bold()
-                    .text_size(ui_px(12.))
-                    .child(self.tr(title)),
-            );
+        let mut header = v_flex().px_1().gap(px(2.)).child(
+            div()
+                .font_semibold()
+                .text_size(ui_px(13.))
+                .text_color(rgb(palette.ink))
+                .child(self.tr(title)),
+        );
         if let Some(description) = description {
-            group = group.child(
+            header = header.child(
                 div()
-                    .text_size(ui_px(10.))
+                    .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(self.tr(description)),
             );
         }
-        group.children(children).into_any_element()
+        v_flex()
+            .id(format!("settings-group-{title}"))
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .child(header)
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .p_2()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.surface))
+                    .children(children),
+            )
+            .into_any_element()
     }
 
     pub(in crate::app) fn toggle_button(
@@ -534,9 +686,52 @@ impl NibiDesktopApp {
         Button::new(id)
             .secondary()
             .compact()
+            .small()
             .label(label)
             .disabled(disabled)
             .on_click(cx.listener(move |this, _, _, cx| handler(this, cx)))
+            .into_any_element()
+    }
+
+    /// 原生 `gpui_kit::component::switch::Switch` 开关控件（带弹性滑块、键盘焦点环与主题同步）。
+    fn render_settings_switch(
+        &self,
+        palette: &theme::Palette,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        disabled: bool,
+        on_toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let state_text = self.on_off(checked);
+        let weak = self.self_weak.clone();
+        h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(ui_px(11.))
+                    .text_color(rgb(if checked && !disabled {
+                        palette.ink
+                    } else {
+                        palette.ink_subtle
+                    }))
+                    .child(state_text),
+            )
+            .child(
+                Switch::new(id)
+                    .checked(checked)
+                    .disabled(disabled)
+                    .color(Hsla::from(rgb(palette.primary)))
+                    .accessibility_label(format!("{label}: {state_text}"))
+                    .on_change(move |_, _, cx| {
+                        if let Some(entity) = weak.upgrade() {
+                            entity.update(cx, |this, cx| {
+                                on_toggle(this, cx);
+                            });
+                        }
+                    }),
+            )
             .into_any_element()
     }
 
@@ -553,12 +748,6 @@ impl NibiDesktopApp {
         palette: theme::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let insecure_label = self
-            .on_off(self.settings.embedded_browser_allow_insecure_certificates)
-            .to_owned();
-        let html_click_label = self
-            .on_off(self.settings.file_tree_html_click_opens_browser)
-            .to_owned();
         let pref = self.settings.embedded_browser_viewport_preference;
         let viewport_summary = format!(
             "{} · {}×{} · {}",
@@ -595,11 +784,12 @@ impl NibiDesktopApp {
                         self.tr("settings.browser.allow_insecure_certs_description")
                             .to_owned(),
                     ),
-                    self.toggle_button(
-                        "setting-embedded-browser-insecure-certs".to_owned(),
-                        insecure_label,
+                    self.render_settings_switch(
+                        &palette,
+                        "setting-embedded-browser-insecure-certs",
+                        self.tr("settings.browser.allow_insecure_certs"),
+                        self.settings.embedded_browser_allow_insecure_certificates,
                         false,
-                        cx,
                         |this, cx| this.toggle_embedded_browser_allow_insecure_certificates(cx),
                     ),
                 ),
@@ -612,11 +802,12 @@ impl NibiDesktopApp {
                         self.tr("settings.browser.html_click_opens_browser_description")
                             .to_owned(),
                     ),
-                    self.toggle_button(
-                        "setting-file-tree-html-opens-browser".to_owned(),
-                        html_click_label,
+                    self.render_settings_switch(
+                        &palette,
+                        "setting-file-tree-html-opens-browser",
+                        self.tr("settings.browser.html_click_opens_browser"),
+                        self.settings.file_tree_html_click_opens_browser,
                         false,
-                        cx,
                         |this, cx| this.toggle_file_tree_html_click_opens_browser(cx),
                     ),
                 ),
@@ -635,6 +826,7 @@ impl NibiDesktopApp {
                     Button::new("settings-browser-import-chrome")
                         .secondary()
                         .compact()
+                        .small()
                         .label(if self.browser_import_busy {
                             self.tr("settings.browser.importing")
                         } else {
@@ -657,6 +849,7 @@ impl NibiDesktopApp {
                     Button::new("settings-browser-clear-cache")
                         .secondary()
                         .compact()
+                        .small()
                         .label(self.tr("settings.browser.clear_cache"))
                         .disabled(self.browser_clear_busy)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -676,6 +869,7 @@ impl NibiDesktopApp {
                     Button::new("settings-browser-clear-all")
                         .secondary()
                         .compact()
+                        .small()
                         .label(if self.browser_clear_all_confirm {
                             self.tr("settings.browser.clear_all_confirm")
                         } else {
@@ -710,6 +904,7 @@ impl NibiDesktopApp {
                     Button::new("settings-browser-open-sites")
                         .secondary()
                         .compact()
+                        .small()
                         .label(self.tr("settings.browser.open_sites"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_browser_sites_from_settings(window, cx);
@@ -724,6 +919,7 @@ impl NibiDesktopApp {
                     Button::new("settings-browser-reset-viewport")
                         .secondary()
                         .compact()
+                        .small()
                         .label(self.tr("settings.browser.reset_viewport"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.browser_reset_viewport_preference(window, cx);
@@ -733,137 +929,61 @@ impl NibiDesktopApp {
             ],
         );
         v_flex()
-            .gap_2()
+            .gap_3()
             .child(security_group)
             .child(data_group)
             .child(sites_group)
             .into_any_element()
     }
 
+    /// 语言下拉选择器（`Select` 风格弹出菜单，10 语种 + 跟随系统勾选态）。
     fn render_locale_selector(&self, palette: &theme::Palette) -> AnyElement {
         let locale = self.locale;
-        let highlighted = self.settings_highlight.as_deref() == Some("general.locale");
-        let current_label = i18n_format(
-            locale,
-            "settings.locale_label",
-            &[(
-                "value",
-                self.settings.locale_preference.native_label(locale),
-            )],
-        );
-        let mut group = RadioGroup::new("setting-locale-gallery")
-            .axis(Axis::Horizontal)
-            .aria_label(self.tr("settings.locale"))
-            .flex()
-            .flex_wrap()
-            .gap_1();
-        for (index, pref) in crate::i18n::LocalePreference::ALL.into_iter().enumerate() {
-            let selected = self.settings.locale_preference == pref;
-            let native_label = pref.native_label(locale);
-            let weak = self.self_weak.clone();
-            let card = Radio::new(format!("setting-locale-{}", pref.key()))
-                .checked(selected)
-                .set_position(index + 1, crate::i18n::LocalePreference::ALL.len())
-                .accessibility_label(native_label)
-                .cursor_pointer()
-                .px_2()
-                .py_1()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(if selected {
-                    palette.primary
-                } else {
-                    palette.border
-                }))
-                .bg(rgb(if selected {
-                    palette.selected
-                } else {
-                    palette.card
-                }))
-                .on_change(move |next, _, _, cx| {
-                    if next && let Some(entity) = weak.upgrade() {
-                        entity.update(cx, |this, cx| {
-                            this.set_locale_preference(pref, cx);
-                        });
-                    }
-                })
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_1()
-                        .when(selected, |row| {
-                            row.child(
-                                div()
-                                    .font_bold()
-                                    .text_size(ui_px(11.))
-                                    .text_color(rgb(palette.primary))
-                                    .child("✓"),
-                            )
-                        })
-                        .child(
-                            div()
-                                .text_size(ui_px(12.))
-                                .text_color(rgb(palette.ink))
-                                .child(native_label),
-                        ),
-                );
-            group = group.child(card);
-        }
-        v_flex()
-            .id("settings-row-general.locale")
-            .gap_2()
-            .p_2()
-            .rounded(px(8.))
+        let current_pref = self.settings.locale_preference;
+        let current_native = current_pref.native_label(locale);
+        let weak = self.self_weak.clone();
+        let a11y = self.tr("settings.locale");
+
+        let dropdown = Button::new("setting-locale-select")
+            .secondary()
+            .compact()
+            .small()
+            .min_w(px(164.))
+            .rounded(px(6.))
             .border_1()
-            .border_color(rgb(if highlighted {
-                palette.brand
-            } else {
-                palette.border
-            }))
-            .bg(rgb(if highlighted {
-                palette.accent
-            } else {
-                palette.paper
-            }))
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(ui_px(12.))
-                                    .text_color(rgb(palette.ink))
-                                    .child(self.tr("settings.locale")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(ui_px(10.))
-                                    .text_color(rgb(palette.ink_subtle))
-                                    .child(self.tr("settings.localeDescription")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(rgb(palette.border))
-                            .bg(rgb(palette.surface))
-                            .text_size(ui_px(10.))
-                            .text_color(rgb(palette.ink_subtle))
-                            .child(current_label),
-                    ),
-            )
-            .child(group)
-            .into_any_element()
+            .border_color(rgb(palette.border_strong))
+            .bg(rgb(palette.paper))
+            .text_color(rgb(palette.ink))
+            .dropdown_caret(true)
+            .label(current_native)
+            .accessibility_label(a11y)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.accessibility_label(a11y);
+                for pref in crate::i18n::LocalePreference::ALL {
+                    let selected = current_pref == pref;
+                    let label = pref.native_label(locale);
+                    let weak_select = weak.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(selected).on_click(
+                        move |_, _, cx| {
+                            if let Some(entity) = weak_select.upgrade() {
+                                entity.update(cx, |this, cx| {
+                                    this.set_locale_preference(pref, cx);
+                                });
+                            }
+                        },
+                    ));
+                }
+                menu
+            })
+            .into_any_element();
+
+        self.settings_row(
+            palette,
+            "general.locale",
+            self.tr("settings.locale").to_owned(),
+            Some(self.tr("settings.localeDescription").to_owned()),
+            dropdown,
+        )
     }
 
     fn render_settings_general(
@@ -872,7 +992,6 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.locale;
-        let on_off = |enabled: bool| self.on_off(enabled);
         let workspace_rows = vec![self.render_locale_selector(&palette)];
 
         let mut runtime_rows = vec![
@@ -881,15 +1000,12 @@ impl NibiDesktopApp {
                 "general.notification",
                 self.tr("settings.notification").to_owned(),
                 Some(self.tr("settings.notificationDescription").to_owned()),
-                self.toggle_button(
-                    "setting-task-notifications".to_owned(),
-                    i18n_format(
-                        locale,
-                        "settings.notifications",
-                        &[("state", on_off(self.settings.task_notification_enabled))],
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-task-notifications",
+                    self.tr("settings.notification"),
+                    self.settings.task_notification_enabled,
                     false,
-                    cx,
                     |this, cx| this.toggle_task_notifications(cx),
                 ),
             ),
@@ -898,18 +1014,12 @@ impl NibiDesktopApp {
                 "general.notificationSound",
                 self.tr("settings.notificationSound").to_owned(),
                 Some(self.tr("settings.notificationSoundDescription").to_owned()),
-                self.toggle_button(
-                    "setting-notification-sound".to_owned(),
-                    i18n_format(
-                        locale,
-                        "settings.notification_sound",
-                        &[(
-                            "state",
-                            on_off(self.settings.task_notification_sound_enabled),
-                        )],
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-notification-sound",
+                    self.tr("settings.notificationSound"),
+                    self.settings.task_notification_sound_enabled,
                     !self.settings.task_notification_enabled,
-                    cx,
                     |this, cx| this.toggle_notification_sound(cx),
                 ),
             ),
@@ -924,15 +1034,12 @@ impl NibiDesktopApp {
                         self.tr("settings.closeToTrayOnWindowsDescription")
                             .to_owned(),
                     ),
-                    self.toggle_button(
-                        "setting-close-to-tray".to_owned(),
-                        i18n_format(
-                            locale,
-                            "settings.close_to_tray",
-                            &[("state", on_off(self.settings.close_to_tray_on_windows))],
-                        ),
+                    self.render_settings_switch(
+                        &palette,
+                        "setting-close-to-tray",
+                        self.tr("settings.closeToTrayOnWindows"),
+                        self.settings.close_to_tray_on_windows,
                         false,
-                        cx,
                         |this, cx| this.toggle_close_to_tray(cx),
                     ),
                 ),
@@ -947,15 +1054,12 @@ impl NibiDesktopApp {
                     self.tr("settings.keepAwakeWhileRunningDescription")
                         .to_owned(),
                 ),
-                self.toggle_button(
-                    "setting-keep-awake".to_owned(),
-                    i18n_format(
-                        locale,
-                        "settings.keep_awake",
-                        &[("state", on_off(self.settings.keep_awake_while_running))],
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-keep-awake",
+                    self.tr("settings.keepAwakeWhileRunning"),
+                    self.settings.keep_awake_while_running,
                     false,
-                    cx,
                     |this, cx| this.toggle_keep_awake(cx),
                 ),
             ),
@@ -964,29 +1068,32 @@ impl NibiDesktopApp {
         let terminal_font_control = h_flex()
             .gap_2()
             .items_center()
-            .w(px(320.))
+            .w(px(280.))
+            .max_w_full()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .rounded(px(8.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.paper))
                     .px_2()
-                    .py_1()
+                    .py(px(2.))
+                    .font_family(theme::font_mono())
                     .child(
                         Textarea::new(&self.terminal_font_input)
                             .aria_label(self.tr("settings.terminal_font"))
                             .appearance(false)
                             .bordered(false)
-                            .h(px(30.)),
+                            .h(px(28.)),
                     ),
             )
             .child(
                 Button::new("setting-save-terminal-font")
                     .primary()
                     .compact()
+                    .small()
                     .bg(rgb(palette.primary))
                     .text_color(rgb(palette.primary_foreground))
                     .label(self.tr("settings.terminal_font_save"))
@@ -1019,7 +1126,9 @@ impl NibiDesktopApp {
                     Button::new("setting-integrated-terminal-shell")
                         .secondary()
                         .compact()
-                        .label(shell_label)
+                        .small()
+                        .dropdown_caret(true)
+                        .label(truncate_chars(&shell_label, 34))
                         .disabled(self.terminal_shell_options.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.cycle_integrated_terminal_shell(cx);
@@ -1039,15 +1148,12 @@ impl NibiDesktopApp {
                     self.tr("settings.httpProxyFollowSystemDescription")
                         .to_owned(),
                 ),
-                self.toggle_button(
-                    "setting-http-proxy-mode".to_owned(),
-                    format!(
-                        "{}: {}",
-                        self.tr("settings.httpProxyFollowSystem"),
-                        on_off(follow_system)
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-http-proxy-mode",
+                    self.tr("settings.httpProxyFollowSystem"),
+                    follow_system,
                     false,
-                    cx,
                     |this, cx| this.cycle_http_proxy_mode(cx),
                 ),
             ),
@@ -1085,29 +1191,33 @@ impl NibiDesktopApp {
         let ca_control = h_flex()
             .gap_2()
             .items_center()
-            .w(px(360.))
+            .flex_wrap()
+            .w(px(300.))
+            .max_w_full()
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .rounded(px(8.))
+                    .min_w(px(140.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.paper))
                     .px_2()
-                    .py_1()
+                    .py(px(2.))
+                    .font_family(theme::font_mono())
                     .child(
                         Textarea::new(&self.http_proxy_ca_cert_path_input)
                             .aria_label(self.tr("settings.httpProxyCaCertPath"))
                             .appearance(false)
                             .bordered(false)
-                            .h(px(30.)),
+                            .h(px(28.)),
                     ),
             )
             .child(
                 Button::new("setting-pick-ca-cert")
                     .secondary()
                     .compact()
+                    .small()
                     .label(self.tr("settings.httpProxyCaCertChoose"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.pick_http_proxy_ca_cert(window, cx);
@@ -1117,6 +1227,7 @@ impl NibiDesktopApp {
                 Button::new("setting-save-ca-cert")
                     .primary()
                     .compact()
+                    .small()
                     .bg(rgb(palette.primary))
                     .text_color(rgb(palette.primary_foreground))
                     .label(self.tr("settings.proxy_save"))
@@ -1139,7 +1250,7 @@ impl NibiDesktopApp {
         );
         network_rows.push(
             div()
-                .px_1()
+                .px_2()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
                 .child(self.tr("settings.proxy_saved_hint"))
@@ -1156,7 +1267,7 @@ impl NibiDesktopApp {
             &[("path", current_data_base.as_str())],
         );
         let data_dir_busy = self.data_base_dir_busy;
-        let mut data_dir_control = v_flex().gap_2().w(px(460.)).child(
+        let mut data_dir_control = v_flex().gap_2().w(px(320.)).max_w_full().child(
             h_flex()
                 .items_center()
                 .gap_2()
@@ -1166,6 +1277,7 @@ impl NibiDesktopApp {
                         .min_w_0()
                         .overflow_hidden()
                         .text_ellipsis()
+                        .font_family(theme::font_mono())
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(current_data_base_label),
@@ -1174,6 +1286,7 @@ impl NibiDesktopApp {
                     Button::new("setting-data-base-dir-choose")
                         .secondary()
                         .compact()
+                        .small()
                         .label(self.tr("settings.data_base_dir.choose"))
                         .disabled(data_dir_busy)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1189,15 +1302,16 @@ impl NibiDesktopApp {
                     .rounded(px(8.))
                     .border_1()
                     .border_color(rgb(palette.border))
-                    .bg(rgb(palette.card))
+                    .bg(rgb(palette.paper))
                     .child(
                         div()
-                            .font_bold()
+                            .font_semibold()
                             .text_size(ui_px(12.))
                             .child(self.tr("settings.data_base_dir.confirm_title")),
                     )
                     .child(
                         div()
+                            .font_family(theme::font_mono())
                             .text_size(ui_px(11.))
                             .child(pending.to_string_lossy().into_owned()),
                     )
@@ -1215,6 +1329,7 @@ impl NibiDesktopApp {
                                 Button::new("setting-data-base-dir-confirm")
                                     .primary()
                                     .compact()
+                                    .small()
                                     .bg(rgb(palette.primary))
                                     .text_color(rgb(palette.primary_foreground))
                                     .label(self.tr("settings.data_base_dir.confirm_action"))
@@ -1227,6 +1342,7 @@ impl NibiDesktopApp {
                                 Button::new("setting-data-base-dir-cancel")
                                     .secondary()
                                     .compact()
+                                    .small()
                                     .label(self.tr("settings.data_base_dir.confirm_cancel"))
                                     .disabled(data_dir_busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1267,15 +1383,12 @@ impl NibiDesktopApp {
                     self.tr("settings.desktopChromiumHardwareAccelerationDescription")
                         .to_owned(),
                 ),
-                self.toggle_button(
-                    "setting-hardware-acceleration".to_owned(),
-                    format!(
-                        "{}: {}",
-                        self.tr("settings.desktopChromiumHardwareAcceleration"),
-                        on_off(self.settings.desktop_chromium_hardware_acceleration_enabled)
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-hardware-acceleration",
+                    self.tr("settings.desktopChromiumHardwareAcceleration"),
+                    self.settings.desktop_chromium_hardware_acceleration_enabled,
                     false,
-                    cx,
                     |this, cx| this.toggle_hardware_acceleration(cx),
                 ),
             ),
@@ -1288,6 +1401,7 @@ impl NibiDesktopApp {
                 Button::new("setting-open-onboarding")
                     .secondary()
                     .compact()
+                    .small()
                     .label(self.tr("settings.onboardingOpen"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_onboarding_from_settings(cx);
@@ -1297,7 +1411,7 @@ impl NibiDesktopApp {
         ];
 
         v_flex()
-            .gap_3()
+            .gap_4()
             .child(self.settings_group(
                 &palette,
                 "settings.general.group.workspace",
@@ -1343,29 +1457,32 @@ impl NibiDesktopApp {
         h_flex()
             .gap_2()
             .items_center()
-            .w(px(320.))
+            .w(px(280.))
+            .max_w_full()
             .child(
                 div()
                     .id(input_id)
                     .flex_1()
                     .min_w_0()
-                    .rounded(px(8.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.paper))
                     .px_2()
-                    .py_1()
+                    .py(px(2.))
+                    .font_family(theme::font_mono())
                     .child(
                         Textarea::new(input)
                             .appearance(false)
                             .bordered(false)
-                            .h(px(30.)),
+                            .h(px(28.)),
                     ),
             )
             .child(
                 Button::new(save_id)
                     .primary()
                     .compact()
+                    .small()
                     .bg(rgb(palette.primary))
                     .text_color(rgb(palette.primary_foreground))
                     .label(self.tr("settings.proxy_save"))
@@ -1374,6 +1491,8 @@ impl NibiDesktopApp {
             .into_any_element()
     }
 
+    /// 五卡宣纸主题画廊（跟随系统 + 四套宣纸纸墨卡）：
+    /// 内置衬线标题微缩预览、真实侧栏/纸面/卡片/强调色骨架与选中态 `focus_ring` 描边。
     fn render_theme_gallery(&self, palette: &theme::Palette) -> AnyElement {
         let locale = self.locale;
         let highlighted = self.settings_highlight.as_deref() == Some("appearance.theme");
@@ -1387,7 +1506,7 @@ impl NibiDesktopApp {
             .aria_label(self.tr("settings.themeMode"))
             .flex()
             .flex_wrap()
-            .gap_2();
+            .gap_3();
         for (index, pref) in THEME_GALLERY_PREFERENCES.into_iter().enumerate() {
             let selected = self.appearance.theme == pref;
             let name = t(locale, pref.i18n_key());
@@ -1401,17 +1520,18 @@ impl NibiDesktopApp {
                 .cursor_pointer()
                 .flex_1()
                 .min_w(px(148.))
-                .max_w(px(220.))
-                .rounded(px(10.))
+                .max_w(px(228.))
+                .rounded(px(12.))
                 .when(selected, |el| {
                     el.border_2()
-                        .p(px(8.))
-                        .border_color(rgb(palette.primary))
+                        .p(px(9.))
+                        .border_color(rgb(palette.focus_ring))
                         .bg(rgb(palette.selected))
+                        .shadow_xs()
                 })
                 .when(!selected, |el| {
                     el.border_1()
-                        .p(px(9.))
+                        .p(px(10.))
                         .border_color(rgb(palette.border))
                         .bg(rgb(palette.card))
                 })
@@ -1430,7 +1550,7 @@ impl NibiDesktopApp {
                         .child(
                             v_flex()
                                 .w_full()
-                                .gap_1()
+                                .gap(px(2.))
                                 .child(
                                     h_flex()
                                         .w_full()
@@ -1443,26 +1563,32 @@ impl NibiDesktopApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .text_ellipsis()
-                                                .font_bold()
-                                                .text_size(ui_px(12.))
+                                                .font_family(theme::font_display())
+                                                .font_semibold()
+                                                .text_size(ui_px(13.))
                                                 .text_color(rgb(palette.ink))
                                                 .child(name),
                                         )
                                         .child(if selected {
-                                            div()
+                                            h_flex()
                                                 .flex_none()
-                                                .px_1()
+                                                .items_center()
+                                                .justify_center()
+                                                .size(px(16.))
                                                 .rounded_full()
                                                 .bg(rgb(palette.primary))
-                                                .text_color(rgb(palette.primary_foreground))
-                                                .text_size(ui_px(10.))
-                                                .font_bold()
-                                                .child("✓")
+                                                .child(
+                                                    Icon::new(IconName::Check)
+                                                        .size(px(10.))
+                                                        .text_color(
+                                                            rgb(palette.primary_foreground),
+                                                        ),
+                                                )
                                                 .into_any_element()
                                         } else {
                                             div()
                                                 .flex_none()
-                                                .size(px(14.))
+                                                .size(px(16.))
                                                 .rounded_full()
                                                 .border_1()
                                                 .border_color(rgb(palette.border_strong))
@@ -1481,39 +1607,41 @@ impl NibiDesktopApp {
         }
         v_flex()
             .id("settings-row-appearance.theme")
-            .gap_2()
-            .p_2()
-            .rounded(px(8.))
+            .gap_3()
+            .p_3()
+            .rounded(px(10.))
             .border_1()
             .border_color(rgb(if highlighted {
-                palette.brand
+                palette.focus_ring
             } else {
                 palette.border
             }))
             .bg(rgb(if highlighted {
-                palette.accent
+                palette.selected
             } else {
-                palette.paper
+                palette.card
             }))
             .child(
                 h_flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
                         v_flex()
                             .flex_1()
-                            .min_w_0()
-                            .gap_1()
+                            .min_w(px(160.))
+                            .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(ui_px(12.))
+                                    .font_semibold()
+                                    .text_size(ui_px(13.))
                                     .text_color(rgb(palette.ink))
                                     .child(self.tr("settings.themeMode")),
                             )
                             .child(
                                 div()
-                                    .text_size(ui_px(10.))
+                                    .text_size(ui_px(11.))
                                     .text_color(rgb(palette.ink_subtle))
                                     .child(self.tr("settings.themeModeDescription")),
                             ),
@@ -1522,12 +1650,12 @@ impl NibiDesktopApp {
                         div()
                             .flex_none()
                             .px_2()
-                            .py_1()
+                            .py(px(3.))
                             .rounded(px(6.))
                             .border_1()
                             .border_color(rgb(palette.border))
                             .bg(rgb(palette.surface))
-                            .text_size(ui_px(10.))
+                            .text_size(ui_px(11.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(current_label),
                     ),
@@ -1556,11 +1684,18 @@ impl NibiDesktopApp {
             .aria_label(group_label)
             .gap_1()
             .items_center()
+            .p(px(2.))
+            .rounded(px(8.))
+            .bg(rgb(palette.surface))
+            .border_1()
+            .border_color(rgb(palette.border))
             .child(
                 Button::new(dec_id)
-                    .secondary()
+                    .ghost()
                     .compact()
-                    .label("−")
+                    .small()
+                    .rounded(px(6.))
+                    .icon(Icon::new(IconName::Minus).size(px(12.)))
                     .accessibility_label(self.tr("settings.font_decrease"))
                     .disabled(value <= min)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1569,93 +1704,31 @@ impl NibiDesktopApp {
             )
             .child(
                 div()
-                    .min_w(px(56.))
+                    .min_w(px(52.))
                     .px_2()
-                    .py_1()
+                    .py(px(2.))
                     .rounded(px(6.))
+                    .bg(rgb(palette.card))
                     .border_1()
                     .border_color(rgb(palette.border))
-                    .bg(rgb(palette.card))
                     .text_center()
-                    .text_size(ui_px(12.))
+                    .font_family(theme::font_mono())
+                    .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink))
                     .child(format!("{value} px")),
             )
             .child(
                 Button::new(inc_id)
-                    .secondary()
+                    .ghost()
                     .compact()
-                    .label("+")
+                    .small()
+                    .rounded(px(6.))
+                    .icon(Icon::new(IconName::Plus).size(px(12.)))
                     .accessibility_label(self.tr("settings.font_increase"))
                     .disabled(value >= max)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         on_step(this, 1, cx);
                     })),
-            )
-            .into_any_element()
-    }
-
-    fn render_appearance_switch(
-        &self,
-        palette: &theme::Palette,
-        id: &'static str,
-        label: &'static str,
-        checked: bool,
-        on_toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        let state_text = self.on_off(checked);
-        let weak = self.self_weak.clone();
-        Switch::new(id)
-            .checked(checked)
-            .accessibility_label(format!("{label}: {state_text}"))
-            .cursor_pointer()
-            .on_change(move |_, _, _, cx| {
-                if let Some(entity) = weak.upgrade() {
-                    entity.update(cx, |this, cx| {
-                        on_toggle(this, cx);
-                    });
-                }
-            })
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(ui_px(11.))
-                            .text_color(rgb(if checked {
-                                palette.ink
-                            } else {
-                                palette.ink_subtle
-                            }))
-                            .child(state_text),
-                    )
-                    .child(
-                        h_flex()
-                            .w(px(36.))
-                            .h(px(20.))
-                            .p(px(2.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgb(if checked {
-                                palette.primary
-                            } else {
-                                palette.border_strong
-                            }))
-                            .bg(rgb(if checked {
-                                palette.primary
-                            } else {
-                                palette.surface
-                            }))
-                            .items_center()
-                            .when(checked, |track| track.justify_end())
-                            .when(!checked, |track| track.justify_start())
-                            .child(div().size(px(14.)).rounded_full().bg(rgb(if checked {
-                                palette.primary_foreground
-                            } else {
-                                palette.ink_subtle
-                            }))),
-                    ),
             )
             .into_any_element()
     }
@@ -1714,11 +1787,12 @@ impl NibiDesktopApp {
                 "appearance.highContrast",
                 self.tr("settings.high_contrast").to_owned(),
                 Some(self.tr("settings.high_contrast_desc").to_owned()),
-                self.render_appearance_switch(
+                self.render_settings_switch(
                     &palette,
                     "setting-high-contrast",
                     self.tr("settings.high_contrast"),
                     self.appearance.high_contrast,
+                    false,
                     |this, cx| this.toggle_high_contrast(cx),
                 ),
             ),
@@ -1727,11 +1801,12 @@ impl NibiDesktopApp {
                 "appearance.reducedMotion",
                 self.tr("settings.reduced_motion").to_owned(),
                 Some(self.tr("settings.reduced_motion_desc").to_owned()),
-                self.render_appearance_switch(
+                self.render_settings_switch(
                     &palette,
                     "setting-reduced-motion",
                     self.tr("settings.reduced_motion"),
                     self.appearance.reduced_motion,
+                    false,
                     |this, cx| this.toggle_reduced_motion(cx),
                 ),
             ),
@@ -1743,46 +1818,63 @@ impl NibiDesktopApp {
             .aria_label(self.tr("settings.zoom_section"))
             .gap_1()
             .items_center()
+            .flex_wrap()
             .child(
-                Button::new("setting-zoom-out")
-                    .secondary()
-                    .compact()
-                    .label("−")
-                    .accessibility_label(self.tr("settings.zoom_out"))
-                    .disabled(self.zoom_level <= crate::window_state::ZOOM_MIN_LEVEL)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.zoom_out(cx);
-                    })),
-            )
-            .child(
-                div()
-                    .min_w(px(56.))
-                    .px_2()
-                    .py_1()
-                    .rounded(px(6.))
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .p(px(2.))
+                    .rounded(px(8.))
+                    .bg(rgb(palette.surface))
                     .border_1()
                     .border_color(rgb(palette.border))
-                    .bg(rgb(palette.card))
-                    .text_center()
-                    .text_size(ui_px(12.))
-                    .text_color(rgb(palette.ink))
-                    .child(zoom_label),
-            )
-            .child(
-                Button::new("setting-zoom-in")
-                    .secondary()
-                    .compact()
-                    .label("+")
-                    .accessibility_label(self.tr("settings.zoom_in"))
-                    .disabled(self.zoom_level >= crate::window_state::ZOOM_MAX_LEVEL)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.zoom_in(cx);
-                    })),
+                    .child(
+                        Button::new("setting-zoom-out")
+                            .ghost()
+                            .compact()
+                            .small()
+                            .rounded(px(6.))
+                            .icon(Icon::new(IconName::Minus).size(px(12.)))
+                            .accessibility_label(self.tr("settings.zoom_out"))
+                            .disabled(self.zoom_level <= crate::window_state::ZOOM_MIN_LEVEL)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom_out(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(52.))
+                            .px_2()
+                            .py(px(2.))
+                            .rounded(px(6.))
+                            .bg(rgb(palette.card))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .text_center()
+                            .font_family(theme::font_mono())
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink))
+                            .child(zoom_label),
+                    )
+                    .child(
+                        Button::new("setting-zoom-in")
+                            .ghost()
+                            .compact()
+                            .small()
+                            .rounded(px(6.))
+                            .icon(Icon::new(IconName::Plus).size(px(12.)))
+                            .accessibility_label(self.tr("settings.zoom_in"))
+                            .disabled(self.zoom_level >= crate::window_state::ZOOM_MAX_LEVEL)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom_in(cx);
+                            })),
+                    ),
             )
             .child(
                 Button::new("setting-zoom-reset")
                     .secondary()
                     .compact()
+                    .small()
                     .label(self.tr("settings.zoom_reset"))
                     .disabled(self.zoom_level == 0)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1793,8 +1885,10 @@ impl NibiDesktopApp {
         let window_control = h_flex()
             .gap_2()
             .items_center()
+            .flex_wrap()
             .child(
                 div()
+                    .font_family(theme::font_mono())
                     .text_size(ui_px(11.))
                     .text_color(rgb(palette.ink_subtle))
                     .child(i18n_format(
@@ -1807,6 +1901,7 @@ impl NibiDesktopApp {
                 Button::new("setting-window-reset")
                     .secondary()
                     .compact()
+                    .small()
                     .label(self.tr("settings.window_size_reset"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.reset_window_size(window, cx);
@@ -1832,7 +1927,7 @@ impl NibiDesktopApp {
         ];
 
         v_flex()
-            .gap_3()
+            .gap_4()
             .child(self.settings_group(&palette, "settings.appearanceTitle", None, appearance_rows))
             .child(self.settings_group(&palette, "settings.zoom_section", None, zoom_rows))
             .into_any_element()
@@ -1844,7 +1939,6 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.locale;
-        let on_off = |enabled: bool| self.on_off(enabled);
         let tool_search_key = match self.settings.tool_search_mode.as_str() {
             "auto" => "settings.tool_search.auto",
             "local" => "settings.tool_search.local",
@@ -1865,6 +1959,8 @@ impl NibiDesktopApp {
                 Button::new("setting-tool-search")
                     .secondary()
                     .compact()
+                    .small()
+                    .dropdown_caret(true)
                     .label(i18n_format(
                         locale,
                         "settings.tool_search",
@@ -1883,15 +1979,12 @@ impl NibiDesktopApp {
                     self.tr("settings.nativeSearchEnhancementsDescription")
                         .to_owned(),
                 ),
-                self.toggle_button(
-                    "setting-native-search".to_owned(),
-                    i18n_format(
-                        locale,
-                        "settings.native_search",
-                        &[("state", on_off(self.settings.native_search))],
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-native-search",
+                    self.tr("settings.nativeSearchEnhancements"),
+                    self.settings.native_search,
                     false,
-                    cx,
                     |this, cx| this.toggle_native_search(cx),
                 ),
             ),
@@ -1900,29 +1993,31 @@ impl NibiDesktopApp {
         let reply_control = h_flex()
             .gap_2()
             .items_center()
-            .w(px(320.))
+            .w(px(280.))
+            .max_w_full()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .rounded(px(8.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.paper))
                     .px_2()
-                    .py_1()
+                    .py(px(2.))
                     .child(
                         Textarea::new(&self.reply_language_input)
                             .aria_label(self.tr("settings.replyLanguage"))
                             .appearance(false)
                             .bordered(false)
-                            .h(px(30.)),
+                            .h(px(28.)),
                     ),
             )
             .child(
                 Button::new("setting-save-language")
                     .primary()
                     .compact()
+                    .small()
                     .bg(rgb(palette.primary))
                     .text_color(rgb(palette.primary_foreground))
                     .label(self.tr("common.save"))
@@ -1947,15 +2042,12 @@ impl NibiDesktopApp {
                     self.tr("settings.askUserQuestionAutoResolutionDescription")
                         .to_owned(),
                 ),
-                self.toggle_button(
-                    "setting-auto-resolution".to_owned(),
-                    i18n_format(
-                        locale,
-                        "settings.auto_resolution",
-                        &[("state", on_off(self.settings.ask_auto_resolution))],
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-auto-resolution",
+                    self.tr("settings.askUserQuestionAutoResolution"),
+                    self.settings.ask_auto_resolution,
                     false,
-                    cx,
                     |this, cx| this.toggle_auto_resolution(cx),
                 ),
             ),
@@ -1967,6 +2059,8 @@ impl NibiDesktopApp {
                 Button::new("setting-dynamic-workflow")
                     .secondary()
                     .compact()
+                    .small()
+                    .dropdown_caret(true)
                     .label(i18n_format(
                         locale,
                         "settings.dynamic_workflow",
@@ -1985,15 +2079,12 @@ impl NibiDesktopApp {
                     self.tr("settings.modelIoFullRetentionDescription")
                         .to_owned(),
                 ),
-                self.toggle_button(
-                    "setting-full-retention".to_owned(),
-                    i18n_format(
-                        locale,
-                        "settings.full_retention",
-                        &[("state", on_off(self.settings.full_retention_enabled))],
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-full-retention",
+                    self.tr("settings.modelIoFullRetention"),
+                    self.settings.full_retention_enabled,
                     false,
-                    cx,
                     |this, cx| this.toggle_full_retention(cx),
                 ),
             ),
@@ -2005,28 +2096,25 @@ impl NibiDesktopApp {
                     self.tr("settings.proactiveSuggestionsDescription")
                         .to_owned(),
                 ),
-                self.toggle_button(
-                    "setting-proactive-suggestions".to_owned(),
-                    i18n_format(
-                        locale,
-                        "settings.proactive_suggestions",
-                        &[("state", on_off(self.settings.proactive_suggestions_enabled))],
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-proactive-suggestions",
+                    self.tr("settings.proactiveSuggestions"),
+                    self.settings.proactive_suggestions_enabled,
                     false,
-                    cx,
                     |this, cx| this.toggle_proactive_suggestions(cx),
                 ),
             ),
         ];
 
         v_flex()
-            .gap_3()
+            .gap_4()
             .child(
                 self.settings_group(&palette, "settings.agentBehavior.group.tools", None, {
                     let mut rows = tools_rows;
                     rows.push(
                         div()
-                            .px_1()
+                            .px_2()
                             .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(self.tr("settings.tool_search_hint"))
@@ -2050,22 +2138,18 @@ impl NibiDesktopApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.locale;
-        let on_off = |enabled: bool| self.on_off(enabled);
         let rows = vec![
             self.settings_row(
                 &palette,
                 "archives.taskAutoArchive",
                 self.tr("settings.taskAutoArchive").to_owned(),
                 Some(self.tr("settings.taskAutoArchiveDescription").to_owned()),
-                self.toggle_button(
-                    "setting-task-auto-archive".to_owned(),
-                    i18n_format(
-                        locale,
-                        "settings.task_auto_archive",
-                        &[("state", on_off(self.settings.task_auto_archive_enabled))],
-                    ),
+                self.render_settings_switch(
+                    &palette,
+                    "setting-task-auto-archive",
+                    self.tr("settings.taskAutoArchive"),
+                    self.settings.task_auto_archive_enabled,
                     false,
-                    cx,
                     |this, cx| this.toggle_task_auto_archive(cx),
                 ),
             ),
@@ -2084,6 +2168,8 @@ impl NibiDesktopApp {
                 Button::new("setting-task-auto-archive-days")
                     .secondary()
                     .compact()
+                    .small()
+                    .dropdown_caret(true)
                     .label(i18n_format(
                         locale,
                         "settings.task_auto_archive_days",
@@ -2099,10 +2185,13 @@ impl NibiDesktopApp {
             ),
             h_flex()
                 .justify_end()
+                .pt_1()
                 .child(
                     Button::new("setting-open-storage-cleanup")
                         .secondary()
                         .compact()
+                        .small()
+                        .icon(Icon::new(IconName::HardDrive).size(px(13.)))
                         .label(self.tr("settings.archives.open_storage"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.open_storage_panel_from_settings(cx);
@@ -2111,7 +2200,7 @@ impl NibiDesktopApp {
                 .into_any_element(),
         ];
         v_flex()
-            .gap_2()
+            .gap_3()
             .child(self.settings_group(&palette, "archives.nav", None, rows))
             .into_any_element()
     }

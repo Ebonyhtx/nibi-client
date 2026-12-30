@@ -1083,7 +1083,7 @@ mod tests {
     #[test]
     fn encodes_pairing_urls_with_valid_finders_timing_and_determinism() {
         let urls = [
-            "https://nibistudio.cn/remote/v4?app_version=0.1.0&sid=dev_abc123&mid=mid-42&name=Desk",
+            "https://relay.example.com/remote/v4?app_version=0.1.0&sid=dev_abc123&mid=mid-42&name=Desk",
             "nibi://relay/pair?sid=dev_xyz789&mid=host-01&name=My%20Workstation",
             "https://example.com/remote?code=ABCD1234",
             "",
@@ -1144,7 +1144,8 @@ mod tests {
 
     #[test]
     fn format_info_copies_in_matrix_match_each_other() {
-        let qr = encode_default("https://nibistudio.cn/remote/v4?sid=dev_1&mid=m1").expect("qr");
+        let qr =
+            encode_default("https://relay.example.com/remote/v4?sid=dev_1&mid=m1").expect("qr");
         let size = qr.size;
         let top_left = [
             (8, 0),

@@ -27,6 +27,11 @@ use crate::http::{HttpRequest, HttpTransport};
 use crate::i18n::{Locale, format as i18n_format, t};
 use crate::share::DEFAULT_API_ORIGIN;
 
+pub const DEFAULT_GITHUB_RELEASES_LATEST_URL: &str =
+    "https://api.github.com/repos/Ebonyhtx/nibi-client/releases/latest";
+pub const DEFAULT_GITHUB_RELEASES_PAGE_URL: &str =
+    "https://github.com/Ebonyhtx/nibi-client/releases";
+pub const GITHUB_RELEASES_ACCEPT_HEADER: &str = "application/vnd.github+json";
 pub const ELECTRON_MANIFEST_API_PATH: &str = "/api/v1/releases/electron/manifest";
 pub const MANIFEST_ACCEPT_HEADER: &str = "application/x-yaml,text/yaml,text/plain,*/*";
 pub const AUTO_UPDATE_POLL_IDLE_SECS: u64 = 15 * 60;
@@ -679,20 +684,20 @@ pub fn build_manifest_url(
     device_mid: Option<&str>,
     channel: ReleaseChannel,
 ) -> Result<Url, String> {
-    let base = match feed_url_override.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(explicit) => {
-            Url::parse(explicit).map_err(|error| format!("无效的更新 manifest URL：{error}"))?
+    let explicit = feed_url_override.map(str::trim).filter(|s| !s.is_empty());
+    let origin = endpoint_origin.trim().trim_end_matches('/');
+    // 开源默认模式：未配置自定义更新源与自建端点时，直连 GitHub Releases 最新版本接口，
+    // 绝不向第三方附加设备指纹（device_mid）或私有官服路径。
+    if explicit.is_none() && origin.is_empty() {
+        return Url::parse(DEFAULT_GITHUB_RELEASES_LATEST_URL)
+            .map_err(|error| format!("构造 GitHub Releases 更新 URL 失败：{error}"));
+    }
+    let base = match explicit {
+        Some(url_str) => {
+            Url::parse(url_str).map_err(|error| format!("无效的更新 manifest URL：{error}"))?
         }
-        None => {
-            let origin = endpoint_origin.trim().trim_end_matches('/');
-            let origin = if origin.is_empty() {
-                DEFAULT_API_ORIGIN
-            } else {
-                origin
-            };
-            Url::parse(&format!("{origin}{ELECTRON_MANIFEST_API_PATH}"))
-                .map_err(|error| format!("构造更新 manifest URL 失败：{error}"))?
-        }
+        None => Url::parse(&format!("{origin}{ELECTRON_MANIFEST_API_PATH}"))
+            .map_err(|error| format!("构造更新 manifest URL 失败：{error}"))?,
     };
     if base.scheme() != "http" && base.scheme() != "https" {
         return Err("更新 manifest URL 仅支持 http/https".to_owned());
@@ -716,6 +721,12 @@ pub fn build_manifest_url(
         pairs.append_pair("channel", channel.api_value());
     }
     Ok(url)
+}
+
+fn is_github_releases_api_url(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("api.github.com"))
+        && url.path().contains("/releases")
 }
 
 pub fn redact_url_for_log(raw: &str) -> String {
@@ -746,14 +757,24 @@ pub fn fetch_update_manifest(
         config.device_mid.as_deref(),
         channel,
     )?;
-    let mut request = HttpRequest::get(manifest_url.as_str())
-        .header("Accept", MANIFEST_ACCEPT_HEADER)
-        .header("X-Platform", &config.release_platform)
-        .header("X-Release-Channel", channel.api_value())
-        .timeout(20);
-    if let Some(mid) = &config.device_mid {
-        request = request.header("X-Device-Mid", mid);
-    }
+    let is_github = is_github_releases_api_url(&manifest_url);
+    let request = if is_github {
+        HttpRequest::get(manifest_url.as_str())
+            .header("Accept", GITHUB_RELEASES_ACCEPT_HEADER)
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", format!("NIBI/{}", config.current_version))
+            .timeout(20)
+    } else {
+        let mut req = HttpRequest::get(manifest_url.as_str())
+            .header("Accept", MANIFEST_ACCEPT_HEADER)
+            .header("X-Platform", &config.release_platform)
+            .header("X-Release-Channel", channel.api_value())
+            .timeout(20);
+        if let Some(mid) = &config.device_mid {
+            req = req.header("X-Device-Mid", mid);
+        }
+        req
+    };
     let response = transport.execute(&request)?;
     if !(200..300).contains(&response.status) {
         return Err(format!("更新清单请求失败（HTTP {}）", response.status));
@@ -766,11 +787,314 @@ pub fn fetch_update_manifest(
     }
     let text = String::from_utf8(response.body)
         .map_err(|_| "更新清单响应不是合法 UTF-8 文本".to_owned())?;
+    if is_github || text.trim_start().starts_with('{') {
+        return parse_github_release_json(
+            &text,
+            &config.release_platform,
+            channel,
+            config.linux_package_kind,
+            Some(transport),
+            &config.current_version,
+        );
+    }
     // 保留清单 URL 自身路径（仅清 query/fragment），按 RFC 3986 使相对文件名正确解析到同级镜像目录。
     let mut base_url = manifest_url.clone();
     base_url.set_query(None);
     base_url.set_fragment(None);
     parse_update_manifest_yaml(&text, &base_url, channel, config.linux_package_kind)
+}
+
+/// 解析标准 `SHA256SUMS.txt`（`<64-hex>  <filename>` 或 `<64-hex> *<filename>`）。
+pub fn parse_sha256sums_text(text: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(2, char::is_whitespace);
+        let Some(hash) = parts.next().map(str::trim) else {
+            continue;
+        };
+        let Some(rest) = parts.next().map(str::trim) else {
+            continue;
+        };
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let filename = rest.trim_start_matches('*').trim().trim_start_matches("./");
+        if !filename.is_empty() {
+            map.insert(filename.to_owned(), hash.to_ascii_lowercase());
+        }
+    }
+    map
+}
+
+fn extract_release_version(tag: &str) -> Option<String> {
+    let trimmed = tag.trim();
+    let candidate = if parse_semver(trimmed).is_some() {
+        trimmed.strip_prefix(['v', 'V']).unwrap_or(trimmed)
+    } else if let Some((_, rest)) = trimmed
+        .rsplit_once("-v")
+        .or_else(|| trimmed.rsplit_once("-V"))
+        && parse_semver(rest).is_some()
+    {
+        rest
+    } else {
+        return None;
+    };
+    if candidate.is_empty()
+        || candidate == "."
+        || candidate == ".."
+        || candidate.contains("..")
+        || candidate.contains(['/', '\\'])
+        || candidate.chars().any(char::is_control)
+        || parse_semver(candidate).is_none()
+    {
+        return None;
+    }
+    Some(candidate.to_owned())
+}
+
+fn asset_matches_arch(lower_name: &str, want_arm64: bool) -> bool {
+    let has_arm64 = lower_name.contains("arm64") || lower_name.contains("aarch64");
+    let has_x64 = lower_name.contains("x86_64")
+        || lower_name.contains("x64")
+        || lower_name.contains("amd64")
+        || lower_name.contains("win64");
+    if want_arm64 { !has_x64 } else { !has_arm64 }
+}
+
+fn is_auxiliary_release_asset(lower_name: &str) -> bool {
+    lower_name == "sha256sums.txt"
+        || lower_name.ends_with(".sha256")
+        || lower_name.ends_with(".sha512")
+        || lower_name.ends_with(".sig")
+        || lower_name.ends_with(".asc")
+        || lower_name.ends_with(".blockmap")
+        || lower_name.ends_with(".yml")
+        || lower_name.ends_with(".yaml")
+}
+
+/// 解析 GitHub Releases `/releases/latest` JSON 响应，并按当前平台/Linux 打包形态严格筛选安装包与校验和。
+pub fn parse_github_release_json(
+    raw: &str,
+    release_platform: &str,
+    channel: ReleaseChannel,
+    linux_package_kind: Option<LinuxPackageKind>,
+    transport: Option<&dyn HttpTransport>,
+    user_agent_version: &str,
+) -> Result<ParsedUpdateManifest, String> {
+    let value: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|error| format!("GitHub Releases 响应不是合法 JSON：{error}"))?;
+    let Some(obj) = value.as_object() else {
+        return Err("GitHub Releases 响应不是 JSON 对象".to_owned());
+    };
+    let tag_name = obj
+        .get("tag_name")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "GitHub Release 缺少 tag_name 字段".to_owned())?;
+    let version = extract_release_version(tag_name)
+        .ok_or_else(|| format!("GitHub Release 包含非法版本号：{tag_name}"))?;
+    let assets = obj
+        .get("assets")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "GitHub Release 缺少 assets 列表".to_owned())?;
+
+    let platform_lower = release_platform.trim().to_ascii_lowercase();
+    let is_windows = platform_lower.starts_with("windows") || platform_lower.starts_with("win");
+    let is_linux = platform_lower.starts_with("linux");
+    let want_arm64 = platform_lower.contains("arm64") || platform_lower.contains("aarch64");
+    let linux_exts = if is_linux {
+        linux_package_kind.map(LinuxPackageKind::allowed_extensions)
+    } else {
+        None
+    };
+
+    let mut candidates: Vec<(u8, &serde_json::Value, String, Url)> = Vec::new();
+    for asset in assets {
+        let Some(name) = asset
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let lower_name = name.to_ascii_lowercase();
+        if is_auxiliary_release_asset(&lower_name) {
+            continue;
+        }
+        let Some(download_raw) = asset
+            .get("browser_download_url")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Ok(download_url) = Url::parse(download_raw) else {
+            continue;
+        };
+        if download_url.scheme() != "https" && download_url.scheme() != "http" {
+            continue;
+        }
+        if !asset_matches_arch(&lower_name, want_arm64) {
+            continue;
+        }
+
+        let priority = if is_windows {
+            if lower_name.ends_with(".exe") {
+                if lower_name.contains("setup") || lower_name.contains("installer") {
+                    Some(0)
+                } else {
+                    Some(1)
+                }
+            } else if lower_name.ends_with(".msi") {
+                Some(2)
+            } else {
+                None
+            }
+        } else if is_linux {
+            if let Some(exts) = linux_exts {
+                if exts.iter().any(|ext| lower_name.ends_with(ext)) {
+                    Some(0)
+                } else {
+                    None
+                }
+            } else if lower_name.ends_with(".appimage") {
+                Some(0)
+            } else if lower_name.ends_with(".deb") {
+                Some(1)
+            } else if lower_name.ends_with(".rpm") {
+                Some(2)
+            } else if lower_name.ends_with(".pkg.tar.zst") {
+                Some(3)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(score) = priority {
+            candidates.push((score, asset, name.to_owned(), download_url));
+        }
+    }
+    candidates.sort_by_key(|(score, _, _, _)| *score);
+
+    let (_, chosen_asset, asset_name, download_url) =
+        candidates.into_iter().next().ok_or_else(|| {
+            if let Some(exts) = linux_exts {
+                format!(
+                    "GitHub Release 缺少匹配当前安装形态的产物（{}）",
+                    exts.join(" / ")
+                )
+            } else {
+                format!("GitHub Release 未包含匹配平台 {release_platform} 的安装包资产")
+            }
+        })?;
+
+    let cache_filename = sanitize_cache_filename(&asset_name)?;
+    let size = chosen_asset.get("size").and_then(serde_json::Value::as_u64);
+
+    let mut sha512: Option<String> = None;
+    let mut sha2: Option<String> = None;
+    if let Some(digest) = chosen_asset
+        .get("digest")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+    {
+        if let Some(rest) = digest
+            .strip_prefix("sha512:")
+            .or_else(|| digest.strip_prefix("SHA512:"))
+        {
+            sha512 = Some(rest.trim().to_owned());
+        } else if let Some(rest) = digest
+            .strip_prefix("sha256:")
+            .or_else(|| digest.strip_prefix("SHA256:"))
+        {
+            sha2 = Some(rest.trim().to_owned());
+        }
+    }
+
+    if sha512.is_none()
+        && sha2.is_none()
+        && let Some(http) = transport
+        && let Some(sums_url) = assets.iter().find_map(|asset| {
+            let name = asset.get("name").and_then(serde_json::Value::as_str)?;
+            if !name.eq_ignore_ascii_case("SHA256SUMS.txt") {
+                return None;
+            }
+            let raw_url = asset
+                .get("browser_download_url")
+                .and_then(serde_json::Value::as_str)?;
+            let parsed = Url::parse(raw_url).ok()?;
+            (parsed.scheme() == "https" || parsed.scheme() == "http").then_some(parsed)
+        })
+    {
+        let req = HttpRequest::get(sums_url.as_str())
+            .header("User-Agent", format!("NIBI/{user_agent_version}"))
+            .timeout(20);
+        if let Ok(resp) = http.execute(&req)
+            && (200..300).contains(&resp.status)
+            && resp.body.len() <= MAX_MANIFEST_BYTES
+            && let Ok(sums_text) = String::from_utf8(resp.body)
+        {
+            let map = parse_sha256sums_text(&sums_text);
+            if let Some(found) = map.get(&asset_name).or_else(|| map.get(&cache_filename)) {
+                sha2 = Some(found.clone());
+            }
+        }
+    }
+
+    if sha512.is_none() && sha2.is_none() {
+        return Err(format!(
+            "GitHub Release 产物缺少校验和（digest / SHA256SUMS.txt）：{cache_filename}"
+        ));
+    }
+
+    let release_date = obj
+        .get("published_at")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let body_md = obj
+        .get("body")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let release_name = obj
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let release_notes = body_md.map(|markdown| {
+        let title = release_name.unwrap_or_else(|| derive_release_notes_title(&markdown, &version));
+        PostUpdateReleaseNotes {
+            version: version.clone(),
+            title,
+            markdown,
+            release_date: release_date.clone(),
+            release_notes_by_locale: None,
+        }
+    });
+
+    Ok(ParsedUpdateManifest {
+        version,
+        channel,
+        file: ResolvedUpdateFile {
+            url: download_url.to_string(),
+            cache_filename,
+            sha512,
+            sha2,
+            size,
+        },
+        release_date,
+        release_notes,
+    })
 }
 
 #[derive(Debug, Default)]
@@ -2823,8 +3147,20 @@ mod tests {
 
     #[test]
     fn builds_manifest_url_and_overwrites_selection_params() {
+        // 默认未配置自建端点与 feed 覆盖时直连 GitHub Releases 最新版本接口，且不带 device_mid。
+        let default_url = build_manifest_url(
+            "",
+            None,
+            "linux-x86_64",
+            Some("device-123"),
+            ReleaseChannel::Stable,
+        )
+        .expect("github default url");
+        assert_eq!(default_url.as_str(), DEFAULT_GITHUB_RELEASES_LATEST_URL);
+        assert!(default_url.query().is_none());
+
         let url = build_manifest_url(
-            "https://api.nibistudio.cn",
+            "https://updates.example.com",
             Some("https://mirror.example.invalid/custom/manifest?channel=9&keep=1"),
             "linux-x86_64",
             Some("device-123"),
@@ -2846,8 +3182,115 @@ mod tests {
         );
         assert_eq!(query.get("keep").map(String::as_str), Some("1"));
         assert_eq!(
-            redact_url_for_log("https://user:pass@api.nibistudio.cn/api/v1/releases?token=abc#h"),
-            "https://api.nibistudio.cn/api/v1/releases?<redacted>"
+            redact_url_for_log("https://user:pass@updates.example.com/api/v1/releases?token=abc#h"),
+            "https://updates.example.com/api/v1/releases?<redacted>"
+        );
+    }
+
+    #[test]
+    fn parses_github_release_json_with_digest_and_sha256sums_fallback() {
+        use crate::http::HttpResponse;
+        use std::sync::Mutex;
+
+        struct StaticSumsTransport(Mutex<Option<String>>);
+        impl HttpTransport for StaticSumsTransport {
+            fn execute(&self, _request: &HttpRequest) -> Result<HttpResponse, String> {
+                let body = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_default()
+                    .into_bytes();
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body,
+                })
+            }
+        }
+
+        let sha_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let release_with_digest = serde_json::json!({
+            "tag_name": "v4.5.0",
+            "name": "NIBI v4.5.0",
+            "published_at": "2026-12-30T00:00:00Z",
+            "body": "# v4.5.0\n- Open-source GitHub Releases updater",
+            "assets": [
+                {
+                    "name": "NIBI-4.5.0-windows-x64-setup.exe",
+                    "size": 52428800,
+                    "digest": format!("sha256:{sha_hex}"),
+                    "browser_download_url": "https://github.com/Ebonyhtx/nibi-client/releases/download/v4.5.0/NIBI-4.5.0-windows-x64-setup.exe"
+                },
+                {
+                    "name": "NIBI-4.5.0-linux-x86_64.deb",
+                    "size": 48000000,
+                    "browser_download_url": "https://github.com/Ebonyhtx/nibi-client/releases/download/v4.5.0/NIBI-4.5.0-linux-x86_64.deb"
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "size": 256,
+                    "browser_download_url": "https://github.com/Ebonyhtx/nibi-client/releases/download/v4.5.0/SHA256SUMS.txt"
+                }
+            ]
+        })
+        .to_string();
+
+        let win = parse_github_release_json(
+            &release_with_digest,
+            "windows-x86_64",
+            ReleaseChannel::Stable,
+            None,
+            None,
+            "4.4.0",
+        )
+        .expect("windows release");
+        assert_eq!(win.version, "4.5.0");
+        assert_eq!(win.file.cache_filename, "NIBI-4.5.0-windows-x64-setup.exe");
+        assert_eq!(win.file.sha2.as_deref(), Some(sha_hex));
+        assert!(win.release_notes.is_some());
+
+        // 无 digest 时回退读取 SHA256SUMS.txt
+        let sums = StaticSumsTransport(Mutex::new(Some(format!(
+            "{sha_hex}  NIBI-4.5.0-linux-x86_64.deb\n"
+        ))));
+        let deb = parse_github_release_json(
+            &release_with_digest,
+            "linux-x86_64",
+            ReleaseChannel::Stable,
+            Some(LinuxPackageKind::Deb),
+            Some(&sums),
+            "4.4.0",
+        )
+        .expect("linux deb with sha256sums");
+        assert_eq!(deb.file.cache_filename, "NIBI-4.5.0-linux-x86_64.deb");
+        assert_eq!(deb.file.sha2.as_deref(), Some(sha_hex));
+
+        // 缺少匹配包格式时 fail-closed
+        assert!(
+            parse_github_release_json(
+                &release_with_digest,
+                "linux-x86_64",
+                ReleaseChannel::Stable,
+                Some(LinuxPackageKind::Rpm),
+                Some(&sums),
+                "4.4.0",
+            )
+            .is_err()
+        );
+
+        // 缺少校验和时 fail-closed
+        assert!(
+            parse_github_release_json(
+                &release_with_digest,
+                "linux-x86_64",
+                ReleaseChannel::Stable,
+                Some(LinuxPackageKind::Deb),
+                None,
+                "4.4.0",
+            )
+            .is_err()
         );
     }
 
@@ -2882,7 +3325,7 @@ releaseNotesByLocale:
       ## Features
       - Native auto updater
 "#;
-        let base = Url::parse("https://api.nibistudio.cn/").unwrap();
+        let base = Url::parse("https://updates.example.com/").unwrap();
         let deb = parse_update_manifest_yaml(
             yaml,
             &base,

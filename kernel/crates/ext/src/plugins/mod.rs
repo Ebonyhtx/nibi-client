@@ -2,7 +2,7 @@
 //! 候选目录由入口层给出（`--plugin-dir`、Node 配置的 `plugins.dirs`、内置缓存与已安装插件），文件经执行
 //! 环境端口读；来源与启用判定见 [`select`]。市场与安装未覆盖。
 //!
-//! manifest：Agent Plugins 根 `plugin.json` + `extensions["com.nibistudio.nibi"]`。
+//! manifest：Agent Plugins 根 `plugin.json` + `extensions["dev.nibi.ext"]`（只读离线兼容 `com.nibistudio.nibi`）。
 //! `--plugin-dir` 没有 manifest 时插件名取目录名。
 
 mod reference;
@@ -34,7 +34,8 @@ const MANIFESTS: [&str; 4] = [
     ".codex-plugin/plugin.json",
     ".zcode-plugin/plugin.json",
 ];
-const NIBI_PLUGIN_EXTENSION_KEY: &str = "com.nibistudio.nibi";
+const NIBI_PLUGIN_EXTENSION_KEY: &str = "dev.nibi.ext";
+const LEGACY_NIBI_PLUGIN_EXTENSION_KEY: &str = "com.nibistudio.nibi";
 
 /// 内置 `visualize@nibi-official` 的稳定 id（Node `visualize-skill-gate.ts` 的 `VISUALIZE_PLUGIN_ID`）。
 /// 它提供对话内视图，只有带内联视图宿主的协议前端才注入它的 skill 根。
@@ -49,13 +50,14 @@ enum Manifest {
 
 /// 把 Agent Plugins 根清单摊平成现有组件读取的扁平形状。
 ///
-/// 根保留身份/元数据；NIBI 组件在 `extensions["com.nibistudio.nibi"]`。
+/// 根保留身份/元数据；NIBI 组件在 `extensions["dev.nibi.ext"]`（离线只读兼容 `com.nibistudio.nibi`）。
 fn flatten_manifest(value: Value) -> Value {
     let Some(extensions) = value.get("extensions").and_then(Value::as_object) else {
         return value;
     };
     let Some(extension) = extensions
         .get(NIBI_PLUGIN_EXTENSION_KEY)
+        .or_else(|| extensions.get(LEGACY_NIBI_PLUGIN_EXTENSION_KEY))
         .and_then(Value::as_object)
     else {
         return value;

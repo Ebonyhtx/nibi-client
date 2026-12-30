@@ -102,7 +102,8 @@ fn builds_node_compatible_requests() {
     );
     let form = device_authorization_form(TUI_CLIENT_ID, OIDC_SCOPE);
     assert_eq!(form[0], ("client_id", TUI_CLIENT_ID.to_owned()));
-    assert!(form[1].1.contains(OIDC_PROJECT_ID));
+    assert_eq!(form[1], ("scope", OIDC_SCOPE.to_owned()));
+    assert!(!form[1].1.contains("zitadel"));
     let token = token_form(TUI_CLIENT_ID, "dev-code");
     assert_eq!(token[1].1, "dev-code");
     assert_eq!(token[2].1, DEVICE_GRANT_TYPE);
@@ -186,7 +187,10 @@ fn parses_poll_errors_like_node() {
     );
     // 未知错误按 Node 抛出（有描述用描述，没有就 `登录失败（<error>）`）。
     assert_eq!(
-        parse_poll_failure(400, &json!({"error": "invalid_grant", "error_description": "nope"})),
+        parse_poll_failure(
+            400,
+            &json!({"error": "invalid_grant", "error_description": "nope"})
+        ),
         PollResult::Failed {
             message: "nope".to_owned()
         }
@@ -239,11 +243,20 @@ async fn the_client_uses_the_documented_endpoints_and_forms() {
             }
         }
     );
-    assert_eq!(client.refresh("rt").await.unwrap().refresh_token.as_deref(), Some("rt2"));
-    assert_eq!(client.user_info("at").await.unwrap().email.as_deref(), Some("u@example.test"));
+    assert_eq!(
+        client.refresh("rt").await.unwrap().refresh_token.as_deref(),
+        Some("rt2")
+    );
+    assert_eq!(
+        client.user_info("at").await.unwrap().email.as_deref(),
+        Some("u@example.test")
+    );
 
     let posts = fake.posts();
-    assert_eq!(posts[0].0, "https://auth.example.test/oauth/v2/device_authorization");
+    assert_eq!(
+        posts[0].0,
+        "https://auth.example.test/oauth/v2/device_authorization"
+    );
     assert_eq!(posts[1].0, "https://auth.example.test/oauth/v2/token");
     assert_eq!(posts[1].1[1], ("device_code".to_owned(), "dc".to_owned()));
     assert_eq!(posts[2].1[1].1, REFRESH_GRANT_TYPE);

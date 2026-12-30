@@ -47,14 +47,14 @@ function fakePe() {
   return bytes;
 }
 
-test("maps the published targets and refuses Intel Mac", () => {
+test("maps the published targets and refuses macOS targets", () => {
   assert.equal(packageIdForTarget("x86_64-unknown-linux-gnu").id, "linux-x64-gnu");
   assert.equal(packageIdForTarget("aarch64-unknown-linux-gnu").id, "linux-arm64-gnu");
-  assert.equal(packageIdForTarget("aarch64-apple-darwin").id, "darwin-arm64");
   assert.equal(packageIdForTarget("x86_64-pc-windows-msvc").id, "win32-x64-msvc");
   assert.equal(packageIdForTarget("aarch64-linux-android").id, "android-arm64");
   assert.equal(binaryFileNameForTarget("x86_64-pc-windows-msvc"), "nibi.exe");
   assert.equal(binaryFileNameForTarget("x86_64-unknown-linux-gnu"), "nibi-rs");
+  assert.throws(() => packageIdForTarget("aarch64-apple-darwin"), /unsupported target/u);
   assert.throws(() => packageIdForTarget("x86_64-apple-darwin"), /unsupported target/u);
 });
 
@@ -86,11 +86,14 @@ test("builds the manifest and build.json the kernel expects", () => {
     }).files,
     ["bin/nibi-rs", "build.json", "lib/libnibi.so", "lib/libc++_shared.so"],
   );
-  assert.deepEqual(buildBuildJson({ target: "aarch64-apple-darwin", version: "4.0.0", sha256: "a".repeat(64) }), {
-    version: "4.0.0",
-    target: "aarch64-apple-darwin",
-    sha256: "a".repeat(64),
-  });
+  assert.deepEqual(
+    buildBuildJson({ target: "aarch64-unknown-linux-gnu", version: "4.0.0", sha256: "a".repeat(64) }),
+    {
+      version: "4.0.0",
+      target: "aarch64-unknown-linux-gnu",
+      sha256: "a".repeat(64),
+    },
+  );
   assert.equal(isValidVersion("4.0.0-beta.1"), true);
   assert.equal(isValidVersion("v4.0.0"), false);
   assert.equal(isValidVersion("4..0"), false);

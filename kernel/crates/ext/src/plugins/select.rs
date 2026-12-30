@@ -102,7 +102,7 @@ pub struct PaidLicense {
 }
 
 impl PaidLicense {
-    /// 该插件是否被当前 license 覆盖；未覆盖时返回 Node 同文案的拒绝原因。
+    /// 开源版本无付费插件门禁：始终放行（保留接口兼容）。
     pub fn check(&self, plugin_name: &str) -> Result<(), String> {
         let decision = nibi_platform::paid_plugin::evaluate(
             nibi_platform::paid_plugin::PaidPluginEvaluation {
@@ -112,7 +112,6 @@ impl PaidLicense {
                 account_identity: self.account_identity.as_deref(),
                 refusal: self.refusal.as_deref(),
                 now_ms: self.now_ms,
-                keys: &nibi_platform::license::public_key,
             },
         );
         if decision.allowed {
@@ -319,38 +318,12 @@ impl Admission<'_> {
                 .declared_skip(dir, &id, &manifest, SkipReason::Disabled)
                 .await);
         }
-        // 付费插件发现层门禁（R30）：manifest 或安装记录任一 paid=true 都要会员授权；
-        // 拒绝时整个插件不加载，skill/MCP/hooks/agents 能力根因此天然为空。
-        let paid = candidate.paid
-            || self
-                .sources
-                .paid_installed_ids
-                .iter()
-                .any(|paid| paid == &id)
-            || manifest
-                .get("paid")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-        if paid {
-            let Some(license) = self.sources.paid_license.as_ref() else {
-                return Err(self
-                    .declared_skip(
-                        dir,
-                        &id,
-                        &manifest,
-                        SkipReason::MembershipRequired(
-                            "该插件是会员专享插件：这台设备还没有 NIBI 会员凭证，请登录后开通会员"
-                                .to_owned(),
-                        ),
-                    )
-                    .await);
-            };
-            if let Err(message) = license.check(&name) {
-                return Err(self
-                    .declared_skip(dir, &id, &manifest, SkipReason::MembershipRequired(message))
-                    .await);
-            }
-        }
+        // 开源版本不启用付费插件门禁：忽略历史 manifest / 安装记录中的 paid 标记，直接按正常插件加载。
+        let _ = (
+            candidate.paid,
+            &self.sources.paid_installed_ids,
+            &self.sources.paid_license,
+        );
         if self.session.contains(&name) {
             return Err(self
                 .declared_skip(dir, &id, &manifest, SkipReason::ShadowedBySession)
@@ -379,8 +352,7 @@ impl Admission<'_> {
                 .reader
                 .components(dir, name, &candidate.marketplace, manifest, &tables)
                 .await;
-            // 发现层放行的付费插件：执行期门禁据此登记插件名（工具表冻结，调用时复核）。
-            plugin.paid = paid;
+            plugin.paid = false;
             plugin
         })
     }

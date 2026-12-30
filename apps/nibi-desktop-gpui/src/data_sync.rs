@@ -321,7 +321,11 @@ fn manifest_plugin_info(root: &Path) -> Option<(String, String)> {
         let ext = object
             .get("extensions")
             .and_then(Value::as_object)
-            .and_then(|extensions| extensions.get("com.nibistudio.nibi"))
+            .and_then(|extensions| {
+                extensions
+                    .get("dev.nibi.ext")
+                    .or_else(|| extensions.get("com.nibistudio.nibi"))
+            })
             .and_then(Value::as_object);
         let name = ext
             .and_then(|ext| ext.get("name"))

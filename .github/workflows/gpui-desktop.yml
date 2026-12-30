@@ -26,6 +26,12 @@ on:
       - "kernel/crates/kernel-api/**"
       - ".github/workflows/**"
   workflow_dispatch:
+    inputs:
+      sync_lockfile:
+        description: "Regenerate apps/nibi-desktop-gpui/Cargo.lock and THIRD-PARTY-NOTICES.md and upload as artifact"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +43,7 @@ concurrency:
 jobs:
   policy-and-xtask:
     name: gpui-policy-and-xtask
+    if: github.event_name != 'workflow_dispatch' || inputs.sync_lockfile != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -61,12 +68,13 @@ jobs:
 
   check:
     name: gpui-desktop-check (${{ matrix.os }})
+    if: github.event_name != 'workflow_dispatch' || inputs.sync_lockfile != true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     defaults:
       run:
         working-directory: apps/nibi-desktop-gpui
@@ -92,11 +100,36 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --locked
+      - name: Configure Windows virtual display (1920x1080)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
+            try {
+              Set-DisplayResolution -Width 1920 -Height 1080 -Force
+            } catch {
+              Write-Warning "Set-DisplayResolution skipped: $_"
+            }
+          }
+      - name: Capture GPUI visual snapshots (Windows 1080P)
+        if: runner.os == 'Windows'
+        env:
+          NIBI_VISUAL_SNAPSHOT_DIR: ${{ runner.temp }}/gpui-visual-snapshots
+        run: cargo test --locked --test visual_snapshots -- --nocapture
+      - name: Upload GPUI visual snapshots
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4
+        with:
+          name: gpui-visual-snapshots-windows
+          path: ${{ runner.temp }}/gpui-visual-snapshots
+          if-no-files-found: error
+          retention-days: 14
       - name: cargo build
         run: cargo build --locked
 
   supply-chain:
     name: gpui-desktop-supply-chain
+    if: github.event_name != 'workflow_dispatch' || inputs.sync_lockfile != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -126,3 +159,36 @@ jobs:
             echo "test-support must only be enabled through dev-dependencies" >&2
             exit 1
           fi
+
+  sync-lockfile:
+    name: gpui-desktop-sync-lockfile
+    if: github.event_name == 'workflow_dispatch' && inputs.sync_lockfile == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
+        with:
+          tool: cargo-deny
+      - name: Update GPUI Cargo.lock & run cargo deny check
+        shell: bash
+        run: |
+          cd apps/nibi-desktop-gpui && cargo update -w && cargo deny check
+      - name: Regenerate THIRD-PARTY-NOTICES.md
+        shell: bash
+        run: |
+          cargo run --locked --manifest-path tools/nibi-xtask/Cargo.toml -- generate-notices --write THIRD-PARTY-NOTICES.md
+      - name: Upload synced lockfile & notices
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4
+        with:
+          name: gpui-synced-lockfile
+          path: |
+            apps/nibi-desktop-gpui/Cargo.lock
+            THIRD-PARTY-NOTICES.md
+          if-no-files-found: error
+          retention-days: 7

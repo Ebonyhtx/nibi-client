@@ -249,8 +249,6 @@ impl NibiDesktopApp {
                 "已卸载（可恢复）"
             } else if plugin.revoked_action.as_deref() == Some("block") {
                 "已撤销（禁止启用）"
-            } else if !plugin.license_allowed {
-                "会员未授权"
             } else if plugin.enabled {
                 "已启用"
             } else if !plugin.capability_consent_granted {
@@ -258,16 +256,14 @@ impl NibiDesktopApp {
             } else {
                 "已停用"
             };
-            let status_color = if plugin.suppressed
-                || plugin.revoked_action.as_deref() == Some("block")
-                || !plugin.license_allowed
-            {
-                palette.error
-            } else if plugin.enabled {
-                palette.success
-            } else {
-                palette.ink_subtle
-            };
+            let status_color =
+                if plugin.suppressed || plugin.revoked_action.as_deref() == Some("block") {
+                    palette.error
+                } else if plugin.enabled {
+                    palette.success
+                } else {
+                    palette.ink_subtle
+                };
             let mut row = v_flex()
                 .gap_1()
                 .p_2()
@@ -353,29 +349,6 @@ impl NibiDesktopApp {
                         .text_size(ui_px(10.))
                         .text_color(rgb(palette.ink_subtle))
                         .child(format!("包 hash：{short}…（同意绑定当前包内容）")),
-                );
-            }
-            if plugin.paid {
-                let license_text = if plugin.license_allowed {
-                    "已授权".to_owned()
-                } else {
-                    format!(
-                        "未授权：{}",
-                        plugin
-                            .license_error
-                            .as_deref()
-                            .unwrap_or("需要有效会员授权")
-                    )
-                };
-                row = row.child(
-                    div()
-                        .text_size(ui_px(10.))
-                        .text_color(rgb(if plugin.license_allowed {
-                            palette.ink_subtle
-                        } else {
-                            palette.error
-                        }))
-                        .child(format!("付费插件 · License plugins：{license_text}")),
                 );
             }
             if let Some(action) = &plugin.revoked_action {
@@ -488,8 +461,7 @@ impl NibiDesktopApp {
                 } else {
                     let toggle_id = plugin.id.clone();
                     let enable = !plugin.enabled;
-                    let toggle_blocked = plugin.revoked_action.as_deref() == Some("block")
-                        || !plugin.license_allowed;
+                    let toggle_blocked = plugin.revoked_action.as_deref() == Some("block");
                     actions = actions.child(
                         Button::new(format!("plugin-toggle-{}", plugin.id))
                             .secondary()
@@ -557,7 +529,7 @@ impl NibiDesktopApp {
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child("支持本地目录 / marketplace.json 源与已缓存清单安装；网络刷新归后续阶段；安装/更新校验包 hash、签名撤销名单与付费 License plugins。")
+                .child("默认公开插件目录源为 GitHub Ebonyhtx/nibi-plugin-catalog（自动回退 jsDelivr，离线或 404 时优雅降级）；同时支持添加自定义 HTTPS URL、本地目录或 marketplace.json 源；安装/更新严格校验包 SHA-256 hash、签名撤销名单与本地权限开关。")
                 .into_any_element(),
         );
         for market in &snapshot.marketplaces {
@@ -641,7 +613,7 @@ impl NibiDesktopApp {
                     palette,
                 )))
                 .child(div().flex_1().min_w_0().child(self.extension_field(
-                    "本地市场目录或清单路径",
+                    "HTTPS URL、本地目录或 marketplace.json 路径",
                     &self.extension_marketplace_source_input,
                     30.,
                     palette,
@@ -687,12 +659,12 @@ impl NibiDesktopApp {
                         v_flex()
                             .gap_0()
                             .min_w_0()
-                            .child(div().font_bold().text_size(ui_px(12.)).child(format!(
-                                "{}{} · v{}",
-                                entry.name,
-                                if entry.paid { "（付费）" } else { "" },
-                                entry.version
-                            )))
+                            .child(
+                                div()
+                                    .font_bold()
+                                    .text_size(ui_px(12.))
+                                    .child(format!("{} · v{}", entry.name, entry.version)),
+                            )
                             .child(
                                 div()
                                     .text_size(ui_px(10.))

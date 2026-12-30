@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use nibi_kernel_base::rule_url::is_openrouter_endpoint;
 use nibi_kernel_api::provider::{ModelEndpoint, WireProtocol};
+use nibi_kernel_base::rule_url::is_openrouter_endpoint;
 use nibi_kernel_net::{HeaderValue, HttpRequest, header};
 
 use crate::anthropic::BETA_HEADER;
@@ -81,13 +81,14 @@ pub fn source_headers(facts: &SourceFacts) -> Vec<(String, String)> {
             .unwrap_or(UNKNOWN)
             .to_owned()
     };
-    let mut out = vec![
-        ("http-referer", facts.endpoint_origin.clone()),
-        (
-            header::USER_AGENT,
-            header::nibi_user_agent(version.unwrap_or(UNKNOWN)),
-        ),
-    ];
+    let mut out = Vec::new();
+    if let Some(origin) = printable(&facts.endpoint_origin) {
+        out.push(("http-referer", origin.to_owned()));
+    }
+    out.push((
+        header::USER_AGENT,
+        header::nibi_user_agent(version.unwrap_or(UNKNOWN)),
+    ));
     if let Some(version) = version {
         out.push(("x-nibi-app-version", version.to_owned()));
     }

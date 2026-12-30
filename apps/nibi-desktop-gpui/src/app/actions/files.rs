@@ -11,8 +11,10 @@ impl NibiDesktopApp {
         self.file_panel_open = !self.file_panel_open;
         if self.file_panel_open {
             self.file_current_dir = self.workspace.clone();
-            self.file_selected = None;
-            self.file_line_focus = None;
+            if !files::has_demo_file_tree(&self.workspace) {
+                self.file_selected = None;
+                self.file_line_focus = None;
+            }
             self.file_editing = false;
             self.file_rename_path = None;
             self.file_delete_confirm_path = None;
@@ -33,53 +35,63 @@ impl NibiDesktopApp {
     }
 
     pub(in crate::app) fn refresh_file_directory(&mut self, cx: &mut Context<Self>) {
-        let dir = self.file_current_dir.clone();
-        let root = self.workspace.clone();
-        match files::list_directory(&dir, &root) {
-            Ok(entries) => {
-                self.file_entries = entries;
-                self.file_error = None;
+        if !files::has_demo_file_tree(&self.workspace) {
+            let root = self.workspace.clone();
+            self.file_current_dir = root.clone();
+            match files::list_directory(&root, &root) {
+                Ok(entries) => {
+                    self.file_entries = entries;
+                    self.file_error = None;
+                }
+                Err(error) => {
+                    self.file_entries.clear();
+                    self.file_error = Some(error);
+                }
             }
-            Err(error) => {
-                self.file_entries.clear();
-                self.file_error = Some(error);
-            }
+            files::refresh_expanded_tree_dirs(&root);
         }
         self.file_delete_confirm_path = None;
         cx.notify();
     }
 
-    pub(in crate::app) fn enter_file_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !files::is_within_root(&path, &self.workspace) {
-            self.file_error = Some("路径不在当前工作区内。".to_owned());
-            cx.notify();
-            return;
+    pub(in crate::app) fn toggle_file_tree_dir(
+        &mut self,
+        relative_path: String,
+        abs_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        match files::toggle_tree_dir(&self.workspace, &relative_path, &abs_path) {
+            Ok(_) => {
+                self.file_error = None;
+            }
+            Err(error) => {
+                self.file_error = Some(error);
+            }
         }
-        self.file_current_dir = path;
-        self.file_selected = None;
-        self.file_line_focus = None;
-        self.file_editing = false;
-        self.file_rename_path = None;
-        self.file_delete_confirm_path = None;
-        self.file_notice = None;
-        self.refresh_file_directory(cx);
+        cx.notify();
     }
 
-    pub(in crate::app) fn go_up_file_directory(&mut self, cx: &mut Context<Self>) {
-        if let Some(parent) = files::parent_directory(&self.file_current_dir, &self.workspace) {
-            self.file_current_dir = parent;
-            self.file_selected = None;
-            self.file_line_focus = None;
-            self.file_editing = false;
-            self.file_rename_path = None;
-            self.file_delete_confirm_path = None;
-            self.file_notice = None;
-            self.refresh_file_directory(cx);
-        }
+    pub(in crate::app) fn collapse_all_file_tree(&mut self, cx: &mut Context<Self>) {
+        files::collapse_all_tree_dirs(&self.workspace);
+        cx.notify();
     }
 
     pub(in crate::app) fn create_new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_new_path(&self.file_current_dir, Some("untitled.md"));
+        self.create_new_file_in_dir(self.workspace.clone(), window, cx);
+    }
+
+    pub(in crate::app) fn create_new_file_in_dir(
+        &mut self,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let start_dir = if files::is_within_root(&dir, &self.workspace) {
+            dir
+        } else {
+            self.workspace.clone()
+        };
+        let receiver = cx.prompt_for_new_path(&start_dir, Some("untitled.md"));
         let workspace = self.workspace.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.await;
@@ -90,9 +102,7 @@ impl NibiDesktopApp {
                 .update_in(cx, |app, window, cx| match result {
                     Ok(Ok(Some(path))) => match files::create_text_file(&path, &workspace) {
                         Ok(()) => {
-                            if let Some(parent) = path.parent() {
-                                app.file_current_dir = parent.to_path_buf();
-                            }
+                            files::expand_ancestors_for_path(&workspace, &path);
                             app.file_error = None;
                             app.file_notice = Some(format!(
                                 "已创建 {}",
@@ -116,6 +126,72 @@ impl NibiDesktopApp {
                 .ok();
         })
         .detach();
+    }
+
+    pub(in crate::app) fn create_new_folder_in_dir(
+        &mut self,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let start_dir = if files::is_within_root(&dir, &self.workspace) {
+            dir
+        } else {
+            self.workspace.clone()
+        };
+        let receiver = cx.prompt_for_new_path(&start_dir, Some("new-folder"));
+        let workspace = self.workspace.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity
+                .update_in(cx, |app, _, cx| match result {
+                    Ok(Ok(Some(path))) => match files::create_directory(&path, &workspace) {
+                        Ok(()) => {
+                            files::expand_ancestors_for_path(&workspace, &path);
+                            app.file_error = None;
+                            app.file_notice = Some(format!(
+                                "已创建 {}",
+                                files::relative_label(&path, &workspace)
+                            ));
+                            app.refresh_file_directory(cx);
+                        }
+                        Err(error) => {
+                            app.file_error = Some(error);
+                            cx.notify();
+                        }
+                    },
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => {
+                        app.file_error = Some(format!("打开新建文件夹对话框失败：{error}"));
+                        cx.notify();
+                    }
+                    Err(_) => {}
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn copy_file_relative_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let relative = files::relative_label(path, &self.workspace);
+        cx.write_to_clipboard(ClipboardItem::new_string(relative.clone()));
+        self.file_notice = Some(relative);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn copy_selected_file_content(&mut self, cx: &mut Context<Self>) {
+        let Some((_, preview)) = self.file_selected.as_ref() else {
+            return;
+        };
+        let Some(text) = preview.text_content() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        self.file_notice = Some(self.tr("files.copy_content").to_owned());
+        cx.notify();
     }
 
     pub(in crate::app) fn select_file(
@@ -202,9 +278,7 @@ impl NibiDesktopApp {
         match files::resolve_file_link(&self.workspace, url) {
             Ok(target) => {
                 self.file_panel_open = true;
-                if let Some(parent) = target.path.parent() {
-                    self.file_current_dir = parent.to_path_buf();
-                }
+                files::expand_ancestors_for_path(&self.workspace, &target.path);
                 self.refresh_file_directory(cx);
                 self.select_file_with_focus(target.path, target.line_ranges, window, cx);
             }
@@ -273,14 +347,11 @@ impl NibiDesktopApp {
             .workspace
             .join(entry.relative.replace('/', std::path::MAIN_SEPARATOR_STR));
         if entry.is_dir {
-            self.file_current_dir = path;
-            self.file_selected = None;
-            self.file_line_focus = None;
+            files::expand_ancestors_for_path(&self.workspace, &path);
+            let _ = files::toggle_tree_dir(&self.workspace, &entry.relative, &path);
             self.refresh_file_directory(cx);
         } else {
-            if let Some(parent) = path.parent() {
-                self.file_current_dir = parent.to_path_buf();
-            }
+            files::expand_ancestors_for_path(&self.workspace, &path);
             self.refresh_file_directory(cx);
             self.select_file_with_focus(path, Vec::new(), window, cx);
         }
@@ -439,9 +510,7 @@ impl NibiDesktopApp {
                     Ok(Ok(Some(new_path))) => {
                         match files::save_text_file_as(&new_path, &workspace, &content) {
                             Ok(()) => {
-                                if let Some(parent) = new_path.parent() {
-                                    app.file_current_dir = parent.to_path_buf();
-                                }
+                                files::expand_ancestors_for_path(&workspace, &new_path);
                                 app.file_editing = false;
                                 app.file_error = None;
                                 app.file_notice = Some(format!(
@@ -532,11 +601,11 @@ impl NibiDesktopApp {
                     "已保存 {}",
                     files::relative_label(&path, &self.workspace)
                 ));
-                let dir = self.file_current_dir.clone();
                 let root = self.workspace.clone();
-                if let Ok(entries) = files::list_directory(&dir, &root) {
+                if let Ok(entries) = files::list_directory(&root, &root) {
                     self.file_entries = entries;
                 }
+                files::refresh_expanded_tree_dirs(&root);
             }
             Err(error) => {
                 self.file_error = Some(error);

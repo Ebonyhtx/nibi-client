@@ -326,7 +326,87 @@ fn format_crate_section(title: &str, packages: &[LockPackage]) -> String {
     out.trim_end().to_owned()
 }
 
-/// Build deterministic 4-section unified Rust THIRD-PARTY-NOTICES text.
+struct BundledFontMeta {
+    family: &'static str,
+    ttf_file: &'static str,
+    license_file: &'static str,
+    source_url: &'static str,
+}
+
+const BUNDLED_OFL_FONTS: &[BundledFontMeta] = &[
+    BundledFontMeta {
+        family: "Inter Variable",
+        ttf_file: "Inter-Variable.ttf",
+        license_file: "OFL-Inter.txt",
+        source_url: "https://github.com/rsms/inter",
+    },
+    BundledFontMeta {
+        family: "Newsreader Variable",
+        ttf_file: "Newsreader-Variable.ttf",
+        license_file: "OFL-Newsreader.txt",
+        source_url: "https://github.com/productiontype/Newsreader",
+    },
+    BundledFontMeta {
+        family: "JetBrains Mono Variable",
+        ttf_file: "JetBrainsMono-Variable.ttf",
+        license_file: "OFL-JetBrainsMono.txt",
+        source_url: "https://github.com/JetBrains/JetBrainsMono",
+    },
+];
+
+fn format_bundled_ofl_fonts_section(fonts_dir: &Path) -> Result<Option<String>, String> {
+    let mut entries = Vec::new();
+    let mut shared_ofl_body: Option<String> = None;
+
+    for meta in BUNDLED_OFL_FONTS {
+        let license_path = fonts_dir.join(meta.license_file);
+        if !license_path.is_file() {
+            continue;
+        }
+        let raw = fs::read_to_string(&license_path)
+            .map_err(|e| format!("failed to read {}: {e}", license_path.display()))?
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        let copyright = raw
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("Copyright (see bundled OFL license file)")
+            .trim()
+            .to_owned();
+        if shared_ofl_body.is_none()
+            && let Some(idx) = raw.find("SIL OPEN FONT LICENSE")
+        {
+            shared_ofl_body = Some(raw[idx..].trim_end().to_owned());
+        }
+        entries.push((meta, copyright));
+    }
+
+    if entries.is_empty() {
+        return Ok(None);
+    }
+
+    let title = format!("Bundled OFL Fonts ({})", entries.len());
+    let mut lines = vec![title.clone(), "-".repeat(title.len())];
+    for (meta, copyright) in entries {
+        lines.push(format!(
+            "- {} (assets/fonts/{}): SIL Open Font License 1.1 (OFL-1.1)",
+            meta.family, meta.ttf_file
+        ));
+        lines.push(format!("  Copyright: {copyright}"));
+        lines.push(format!("  Source: {}", meta.source_url));
+        lines.push(format!(
+            "  License file: assets/fonts/{}",
+            meta.license_file
+        ));
+    }
+    if let Some(body) = shared_ofl_body {
+        lines.push(String::new());
+        lines.push(body);
+    }
+    Ok(Some(lines.join("\n")))
+}
+
+/// Build deterministic unified Rust THIRD-PARTY-NOTICES text (including bundled OFL fonts).
 pub fn build_gpui_third_party_notices(repo_root: &Path, version: &str) -> Result<String, String> {
     let gpui_dir = repo_root.join("apps/nibi-desktop-gpui");
     let kernel_notices_path = repo_root.join("kernel/vendor/THIRD-PARTY-NOTICES.txt");
@@ -409,6 +489,10 @@ pub fn build_gpui_third_party_notices(repo_root: &Path, version: &str) -> Result
             }
             sections.push(lines.join("\n"));
         }
+    }
+
+    if let Some(fonts_section) = format_bundled_ofl_fonts_section(&gpui_dir.join("assets/fonts"))? {
+        sections.push(fonts_section);
     }
 
     sections.push(
@@ -834,6 +918,58 @@ mod tests {
 
         let err = generate_gpui_cyclonedx_sbom(&tmp, "4.3.0").unwrap_err();
         assert!(err.contains("Conflicting checksums"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn third_party_notices_includes_bundled_ofl_fonts_when_present() {
+        let tmp =
+            std::env::temp_dir().join(format!("nibi-xtask-ofl-notices-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("apps/nibi-desktop-gpui/assets/fonts"))
+            .expect("mkdir fonts dir");
+        fs::create_dir_all(tmp.join("kernel/vendor")).expect("mkdir kernel vendor");
+        fs::write(
+            tmp.join("apps/nibi-desktop-gpui/Cargo.lock"),
+            "[[package]]\nname = \"demo\"\nversion = \"1.0.0\"\nsource = \"registry+https://crates.io\"\n",
+        )
+        .expect("write gpui lock");
+        fs::write(
+            tmp.join("kernel/Cargo.lock"),
+            "[[package]]\nname = \"kdemo\"\nversion = \"1.0.0\"\nsource = \"registry+https://crates.io\"\n",
+        )
+        .expect("write kernel lock");
+        fs::write(
+            tmp.join("kernel/vendor/THIRD-PARTY-NOTICES.txt"),
+            "Kernel vendor notice\n",
+        )
+        .expect("write kernel notices");
+        for (file, author) in [
+            ("OFL-Inter.txt", "Copyright 2020 The Inter Project Authors"),
+            (
+                "OFL-Newsreader.txt",
+                "Copyright 2020 The Newsreader Project Authors",
+            ),
+            (
+                "OFL-JetBrainsMono.txt",
+                "Copyright 2020 The JetBrains Mono Project Authors",
+            ),
+        ] {
+            fs::write(
+                tmp.join("apps/nibi-desktop-gpui/assets/fonts").join(file),
+                format!("{author}\n\nSIL OPEN FONT LICENSE Version 1.1\n"),
+            )
+            .expect("write ofl");
+        }
+
+        let notices = build_gpui_third_party_notices(&tmp, "4.3.0").expect("build notices");
+        assert!(notices.contains("Bundled OFL Fonts (3)"));
+        assert!(notices.contains("Inter Variable (assets/fonts/Inter-Variable.ttf)"));
+        assert!(notices.contains("Newsreader Variable (assets/fonts/Newsreader-Variable.ttf)"));
+        assert!(
+            notices.contains("JetBrains Mono Variable (assets/fonts/JetBrainsMono-Variable.ttf)")
+        );
+        assert!(notices.contains("SIL OPEN FONT LICENSE Version 1.1"));
         let _ = fs::remove_dir_all(&tmp);
     }
 }

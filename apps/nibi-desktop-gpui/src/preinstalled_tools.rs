@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 pub const AVAILABLE_ENV: &str = "NIBI_PREINSTALLED_TOOLS_AVAILABLE";
 pub const CDN_BASE_URL_ENV: &str = "NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL";
 pub const ENTRY_SHIM_ENV: &str = "NIBI_PREINSTALLED_ENTRY_SHIM";
-pub const DEFAULT_CDN_BASE_URL: &str = "https://dl.nibistudio.cn";
+pub const DEFAULT_CDN_BASE_URL: &str = "";
 pub const CATALOG_FILE_NAME: &str = "catalog.json";
 pub const CATALOG_CHECKSUM_SUFFIX: &str = ".sha256";
 pub const CATALOG_SIGNATURE_SUFFIX: &str = ".sig";
@@ -976,7 +976,11 @@ impl ToolsState {
 
 pub fn resolve_cdn_base_urls(raw: Option<&str>) -> Vec<String> {
     let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
-        return vec![DEFAULT_CDN_BASE_URL.to_owned()];
+        return if DEFAULT_CDN_BASE_URL.is_empty() {
+            Vec::new()
+        } else {
+            vec![DEFAULT_CDN_BASE_URL.to_owned()]
+        };
     };
     let mut seen = BTreeSet::new();
     let mut urls = Vec::new();
@@ -3186,7 +3190,19 @@ mod tests {
         let state =
             read_state_with_env(&root, Release::Development, &[], "win32", "x64").expect("state");
         assert!(state.catalog_available);
-        assert!(state.cdn_configured);
+        assert!(!state.cdn_configured);
+        let configured_state = read_state_with_env(
+            &root,
+            Release::Development,
+            &[(
+                CDN_BASE_URL_ENV.to_owned(),
+                "https://tools.example.com".to_owned(),
+            )],
+            "win32",
+            "x64",
+        )
+        .expect("configured state");
+        assert!(configured_state.cdn_configured);
         assert_eq!(state.tools.as_ref().map(Vec::len), Some(1));
         let qpdf = state
             .installable
@@ -3268,10 +3284,7 @@ mod tests {
 
     #[test]
     fn cdn_resolution_and_url_encoding() {
-        assert_eq!(
-            resolve_cdn_base_urls(None),
-            vec![DEFAULT_CDN_BASE_URL.to_owned()]
-        );
+        assert!(resolve_cdn_base_urls(None).is_empty());
         assert_eq!(
             resolve_cdn_base_urls(Some(
                 " https://a.example/ , http://b.example , https://a.example, file://x "

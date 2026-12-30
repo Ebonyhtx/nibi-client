@@ -13,12 +13,9 @@ pub const DEFAULT_RING_CAPACITY: usize = 512;
 pub const FRAME_BUDGET_60FPS_MS: f64 = 16.667;
 pub const FRAME_BUDGET_120FPS_MS: f64 = 8.333;
 
-/// 默认生产环境 NIBI 自有遥测域名白名单（严格精确匹配，不含通配符与第三方域名）。
-pub const DEFAULT_NIBI_TELEMETRY_ALLOWED_HOSTS: &[&str] = &[
-    "api.nibistudio.cn",
-    "telemetry.nibistudio.cn",
-    "nibistudio.cn",
-];
+/// 开源版默认彻底关闭遥测上报：默认白名单为空（fail-closed），
+/// 仅当用户或自建部署显式传入自定义域名白名单时才允许放行。
+pub const DEFAULT_NIBI_TELEMETRY_ALLOWED_HOSTS: &[&str] = &[];
 
 // ── 启动关键路径打点器 ────────────────────────────────────────────────────
 
@@ -583,7 +580,21 @@ mod tests {
 
     #[test]
     fn telemetry_endpoint_gate_blocks_spoofing_userinfo_and_third_party_hosts() {
-        let allowlist = DEFAULT_NIBI_TELEMETRY_ALLOWED_HOSTS;
+        // 默认白名单为空（开源版默认彻底关闭遥测，任何显式 URL 均 fail-closed 拒绝）。
+        assert!(DEFAULT_NIBI_TELEMETRY_ALLOWED_HOSTS.is_empty());
+        assert_eq!(
+            validate_telemetry_endpoint(None, DEFAULT_NIBI_TELEMETRY_ALLOWED_HOSTS),
+            TelemetryEndpointDecision::Disabled
+        );
+        assert!(matches!(
+            validate_telemetry_endpoint(
+                Some("https://telemetry.example.com/v1/events"),
+                DEFAULT_NIBI_TELEMETRY_ALLOWED_HOSTS
+            ),
+            TelemetryEndpointDecision::Rejected { .. }
+        ));
+
+        let allowlist = &["telemetry.example.com", "metrics.example.com"];
 
         assert_eq!(
             validate_telemetry_endpoint(None, allowlist),
@@ -595,26 +606,26 @@ mod tests {
         );
 
         match validate_telemetry_endpoint(
-            Some("https://telemetry.nibistudio.cn/v1/events"),
+            Some("https://telemetry.example.com/v1/events"),
             allowlist,
         ) {
             TelemetryEndpointDecision::Allowed { host, .. } => {
-                assert_eq!(host, "telemetry.nibistudio.cn");
+                assert_eq!(host, "telemetry.example.com");
             }
             other => panic!("expected Allowed, got {other:?}"),
         }
 
         let rejected_cases = [
-            "http://telemetry.nibistudio.cn/v1/events",
+            "http://telemetry.example.com/v1/events",
             "https://evil-nibi.example/v1/events",
-            "https://telemetry.nibistudio.cn.evil.example/v1/events",
-            "https://evil.telemetry.nibistudio.cn/v1/events",
-            "https://telemetry.nibistudio.cn./v1/events",
-            "https://telemetry.nibistudio.cn@evil.example/v1/events",
-            "https://user:pass@telemetry.nibistudio.cn/v1/events",
-            "https://telemetry.nibistudio.cn:8443/v1/events",
+            "https://telemetry.example.com.evil.example/v1/events",
+            "https://evil.telemetry.example.com/v1/events",
+            "https://telemetry.example.com./v1/events",
+            "https://telemetry.example.com@evil.example/v1/events",
+            "https://user:pass@telemetry.example.com/v1/events",
+            "https://telemetry.example.com:8443/v1/events",
             "https://thirdparty.example/collect",
-            "https://telemetry.nibistudio.cn\\@evil.example/v1",
+            "https://telemetry.example.com\\@evil.example/v1",
             "https://127.0.0.1/v1/events",
             "file:///tmp/events",
         ];
@@ -630,13 +641,13 @@ mod tests {
 
         // 空白名单或通配符白名单必须 fail-closed。
         assert!(matches!(
-            validate_telemetry_endpoint(Some("https://telemetry.nibistudio.cn/v1"), &[]),
+            validate_telemetry_endpoint(Some("https://telemetry.example.com/v1"), &[]),
             TelemetryEndpointDecision::Rejected { .. }
         ));
         assert!(matches!(
             validate_telemetry_endpoint(
-                Some("https://telemetry.nibistudio.cn/v1"),
-                &["*.nibistudio.cn"]
+                Some("https://telemetry.example.com/v1"),
+                &["*.example.com"]
             ),
             TelemetryEndpointDecision::Rejected { .. }
         ));

@@ -8,11 +8,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nibi_kernel_base::secret::RedactedString;
 use nibi_kernel_api::ids::{AgentId, RunId, SessionId};
 use nibi_kernel_api::model::QuerySource;
 use nibi_kernel_api::provider::{Credential, ModelEndpoint, WireProtocol};
-use nibi_kernel_model::{FixedEndpoint, ProviderModel, RequestHeaders, SourceFacts, source_headers};
+use nibi_kernel_base::secret::RedactedString;
+use nibi_kernel_model::{
+    FixedEndpoint, ProviderModel, RequestHeaders, SourceFacts, source_headers,
+};
 use nibi_kernel_net::{Egress, NetworkPolicy};
 
 use super::common::{clock, collect, fast_retry, request, text_response};
@@ -41,7 +43,7 @@ fn endpoint(base_url: String, headers: &[(&str, &str)]) -> ModelEndpoint {
 fn facts() -> SourceFacts {
     SourceFacts {
         version: "0.1.52".to_owned(),
-        endpoint_origin: "https://api.nibistudio.cn".to_owned(),
+        endpoint_origin: "https://api.example.com".to_owned(),
         release_channel: "production".to_owned(),
         locale: Some("en-US".to_owned()),
         time_zone: Some("Asia/Shanghai".to_owned()),
@@ -124,7 +126,7 @@ async fn provider_headers_go_between_the_source_and_the_request_headers() {
     assert!(events.iter().all(Result::is_ok), "{events:?}");
     let captured = &server.requests()[0];
     for (name, value) in [
-        ("http-referer", "https://api.nibistudio.cn"),
+        ("http-referer", "https://api.example.com"),
         ("user-agent", "NIBI/0.1.52"),
         ("x-nibi-app-version", "0.1.52"),
         ("x-title", "Probe"),

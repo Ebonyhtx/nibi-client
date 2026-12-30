@@ -137,6 +137,12 @@ pub(crate) async fn device_login(
     device: impl FnOnce(&device_flow::DeviceAuthorization),
     cancel: &CancellationToken,
 ) -> Result<SignedIn, String> {
+    if context.auth_origin.trim().is_empty() {
+        return Err(
+            "未配置自定义认证服务地址（请设置 NIBI_AUTH_ORIGIN，或通过 `nibi provider add` 使用自有 API Key / 自定义 Base URL / 本地模型）"
+                .to_owned(),
+        );
+    }
     let transport = HostTransport {
         egress: context.egress.clone(),
     };
@@ -269,8 +275,15 @@ struct License {
     warnings: Vec<String>,
 }
 
-/// Node `syncNibiLicense`：会员状态同步失败只记一条警告，不让登录失败。
+/// 可选自托管服务端会员状态同步：未配置 `api_base_url` 时静默跳过，不发送请求。
 async fn sync_license(context: &AccountContext, access_token: &str) -> License {
+    if context.api_base_url.trim().is_empty() {
+        return License {
+            membership: None,
+            license_expires_at: None,
+            warnings: Vec::new(),
+        };
+    }
     let mut warnings = Vec::new();
     let device_id = match context.store.ensure_device_id().await {
         Ok(id) => id,
@@ -423,10 +436,15 @@ fn form_encode(fields: &[(&str, String)]) -> String {
     serializer.finish()
 }
 
-/// 服务地址（`NIBI_AUTH_ORIGIN` 覆盖账号中心；API 根沿用 CLI 的 `NIBI_ENDPOINT_ORIGIN` 规则）。
+/// 服务地址（可选自托管 `NIBI_AUTH_ORIGIN` / `NIBI_ENDPOINT_ORIGIN`；未配置时返回空串）。
 pub(crate) fn origins(env: &impl Fn(&str) -> Option<String>) -> Result<(String, String), String> {
     let auth = device_flow::auth_origin_from_env(env);
-    let api = format!("{}/api/v1", crate::origins::nibi_origin(env)?);
+    let nibi = crate::origins::nibi_origin(env)?;
+    let api = if nibi.is_empty() {
+        String::new()
+    } else {
+        format!("{nibi}/api/v1")
+    };
     Ok((auth, api))
 }
 

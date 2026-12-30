@@ -1,7 +1,11 @@
 //! 工作区 Git 面板后端：直接调用本机 `git` CLI（不经过内核协议）。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use gpui_kit::component::diff::{DiffFile, DiffMode, DiffParseOptions};
 
 const MAX_DIFF_BYTES: usize = 256 * 1024;
 const MAX_DIFF_CHARS: usize = 64 * 1024;
@@ -41,10 +45,12 @@ impl GitChange {
         }
     }
 
+    #[allow(dead_code)]
     pub fn can_stage(&self) -> bool {
         self.unstaged || self.untracked || self.conflict
     }
 
+    #[allow(dead_code)]
     pub fn can_unstage(&self) -> bool {
         self.staged
     }
@@ -931,6 +937,396 @@ pub fn workspace_relative_path(repo_root: &Path, scope: &str, repo_relative: &st
         })
 }
 
+// ── Git Diff 规范化、RefCell 面板折叠/视图模式状态与视觉快照夹具 ──
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitSectionKind {
+    Staged,
+    Unstaged,
+    Comparison,
+    Checkpoints,
+    Log,
+}
+
+struct GitWorkspaceUiState {
+    diff_mode: DiffMode,
+    staged_collapsed: bool,
+    unstaged_collapsed: bool,
+    comparison_collapsed: bool,
+    checkpoints_collapsed: bool,
+    log_collapsed: bool,
+}
+
+impl Default for GitWorkspaceUiState {
+    fn default() -> Self {
+        Self {
+            diff_mode: DiffMode::Unified,
+            staged_collapsed: false,
+            unstaged_collapsed: false,
+            comparison_collapsed: false,
+            checkpoints_collapsed: true,
+            log_collapsed: true,
+        }
+    }
+}
+
+thread_local! {
+    static GIT_PANEL_UI_STATE: RefCell<HashMap<PathBuf, GitWorkspaceUiState>> =
+        RefCell::new(HashMap::new());
+}
+
+pub fn git_diff_mode(workspace: &Path) -> DiffMode {
+    let key = workspace.to_path_buf();
+    GIT_PANEL_UI_STATE.with(|map| {
+        map.borrow()
+            .get(&key)
+            .map(|state| state.diff_mode)
+            .unwrap_or(DiffMode::Unified)
+    })
+}
+
+pub fn set_git_diff_mode(workspace: &Path, mode: DiffMode) {
+    let key = workspace.to_path_buf();
+    GIT_PANEL_UI_STATE.with(|map| {
+        let mut map = map.borrow_mut();
+        map.entry(key).or_default().diff_mode = mode;
+    });
+}
+
+#[allow(dead_code)]
+pub fn toggle_git_diff_mode(workspace: &Path) -> DiffMode {
+    let next = match git_diff_mode(workspace) {
+        DiffMode::Unified => DiffMode::Split,
+        _ => DiffMode::Unified,
+    };
+    set_git_diff_mode(workspace, next);
+    next
+}
+
+pub fn is_git_section_collapsed(workspace: &Path, section: GitSectionKind) -> bool {
+    let key = workspace.to_path_buf();
+    GIT_PANEL_UI_STATE.with(|map| {
+        let map = map.borrow();
+        let state = map.get(&key);
+        match (state, section) {
+            (Some(s), GitSectionKind::Staged) => s.staged_collapsed,
+            (Some(s), GitSectionKind::Unstaged) => s.unstaged_collapsed,
+            (Some(s), GitSectionKind::Comparison) => s.comparison_collapsed,
+            (Some(s), GitSectionKind::Checkpoints) => s.checkpoints_collapsed,
+            (Some(s), GitSectionKind::Log) => s.log_collapsed,
+            (None, GitSectionKind::Checkpoints | GitSectionKind::Log) => true,
+            (None, _) => false,
+        }
+    })
+}
+
+pub fn toggle_git_section_collapsed(workspace: &Path, section: GitSectionKind) -> bool {
+    let key = workspace.to_path_buf();
+    GIT_PANEL_UI_STATE.with(|map| {
+        let mut map = map.borrow_mut();
+        let state = map.entry(key).or_default();
+        let slot = match section {
+            GitSectionKind::Staged => &mut state.staged_collapsed,
+            GitSectionKind::Unstaged => &mut state.unstaged_collapsed,
+            GitSectionKind::Comparison => &mut state.comparison_collapsed,
+            GitSectionKind::Checkpoints => &mut state.checkpoints_collapsed,
+            GitSectionKind::Log => &mut state.log_collapsed,
+        };
+        *slot = !*slot;
+        *slot
+    })
+}
+
+#[allow(dead_code)]
+pub fn clear_git_ui_state(workspace: &Path) {
+    let key = workspace.to_path_buf();
+    GIT_PANEL_UI_STATE.with(|map| {
+        map.borrow_mut().remove(&key);
+    });
+}
+
+fn strip_truncation_marker(raw: &str) -> String {
+    let mut lines: Vec<&str> = raw.lines().collect();
+    while lines
+        .last()
+        .is_some_and(|line| line.trim_start().starts_with('…'))
+    {
+        lines.pop();
+    }
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+fn synthesize_unified_diff(path: &str, body_lines: &[&str]) -> Option<String> {
+    let clean_path = normalize_git_relative_path(path);
+    let safe_path = if clean_path.is_empty() {
+        "file.txt"
+    } else {
+        clean_path.as_str()
+    };
+    let mut old_count = 0usize;
+    let mut new_count = 0usize;
+    let mut body = String::new();
+    for line in body_lines {
+        if line.starts_with('+') {
+            new_count += 1;
+            body.push_str(line);
+            body.push('\n');
+        } else if line.starts_with('-') {
+            old_count += 1;
+            body.push_str(line);
+            body.push('\n');
+        } else if line.starts_with(' ') {
+            old_count += 1;
+            new_count += 1;
+            body.push_str(line);
+            body.push('\n');
+        } else if line.starts_with("\\ No newline") {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    if old_count == 0 && new_count == 0 {
+        return None;
+    }
+    if old_count == 0 {
+        Some(format!(
+            "diff --git a/{safe_path} b/{safe_path}\nnew file mode 100644\n--- /dev/null\n+++ b/{safe_path}\n@@ -0,0 +1,{new_count} @@\n{body}"
+        ))
+    } else if new_count == 0 {
+        Some(format!(
+            "diff --git a/{safe_path} b/{safe_path}\ndeleted file mode 100644\n--- a/{safe_path}\n+++ /dev/null\n@@ -1,{old_count} +0,0 @@\n{body}"
+        ))
+    } else {
+        Some(format!(
+            "diff --git a/{safe_path} b/{safe_path}\n--- a/{safe_path}\n+++ b/{safe_path}\n@@ -1,{old_count} +1,{new_count} @@\n{body}"
+        ))
+    }
+}
+
+/// 将标准 `git diff`、仅含 hunk 的补丁或未跟踪文件的 `+` 行文本解析为 `gpui_kit::component::diff::DiffFile` 列表。
+pub fn parse_diff_files(path: &str, raw_diff: &str) -> Option<Vec<DiffFile>> {
+    let cleaned = strip_truncation_marker(raw_diff);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed.starts_with('（') {
+        return None;
+    }
+    let options = DiffParseOptions::new().truncated_hunks(true);
+    if let Ok(files) = DiffFile::parse_with(&cleaned, options)
+        && !files.is_empty()
+    {
+        return Some(files);
+    }
+    let lines: Vec<&str> = cleaned.lines().collect();
+    if lines.iter().any(|line| line.starts_with("@@ ")) {
+        let clean_path = normalize_git_relative_path(path);
+        let safe_path = if clean_path.is_empty() {
+            "file.txt"
+        } else {
+            clean_path.as_str()
+        };
+        let wrapped = format!("--- a/{safe_path}\n+++ b/{safe_path}\n{cleaned}");
+        if let Ok(files) = DiffFile::parse_with(&wrapped, options)
+            && !files.is_empty()
+        {
+            return Some(files);
+        }
+    }
+    let synthesized = synthesize_unified_diff(path, &lines)?;
+    DiffFile::parse_with(&synthesized, options)
+        .ok()
+        .filter(|files| !files.is_empty())
+}
+
+pub fn diff_estimated_lines(files: &[DiffFile]) -> usize {
+    files
+        .iter()
+        .map(|file| file.source_lines().count().max(4) + 2)
+        .sum::<usize>()
+        .max(4)
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct GitDemoFixture {
+    pub status: GitStatus,
+    pub branches: Vec<GitBranch>,
+    pub selected_path: Option<String>,
+    pub selected_staged: bool,
+    pub diff_text: Option<String>,
+    pub log: Vec<GitCommit>,
+    pub comparison: Option<GitComparison>,
+}
+
+/// 构造纯数据 Git 面板与差异视图演示夹具（供视觉快照使用，不依赖本机 Git 进程）。
+#[allow(dead_code)]
+pub fn demo_git_fixture() -> GitDemoFixture {
+    let status = GitStatus {
+        branch: Some("feat/folio-desk-gpui".to_owned()),
+        detached: false,
+        upstream: Some("origin/feat/folio-desk-gpui".to_owned()),
+        ahead: 2,
+        behind: 0,
+        changes: vec![
+            GitChange {
+                path: "apps/nibi-desktop-gpui/src/app/render/inspector.rs".to_owned(),
+                orig_path: None,
+                index_status: 'M',
+                worktree_status: ' ',
+                staged: true,
+                unstaged: false,
+                untracked: false,
+                conflict: false,
+            },
+            GitChange {
+                path: "apps/nibi-desktop-gpui/src/files.rs".to_owned(),
+                orig_path: None,
+                index_status: 'A',
+                worktree_status: ' ',
+                staged: true,
+                unstaged: false,
+                untracked: false,
+                conflict: false,
+            },
+            GitChange {
+                path: "apps/nibi-desktop-gpui/src/app/render/composer.rs".to_owned(),
+                orig_path: None,
+                index_status: ' ',
+                worktree_status: 'M',
+                staged: false,
+                unstaged: true,
+                untracked: false,
+                conflict: false,
+            },
+            GitChange {
+                path: "apps/nibi-desktop-gpui/src/app/render/sidebar.rs".to_owned(),
+                orig_path: None,
+                index_status: ' ',
+                worktree_status: 'M',
+                staged: false,
+                unstaged: true,
+                untracked: false,
+                conflict: false,
+            },
+            GitChange {
+                path: "apps/nibi-desktop-gpui/src/visual_snapshot.rs".to_owned(),
+                orig_path: None,
+                index_status: '?',
+                worktree_status: '?',
+                staged: false,
+                unstaged: false,
+                untracked: true,
+                conflict: false,
+            },
+        ],
+    };
+    let branches = vec![
+        GitBranch {
+            name: "feat/folio-desk-gpui".to_owned(),
+            current: true,
+        },
+        GitBranch {
+            name: "dev".to_owned(),
+            current: false,
+        },
+        GitBranch {
+            name: "main".to_owned(),
+            current: false,
+        },
+    ];
+    let diff_text = concat!(
+        "diff --git a/apps/nibi-desktop-gpui/src/app/render/inspector.rs b/apps/nibi-desktop-gpui/src/app/render/inspector.rs\n",
+        "index 9b34a21..f02c8e4 100644\n",
+        "--- a/apps/nibi-desktop-gpui/src/app/render/inspector.rs\n",
+        "+++ b/apps/nibi-desktop-gpui/src/app/render/inspector.rs\n",
+        "@@ -42,10 +42,15 @@ impl NibiDesktopApp {\n",
+        "     pub(super) fn render_git_diff_surface(\n",
+        "         &self,\n",
+        "         palette: theme::Palette,\n",
+        "-        diff_text: &str,\n",
+        "+        path: &str,\n",
+        "+        diff_text: &str,\n",
+        "+        mode: DiffMode,\n",
+        "+        window: &mut Window,\n",
+        "+        cx: &mut Context<Self>,\n",
+        "     ) -> AnyElement {\n",
+        "-        div().text_color(rgb(palette.ink)).child(diff_text.to_owned()).into_any_element()\n",
+        "+        let Some(files) = git::parse_diff_files(path, diff_text) else {\n",
+        "+            return empty_diff_notice(palette, diff_text);\n",
+        "+        };\n",
+        "+        Diff::new(&state)\n",
+        "+            .line_number(true)\n",
+        "+            .syntax_highlight(true)\n",
+        "+            .into_any_element()\n",
+        "     }\n",
+        " }\n",
+    )
+    .to_owned();
+    let log = vec![
+        GitCommit {
+            hash: "f02c8e49b12a7d01".to_owned(),
+            parents: vec!["9b34a218c30f4e12".to_owned()],
+            refs: vec![
+                GitCommitRef {
+                    name: "HEAD".to_owned(),
+                    kind: GitRefKind::Head,
+                },
+                GitCommitRef {
+                    name: "feat/folio-desk-gpui".to_owned(),
+                    kind: GitRefKind::Branch,
+                },
+            ],
+            subject: "feat(gpui): add tree-sitter file tree and unified diff inspector".to_owned(),
+            author_name: Some("NIBI Studio".to_owned()),
+            authored_at_ms: Some(1_767_050_000_000),
+        },
+        GitCommit {
+            hash: "9b34a218c30f4e12".to_owned(),
+            parents: vec!["4a81d002ef71bc90".to_owned()],
+            refs: vec![GitCommitRef {
+                name: "origin/feat/folio-desk-gpui".to_owned(),
+                kind: GitRefKind::Remote,
+            }],
+            subject: "feat(gpui): refine folio desk sidebar hover actions and composer".to_owned(),
+            author_name: Some("NIBI Studio".to_owned()),
+            authored_at_ms: Some(1_767_042_000_000),
+        },
+    ];
+    let comparison = Some(GitComparison {
+        base_ref: "origin/feat/folio-desk-gpui".to_owned(),
+        head_ref: "feat/folio-desk-gpui".to_owned(),
+        label: "feat/folio-desk-gpui → origin/feat/folio-desk-gpui".to_owned(),
+        files: vec![
+            GitComparisonFile {
+                path: "apps/nibi-desktop-gpui/src/app/render/inspector.rs".to_owned(),
+                original_path: None,
+                kind: "modified".to_owned(),
+                added: 148,
+                removed: 62,
+            },
+            GitComparisonFile {
+                path: "apps/nibi-desktop-gpui/src/files.rs".to_owned(),
+                original_path: None,
+                kind: "added".to_owned(),
+                added: 214,
+                removed: 0,
+            },
+        ],
+    });
+    GitDemoFixture {
+        status,
+        branches,
+        selected_path: Some("apps/nibi-desktop-gpui/src/app/render/inspector.rs".to_owned()),
+        selected_staged: true,
+        diff_text: Some(diff_text),
+        log,
+        comparison,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1222,5 +1618,45 @@ mod tests {
         let names: Vec<&str> = commit.refs.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["HEAD", "main", "v1", "origin/main"]);
         assert_eq!(parse_commit_graph_records("   ").len(), 0);
+    }
+
+    #[test]
+    fn parses_standard_untracked_and_demo_diffs() {
+        let fixture = super::demo_git_fixture();
+        let diff = fixture.diff_text.as_deref().expect("demo diff");
+        let path = fixture.selected_path.as_deref().expect("demo path");
+        let files = super::parse_diff_files(path, diff).expect("parse demo diff");
+        assert_eq!(files.len(), 1);
+        assert!(files[0].additions() > 0);
+        assert!(files[0].deletions() > 0);
+
+        let untracked = super::parse_diff_files("notes/new.rs", "+fn hi() {}\n+let x = 1;\n")
+            .expect("parse untracked");
+        assert_eq!(untracked.len(), 1);
+        assert_eq!(untracked[0].additions(), 2);
+
+        let truncated = format!("{diff}\n… 差异过大，已截断");
+        assert!(super::parse_diff_files(path, &truncated).is_some());
+        assert!(super::parse_diff_files(path, "（二进制文件，无文本差异预览）").is_none());
+
+        let ws = temp_dir("git-ui-state");
+        assert_eq!(
+            super::git_diff_mode(&ws),
+            gpui_kit::component::diff::DiffMode::Unified
+        );
+        assert_eq!(
+            super::toggle_git_diff_mode(&ws),
+            gpui_kit::component::diff::DiffMode::Split
+        );
+        assert!(!super::is_git_section_collapsed(
+            &ws,
+            super::GitSectionKind::Staged
+        ));
+        assert!(super::toggle_git_section_collapsed(
+            &ws,
+            super::GitSectionKind::Staged
+        ));
+        super::clear_git_ui_state(&ws);
+        let _ = fs::remove_dir_all(&ws);
     }
 }

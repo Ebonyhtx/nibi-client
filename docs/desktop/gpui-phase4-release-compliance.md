@@ -1,6 +1,6 @@
 # GPUI Phase 4 发布合规与产物门禁（W4-01 / W4-02 / W4-03 / W4-04 / W4-05）
 
-> 状态：全部工具链、零 FUSE 纯 Rust `.AppImage`、零 `curl` / 零 Node 暂存门禁、纯 Rust 多架构 Source Server 打包器与云端 CI 安装包 E2E 已 100% 迁移至零依赖纯 Rust CLI [`tools/nibi-xtask`](../../tools/nibi-xtask/Cargo.toml)（2026-12-30）；真机交互式窗口点验与生产更新 CDN 在线联调、付费 Windows Authenticode 证书购置与 macOS 公证（`W4-04` 证书侧）及线上灰度放量（`W4-06`）待后续运营推进。
+> 状态：全部工具链、零 FUSE 纯 Rust `.AppImage`、零 `curl` / 零 Node 暂存门禁、纯 Rust 多架构 Source Server 打包器与云端 CI 安装包 E2E 已 100% 迁移至零依赖纯 Rust CLI [`tools/nibi-xtask`](../../tools/nibi-xtask/Cargo.toml)（2026-12-30）；作为独立开源项目，**商业 Windows Authenticode 证书采购计划（原 `W4-04` 证书侧）与 macOS CI/公证已正式取消**，所有公开安装包通过 GitHub Releases + `SHA256SUMS.txt` + CycloneDX SBOM 透明分发。
 > 分支：`feat/gpui-desktop`
 > 关联文档：
 >
@@ -18,7 +18,7 @@
 | `W4-01` | Windows NSIS（unsigned beta）、Linux 零 FUSE 纯 Rust `.AppImage` + 零 `curl` `.deb`/`.rpm`/`.pkg.tar.zst`、自包含 GPUI 图标（`assets/icon.{ico,png}`）与多架构纯 Rust `nibi-rs serve` Source Server 归档（`linux-x64` / `linux-arm64`） | `tools/nibi-xtask`（`package-desktop`、`package-server`、`assemble-server-descriptor`）、[`.github/workflows/gpui-desktop-package.yml`](../../.github/workflows/gpui-desktop-package.yml)、[`.github/workflows/desktop-linux-release.yml`](../../.github/workflows/desktop-linux-release.yml)、[`.github/workflows/source-server-release.yml`](../../.github/workflows/source-server-release.yml) | macOS 安装包与 Squirrel.Mac 按既定策略延期 |
 | `W4-02` | 更新清单 `latest.yml`（Linux 同步 `latest-linux.yml`）、纯 Rust `reqwest`/`rustls` 流式下载、SHA-512/SHA-256 校验、强更 LKG 与安装交接 | `apps/nibi-desktop-gpui/src/{updater,force_update,update_install}.rs` | 真实生产更新 CDN 在线联调待执行 |
 | `W4-03` | 云端 CI 自动化安装包 E2E（Windows NSIS 静默安装/尊重已删桌面快捷方式的覆盖升级/同步 `_?=` 卸载保留用户文件与 `~/.nibi/v2`；Linux `.AppImage --appimage-version`/`--appimage-extract` 验证 + `.deb`/`.rpm`/`.pkg.tar.zst` 零 `curl` 与零 Node 静态检查 + `dpkg -i`/升级/`dpkg -r`） | `tools/nibi-xtask`（`verify-installer-e2e`） | 真机交互式安装向导与生产更新源重启安装联调待实机完成 |
-| `W4-04` | Windows 两段式 Authenticode 签名与可选验签钩子（预签主程序与内核，后签 NSIS 安装包） | `tools/nibi-xtask/src/package_desktop.rs`（`NIBI_WINDOWS_SIGN_SCRIPT` / `NIBI_WINDOWS_SIGN_VERIFY_SCRIPT`） | 预收入阶段不购买代码签名证书，默认 unsigned beta；证书仅放本机/CI Secret |
+| `W4-04` | Windows 两段式 Authenticode 签名与可选验签钩子（预签主程序与内核，后签 NSIS 安装包） | `tools/nibi-xtask/src/package_desktop.rs`（`NIBI_WINDOWS_SIGN_SCRIPT` / `NIBI_WINDOWS_SIGN_VERIFY_SCRIPT`） | **已取消商业证书采购计划**；开源公开版以 `SHA256SUMS.txt` 校验为主，仅保留脚本钩子供自托管方按需接入 |
 | `W4-05` | CycloneDX 1.5 SBOM、统一顶层与随包内核 `LICENSE` / `THIRD-PARTY-NOTICES.txt`、零 Node 暂存门禁（fail-closed 拒绝 `node`/`node.exe`/`*.cjs`）、`--smoke-kernel` 存储握手冒烟、三层 `VERSION`↔`CHANGELOG.md`↔`latest*.yml` 与哈希一致性门禁 | `tools/nibi-xtask`（`verify-compliance`、`generate-notices`、`check-policy`） | 全部零 Node 化与旧壳退役（`W4-07`）已完成 |
 
 ## 2. 纯 Rust 流水线架构与事件顺序
@@ -133,8 +133,8 @@ cargo build --locked --release
 
 CI 接入（零 Node.js、全部 Actions 钉死 40 位 SHA、无 `secrets.*`）：
 
-- [`.github/workflows/client-gates.yml`](../../.github/workflows/client-gates.yml)：PR 与 `main`/`dev` 纯 Rust 四组门禁（`public-repo-policy`、`linux`、`windows`、`macos`）；
-- [`.github/workflows/gpui-desktop.yml`](../../.github/workflows/gpui-desktop.yml)：`policy-and-xtask` + `supply-chain` + 三平台 `fmt/clippy/test/build --locked`；
+- [`.github/workflows/client-gates.yml`](../../.github/workflows/client-gates.yml)：PR 与 `main`/`dev` 纯 Rust 三组门禁（`public-repo-policy`、`linux`、`windows`）；
+- [`.github/workflows/gpui-desktop.yml`](../../.github/workflows/gpui-desktop.yml)：`policy-and-xtask` + `supply-chain` + 双平台（`windows-latest` / `ubuntu-latest`）`fmt/clippy/test/build --locked` 与 Windows 视觉截图套件；
 - [`.github/workflows/gpui-desktop-package.yml`](../../.github/workflows/gpui-desktop-package.yml)：Linux（含零 FUSE `.AppImage` + `deb`/`rpm`/`pacman` + `--dpkg-e2e`）与 Windows（NSIS + W4-03），执行 `package-desktop`、`verify-compliance --smoke-kernel`、`real_kernel_e2e`（8 QA 域含 `qa8` 纯 Rust MCP 桥、`NIBI_REQUIRE_REAL_KERNEL=1`）、`package-server --smoke` 与 `verify-installer-e2e`；
 - [`.github/workflows/desktop-linux-release.yml`](../../.github/workflows/desktop-linux-release.yml)：按需产出并验证 Linux 零 FUSE `.AppImage`；
 - [`.github/workflows/source-server-release.yml`](../../.github/workflows/source-server-release.yml)：原生构建 `linux-x64` + `linux-arm64` 纯 Rust `nibi-server-*.tar.gz` 并组装校验 `source-server-release.json`。

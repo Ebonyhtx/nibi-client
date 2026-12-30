@@ -178,7 +178,102 @@ impl NibiDesktopApp {
             cx,
         );
         set_textarea_text(&self.feedback_center.comment_input, "", handle, cx);
-        self.start_feedback_login_poll(cx);
+        if crate::feedback::has_custom_feedback_endpoint() {
+            self.start_feedback_login_poll(cx);
+        } else {
+            self.feedback_center.login_state = FeedbackLoginState::LoggedOut;
+        }
+        cx.notify();
+    }
+
+    /// 开源默认本地闭环：一键打包脱敏后的本地诊断日志压缩包（不发任何网络请求）。
+    pub(in crate::app) fn export_local_feedback_bundle(&mut self, cx: &mut Context<Self>) {
+        if self.feedback_center.exporting_local_bundle {
+            return;
+        }
+        let Some(paths) = ShellPaths::resolve() else {
+            self.feedback_center.error =
+                Some("无法解析用户目录（HOME/USERPROFILE 未设置）。".to_owned());
+            cx.notify();
+            return;
+        };
+        let config_dir = paths.config_dir().to_path_buf();
+        let cli_root = paths.cli_root();
+        let storage_root = paths.storage_root().to_path_buf();
+        let output_root = crate::feedback::feedback_root_dir(&config_dir).join("exports");
+        let now_ms = now_millis();
+        self.feedback_center.exporting_local_bundle = true;
+        self.feedback_center.error = None;
+        self.feedback_center.notice = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::feedback_archive::prepare_feedback_log_archive(
+                        &config_dir,
+                        &cli_root,
+                        &storage_root,
+                        &output_root,
+                        true,
+                        now_ms,
+                        None,
+                    )
+                })
+                .await;
+            let Some(entity) = this.upgrade() else {
+                return;
+            };
+            entity.update(cx, |app, cx| {
+                app.feedback_center.exporting_local_bundle = false;
+                match result {
+                    Ok(prepared) => {
+                        let path_text = prepared.path.display().to_string();
+                        cx.write_to_clipboard(ClipboardItem::new_string(path_text.clone()));
+                        app.feedback_center.exported_bundle_path = Some(path_text);
+                        app.feedback_center.error = None;
+                        app.feedback_center.notice =
+                            Some("已导出本地脱敏诊断包，并复制文件路径。".to_owned());
+                    }
+                    Err(error) => {
+                        app.feedback_center.error = Some(format!("导出诊断包失败：{error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 打开公开 GitHub Issues 报告页（仅附带版本号与系统架构模板）。
+    pub(in crate::app) fn open_github_issue_reporter(&mut self, cx: &mut Context<Self>) {
+        let url = crate::feedback::build_github_issue_url(
+            crate::about::product_version(),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        );
+        match account::open_url(&url) {
+            Ok(()) => {
+                self.feedback_center.error = None;
+                self.feedback_center.notice = Some("已在浏览器打开 GitHub Issues。".to_owned());
+            }
+            Err(error) => {
+                self.feedback_center.error = Some(error);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn reveal_exported_feedback_bundle(
+        &mut self,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = crate::platform::reveal_in_file_manager(std::path::Path::new(&path)) {
+            self.feedback_center.error = Some(format!("打开诊断包目录失败：{error}"));
+        } else {
+            self.feedback_center.error = None;
+        }
         cx.notify();
     }
 

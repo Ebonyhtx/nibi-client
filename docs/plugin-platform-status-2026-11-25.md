@@ -67,7 +67,7 @@
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 官方市场唯一 id（内置 + CDN 共用 `nibi-official`） | done | `contracts/src/plugins/index.ts:31`（`NIBI_OFFICIAL_PLUGIN_MARKETPLACE = "nibi-official"`）；`adapters/src/plugins/index.ts:573-586`（内置与缓存都写同一 id）；`official-marketplace.ts:44` / `:81` |
-| 官方目录源 URL | done | `official-marketplace.ts`（`NIBI_OFFICIAL_PLUGIN_MARKETPLACE` 常量拼装）；撤销名单 `plugin-revocations.ts:33`（`https://dl.nibistudio.cn/plugins/plugin-revocations.json`，与市场清单同目录） |
+| 官方目录源 URL | done | 默认公开 GitHub 仓库 `https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json`（含 jsDelivr 回退与自定义源）；撤销名单位于同一目录源或用户配置源 |
 | 市场卡片零来源标签 | done | `PluginStorePage.tsx:893-937`：来源行 `settings.plugins.detail.source`（`:902-905`）位于 `PluginStoreAdvancedSection` 内（`PluginStoreDetailView.tsx:636-648`，「更多详情」折叠区）；卡片 `PluginStoreCard.tsx` 无来源标签 |
 | 来源只在详情页「高级信息」 | done | 同上；文案映射 `pluginStoreListing.ts:33-60`（`resolvePluginOriginLabelId`） |
 | 已安装列表来源标签收敛 | partial | `InstalledPluginManagement.tsx:159` / `:196` 仍渲染 `sourceLabel`（`pluginSourceLabel.ts` 只分「内置」/「从 X 安装」两类行为性标签）。属于计划 §10.8 允许的两类，但仍在列表行而非折叠区 |
@@ -397,7 +397,7 @@ commit `b9fe0aba`；第二轮 run `45568243858`），Linux 容器 `ci` 预设通
 
 1. **线上官方市场实际条目数**（是否只剩 `math-modeling` 等）：市场内容在服务端/CDN，不在本仓库。
 2. **签名私钥与 kid 轮换操作流程**：仓库内只有公钥表（`nibiContentSignature.ts:39`），私钥托管与轮换审批在仓库外。
-3. **撤销名单的真实线上内容**（`https://dl.nibistudio.cn/plugins/plugin-revocations.json`）：需要网络访问与运营权限。
+3. **撤销名单的真实线上内容**（公开插件目录仓库对应 `plugin-revocations.json`）：需要网络访问核验。
 4. **GitHub Actions run 45331930481 的原始日志**：本文只引用仓库内已记录的 run id 与结果摘要，
    未直接访问 GitHub 核实。
 5. ~~2026-11-25 各项实现是否已通过完整测试套件~~ **已核实（同日补跑；以本批最终结果为准）**：

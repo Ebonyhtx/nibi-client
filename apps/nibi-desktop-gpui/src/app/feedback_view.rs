@@ -61,6 +61,8 @@ pub(in crate::app) struct FeedbackUi {
     pub supplement_attachments: Vec<SupplementAttachmentDraft>,
     pub supplement_busy: bool,
     pub supplement_error: Option<String>,
+    pub exporting_local_bundle: bool,
+    pub exported_bundle_path: Option<String>,
 }
 
 impl FeedbackUi {
@@ -113,6 +115,8 @@ impl FeedbackUi {
             supplement_attachments: Vec::new(),
             supplement_busy: false,
             supplement_error: None,
+            exporting_local_bundle: false,
+            exported_bundle_path: None,
         }
     }
 }
@@ -1372,20 +1376,161 @@ impl NibiDesktopApp {
         sections
     }
 
+    fn render_local_feedback_card(
+        &self,
+        palette: theme::Palette,
+        zh: bool,
+        show_inline_feedback: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut card = v_flex()
+            .gap_2()
+            .p_4()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.paper))
+            .child(div().font_bold().text_size(ui_px(13.)).child(if zh {
+                "本地脱敏诊断包与 GitHub Issues"
+            } else {
+                "Local redacted diagnostics & GitHub Issues"
+            }))
+            .child(
+                div()
+                    .text_size(ui_px(11.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(if zh {
+                        "开源版 NIBI 默认完全本地闭环，不向任何中心化服务器上传诊断或遥测数据。点击下方按钮一键生成本地脱敏诊断压缩包（已剥离密钥、令牌与私密路径），并前往公开 GitHub 仓库提交 Issue。"
+                    } else {
+                        "Open-source NIBI stays 100% local by default with zero telemetry or cloud feedback uploads. Export a redacted diagnostic zip bundle locally (keys, tokens, and private paths scrubbed) and open a GitHub Issue."
+                    }),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("feedback-export-local-bundle")
+                            .primary()
+                            .compact()
+                            .bg(rgb(palette.primary))
+                            .text_color(rgb(palette.primary_foreground))
+                            .label(if self.feedback_center.exporting_local_bundle {
+                                if zh {
+                                    "正在导出诊断包…"
+                                } else {
+                                    "Exporting diagnostics…"
+                                }
+                            } else if zh {
+                                "导出本地脱敏诊断包"
+                            } else {
+                                "Export redacted diagnostics"
+                            })
+                            .disabled(self.feedback_center.exporting_local_bundle)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.export_local_feedback_bundle(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("feedback-open-github-issues")
+                            .secondary()
+                            .compact()
+                            .label(if zh {
+                                "打开 GitHub Issues"
+                            } else {
+                                "Open GitHub Issues"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_github_issue_reporter(cx);
+                            })),
+                    ),
+            );
+        if let Some(path) = self.feedback_center.exported_bundle_path.clone() {
+            let path_for_copy = path.clone();
+            let path_for_reveal = path.clone();
+            card = card
+                .child(
+                    div()
+                        .font_family("monospace")
+                        .text_size(ui_px(10.))
+                        .text_color(rgb(palette.ink))
+                        .child(path),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("feedback-copy-bundle-path")
+                                .ghost()
+                                .compact()
+                                .label(if zh { "复制路径" } else { "Copy path" })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        path_for_copy.clone(),
+                                    ));
+                                    this.feedback_center.notice = Some(if zh {
+                                        "已复制诊断包路径。".to_owned()
+                                    } else {
+                                        "Diagnostic bundle path copied.".to_owned()
+                                    });
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("feedback-reveal-bundle")
+                                .ghost()
+                                .compact()
+                                .label(if zh {
+                                    "打开所在目录"
+                                } else {
+                                    "Reveal in folder"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.reveal_exported_feedback_bundle(
+                                        path_for_reveal.clone(),
+                                        cx,
+                                    );
+                                })),
+                        ),
+                );
+        }
+        if show_inline_feedback {
+            if let Some(error) = self.feedback_center.error.as_ref() {
+                card = card.child(
+                    div()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.error))
+                        .child(error.clone()),
+                );
+            }
+            if let Some(notice) = self.feedback_center.notice.as_ref() {
+                card = card.child(
+                    div()
+                        .text_size(ui_px(11.))
+                        .text_color(rgb(palette.success))
+                        .child(notice.clone()),
+                );
+            }
+        }
+        card.into_any_element()
+    }
+
     pub(in crate::app) fn render_feedback_overlay(
         &self,
         palette: theme::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let zh = self.locale == crate::i18n::Locale::ZhCn;
+        let has_custom_endpoint = crate::feedback::has_custom_feedback_endpoint();
         let mut sections: Vec<AnyElement> = Vec::new();
         let header = h_flex()
             .items_center()
             .gap_2()
             .child(div().font_bold().text_size(ui_px(15.)).child(if zh {
-                "反馈中心"
+                "诊断与问题反馈"
             } else {
-                "Feedback"
+                "Diagnostics & Feedback"
             }))
             .child(div().flex_1())
             .child(
@@ -1398,45 +1543,68 @@ impl NibiDesktopApp {
                     })),
             );
         sections.push(header.into_any_element());
-        if self.feedback_center.login_state != FeedbackLoginState::LoggedIn {
-            sections.push(self.feedback_login_gate(palette, zh, cx));
+        sections.push(self.render_local_feedback_card(palette, zh, !has_custom_endpoint, cx));
+        if has_custom_endpoint {
+            sections.push(
+                div()
+                    .my_1()
+                    .h(px(1.))
+                    .w_full()
+                    .bg(rgb(palette.border))
+                    .into_any_element(),
+            );
+            if self.feedback_center.login_state != FeedbackLoginState::LoggedIn {
+                sections.push(self.feedback_login_gate(palette, zh, cx));
+            } else {
+                let mut tabs = h_flex().items_center().gap_2();
+                for (tab, label) in [
+                    (FeedbackTab::Submit, if zh { "提交反馈" } else { "Submit" }),
+                    (
+                        FeedbackTab::Tickets,
+                        if zh { "我的反馈" } else { "My feedback" },
+                    ),
+                ] {
+                    let active = self.feedback_center.tab == tab;
+                    tabs = tabs.child(
+                        Button::new(match tab {
+                            FeedbackTab::Submit => "feedback-tab-submit",
+                            FeedbackTab::Tickets => "feedback-tab-tickets",
+                        })
+                        .ghost()
+                        .compact()
+                        .label(label)
+                        .when(active, |button| {
+                            button
+                                .bg(rgb(palette.primary))
+                                .text_color(rgb(palette.primary_foreground))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.switch_feedback_tab(tab, cx);
+                        })),
+                    );
+                }
+                sections.push(tabs.into_any_element());
+                match self.feedback_center.tab {
+                    FeedbackTab::Submit => {
+                        sections.extend(self.render_feedback_submit_tab(palette, zh, cx));
+                    }
+                    FeedbackTab::Tickets => {
+                        sections.extend(self.render_feedback_tickets_tab(palette, zh, cx));
+                    }
+                }
+            }
         } else {
-            let mut tabs = h_flex().items_center().gap_2();
-            for (tab, label) in [
-                (FeedbackTab::Submit, if zh { "提交反馈" } else { "Submit" }),
-                (
-                    FeedbackTab::Tickets,
-                    if zh { "我的反馈" } else { "My feedback" },
-                ),
-            ] {
-                let active = self.feedback_center.tab == tab;
-                tabs = tabs.child(
-                    Button::new(match tab {
-                        FeedbackTab::Submit => "feedback-tab-submit",
-                        FeedbackTab::Tickets => "feedback-tab-tickets",
+            sections.push(
+                div()
+                    .text_size(ui_px(10.))
+                    .text_color(rgb(palette.ink_subtle))
+                    .child(if zh {
+                        "提示：如需对接团队自建反馈工单后端，可配置环境变量 NIBI_FEEDBACK_API_BASE。"
+                    } else {
+                        "Tip: set NIBI_FEEDBACK_API_BASE if you want to connect a self-hosted feedback ticket backend."
                     })
-                    .ghost()
-                    .compact()
-                    .label(label)
-                    .when(active, |button| {
-                        button
-                            .bg(rgb(palette.primary))
-                            .text_color(rgb(palette.primary_foreground))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.switch_feedback_tab(tab, cx);
-                    })),
-                );
-            }
-            sections.push(tabs.into_any_element());
-            match self.feedback_center.tab {
-                FeedbackTab::Submit => {
-                    sections.extend(self.render_feedback_submit_tab(palette, zh, cx));
-                }
-                FeedbackTab::Tickets => {
-                    sections.extend(self.render_feedback_tickets_tab(palette, zh, cx));
-                }
-            }
+                    .into_any_element(),
+            );
         }
         h_flex()
             .id("feedback-overlay")

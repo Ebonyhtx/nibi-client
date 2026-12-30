@@ -6,7 +6,7 @@
 ; - docs/desktop/windows-update-install-handoff.md
 ; - docs/desktop/gpui-shell-launch.md
 ;
-; 构建参数（由 scripts/gpui-desktop/package.mjs 传入 /D）：
+; 构建参数（由 tools/nibi-xtask package-desktop 传入 /D）：
 ;   NIBI_STAGE_DIR     暂存目录（含 nibi-desktop-gpui.exe、resources\** 与 .nibi-install-manifest）
 ;   NIBI_OUT_FILE      输出安装包路径
 ;   NIBI_VERSION       产品版本号（例如 4.3.0）
@@ -362,7 +362,8 @@ Section "Install"
 
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NIBI_AUMID}" "DisplayName" "${NIBI_PRODUCT_NAME}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NIBI_AUMID}" "DisplayVersion" "${NIBI_VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NIBI_AUMID}" "Publisher" "NIBI"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NIBI_AUMID}" "Publisher" "NIBI Contributors"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NIBI_AUMID}" "URLInfoAbout" "https://github.com/Ebonyhtx/nibi-client"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NIBI_AUMID}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NIBI_AUMID}" "DisplayIcon" "$INSTDIR\${NIBI_EXE_NAME}"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NIBI_AUMID}" "NoModify" 1

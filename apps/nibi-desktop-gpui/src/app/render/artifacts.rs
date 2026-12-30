@@ -1,6 +1,17 @@
 //! 产物面板内容、图表/预设模型可视化、附件预览与实时工作流调试器。
 
 use crate::app::*;
+use crate::i18n::{self, Locale};
+
+#[inline]
+fn tr_art(locale: Locale, key: &'static str) -> &'static str {
+    i18n::t(locale, key)
+}
+
+#[inline]
+fn tr_art_fmt(locale: Locale, key: &'static str, args: &[(&str, &str)]) -> String {
+    i18n::format(locale, key, args)
+}
 
 impl NibiDesktopApp {
     pub(super) fn render_artifact_panel(
@@ -8,23 +19,44 @@ impl NibiDesktopApp {
         palette: theme::Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let artifact_panel: Option<AnyElement> = if self.artifact_panel_open {
+        let locale = self.locale;
+        i18n::set_active_ui_locale(locale);
+        if self.artifact_panel_open {
             let artifacts = self.conversation_state.artifacts();
             let mut rows: Vec<AnyElement> = Vec::new();
             if artifacts.is_empty() {
                 rows.push(
                     div()
-                        .text_size(ui_px(11.))
+                        .text_size(ui_px(12.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("当前会话还没有产物。")
+                        .child(self.tr("artifacts.empty"))
                         .into_any_element(),
                 );
             } else {
                 for artifact in &artifacts {
+                    let icon = match artifact.artifact_type.as_str() {
+                        "chart" => IconName::ChartPie,
+                        "board" | "metrics" => IconName::LayoutDashboard,
+                        "table" => IconName::Frame,
+                        _ => IconName::FileText,
+                    };
                     let mut detail: Vec<AnyElement> = vec![
                         h_flex()
                             .gap_2()
                             .items_center()
+                            .child(
+                                div()
+                                    .size_6()
+                                    .rounded(px(6.))
+                                    .bg(rgb(palette.surface))
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(rgb(palette.primary))
+                                    .child(Icon::new(icon).size(px(13.))),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -32,7 +64,8 @@ impl NibiDesktopApp {
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .text_size(ui_px(12.))
-                                    .font_bold()
+                                    .font_semibold()
+                                    .text_color(rgb(palette.ink))
                                     .child(artifact.name.clone()),
                             )
                             .child(
@@ -46,26 +79,33 @@ impl NibiDesktopApp {
                     if !artifact.reference.is_empty() {
                         detail.push(
                             div()
-                                .text_size(ui_px(10.))
+                                .font_family(theme::font_mono())
+                                .text_size(code_px(10.))
                                 .text_color(rgb(palette.ink_subtle))
                                 .overflow_hidden()
                                 .text_ellipsis()
-                                .child(format!("引用：{}", artifact.reference))
+                                .child(tr_art_fmt(
+                                    locale,
+                                    "artifacts.reference",
+                                    &[("reference", &artifact.reference)],
+                                ))
                                 .into_any_element(),
                         );
                     }
                     rows.push(
                         v_flex()
-                            .gap_1()
-                            .p_2()
+                            .gap_1p5()
+                            .p_2p5()
                             .rounded(px(8.))
                             .border_1()
                             .border_color(rgb(palette.border))
+                            .bg(rgb(palette.paper))
                             .children(detail)
                             .into_any_element(),
                     );
                 }
             }
+            let count_str = artifacts.len().to_string();
             Some(
                 v_flex()
                     .gap_2()
@@ -80,15 +120,23 @@ impl NibiDesktopApp {
                             .gap_2()
                             .child(
                                 div()
-                                    .font_bold()
-                                    .child(format!("产物 · {}", artifacts.len())),
+                                    .font_semibold()
+                                    .text_size(ui_px(13.))
+                                    .text_color(rgb(palette.ink))
+                                    .child(tr_art_fmt(
+                                        locale,
+                                        "artifacts.panel_title",
+                                        &[("count", &count_str)],
+                                    )),
                             )
                             .child(div().flex_1())
                             .child(
                                 Button::new("artifact-close")
                                     .ghost()
                                     .compact()
-                                    .label("收起")
+                                    .icon(IconName::Close)
+                                    .tooltip(self.tr("artifacts.collapse"))
+                                    .accessibility_label(self.tr("artifacts.collapse"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.artifact_panel_open = false;
                                         cx.notify();
@@ -106,8 +154,7 @@ impl NibiDesktopApp {
             )
         } else {
             None
-        };
-        artifact_panel
+        }
     }
 }
 
@@ -160,14 +207,18 @@ fn artifact_preset_heading(
 }
 
 fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str) -> AnyElement {
+    let locale = i18n::active_ui_locale();
     let mut children: Vec<AnyElement> = Vec::new();
     if let Some(heading) = artifact_preset_heading(
         model.title.as_deref(),
         model.description.as_deref(),
-        Some(format!(
-            "{} · {} 轴",
-            model.chart_type.label(),
-            model.scale.label()
+        Some(tr_art_fmt(
+            locale,
+            "artifacts.chart_axis",
+            &[
+                ("chart_type", model.chart_type.label()),
+                ("scale", model.scale.label()),
+            ],
         )),
         palette,
     ) {
@@ -187,7 +238,7 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
                             .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
                             .child(match series.unit.as_deref() {
-                                Some(unit) => format!("{}（{unit}）", series.label),
+                                Some(unit) => format!("{} ({unit})", series.label),
                                 None => series.label.clone(),
                             }),
                     )
@@ -207,7 +258,7 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
             div()
                 .text_size(ui_px(11.))
                 .text_color(rgb(palette.ink_subtle))
-                .child("暂无数据。")
+                .child(tr_art(locale, "artifacts.no_data"))
                 .into_any_element(),
         );
         return v_flex()
@@ -220,16 +271,31 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
             .children(children)
             .into_any_element();
     };
-    let mut summary_parts = vec![format!(
-        "y {} ~ {}（{}）",
-        domain.y_min,
-        domain.y_max,
-        model.scale.label()
+    let y_min_str = domain.y_min.to_string();
+    let y_max_str = domain.y_max.to_string();
+    let mut summary_parts = vec![tr_art_fmt(
+        locale,
+        "artifacts.chart_y_range",
+        &[
+            ("min", &y_min_str),
+            ("max", &y_max_str),
+            ("scale", model.scale.label()),
+        ],
     )];
     if let Some(baseline) = &model.baseline {
-        summary_parts.push(format!("参考线 {} = {}", baseline.label, baseline.value));
+        let value_str = baseline.value.to_string();
+        summary_parts.push(tr_art_fmt(
+            locale,
+            "artifacts.chart_baseline",
+            &[("label", &baseline.label), ("value", &value_str)],
+        ));
     }
-    summary_parts.push(format!("{} 个点", model.points.len()));
+    let points_str = model.points.len().to_string();
+    summary_parts.push(tr_art_fmt(
+        locale,
+        "artifacts.chart_points",
+        &[("count", &points_str)],
+    ));
     children.push(
         div()
             .text_size(ui_px(10.))
@@ -416,9 +482,9 @@ fn render_artifact_chart(model: &ChartModel, palette: &theme::Palette, key: &str
                         "{} · {}",
                         model.x_label,
                         if model.x_numeric {
-                            "数值轴"
+                            tr_art(locale, "artifacts.chart_numeric_axis")
                         } else {
-                            "到达顺序"
+                            tr_art(locale, "artifacts.chart_order_axis")
                         }
                     )),
             )
@@ -447,14 +513,20 @@ pub(super) fn render_artifact_preset_model(
     palette: &theme::Palette,
     key: &str,
 ) -> AnyElement {
+    let locale = i18n::active_ui_locale();
     match model {
         ArtifactPresetModel::Chart(chart) => render_artifact_chart(chart, palette, key),
         ArtifactPresetModel::Table(table) => {
             let mut children: Vec<AnyElement> = Vec::new();
+            let row_count_str = table.rows.len().to_string();
             if let Some(heading) = artifact_preset_heading(
                 table.title.as_deref(),
                 table.description.as_deref(),
-                Some(format!("{} 行", table.rows.len())),
+                Some(tr_art_fmt(
+                    locale,
+                    "artifacts.table_rows",
+                    &[("count", &row_count_str)],
+                )),
                 palette,
             ) {
                 children.push(heading);
@@ -464,7 +536,7 @@ pub(super) fn render_artifact_preset_model(
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("暂无数据。")
+                        .child(tr_art(locale, "artifacts.no_data"))
                         .into_any_element(),
                 );
             } else {
@@ -534,7 +606,11 @@ pub(super) fn render_artifact_preset_model(
                         div()
                             .text_size(ui_px(10.))
                             .text_color(rgb(palette.ink_subtle))
-                            .child(format!("仅显示前 200 行，共 {} 行。", table.rows.len()))
+                            .child(tr_art_fmt(
+                                locale,
+                                "artifacts.table_truncated",
+                                &[("count", &row_count_str)],
+                            ))
                             .into_any_element(),
                     );
                 }
@@ -614,10 +690,15 @@ pub(super) fn render_artifact_preset_model(
         }
         ArtifactPresetModel::Board(board) => {
             let mut children: Vec<AnyElement> = Vec::new();
+            let cards_str = board.card_count.to_string();
             if let Some(heading) = artifact_preset_heading(
                 board.title.as_deref(),
                 board.description.as_deref(),
-                Some(format!("{} 张卡片", board.card_count)),
+                Some(tr_art_fmt(
+                    locale,
+                    "artifacts.board_cards",
+                    &[("count", &cards_str)],
+                )),
                 palette,
             ) {
                 children.push(heading);
@@ -627,7 +708,7 @@ pub(super) fn render_artifact_preset_model(
                     div()
                         .text_size(ui_px(11.))
                         .text_color(rgb(palette.ink_subtle))
-                        .child("暂无数据。")
+                        .child(tr_art(locale, "artifacts.no_data"))
                         .into_any_element(),
                 );
             } else {
@@ -701,7 +782,7 @@ pub(super) fn render_artifact_preset_model(
                                     .items_baseline()
                                     .child(div().text_size(ui_px(11.)).font_bold().child(
                                         if column.other {
-                                            "其他".to_owned()
+                                            tr_art(locale, "artifacts.board_other").to_owned()
                                         } else {
                                             column.id.clone()
                                         },
@@ -744,6 +825,7 @@ pub(super) fn render_attachment_preview_body(
     max_height: f32,
     palette: &crate::theme::Palette,
 ) -> Option<AnyElement> {
+    let locale = i18n::active_ui_locale();
     match preview {
         AttachmentPreview::Image { image, .. } => Some(
             img(image.clone())
@@ -762,7 +844,12 @@ pub(super) fn render_attachment_preview_body(
                 .border_color(rgb(palette.border))
                 .bg(rgb(palette.paper))
                 .p_2()
-                .child(div().text_size(ui_px(11.)).child(text.clone()))
+                .child(
+                    div()
+                        .font_family(theme::font_mono())
+                        .text_size(code_px(11.))
+                        .child(text.clone()),
+                )
                 .into_any_element(),
         ),
         AttachmentPreview::Document {
@@ -772,16 +859,24 @@ pub(super) fn render_attachment_preview_body(
             truncated,
             total_bytes,
         } => {
-            let mut caption = format!("{kind} 基础预览");
+            let mut caption = tr_art_fmt(locale, "artifacts.preview_doc_base", &[("kind", kind)]);
             if let Some(pages) = page_count {
-                caption.push_str(&format!(" · {pages} 页"));
+                let pages_str = pages.to_string();
+                caption.push_str(" · ");
+                caption.push_str(&tr_art_fmt(
+                    locale,
+                    "artifacts.preview_doc_pages",
+                    &[("pages", &pages_str)],
+                ));
             }
             caption.push_str(&format!(
-                " · {} · 文本抽取（样式与图片未渲染）",
-                crate::model::format_attachment_bytes(*total_bytes)
+                " · {} · {}",
+                crate::model::format_attachment_bytes(*total_bytes),
+                tr_art(locale, "artifacts.preview_doc_extract"),
             ));
             if *truncated {
-                caption.push_str(" · 已截断");
+                caption.push_str(" · ");
+                caption.push_str(tr_art(locale, "artifacts.preview_truncated"));
             }
             Some(
                 v_flex()
@@ -812,40 +907,48 @@ pub(super) fn render_attachment_preview_body(
             kind,
             mime,
             total_bytes,
-        } => Some(
-            v_flex()
-                .gap_1()
-                .p_2()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.paper))
-                .child(div().text_size(ui_px(12.)).font_bold().child(format!(
-                    "{kind}媒体 · {mime} · {}",
-                    crate::model::format_attachment_bytes(*total_bytes)
-                )))
-                .child(
-                    div()
-                        .text_size(ui_px(11.))
-                        .text_color(rgb(palette.ink_subtle))
-                        .child("当前原生壳不内嵌播放音视频；可使用「系统打开」交给本地应用。"),
-                )
-                .into_any_element(),
-        ),
+        } => {
+            let size_str = crate::model::format_attachment_bytes(*total_bytes);
+            Some(
+                v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
+                    .child(div().text_size(ui_px(12.)).font_bold().child(tr_art_fmt(
+                        locale,
+                        "artifacts.preview_media_heading",
+                        &[("kind", kind), ("mime", mime), ("size", &size_str)],
+                    )))
+                    .child(
+                        div()
+                            .text_size(ui_px(11.))
+                            .text_color(rgb(palette.ink_subtle))
+                            .child(tr_art(locale, "artifacts.preview_media_hint")),
+                    )
+                    .into_any_element(),
+            )
+        }
         AttachmentPreview::Unsupported { .. } => None,
     }
 }
 
 pub(super) fn format_relative_age(timestamp_ms: u64, now_ms: u64) -> String {
+    let locale = i18n::active_ui_locale();
     let elapsed_seconds = now_ms.saturating_sub(timestamp_ms) / 1000;
     if elapsed_seconds < 60 {
-        "刚刚".to_owned()
+        tr_art(locale, "artifacts.age.just_now").to_owned()
     } else if elapsed_seconds < 3600 {
-        format!("{} 分钟前", elapsed_seconds / 60)
+        let count = (elapsed_seconds / 60).to_string();
+        tr_art_fmt(locale, "artifacts.age.minutes", &[("count", &count)])
     } else if elapsed_seconds < 86_400 {
-        format!("{} 小时前", elapsed_seconds / 3600)
+        let count = (elapsed_seconds / 3600).to_string();
+        tr_art_fmt(locale, "artifacts.age.hours", &[("count", &count)])
     } else {
-        format!("{} 天前", elapsed_seconds / 86_400)
+        let count = (elapsed_seconds / 86_400).to_string();
+        tr_art_fmt(locale, "artifacts.age.days", &[("count", &count)])
     }
 }
 
@@ -853,38 +956,65 @@ pub(super) fn render_workflow_debugger_panel(
     debug: &crate::workflows::WorkflowLiveDebugger,
     palette: theme::Palette,
 ) -> AnyElement {
+    let locale = i18n::active_ui_locale();
     let mut lines: Vec<AnyElement> = Vec::new();
-    let mut summary = format!(
-        "状态：{}{} · 已用 {} tokens · {} 步",
-        debug.status_label(),
-        debug
-            .stop_reason
-            .as_deref()
-            .map(|reason| format!(
-                "（{}）",
+    let reason = debug
+        .stop_reason
+        .as_deref()
+        .map(|reason| {
+            format!(
+                " ({})",
                 crate::workflows::workflow_stop_reason_label(reason)
-            ))
-            .unwrap_or_default(),
-        debug.spent_tokens,
-        debug.nodes_used
+            )
+        })
+        .unwrap_or_default();
+    let tokens_str = debug.spent_tokens.to_string();
+    let steps_str = debug.nodes_used.to_string();
+    let mut summary = tr_art_fmt(
+        locale,
+        "artifacts.debug.summary",
+        &[
+            ("status", debug.status_label()),
+            ("reason", &reason),
+            ("tokens", &tokens_str),
+            ("steps", &steps_str),
+        ],
     );
     if let Some(limit) = debug.concurrency_limit {
-        summary.push_str(&format!(" · 并发上限 {limit}"));
+        let limit_str = limit.to_string();
+        summary.push_str(" · ");
+        summary.push_str(&tr_art_fmt(
+            locale,
+            "artifacts.debug.concurrency_limit",
+            &[("limit", &limit_str)],
+        ));
     }
     if let Some(ceiling) = debug.concurrency_ceiling {
-        summary.push_str(&format!(" · 默认并发 {ceiling}"));
+        let ceiling_str = ceiling.to_string();
+        summary.push_str(" · ");
+        summary.push_str(&tr_art_fmt(
+            locale,
+            "artifacts.debug.concurrency_default",
+            &[("ceiling", &ceiling_str)],
+        ));
     }
     if let Some(model) = &debug.subagent_model {
-        summary.push_str(&format!(" · 子代理模型 {model}"));
+        summary.push_str(" · ");
+        summary.push_str(&tr_art_fmt(
+            locale,
+            "artifacts.debug.subagent_model",
+            &[("model", model)],
+        ));
     }
     if debug.resumable {
-        summary.push_str(" · 可恢复");
+        summary.push_str(" · ");
+        summary.push_str(tr_art(locale, "artifacts.debug.resumable"));
     }
     lines.push(
         div()
             .text_size(ui_px(11.))
             .font_bold()
-            .child("实时调试器")
+            .child(tr_art(locale, "artifacts.debug.title"))
             .into_any_element(),
     );
     lines.push(
@@ -898,7 +1028,11 @@ pub(super) fn render_workflow_debugger_panel(
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child(format!("修订自：{resumed_from}"))
+                .child(tr_art_fmt(
+                    locale,
+                    "artifacts.debug.resumed_from",
+                    &[("id", resumed_from)],
+                ))
                 .into_any_element(),
         );
     }
@@ -907,7 +1041,11 @@ pub(super) fn render_workflow_debugger_panel(
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child(format!("已被替代：{superseded_by}"))
+                .child(tr_art_fmt(
+                    locale,
+                    "artifacts.debug.superseded_by",
+                    &[("id", superseded_by)],
+                ))
                 .into_any_element(),
         );
     }
@@ -916,16 +1054,25 @@ pub(super) fn render_workflow_debugger_panel(
             div()
                 .text_size(ui_px(11.))
                 .text_color(rgb(palette.error))
-                .child(format!("错误：{error}"))
+                .child(tr_art_fmt(
+                    locale,
+                    "artifacts.debug.error",
+                    &[("error", error)],
+                ))
                 .into_any_element(),
         );
     }
     if let Some(result) = &debug.result_preview {
+        let preview = truncate_chars(result, 300);
         lines.push(
             div()
                 .text_size(ui_px(11.))
                 .text_color(rgb(palette.ink_subtle))
-                .child(format!("结果预览：{}", truncate_chars(result, 300)))
+                .child(tr_art_fmt(
+                    locale,
+                    "artifacts.debug.result_preview",
+                    &[("preview", &preview)],
+                ))
                 .into_any_element(),
         );
     }
@@ -939,11 +1086,25 @@ pub(super) fn render_workflow_debugger_panel(
                 .find(|phase| phase.name == *declared)
                 .map(|phase| phase.rounds);
             let mut text = match rounds {
-                Some(rounds) => format!("- {declared} · {rounds} 轮"),
-                None => format!("- {declared} · 未进入"),
+                Some(rounds) => {
+                    let rounds_str = rounds.to_string();
+                    format!(
+                        "- {declared} · {}",
+                        tr_art_fmt(
+                            locale,
+                            "artifacts.debug.phase_rounds",
+                            &[("rounds", &rounds_str)]
+                        )
+                    )
+                }
+                None => format!(
+                    "- {declared} · {}",
+                    tr_art(locale, "artifacts.debug.phase_not_entered")
+                ),
             };
             if debug.current_phase.as_deref() == Some(declared.as_str()) {
-                text.push_str(" · 当前");
+                text.push_str(" · ");
+                text.push_str(tr_art(locale, "artifacts.debug.phase_current"));
             }
             emitted.push(declared.clone());
             phase_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
@@ -952,9 +1113,19 @@ pub(super) fn render_workflow_debugger_panel(
             if emitted.contains(&phase.name) {
                 continue;
             }
-            let mut text = format!("- {} · {} 轮", phase.name, phase.rounds);
+            let rounds_str = phase.rounds.to_string();
+            let mut text = format!(
+                "- {} · {}",
+                phase.name,
+                tr_art_fmt(
+                    locale,
+                    "artifacts.debug.phase_rounds",
+                    &[("rounds", &rounds_str)]
+                )
+            );
             if debug.current_phase.as_deref() == Some(phase.name.as_str()) {
-                text.push_str(" · 当前");
+                text.push_str(" · ");
+                text.push_str(tr_art(locale, "artifacts.debug.phase_current"));
             }
             phase_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
         }
@@ -962,7 +1133,7 @@ pub(super) fn render_workflow_debugger_panel(
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child("阶段")
+                .child(tr_art(locale, "artifacts.debug.phases"))
                 .into_any_element(),
         );
         lines.push(v_flex().gap_0p5().children(phase_lines).into_any_element());
@@ -975,16 +1146,21 @@ pub(super) fn render_workflow_debugger_panel(
                 None => format!("- {}", truncate_chars(&question.question, 160)),
             };
             if let Some(context) = &question.context {
-                text.push_str(&format!("（{}）", truncate_chars(context, 120)));
+                text.push_str(&format!(" ({})", truncate_chars(context, 120)));
             }
             text.push_str(&format!(" · {}", question.qid));
             question_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
         }
+        let q_count = debug.questions.len().to_string();
         lines.push(
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child(format!("待答问题（{}）", debug.questions.len()))
+                .child(tr_art_fmt(
+                    locale,
+                    "artifacts.debug.questions",
+                    &[("count", &q_count)],
+                ))
                 .into_any_element(),
         );
         lines.push(
@@ -998,7 +1174,7 @@ pub(super) fn render_workflow_debugger_panel(
         let mut hole_lines: Vec<AnyElement> = Vec::new();
         for hole in &debug.holes {
             let mut text = format!(
-                "- {}（{}）· {} · {}@{}",
+                "- {} ({}) · {} · {}@{}",
                 hole.name,
                 hole.kind.as_deref().unwrap_or("hole"),
                 hole.state_label(),
@@ -1010,11 +1186,16 @@ pub(super) fn render_workflow_debugger_panel(
             }
             hole_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
         }
+        let h_count = debug.holes.len().to_string();
         lines.push(
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child(format!("留白（{}）", debug.holes.len()))
+                .child(tr_art_fmt(
+                    locale,
+                    "artifacts.debug.holes",
+                    &[("count", &h_count)],
+                ))
                 .into_any_element(),
         );
         lines.push(v_flex().gap_0p5().children(hole_lines).into_any_element());
@@ -1026,7 +1207,7 @@ pub(super) fn render_workflow_debugger_panel(
                 "- {} · {}",
                 actor.label(),
                 if actor.status.is_empty() {
-                    "未知"
+                    tr_art(locale, "chat.tool.status.unknown")
                 } else {
                     actor.status.as_str()
                 }
@@ -1039,11 +1220,16 @@ pub(super) fn render_workflow_debugger_panel(
             }
             actor_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
         }
+        let a_count = debug.actors.len().to_string();
         lines.push(
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child(format!("子代理（{}）", debug.actors.len()))
+                .child(tr_art_fmt(
+                    locale,
+                    "artifacts.debug.actors",
+                    &[("count", &a_count)],
+                ))
                 .into_any_element(),
         );
         lines.push(v_flex().gap_0p5().children(actor_lines).into_any_element());
@@ -1053,10 +1239,11 @@ pub(super) fn render_workflow_debugger_panel(
         for node in debug.nodes.iter().take(24) {
             let mut text = format!("- {} · {}", node.label(), node.status_label());
             if let Some(outcome) = node.outcome_label() {
-                text.push_str(&format!("（{outcome}）"));
+                text.push_str(&format!(" ({outcome})"));
             }
             if node.cached {
-                text.push_str(" · 缓存");
+                text.push_str(" · ");
+                text.push_str(tr_art(locale, "artifacts.debug.cached"));
             }
             if let Some(phase) = &node.phase_name {
                 text.push_str(&format!(" · {phase}"));
@@ -1070,19 +1257,29 @@ pub(super) fn render_workflow_debugger_panel(
             node_lines.push(div().text_size(ui_px(10.)).child(text).into_any_element());
         }
         if debug.nodes.len() > 24 {
+            let rem = (debug.nodes.len() - 24).to_string();
             node_lines.push(
                 div()
                     .text_size(ui_px(10.))
                     .text_color(rgb(palette.ink_subtle))
-                    .child(format!("…其余 {} 个步骤", debug.nodes.len() - 24))
+                    .child(tr_art_fmt(
+                        locale,
+                        "artifacts.debug.more_steps",
+                        &[("count", &rem)],
+                    ))
                     .into_any_element(),
             );
         }
+        let n_count = debug.nodes.len().to_string();
         lines.push(
             div()
                 .text_size(ui_px(10.))
                 .text_color(rgb(palette.ink_subtle))
-                .child(format!("步骤（{}）", debug.nodes.len()))
+                .child(tr_art_fmt(
+                    locale,
+                    "artifacts.debug.steps",
+                    &[("count", &n_count)],
+                ))
                 .into_any_element(),
         );
         lines.push(v_flex().gap_0p5().children(node_lines).into_any_element());
@@ -1090,13 +1287,23 @@ pub(super) fn render_workflow_debugger_panel(
     if debug.reports_count > 0 || debug.artifacts_count > 0 || debug.truncated {
         let mut footer = Vec::new();
         if debug.reports_count > 0 {
-            footer.push(format!("报告 {} 条", debug.reports_count));
+            let count = debug.reports_count.to_string();
+            footer.push(tr_art_fmt(
+                locale,
+                "artifacts.debug.reports",
+                &[("count", &count)],
+            ));
         }
         if debug.artifacts_count > 0 {
-            footer.push(format!("产物 {} 件", debug.artifacts_count));
+            let count = debug.artifacts_count.to_string();
+            footer.push(tr_art_fmt(
+                locale,
+                "artifacts.debug.artifacts",
+                &[("count", &count)],
+            ));
         }
         if debug.truncated {
-            footer.push("状态已截断，完整事实见事件日志".to_owned());
+            footer.push(tr_art(locale, "artifacts.debug.truncated").to_owned());
         }
         lines.push(
             div()

@@ -20,8 +20,10 @@ use sha2::{Digest, Sha256};
 use crate::http::{HttpRequest, HttpResponse, HttpTransport, MultipartPart};
 
 pub const SHARE_SCHEMA_VERSION: u32 = 1;
-pub const DEFAULT_API_ORIGIN: &str = "https://api.nibistudio.cn";
-pub const DEFAULT_SHARE_ORIGIN: &str = "https://nibistudio.cn";
+pub const DEFAULT_API_ORIGIN: &str = "";
+pub const DEFAULT_SHARE_ORIGIN: &str = "";
+pub const SHARE_API_ORIGIN_ENV: &str = "NIBI_SHARE_API_ORIGIN";
+pub const SHARE_WEB_ORIGIN_ENV: &str = "NIBI_SHARE_WEB_ORIGIN";
 pub const SHARE_CONTENT_LIMIT_BLOCKS: usize = 200;
 pub const SHARE_ARTIFACT_LIMIT: usize = 32;
 pub const SHARE_IMPORT_MARKER: &str = ".nibi-share-import.json";
@@ -519,6 +521,12 @@ impl<'a> ShareApi<'a> {
     }
 
     fn execute(&self, request: HttpRequest) -> Result<Value, ShareError> {
+        if self.api_origin.trim().is_empty() {
+            return Err(ShareError::new(
+                "unconfigured",
+                "未配置自建在线分享服务，请使用本地 HTML/Markdown 导出，或通过 NIBI_SHARE_API_ORIGIN 配置自建端点。",
+            ));
+        }
         let response = self
             .transport
             .execute(&request)
@@ -713,6 +721,12 @@ impl<'a> ShareApi<'a> {
         preparation_id: &str,
         confirm_request: &Value,
     ) -> Result<ShareRecord, RawConfirmError> {
+        if self.api_origin.trim().is_empty() {
+            return Err(RawConfirmError::Error(ShareError::new(
+                "unconfigured",
+                "未配置自建在线分享服务，请使用本地 HTML/Markdown 导出，或通过 NIBI_SHARE_API_ORIGIN 配置自建端点。",
+            )));
+        }
         let request = match self.with_bearer(
             HttpRequest::post_json(
                 self.url(&format!("/shares/preparations/{preparation_id}/confirm")),
@@ -811,6 +825,43 @@ enum RawConfirmError {
     Error(ShareError),
 }
 
+pub fn resolve_share_api_origin_with(get: impl Fn(&str) -> Option<String>) -> String {
+    let pick = |name: &str| {
+        get(name)
+            .map(|value| value.trim().trim_end_matches('/').to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    pick(SHARE_API_ORIGIN_ENV)
+        .or_else(|| pick("NIBI_BASE_URL"))
+        .or_else(|| pick("NIBI_ENDPOINT_ORIGIN"))
+        .unwrap_or_else(|| DEFAULT_API_ORIGIN.to_owned())
+}
+
+pub fn resolve_share_api_origin() -> String {
+    resolve_share_api_origin_with(|name| std::env::var(name).ok())
+}
+
+pub fn resolve_share_web_origin_with(get: impl Fn(&str) -> Option<String>) -> String {
+    let explicit = get(SHARE_WEB_ORIGIN_ENV)
+        .map(|value| value.trim().trim_end_matches('/').to_owned())
+        .filter(|value| !value.is_empty());
+    explicit
+        .or_else(|| {
+            let api = resolve_share_api_origin_with(&get);
+            (!api.is_empty()).then(|| {
+                api.strip_suffix("/api/v1")
+                    .unwrap_or(&api)
+                    .trim_end_matches('/')
+                    .to_owned()
+            })
+        })
+        .unwrap_or_else(|| DEFAULT_SHARE_ORIGIN.to_owned())
+}
+
+pub fn resolve_share_web_origin() -> String {
+    resolve_share_web_origin_with(|name| std::env::var(name).ok())
+}
+
 pub(crate) fn normalize_api_origin(origin: &str) -> String {
     let trimmed = origin.trim().trim_end_matches('/');
     let base = if trimmed.is_empty() {
@@ -818,6 +869,9 @@ pub(crate) fn normalize_api_origin(origin: &str) -> String {
     } else {
         trimmed
     };
+    if base.is_empty() {
+        return String::new();
+    }
     if base.ends_with("/api/v1") {
         base.to_owned()
     } else {
@@ -2248,6 +2302,265 @@ fn installed_from_artifact_values(artifacts: &[Value]) -> Vec<InstalledShareArti
         .collect()
 }
 
+/// 本地独立单文件导出格式（开源版默认分享模式：零登录、零中心化服务器）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalExportFormat {
+    Html,
+    Markdown,
+}
+
+impl LocalExportFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Markdown => "md",
+        }
+    }
+}
+
+fn escape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// 将脱敏后的公开投影导出为本地独立 Markdown 文档（不依赖任何远端服务）。
+pub fn export_projection_markdown(title: &str, projection: &PublicProjection) -> String {
+    let safe_title = if title.trim().is_empty() {
+        "NIBI Conversation"
+    } else {
+        title.trim()
+    };
+    let artifact_by_id: BTreeMap<&str, &Value> = projection
+        .artifacts
+        .iter()
+        .filter_map(|artifact| Some((artifact["artifact_id"].as_str()?, artifact)))
+        .collect();
+    let mut sections: Vec<String> = vec![format!("# {safe_title}")];
+    for row in &projection.rows {
+        let kind = row["kind"].as_str().unwrap_or_default();
+        match kind {
+            "turnHeader" => {}
+            "userInput" => {
+                let text = row["text"].as_str().unwrap_or_default();
+                let mut block = format!("## User\n\n{text}");
+                if let Some(attachments) = row["attachments"].as_array() {
+                    let mut names = Vec::new();
+                    for attachment in attachments {
+                        let reference = attachment["ref"].as_str().unwrap_or_default();
+                        if let Some(id) = reference.strip_prefix("nibi-artifact://share/")
+                            && let Some(meta) = artifact_by_id.get(id)
+                        {
+                            let name = meta["display_name"].as_str().unwrap_or("attachment");
+                            let mime = meta["mime_type"].as_str().unwrap_or("");
+                            names.push(format!("- {name} ({mime})"));
+                        }
+                    }
+                    if !names.is_empty() {
+                        block.push_str(&format!("\n\n### Attachments\n\n{}", names.join("\n")));
+                    }
+                }
+                sections.push(block);
+            }
+            "reasoning" => {
+                let text = row["text"].as_str().unwrap_or_default();
+                sections.push(format!("## Reasoning\n\n{text}"));
+            }
+            "assistantText" => {
+                let text = row["text"].as_str().unwrap_or_default();
+                sections.push(format!("## Assistant\n\n{text}"));
+            }
+            "toolCall" => {
+                let tool_name = row["toolName"].as_str().unwrap_or("tool");
+                let input = row["inputText"].as_str().unwrap_or_default();
+                let mut block = format!(
+                    "## Tool: {tool_name}\n\n### Input\n\n{}",
+                    fenced_block(input)
+                );
+                if let Some(output) = row["output"]["text"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                {
+                    block.push_str(&format!("\n\n### Output\n\n{}", fenced_block(output)));
+                }
+                sections.push(block);
+            }
+            "artifact" => {
+                let version_id = row["artifactVersionId"].as_str().unwrap_or_default();
+                if let Some(meta) = artifact_by_id.get(version_id) {
+                    let name = meta["display_name"].as_str().unwrap_or("artifact");
+                    let mime = meta["mime_type"].as_str().unwrap_or("");
+                    let sha = meta["sha256"].as_str().unwrap_or("");
+                    sections.push(format!(
+                        "## Artifact: {name}\n\n- MIME: {mime}\n- SHA-256: {sha}"
+                    ));
+                }
+            }
+            "timelineMarker" => {
+                let marker = row.get("marker").cloned().unwrap_or(Value::Null);
+                let json_str = serde_json::to_string(&marker).unwrap_or_else(|_| "null".to_owned());
+                sections.push(format!("## Timeline\n\n{}", fenced_block(&json_str)));
+            }
+            _ => {}
+        }
+    }
+    format!("{}\n", sections.join("\n\n"))
+}
+
+/// 将脱敏后的公开投影导出为本地单文件 HTML（零外链脚本/字体，宣纸书案纸墨排版，全字段转义）。
+pub fn export_projection_html(title: &str, projection: &PublicProjection) -> String {
+    let safe_title = if title.trim().is_empty() {
+        "NIBI Conversation"
+    } else {
+        title.trim()
+    };
+    let artifact_by_id: BTreeMap<&str, &Value> = projection
+        .artifacts
+        .iter()
+        .filter_map(|artifact| Some((artifact["artifact_id"].as_str()?, artifact)))
+        .collect();
+    let mut cards = String::new();
+    for row in &projection.rows {
+        let kind = row["kind"].as_str().unwrap_or_default();
+        match kind {
+            "turnHeader" => {}
+            "userInput" => {
+                let text = escape_html(row["text"].as_str().unwrap_or_default());
+                cards.push_str(
+                    "<section class=\"card user\"><header>User</header><pre class=\"body\">",
+                );
+                cards.push_str(&text);
+                cards.push_str("</pre>");
+                if let Some(attachments) = row["attachments"].as_array() {
+                    let mut list = String::new();
+                    for attachment in attachments {
+                        let reference = attachment["ref"].as_str().unwrap_or_default();
+                        if let Some(id) = reference.strip_prefix("nibi-artifact://share/")
+                            && let Some(meta) = artifact_by_id.get(id)
+                        {
+                            let name =
+                                escape_html(meta["display_name"].as_str().unwrap_or("attachment"));
+                            let mime = escape_html(meta["mime_type"].as_str().unwrap_or(""));
+                            list.push_str(&format!(
+                                "<li>{name} <span class=\"muted\">({mime})</span></li>"
+                            ));
+                        }
+                    }
+                    if !list.is_empty() {
+                        cards.push_str("<ul class=\"attachments\">");
+                        cards.push_str(&list);
+                        cards.push_str("</ul>");
+                    }
+                }
+                cards.push_str("</section>\n");
+            }
+            "reasoning" => {
+                let text = escape_html(row["text"].as_str().unwrap_or_default());
+                cards.push_str("<details class=\"card reasoning\"><summary>Reasoning</summary><pre class=\"body\">");
+                cards.push_str(&text);
+                cards.push_str("</pre></details>\n");
+            }
+            "assistantText" => {
+                let text = escape_html(row["text"].as_str().unwrap_or_default());
+                cards.push_str("<section class=\"card assistant\"><header>Assistant</header><pre class=\"body\">");
+                cards.push_str(&text);
+                cards.push_str("</pre></section>\n");
+            }
+            "toolCall" => {
+                let tool_name = escape_html(row["toolName"].as_str().unwrap_or("tool"));
+                let input = escape_html(row["inputText"].as_str().unwrap_or_default());
+                cards.push_str(&format!(
+                    "<details class=\"card tool\"><summary>Tool: {tool_name}</summary><pre class=\"code\">{input}</pre>"
+                ));
+                if let Some(output) = row["output"]["text"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                {
+                    cards.push_str("<pre class=\"code output\">");
+                    cards.push_str(&escape_html(output));
+                    cards.push_str("</pre>");
+                }
+                cards.push_str("</details>\n");
+            }
+            "artifact" => {
+                let version_id = row["artifactVersionId"].as_str().unwrap_or_default();
+                if let Some(meta) = artifact_by_id.get(version_id) {
+                    let name = escape_html(meta["display_name"].as_str().unwrap_or("artifact"));
+                    let mime = escape_html(meta["mime_type"].as_str().unwrap_or(""));
+                    let sha = escape_html(meta["sha256"].as_str().unwrap_or(""));
+                    cards.push_str(&format!(
+                        "<section class=\"card artifact\"><header>Artifact: {name}</header><div class=\"muted\">MIME: {mime} · SHA-256: <code>{sha}</code></div></section>\n"
+                    ));
+                }
+            }
+            "timelineMarker" => {
+                let marker = row.get("marker").cloned().unwrap_or(Value::Null);
+                let json_str = escape_html(
+                    &serde_json::to_string(&marker).unwrap_or_else(|_| "null".to_owned()),
+                );
+                cards.push_str(&format!(
+                    "<section class=\"card timeline\"><header>Timeline</header><pre class=\"code\">{json_str}</pre></section>\n"
+                ));
+            }
+            _ => {}
+        }
+    }
+    let escaped_title = escape_html(safe_title);
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{escaped_title} · NIBI Export</title>\n<style>\n:root{{--paper:#F6F2EB;--card:#FCF9F4;--ink:#231F1B;--muted:#787066;--border:#E5DDD0;--accent:#C2572A;}}\nbody{{margin:0;background:var(--paper);color:var(--ink);font:14px/1.65 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}}\nmain{{max-width:860px;margin:0 auto;padding:32px 20px 64px;}}\nh1{{font-size:22px;margin:0 0 6px;letter-spacing:-0.01em;}}\n.meta{{color:var(--muted);font-size:12px;margin-bottom:24px;}}\n.card{{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:14px;}}\n.card.user{{border-left:3px solid var(--accent);}}\n.card header,.card summary{{font-weight:600;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px;cursor:pointer;}}\npre.body{{margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;}}\npre.code{{margin:8px 0 0;padding:10px 12px;background:var(--paper);border:1px solid var(--border);border-radius:6px;overflow-x:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;}}\n.muted{{color:var(--muted);font-size:12px;}}\n.attachments{{margin:10px 0 0;padding-left:18px;font-size:12px;}}\n</style>\n</head>\n<body>\n<main>\n<h1>{escaped_title}</h1>\n<div class=\"meta\">Exported locally by NIBI (open-source standalone archive)</div>\n{cards}</main>\n</body>\n</html>\n"
+    )
+}
+
+fn sanitize_export_stem(title: &str) -> String {
+    let cleaned: String = title
+        .trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            {
+                '-'
+            } else if ch.is_whitespace() {
+                '-'
+            } else {
+                ch
+            }
+        })
+        .take(48)
+        .collect();
+    let trimmed = cleaned.trim_matches(['-', '.']);
+    if trimmed.is_empty() {
+        "nibi-conversation".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// 将独立单文件分享产物写入 `<base_dir>/nibi-exports/<title>-<ts>.{html|md}`。
+pub fn write_local_share_export(
+    base_dir: &Path,
+    title: &str,
+    format: LocalExportFormat,
+    content: &str,
+) -> Result<PathBuf, String> {
+    let export_dir = base_dir.join("nibi-exports");
+    fs::create_dir_all(&export_dir).map_err(|error| format!("创建本地导出目录失败：{error}"))?;
+    let stem = sanitize_export_stem(title);
+    let filename = format!("{stem}-{}.{}", now_ms(), format.extension());
+    let target = export_dir.join(filename);
+    fs::write(&target, content.as_bytes())
+        .map_err(|error| format!("写入本地导出文件失败：{error}"))?;
+    Ok(target)
+}
+
 /// 兼容只读摘要调用：按 V1 格式输出，单行契约错误时跳过该行而不丢整段。
 pub fn format_shared_context_markdown(
     title: &str,
@@ -2996,7 +3309,7 @@ mod tests {
             },
             ok(json!({
                 "share_code": "abc",
-                "share_url": "https://nibistudio.cn/share/abc",
+                "share_url": "https://share.example.com/share/abc",
                 "access_mode": "public_importable",
                 "expires_at": 9999
             })),
@@ -3089,15 +3402,62 @@ mod tests {
             json_response(401, json!({"code": 3201, "msg": "login required"})),
             json_response(200, json!({"code": 3209, "msg": "too big"})),
         ]);
-        let api = ShareApi::new(&transport, DEFAULT_API_ORIGIN, Some("t".into()));
+        // 开源版默认不配置官方在线分享端点，直接返回 unconfigured 且零网络请求。
+        let unconfigured = ShareApi::new(&transport, DEFAULT_API_ORIGIN, Some("t".into()));
+        assert_eq!(
+            unconfigured.capabilities().unwrap_err().kind,
+            "unconfigured"
+        );
+        assert!(transport.requests().is_empty());
+
+        let api = ShareApi::new(&transport, "https://api.example.test", Some("t".into()));
         let error = api.capabilities().unwrap_err();
         assert_eq!(error.kind, "authentication_required");
         assert_eq!(error.code, Some(3201));
         let error = api.capabilities().unwrap_err();
         assert_eq!(error.kind, "limit_exceeded");
-        let no_token = ShareApi::new(&transport, DEFAULT_API_ORIGIN, None);
+        let no_token = ShareApi::new(&transport, "https://api.example.test", None);
         let error = no_token.capabilities().unwrap_err();
         assert_eq!(error.kind, "authentication_required");
+    }
+
+    #[test]
+    fn local_export_generates_escaped_standalone_html_and_markdown() {
+        let projection = PublicProjection {
+            rows: vec![
+                json!({"kind": "userInput", "text": "Hello <script>alert(1)</script> & \"world\""}),
+                json!({"kind": "reasoning", "text": "check <a>"}),
+                json!({"kind": "assistantText", "text": "Done!"}),
+                json!({"kind": "toolCall", "toolName": "Bash", "inputText": "echo 1", "output": {"text": "1\n"}}),
+            ],
+            content_blocks: None,
+            artifacts: Vec::new(),
+            artifact_payloads: Vec::new(),
+            selected_product_turn_ids: vec!["pt-1".to_owned()],
+            warnings: Vec::new(),
+        };
+        let md = export_projection_markdown("Test <Title>", &projection);
+        assert!(md.starts_with("# Test <Title>"));
+        assert!(md.contains("## User"));
+        assert!(md.contains("## Assistant"));
+        assert!(md.contains("## Tool: Bash"));
+
+        let html = export_projection_html("Test <Title>", &projection);
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("Test &lt;Title&gt;"));
+
+        let dir = std::env::temp_dir().join(format!(
+            "nibi-local-share-export-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let saved = write_local_share_export(&dir, "My:Chat/Title", LocalExportFormat::Html, &html)
+            .expect("write html");
+        assert!(saved.is_file());
+        assert_eq!(saved.extension().and_then(|s| s.to_str()), Some("html"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3162,11 +3522,14 @@ mod tests {
             "code_1",
             &workspace,
             "req-import",
-            "https://nibistudio.cn",
+            "https://share.example.com",
         )
         .expect("staged");
         assert_eq!(staged.share_id, "share_1");
-        assert_eq!(staged.share_url, "https://nibistudio.cn/cn/share/code_1");
+        assert_eq!(
+            staged.share_url,
+            "https://share.example.com/cn/share/code_1"
+        );
         assert!(staged.context_id.starts_with("shared-context-"));
         assert!(staged.markdown.contains("shared hello"));
         assert!(
@@ -3210,7 +3573,7 @@ mod tests {
         );
         assert_eq!(
             params["importedHistory"]["provenance"]["shareUrl"],
-            json!("https://nibistudio.cn/cn/share/code_1")
+            json!("https://share.example.com/cn/share/code_1")
         );
         assert_eq!(
             params["importedHistory"]["provenance"]["markdownSha256"],
@@ -3287,8 +3650,9 @@ mod tests {
             now_ms()
         ));
         std::fs::create_dir_all(&workspace).unwrap();
-        let error = stage_share_import(&api, "code_1", &workspace, "r", "https://nibistudio.cn")
-            .unwrap_err();
+        let error =
+            stage_share_import(&api, "code_1", &workspace, "r", "https://share.example.com")
+                .unwrap_err();
         assert_eq!(error.kind, "share_integrity_mismatch");
         let root = share_import_root(&workspace);
         let leftovers: Vec<_> = std::fs::read_dir(&root)
@@ -3366,16 +3730,16 @@ mod tests {
         assert!(!valid_share_code("bad/code"));
         assert!(!valid_share_code(&"a".repeat(513)));
         assert_eq!(
-            localize_share_url("https://nibistudio.cn/share/abc", true),
-            "https://nibistudio.cn/cn/share/abc"
+            localize_share_url("https://share.example.com/share/abc", true),
+            "https://share.example.com/cn/share/abc"
         );
         assert_eq!(
-            localize_share_url("https://nibistudio.cn/cn/share/abc", false),
-            "https://nibistudio.cn/share/abc"
+            localize_share_url("https://share.example.com/cn/share/abc", false),
+            "https://share.example.com/share/abc"
         );
         assert_eq!(
-            localize_share_url("https://nibistudio.cn/other", true),
-            "https://nibistudio.cn/other"
+            localize_share_url("https://share.example.com/other", true),
+            "https://share.example.com/other"
         );
         assert_eq!(available_product_turns(&sample_rows()), vec!["pt-1"]);
     }

@@ -1,19 +1,17 @@
-//! 插件安全门禁（W2-04）：内容签名、撤销列表、包内容 hash 与付费插件 License 判定。
+//! 插件安全门禁（W2-04）：内容签名、撤销列表与包内容 SHA-256 hash 校验。
 //!
-//! 判定口径对齐 Node `packages/shared/src/node/nibiContentSignature.ts`、
-//! `apps/nibi-cli/packages/adapters/src/plugins/{plugin-revocations,package-hash,paid-plugin-access}.ts`
-//! 与 Rust 内核 `nibi_platform::{license,paid_plugin}`：
+//! 判定口径：
 //! - 内容签名只认内置公钥表（`<kid>:<hex>` 或裸 128 hex），未知 kid / 坏格式 fail-closed；
 //! - 撤销列表快照必须与 `.sig` 成对读取并验签，严格解析，任一坏条目整份作废；
-//! - 付费插件判定顺序：refusal → 无 token → 验签失败 → 设备不符 → 账号不符 → 过期 → 未覆盖；
-//! - 包内容 hash 与 Node `computePluginPackageHash` 同算法，用于把同意绑定到「这段代码」。
+//! - 包内容 SHA-256 hash 用于把本地权限同意绑定到「这段代码」，防止静默篡改。
+//! - 开源版本不包含任何付费插件 License 验签或会员阻断。
 
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::STANDARD;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -24,12 +22,6 @@ pub const CONTENT_SIGNING_PUBLIC_KEY_SPKI_BASE64: &str =
 pub const CONTENT_SIGNING_PUBLIC_KEYS: &[(&str, &str)] = &[(
     CONTENT_SIGNING_DEFAULT_KID,
     CONTENT_SIGNING_PUBLIC_KEY_SPKI_BASE64,
-)];
-
-pub const LICENSE_ISSUER: &str = "nibi-license";
-pub const LICENSE_PUBLIC_KEYS: &[(&str, &str)] = &[(
-    "z0SZbhR92-WZRiLD",
-    "+QYJULcdmorIU9+SB9Fh6KOK2VGvuSo1dnPML0kxsCc=",
 )];
 
 pub const REVOCATIONS_FILE: &str = "plugin-revocations.json";
@@ -94,11 +86,6 @@ fn spki_ed25519_key(spki_base64: &str) -> Option<[u8; 32]> {
     let mut key = [0u8; 32];
     key.copy_from_slice(&der[12..]);
     Some(key)
-}
-
-fn raw_ed25519_key(base64_key: &str) -> Option<[u8; 32]> {
-    let bytes = STANDARD.decode(base64_key.trim()).ok()?;
-    bytes.try_into().ok()
 }
 
 fn lookup_key<'a>(keys: &'a [(&str, &str)], kid: &str) -> Option<&'a str> {
@@ -646,267 +633,6 @@ pub fn compute_plugin_package_hash_with_limits(
     Ok(format!("{PLUGIN_PACKAGE_HASH_PREFIX}{hex}"))
 }
 
-// ── 付费插件 License 门禁 ─────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PaidPluginFacts {
-    pub token: String,
-    pub device_id: Option<String>,
-    pub refusal: Option<String>,
-    pub account_identity: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LicenseClaims {
-    pub iss: String,
-    pub sub: String,
-    pub uid: Option<String>,
-    pub plan: Option<String>,
-    pub plugins: Vec<String>,
-    pub dev: Option<String>,
-    pub exp: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PaidPluginDecision {
-    pub allowed: bool,
-    pub reason: Option<&'static str>,
-    pub message: String,
-}
-
-fn deny(reason: &'static str, message: &str) -> PaidPluginDecision {
-    PaidPluginDecision {
-        allowed: false,
-        reason: Some(reason),
-        message: message.to_owned(),
-    }
-}
-
-fn allow() -> PaidPluginDecision {
-    PaidPluginDecision {
-        allowed: true,
-        reason: None,
-        message: String::new(),
-    }
-}
-
-fn refusal_message(refusal: &str) -> &'static str {
-    match refusal {
-        "no_membership" => "该插件是会员专享插件：当前账号还没有开通 NIBI 会员，请先开通会员",
-        "membership_expired" => "该插件需要有效的 NIBI 会员：当前会员已到期，续费后重试",
-        "device_mismatch" => "会员凭证与这台设备不匹配，请在客户端账户菜单刷新会员状态后重试",
-        "not_entitled" => "当前 NIBI 会员不包含该插件，请查看会员方案或联系支持",
-        _ => "会员状态已被服务端暂停或撤销，请重新登录 NIBI 账号或联系支持",
-    }
-}
-
-/// 验签并解析 license JWT；支持 `<kid>` 查表与 `alg` 缺省/Ed25519/EdDSA。
-pub fn verify_license_token_with_keys(
-    token: &str,
-    keys: &[(&str, &str)],
-) -> Result<LicenseClaims, String> {
-    let parts: Vec<&str> = token.trim().split('.').collect();
-    if parts.len() != 3 || parts.iter().any(|part| part.is_empty()) {
-        return Err("license token malformed".to_owned());
-    }
-    let header_bytes = URL_SAFE_NO_PAD
-        .decode(parts[0])
-        .map_err(|_| "license header base64 不合法".to_owned())?;
-    let header: Value = serde_json::from_slice(&header_bytes)
-        .map_err(|_| "license header 不是合法 JSON".to_owned())?;
-    if let Some(alg) = header.get("alg").and_then(Value::as_str)
-        && alg != "Ed25519"
-        && alg != "EdDSA"
-    {
-        return Err("license 算法不受支持".to_owned());
-    }
-    let kid = header
-        .get("kid")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|kid| !kid.is_empty())
-        .ok_or_else(|| "license 缺少 kid".to_owned())?;
-    let encoded_key = lookup_key(keys, kid).ok_or_else(|| "license 公钥未知".to_owned())?;
-    let key = raw_ed25519_key(encoded_key).ok_or_else(|| "license 公钥非法".to_owned())?;
-    let signature = URL_SAFE_NO_PAD
-        .decode(parts[2])
-        .map_err(|_| "license 签名 base64 不合法".to_owned())?;
-    let signature: [u8; 64] = signature
-        .try_into()
-        .map_err(|_| "license 签名长度不合法".to_owned())?;
-    let signing_input = format!("{}.{}", parts[0], parts[1]);
-    if !verify_ed25519(&key, signing_input.as_bytes(), &signature) {
-        return Err("license 验签失败".to_owned());
-    }
-    let payload_bytes = URL_SAFE_NO_PAD
-        .decode(parts[1])
-        .map_err(|_| "license payload base64 不合法".to_owned())?;
-    let payload: Value = serde_json::from_slice(&payload_bytes)
-        .map_err(|_| "license payload 不是合法 JSON".to_owned())?;
-    let object = payload
-        .as_object()
-        .ok_or_else(|| "license payload 不是对象".to_owned())?;
-    let text = |key: &str| {
-        object
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
-    let iss = text("iss").ok_or_else(|| "license 缺少 iss".to_owned())?;
-    if iss != LICENSE_ISSUER {
-        return Err("license issuer 不符".to_owned());
-    }
-    let sub = text("sub").ok_or_else(|| "license 缺少 sub".to_owned())?;
-    let plugins = match object.get("plugins") {
-        None => Vec::new(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .map(|value| value.trim().to_owned())
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| "license plugins 元素必须是字符串".to_owned())
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-        Some(_) => return Err("license plugins 必须是数组".to_owned()),
-    };
-    let exp = object
-        .get("exp")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "license 缺少 exp".to_owned())?;
-    Ok(LicenseClaims {
-        iss,
-        sub,
-        uid: text("uid"),
-        plan: text("plan"),
-        plugins,
-        dev: text("dev"),
-        exp,
-    })
-}
-
-pub fn license_covers_plugin(claims: &LicenseClaims, plugin_name: &str) -> bool {
-    claims
-        .plugins
-        .iter()
-        .any(|item| item == "*" || item == plugin_name)
-}
-
-/// 纯判定：给定授权事实与时间，返回是否允许该付费插件。
-pub fn evaluate_paid_plugin(
-    facts: &PaidPluginFacts,
-    plugin_name: &str,
-    now_ms: u64,
-    keys: &[(&str, &str)],
-) -> PaidPluginDecision {
-    if let Some(refusal) = facts
-        .refusal
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-    {
-        return deny("denied", refusal_message(refusal.trim()));
-    }
-    let token = facts.token.trim();
-    if token.is_empty() {
-        return deny(
-            "no_license",
-            "该插件是会员专享插件：这台设备还没有 NIBI 会员凭证，请登录后开通会员",
-        );
-    }
-    let claims = match verify_license_token_with_keys(token, keys) {
-        Ok(claims) => claims,
-        Err(_) => {
-            return deny(
-                "bad_license",
-                "会员凭证无法验证，请重新登录 NIBI 账号后重试",
-            );
-        }
-    };
-    let device_matches = claims
-        .dev
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .zip(facts.device_id.as_deref().filter(|value| !value.is_empty()))
-        .is_some_and(|(claim, local)| claim == local);
-    if !device_matches {
-        return deny(
-            "device_mismatch",
-            "会员凭证与这台设备不匹配，请在客户端账户菜单刷新会员状态后重试",
-        );
-    }
-    if let Some(account) = facts
-        .account_identity
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        && claims.uid.as_deref() != Some(account)
-        && claims.sub != account
-    {
-        return deny(
-            "denied",
-            "会员凭证与当前登录账号不一致，请重新登录 NIBI 账号后重试",
-        );
-    }
-    if claims.exp.saturating_mul(1000) <= now_ms {
-        return deny(
-            "expired",
-            "该插件需要有效的 NIBI 会员：当前会员已到期，续费后重试",
-        );
-    }
-    if !license_covers_plugin(&claims, plugin_name) {
-        return deny(
-            "not_covered",
-            "当前 NIBI 会员不包含该插件，请查看会员方案或联系支持",
-        );
-    }
-    allow()
-}
-
-/// 生产公钥表下的付费插件判定。
-pub fn evaluate_paid_plugin_production(
-    facts: &PaidPluginFacts,
-    plugin_name: &str,
-    now_ms: u64,
-) -> PaidPluginDecision {
-    evaluate_paid_plugin(facts, plugin_name, now_ms, LICENSE_PUBLIC_KEYS)
-}
-
-/// 从 v2 `credentials.json` 读付费门禁四项事实；任何读取/解密失败都按空事实（fail-closed）。
-pub fn load_paid_plugin_facts(credentials_path: &Path, home: &Path) -> PaidPluginFacts {
-    let load = |key: &str| {
-        crate::credentials::load_credential_at(credentials_path, key, home)
-            .ok()
-            .flatten()
-    };
-    let refusal = load("nibi:license:state")
-        .and_then(|state| serde_json::from_str::<Value>(&state).ok())
-        .and_then(|state| {
-            state
-                .get("lastRefusal")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-        });
-    let account_identity = load("oauth:nibi:user_info")
-        .and_then(|profile| serde_json::from_str::<Value>(&profile).ok())
-        .and_then(|profile| {
-            profile
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-        });
-    PaidPluginFacts {
-        token: load("nibi:license:token").unwrap_or_default(),
-        device_id: load("nibi:device:id"),
-        refusal,
-        account_identity,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -941,18 +667,6 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("mkdir");
         dir
-    }
-
-    fn sign_token(keypair: &Ed25519KeyPair, kid: &str, payload: Value) -> String {
-        let header = URL_SAFE_NO_PAD
-            .encode(serde_json::to_string(&json!({"alg": "Ed25519", "kid": kid})).expect("header"));
-        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_string(&payload).expect("payload"));
-        let signing_input = format!("{header}.{payload}");
-        let signature = keypair.sign(signing_input.as_bytes());
-        format!(
-            "{header}.{payload}.{}",
-            URL_SAFE_NO_PAD.encode(signature.as_ref())
-        )
     }
 
     #[test]
@@ -1114,154 +828,6 @@ mod tests {
         assert_eq!(compute_plugin_package_hash(&plugin).expect("hash"), first);
         fs::write(plugin.join("skills/a/SKILL.md"), b"# changed\n").expect("write");
         assert_ne!(compute_plugin_package_hash(&plugin).expect("hash"), first);
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn paid_plugin_license_gate_matches_node_order_and_messages() {
-        let keypair = test_keypair();
-        let public_b64 =
-            base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref());
-        let keys = [("test-kid", public_b64.as_str())];
-        let now = 1_800_000_000_000u64;
-        let exp = now / 1000 + 3600;
-        let token = sign_token(
-            &keypair,
-            "test-kid",
-            json!({
-                "iss": "nibi-license",
-                "sub": "user-1",
-                "uid": "user-1",
-                "dev": "device-1",
-                "plugins": ["math-modeling"],
-                "exp": exp
-            }),
-        );
-        let facts = PaidPluginFacts {
-            token: token.clone(),
-            device_id: Some("device-1".to_owned()),
-            refusal: None,
-            account_identity: Some("user-1".to_owned()),
-        };
-        let allowed = evaluate_paid_plugin(&facts, "math-modeling", now, &keys);
-        assert!(allowed.allowed, "{allowed:?}");
-        let not_covered = evaluate_paid_plugin(&facts, "other", now, &keys);
-        assert_eq!(not_covered.reason, Some("not_covered"));
-
-        let expired = evaluate_paid_plugin(
-            &PaidPluginFacts {
-                token: sign_token(
-                    &keypair,
-                    "test-kid",
-                    json!({
-                        "iss": "nibi-license", "sub": "user-1", "uid": "user-1",
-                        "dev": "device-1", "plugins": ["math-modeling"], "exp": exp - 7200
-                    }),
-                ),
-                ..facts.clone()
-            },
-            "math-modeling",
-            now,
-            &keys,
-        );
-        assert_eq!(expired.reason, Some("expired"));
-
-        let mismatch_device = evaluate_paid_plugin(
-            &PaidPluginFacts {
-                device_id: Some("other-device".to_owned()),
-                ..facts.clone()
-            },
-            "math-modeling",
-            now,
-            &keys,
-        );
-        assert_eq!(mismatch_device.reason, Some("device_mismatch"));
-
-        let mismatch_account = evaluate_paid_plugin(
-            &PaidPluginFacts {
-                account_identity: Some("user-2".to_owned()),
-                ..facts.clone()
-            },
-            "math-modeling",
-            now,
-            &keys,
-        );
-        assert_eq!(mismatch_account.reason, Some("denied"));
-
-        let refused = evaluate_paid_plugin(
-            &PaidPluginFacts {
-                refusal: Some("membership_expired".to_owned()),
-                ..facts.clone()
-            },
-            "math-modeling",
-            now,
-            &keys,
-        );
-        assert_eq!(refused.reason, Some("denied"));
-        assert!(refused.message.contains("会员已到期"));
-
-        let no_license =
-            evaluate_paid_plugin(&PaidPluginFacts::default(), "math-modeling", now, &keys);
-        assert_eq!(no_license.reason, Some("no_license"));
-
-        let bad = evaluate_paid_plugin(
-            &PaidPluginFacts {
-                token: "a.b.c".to_owned(),
-                device_id: Some("device-1".to_owned()),
-                ..facts.clone()
-            },
-            "math-modeling",
-            now,
-            &keys,
-        );
-        assert_eq!(bad.reason, Some("bad_license"));
-
-        let wildcard = sign_token(
-            &keypair,
-            "test-kid",
-            json!({
-                "iss": "nibi-license", "sub": "user-1", "uid": "user-1",
-                "dev": "device-1", "plugins": ["*"], "exp": exp
-            }),
-        );
-        let wildcard_decision = evaluate_paid_plugin(
-            &PaidPluginFacts {
-                token: wildcard,
-                device_id: Some("device-1".to_owned()),
-                refusal: None,
-                account_identity: None,
-            },
-            "anything",
-            now,
-            &keys,
-        );
-        assert!(wildcard_decision.allowed);
-        // 生产公钥表可解析。
-        assert!(raw_ed25519_key(LICENSE_PUBLIC_KEYS[0].1).is_some());
-    }
-
-    #[test]
-    fn paid_facts_loader_fails_closed_without_credentials() {
-        let dir = temp_dir("facts");
-        let missing = load_paid_plugin_facts(&dir.join("missing.json"), &dir);
-        assert_eq!(missing, PaidPluginFacts::default());
-        let path = dir.join("credentials.json");
-        fs::write(
-            &path,
-            serde_json::to_string(&json!({
-                "nibi:license:token": "token-1",
-                "nibi:device:id": "device-1",
-                "nibi:license:state": "{\"lastRefusal\":\"no_membership\"}",
-                "oauth:nibi:user_info": "{\"id\":\"user-1\"}"
-            }))
-            .expect("json"),
-        )
-        .expect("write");
-        let facts = load_paid_plugin_facts(&path, &dir);
-        assert_eq!(facts.token, "token-1");
-        assert_eq!(facts.device_id.as_deref(), Some("device-1"));
-        assert_eq!(facts.refusal.as_deref(), Some("no_membership"));
-        assert_eq!(facts.account_identity.as_deref(), Some("user-1"));
         let _ = fs::remove_dir_all(dir);
     }
 }

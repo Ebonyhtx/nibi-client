@@ -65,6 +65,9 @@ impl NibiDesktopApp {
 
     fn spawn_force_update_check(&self, cx: &mut Context<Self>) {
         let endpoint = self.updater_ui.runtime_config.endpoint_origin.clone();
+        if endpoint.trim().is_empty() {
+            return;
+        }
         let version = self.updater_ui.runtime_config.current_version.clone();
         let platform = self.updater_ui.runtime_config.release_platform.clone();
         let config_dir = crate::paths::ShellPaths::resolve().map(|p| p.config_dir().to_path_buf());

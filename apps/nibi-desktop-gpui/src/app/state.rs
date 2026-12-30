@@ -1880,3 +1880,244 @@ impl NibiDesktopApp {
         app
     }
 }
+
+impl NibiDesktopApp {
+    /// 供视觉回归测试退出窗口前解除托盘拦截与 Worktree 退出确认，避免测试进程挂起。
+    pub fn shutdown_for_visual_snapshot_exit(&mut self) {
+        self.explicit_quit = true;
+        self.worktree_quit_allow = true;
+        self.worktree_quit_confirm = false;
+        self.relay_v2.stop_pump();
+        self.shutdown_native_shell();
+    }
+
+    /// 供 `tests/visual_snapshots.rs` 注入确定性演示场景与主题（纯内存，零磁盘写盘与网络请求）。
+    pub fn apply_visual_snapshot_scene(
+        &mut self,
+        scene: crate::visual_snapshot::VisualSnapshotScene,
+        theme_kind: theme::ThemeKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::visual_snapshot::{
+            DEMO_BYO_RELAY_TOKEN_HINT, DEMO_BYO_RELAY_URL, DEMO_QUESTION_ID,
+            DEMO_QUESTION_SELECTED_VALUE, DEMO_QUESTION_TEXT, DEMO_REASONING_COLLAPSED_ID,
+            DEMO_REASONING_EXPANDED_ID, DEMO_SESSION_DIFF_ID, DEMO_SESSION_PINNED_ID,
+            DEMO_SESSION_UNREAD_ID, DEMO_SESSION_WORKING_ID, DEMO_TOOL_BASH_ID,
+            DEMO_TOOL_EDIT_DIFF_ID, DEMO_WORKING_REASONING_ID, VisualSnapshotScene,
+            demo_conversation_diff_snapshot, demo_conversation_working_snapshot, demo_models,
+            demo_rust_preview_source, demo_sessions, demo_task_groups, demo_worktree_creations,
+            theme_preference_for,
+        };
+
+        // 1. 清理所有模态、抽屉、浮层与菜单状态，防止跨场景残留。
+        self.workspace_onboarding = false;
+        self.about_open = false;
+        self.settings_menu_open = false;
+        self.session_actions_menu_open = false;
+        self.workbench_menu_open = false;
+        self.composer_plus_menu_open = false;
+        self.model_menu_open = false;
+        self.workspace_menu_open = false;
+        self.worktree_ref_menu_open = false;
+        self.git_branch_menu_open = false;
+        self.file_panel_open = false;
+        self.git_panel_open = false;
+        self.changes_panel_open = false;
+        self.terminal_panel_open = false;
+        self.terminal_side_open = false;
+        self.browser_panel_open = false;
+        self.automations_view_open = false;
+        self.provider_panel_open = false;
+        self.usage_panel_open = false;
+        self.resource_panel_open = false;
+        self.plans_panel_open = false;
+        self.debug_panel_open = false;
+        self.storage_panel_open = false;
+        self.projects_panel_open = false;
+        self.workflow_panel_open = false;
+        self.artifact_panel_open = false;
+        self.attachment_panel_open = false;
+        self.subagent_panel_open = false;
+        self.account_panel_open = false;
+        self.context_panel_open = false;
+        self.share_panel_open = false;
+        self.external_import_open = false;
+        self.worktree_panel_open = false;
+        self.preinstalled_tools_open = false;
+        self.relay_v2.stop_pump();
+        self.relay_v2.dialog_open = false;
+        self.updater_ui.dialog_open = false;
+        self.updater_ui.post_update_notes_open = false;
+        self.updater_ui.force_update = None;
+        self.resource_manager.open = false;
+        self.trajectory_viewer.open = false;
+        self.feedback_center.open = false;
+        self.status_notice = None;
+        self.rename_mode = false;
+        self.delete_confirm = false;
+        self.restart_confirm = false;
+        self.retry_confirm = false;
+        self.worktree_active_creation = None;
+        self.interaction_answers.clear();
+        self.snoozed_interactions.clear();
+        self.pending_quotes.clear();
+        self.attachments.clear();
+
+        // 2. 固定语种、内核就绪态、字体缩放与宣纸主题（全站同步至 gpui_component::Theme）。
+        self.locale = crate::i18n::Locale::ZhCn;
+        crate::i18n::set_active_ui_locale(crate::i18n::Locale::ZhCn);
+        self.kernel_status = KernelStatus::Ready;
+        self.zoom_level = 0;
+        self.sidebar_collapsed = false;
+        self.grouped_view_enabled = true;
+        self.session_filter = SessionFilter::All;
+
+        self.appearance.theme = theme_preference_for(theme_kind);
+        self.appearance.high_contrast = false;
+        self.appearance.reduced_motion = false;
+        self.theme = theme_kind;
+        let palette = self
+            .theme
+            .palette_with_contrast(self.appearance.high_contrast);
+        theme::sync_gpui_component_theme(self.theme, &palette, &self.appearance, Some(window), cx);
+
+        // 3. 注入多分组侧边栏（含置顶、运行中、未读、Worktree）与模型目录。
+        let models = demo_models();
+        self.draft_model = models.first().cloned();
+        self.models = models;
+        self.sessions = demo_sessions();
+        let _ = self.task_index.sync_sessions(&self.sessions);
+        let _ = self.task_index.set_pinned(DEMO_SESSION_PINNED_ID, true);
+        let _ = self.task_index.set_unread(DEMO_SESSION_UNREAD_ID, true);
+
+        let workspace_path = self.workspace.to_string_lossy().into_owned();
+        let workspace_key = {
+            let key = self.task_index.workspace_path();
+            if key.is_empty() {
+                workspace_path.clone()
+            } else {
+                key.to_owned()
+            }
+        };
+        self.groups = demo_task_groups(&workspace_key, &workspace_path);
+        self.worktree_creations = demo_worktree_creations(&workspace_path);
+
+        // 4. 清理文件树与 Git 面板缓存，按目标场景精确注入。
+        files::clear_file_tree_state(&self.workspace);
+        git::clear_git_ui_state(&self.workspace);
+        self.file_selected = None;
+        self.file_line_focus = None;
+        self.file_error = None;
+        self.git_status = None;
+        self.git_branches.clear();
+        self.git_selected = None;
+        self.git_diff = None;
+        self.git_log.clear();
+        self.git_comparison = None;
+        self.git_error = None;
+        self.conversation_scroll_to_bottom = false;
+        self.conversation_force_bottom = false;
+        self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+        self.composer.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+        });
+
+        match scene {
+            VisualSnapshotScene::WelcomeDesk => {
+                self.draft_mode = true;
+                self.selected_session = None;
+                self.conversation_state = ConversationState::default();
+            }
+            VisualSnapshotScene::ConversationDiffFiletree
+            | VisualSnapshotScene::Responsive960pxDrawer => {
+                self.draft_mode = false;
+                self.selected_session = Some(DEMO_SESSION_DIFF_ID.to_owned());
+                self.conversation_state = ConversationState::default();
+                self.conversation_state
+                    .apply_snapshot(&demo_conversation_diff_snapshot());
+                self.conversation_state
+                    .set_reasoning_expanded(DEMO_REASONING_COLLAPSED_ID, false);
+                self.conversation_state
+                    .set_reasoning_expanded(DEMO_REASONING_EXPANDED_ID, true);
+                self.conversation_state
+                    .set_tool_expanded(DEMO_TOOL_EDIT_DIFF_ID, true);
+                self.conversation_state.set_tool_diff_mode(
+                    DEMO_TOOL_EDIT_DIFF_ID,
+                    gpui_kit::component::diff::DiffMode::Unified,
+                );
+                self.conversation_state
+                    .set_tool_expanded(DEMO_TOOL_BASH_ID, false);
+                self.interaction_answers.insert(
+                    interaction_answer_key(DEMO_QUESTION_ID, DEMO_QUESTION_TEXT),
+                    vec![DEMO_QUESTION_SELECTED_VALUE.to_owned()],
+                );
+
+                self.file_panel_open = true;
+                self.inspector_width_px = 460.0;
+                files::set_demo_file_tree(&self.workspace, Some(files::demo_rust_workspace_tree()));
+                let preview_path = self
+                    .workspace
+                    .join("apps")
+                    .join("nibi-desktop-gpui")
+                    .join("src")
+                    .join("theme.rs");
+                self.file_selected = Some(files::set_demo_file_preview(
+                    preview_path,
+                    demo_rust_preview_source().to_owned(),
+                    "text/x-rust",
+                ));
+                self.file_line_focus = Some((12, 22));
+            }
+            VisualSnapshotScene::InspectorGitWorking => {
+                self.draft_mode = false;
+                self.selected_session = Some(DEMO_SESSION_WORKING_ID.to_owned());
+                self.conversation_state = ConversationState::default();
+                self.conversation_state
+                    .apply_snapshot(&demo_conversation_working_snapshot());
+                self.conversation_state
+                    .set_reasoning_expanded(DEMO_WORKING_REASONING_ID, false);
+
+                self.git_panel_open = true;
+                self.inspector_width_px = 500.0;
+                let fixture = git::demo_git_fixture();
+                self.git_status = Some(fixture.status);
+                self.git_branches = fixture.branches;
+                self.git_selected = fixture.selected_path.map(|path| {
+                    let mode = if fixture.selected_staged {
+                        GitDiffMode::Staged
+                    } else {
+                        GitDiffMode::Unstaged
+                    };
+                    (path, mode)
+                });
+                self.git_diff = fixture.diff_text;
+                self.git_log = fixture.log;
+                self.git_comparison = fixture.comparison;
+                git::set_git_diff_mode(
+                    &self.workspace,
+                    gpui_kit::component::diff::DiffMode::Unified,
+                );
+            }
+            VisualSnapshotScene::SettingsThemeGallery => {
+                self.draft_mode = true;
+                self.selected_session = None;
+                self.conversation_state = ConversationState::default();
+                self.settings_menu_open = true;
+                self.settings_section = crate::settings_nav::SettingsSection::Appearance;
+                self.settings_highlight = None;
+            }
+            VisualSnapshotScene::ByoRelayPairing => {
+                self.draft_mode = true;
+                self.selected_session = None;
+                self.conversation_state = ConversationState::default();
+                self.relay_v2.apply_demo_byo_relay_state(
+                    DEMO_BYO_RELAY_URL,
+                    Some(DEMO_BYO_RELAY_TOKEN_HINT),
+                );
+            }
+        }
+
+        cx.notify();
+    }
+}

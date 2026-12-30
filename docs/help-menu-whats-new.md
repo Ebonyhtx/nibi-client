@@ -1,7 +1,7 @@
 # Help Menu What's New
 
 - Desktop 帮助菜单新增 `What's New` / `更新日志` 入口。
-- 链接由主进程按当前应用语言统一分流到当前 NIBI endpoint（默认 `https://api.nibistudio.cn`）：`zh-CN` 打开 `/cn/changelog`，其他语言打开 `/en/changelog`。
+- 链接统一指向公开 GitHub 仓库的 Release 与更新日志页面（`https://github.com/Ebonyhtx/nibi-client/releases`），不再依赖已退役的中心化官服域名。
 - 菜单文案走 `packages/shared/src/desktopMenu.ts`，点击行为走 `DesktopCommandIds.OpenChangelog -> desktopCommandHandlers.openChangelog`，避免 URL 规则散落在菜单模板里。
 
 ## Workspace / Settings 问号菜单

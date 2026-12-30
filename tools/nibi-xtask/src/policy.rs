@@ -231,6 +231,10 @@ fn is_text_file(rel: &str) -> bool {
     {
         return false;
     }
+    let file_name = rel.rsplit('/').next().unwrap_or(rel);
+    if file_name == ".env" || file_name.starts_with(".env.") {
+        return true;
+    }
     file_extension_lower(rel).is_some_and(|ext| TEXT_EXTENSIONS.contains(&ext.as_str()))
 }
 
@@ -312,12 +316,13 @@ fn parse_leading_ipv4(s: &str) -> Option<[u8; 4]> {
 }
 
 fn is_allowed_ipv4([a, b, c, d]: [u8; 4]) -> bool {
-    // Loopback, unspecified, RFC1918, link-local, RFC 5737 test nets, and standard test DNS literals.
+    // Loopback, unspecified, RFC1918, RFC 6598 CGNAT/Tailscale, link-local, RFC 5737 test nets, and standard test DNS literals.
     a == 127
         || (a == 0 && b == 0 && c == 0 && d == 0)
         || a == 10
         || (a == 192 && b == 168)
         || (a == 172 && (16..=31).contains(&b))
+        || (a == 100 && (64..=127).contains(&b))
         || (a == 169 && b == 254)
         || (a == 192 && b == 0 && c == 2)
         || (a == 198 && b == 51 && c == 100)
@@ -419,7 +424,31 @@ fn has_forbidden_secret_token(line: &str) -> Option<&'static str> {
     None
 }
 
+const RETIRED_CENTRALIZED_DOMAINS: &[&str] = &["nibistudio.cn", "nibistudio.top"];
+
+fn has_retired_centralized_domain(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    for domain in RETIRED_CENTRALIZED_DOMAINS {
+        let mut start = 0;
+        while let Some(pos) = lower[start..].find(domain) {
+            let abs = start + pos;
+            let end = abs + domain.len();
+            let left_ok = abs == 0 || !is_word_char(bytes[abs - 1]);
+            let right_ok = end == bytes.len() || !is_word_char(bytes[end]);
+            if left_ok && right_ok {
+                return true;
+            }
+            start = end;
+        }
+    }
+    false
+}
+
 fn scan_text_line(file: &str, line: &str) -> Option<&'static str> {
+    if has_retired_centralized_domain(line) {
+        return Some("retired centralized domain");
+    }
     if ALLOWED_SNIPPETS.iter().any(|s| line.contains(s)) {
         return None;
     }
@@ -811,6 +840,49 @@ jobs:
         );
         assert_eq!(
             scan_text_line("README.md", "纯中文安全文本，不应触发任何规则"),
+            None
+        );
+    }
+
+    #[test]
+    fn text_scanner_blocks_retired_centralized_domains_case_insensitively() {
+        for bad in [
+            "url = \"https://nibistudio.cn\"",
+            "url = \"https://api.nibistudio.cn/v1\"",
+            "url = \"https://dl.nibistudio.cn/releases\"",
+            "url = \"https://AUTH.NIBISTUDIO.CN/oauth\"",
+            "Maintainer: NIBI <contact@nibistudio.top>",
+            "HOST=NIBISTUDIO.TOP",
+        ] {
+            assert_eq!(
+                scan_text_line("a.rs", bad),
+                Some("retired centralized domain"),
+                "expected retired centralized domain violation for {bad}"
+            );
+        }
+        assert!(is_text_file(".env"));
+        assert!(is_text_file(".env.example"));
+        assert!(is_text_file(".env.development"));
+        assert!(is_text_file(".env.production"));
+        assert!(is_text_file("nested/.env.sample"));
+        assert_eq!(
+            scan_text_line(
+                ".env.production",
+                "NIBI_PRODUCTION_BASE_URL=https://api.nibistudio.cn"
+            ),
+            Some("retired centralized domain")
+        );
+        assert_eq!(
+            scan_text_line("SELF_HOSTING.md", "http://100.64.10.20:8787"),
+            None
+        );
+        assert_eq!(
+            scan_text_line("a.rs", "https://github.com/Ebonyhtx/nibi-client"),
+            None
+        );
+        assert_eq!(scan_text_line("a.rs", "extensions[\"dev.nibi.ext\"]"), None);
+        assert_eq!(
+            scan_text_line("a.rs", "extensions[\"com.nibistudio.nibi\"]"),
             None
         );
     }

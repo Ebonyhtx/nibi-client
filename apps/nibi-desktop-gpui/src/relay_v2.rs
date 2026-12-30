@@ -42,6 +42,8 @@ pub const RELAY_REMOTE_PAGE_PATH: &str = "/remote/v4";
 
 pub const RELAY_WS_OVERRIDE_ENV: &str = "NIBI_WEB_REMOTE_CONTROL_RELAY_WS_URL";
 pub const RELAY_REMOTE_URL_OVERRIDE_ENV: &str = "NIBI_WEB_REMOTE_CONTROL_URL";
+pub const RELAY_BYO_URL_ENV: &str = "NIBI_RELAY_URL";
+pub const RELAY_BYO_TOKEN_ENV: &str = "NIBI_RELAY_TOKEN";
 
 /// 与 `kernel/crates/cli/src/serve/http_ws.rs::MAX_WS_FRAME_BYTES` 对齐：1 MiB。
 pub const MAX_WS_FRAME_BYTES: usize = 1_048_576;
@@ -361,7 +363,7 @@ pub fn redact_secret_in_text(text: &str, token: Option<&RedactedToken>) -> Strin
     out
 }
 
-/// 解析后的配对二维码提示参数（绝不含凭据）。
+/// 解析后的配对二维码提示参数（绝不含长期凭据或密钥）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingQrParams {
     pub origin: String,
@@ -369,6 +371,71 @@ pub struct PairingQrParams {
     pub sid: Option<String>,
     pub mid: Option<String>,
     pub name: Option<String>,
+    /// 一次性 CSPRNG 配对票据（短时有效，绝非长期 JWT 或静态鉴权密钥）。
+    pub ticket: Option<String>,
+}
+
+/// 校验并规范化用户填写的自建中继（BYO-Relay）/ 局域网 / Tailscale 地址。
+///
+/// 允许：
+/// - 公网/内网加密地址：`wss://...`、`https://...`；
+/// - 回环、RFC 1918 局域网（`10/8`、`172.16/12`、`192.168/16`）与 Tailscale（`100.64/10`、`*.ts.net`、`fd7a:115c:a1e0::/48`）明文 `ws://...` / `http://...`。
+/// 拒绝：空值、含 userinfo 凭据、含 `#fragment`、以及公网明文 `ws://` / `http://`。
+pub fn normalize_byo_relay_url(raw: &str) -> Result<String, RelayError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(RelayError::InvalidUrl(
+            "自建中继服务器 URL 不能为空".to_owned(),
+        ));
+    }
+    let mut parsed = Url::parse(trimmed)
+        .map_err(|error| RelayError::InvalidUrl(format!("无效的自建中继 URL：{error}")))?;
+    if !matches!(parsed.scheme(), "wss" | "https" | "ws" | "http") {
+        return Err(RelayError::InvalidUrl(
+            "自建中继 URL 仅支持 wss://、https://、ws:// 或 http://".to_owned(),
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(RelayError::InvalidUrl(
+            "自建中继 URL 禁止携带 userinfo 凭据，请使用下方可选鉴权 Token 字段".to_owned(),
+        ));
+    }
+    if parsed.fragment().is_some() || parsed.query().is_some() {
+        return Err(RelayError::InvalidUrl(
+            "自建中继 URL 禁止携带 query 参数或 #fragment".to_owned(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| RelayError::InvalidUrl("自建中继 URL 缺少主机名".to_owned()))?;
+    if matches!(parsed.scheme(), "ws" | "http") && !is_private_or_tailscale_host(host) {
+        return Err(RelayError::InvalidUrl(
+            "公网自建中继必须使用 wss:// 或 https://（仅局域网/回环/Tailscale 允许 ws:// 或 http://）"
+                .to_owned(),
+        ));
+    }
+    parsed.set_path("");
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    Ok(parsed.to_string().trim_end_matches('/').to_owned())
+}
+
+/// 将自建中继地址（`ws://`/`wss://`/`http://`/`https://`）转换为配对二维码页使用的 HTTP(S) origin。
+pub fn byo_relay_web_origin(relay_url: &str) -> Result<String, RelayError> {
+    let normalized = normalize_byo_relay_url(relay_url)?;
+    let mut url = Url::parse(&normalized)
+        .map_err(|error| RelayError::InvalidUrl(format!("解析自建中继 URL 失败：{error}")))?;
+    let http_scheme = match url.scheme() {
+        "wss" | "https" => "https",
+        "ws" | "http" => "http",
+        other => {
+            return Err(RelayError::InvalidUrl(format!(
+                "不支持的自建中继协议：{other}"
+            )));
+        }
+    };
+    let _ = url.set_scheme(http_scheme);
+    Ok(url.origin().ascii_serialization())
 }
 
 /// 构造 V2 配对二维码 URL：`<origin>/remote/v4?app_version=<ver>&sid=<sid>&mid=<mid>&name=<hostname>`。
@@ -384,11 +451,16 @@ pub fn build_pairing_qr_url(
     let trimmed = origin.trim();
     let mut url = Url::parse(trimmed)
         .map_err(|error| RelayError::InvalidUrl(format!("无效二维码 origin：{error}")))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(RelayError::InvalidUrl(
-            "配对二维码 origin 仅支持 http/https".to_owned(),
-        ));
-    }
+    let mapped_scheme = match url.scheme() {
+        "http" | "ws" => "http",
+        "https" | "wss" => "https",
+        _ => {
+            return Err(RelayError::InvalidUrl(
+                "配对二维码 origin 仅支持 http/https/ws/wss".to_owned(),
+            ));
+        }
+    };
+    let _ = url.set_scheme(mapped_scheme);
     let sid_trimmed = sid.trim();
     if sid_trimmed.is_empty() || sid_trimmed.len() > MAX_RELAY_ID_BYTES {
         return Err(RelayError::InvalidUrl(
@@ -413,6 +485,36 @@ pub fn build_pairing_qr_url(
     Ok(url.to_string())
 }
 
+/// 构造 BYO-Relay 自托管配对二维码 URL：编码用户填写的自建中继地址、设备路由与一次性 CSPRNG 配对票据。
+///
+/// 安全门禁：仅写入短时一次性配对票据 `ticket`，绝不写入长期 JWT、静态鉴权 Token 或 `#fragment`。
+pub fn build_byo_pairing_qr_url(
+    relay_url: &str,
+    app_version: &str,
+    sid: &str,
+    mid: &str,
+    hostname: &str,
+    pairing_ticket: &str,
+) -> Result<String, RelayError> {
+    let ticket = pairing_ticket.trim();
+    if ticket.is_empty()
+        || ticket.len() > 64
+        || !ticket
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(RelayError::InvalidUrl(
+            "一次性配对票据必须为 1–64 位 ASCII 字母/数字".to_owned(),
+        ));
+    }
+    let origin = byo_relay_web_origin(relay_url)?;
+    let base = build_pairing_qr_url(&origin, app_version, sid, mid, hostname)?;
+    let mut url = Url::parse(&base)
+        .map_err(|error| RelayError::InvalidUrl(format!("构造 BYO 配对二维码失败：{error}")))?;
+    url.query_pairs_mut().append_pair("ticket", ticket);
+    Ok(url.to_string())
+}
+
 /// 校验并解析配对二维码 URL；含 `#` 或旧 V1/敏感参数时 fail-closed 拒绝。
 pub fn parse_pairing_qr_url(raw: &str) -> Result<PairingQrParams, RelayError> {
     let trimmed = raw.trim();
@@ -430,6 +532,7 @@ pub fn parse_pairing_qr_url(raw: &str) -> Result<PairingQrParams, RelayError> {
     let mut sid = None;
     let mut mid = None;
     let mut name = None;
+    let mut ticket = None;
     for (key, value) in url.query_pairs() {
         let lower = key.to_ascii_lowercase();
         if FORBIDDEN_QR_QUERY_KEYS.contains(&lower.as_str()) {
@@ -442,6 +545,7 @@ pub fn parse_pairing_qr_url(raw: &str) -> Result<PairingQrParams, RelayError> {
             "sid" => sid = opt,
             "mid" => mid = opt,
             "name" => name = opt,
+            "ticket" => ticket = opt,
             _ => {}
         }
     }
@@ -452,6 +556,7 @@ pub fn parse_pairing_qr_url(raw: &str) -> Result<PairingQrParams, RelayError> {
         sid,
         mid,
         name,
+        ticket,
     })
 }
 
@@ -463,11 +568,40 @@ fn is_loopback_host(host: &str) -> bool {
     normalized.eq_ignore_ascii_case("localhost") || normalized == "127.0.0.1" || normalized == "::1"
 }
 
+/// 判断主机是否为回环、RFC 1918 局域网或 Tailscale（CGNAT `100.64.0.0/10` / `*.ts.net` / `fd7a:115c:a1e0::/48`）。
+pub fn is_private_or_tailscale_host(host: &str) -> bool {
+    if is_loopback_host(host) {
+        return true;
+    }
+    let normalized = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host)
+        .to_ascii_lowercase();
+    if normalized.ends_with(".ts.net") || normalized.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = normalized.parse::<std::net::Ipv4Addr>() {
+        let [a, b, _, _] = ip.octets();
+        return ip.is_loopback()
+            || ip.is_private()
+            || ip.is_link_local()
+            || (a == 100 && (64..=127).contains(&b));
+    }
+    if let Ok(ip) = normalized.parse::<std::net::Ipv6Addr>() {
+        let segs = ip.segments();
+        return ip.is_loopback()
+            || (segs[0] == 0xfd7a && segs[1] == 0x115c && segs[2] == 0xa1e0)
+            || (segs[0] & 0xfe00) == 0xfc00;
+    }
+    false
+}
+
 /// 构造 Relay V2 WebSocket 连接地址：`<ws-origin>/api/v1/remote/ws2?token=...&mid=...`。
 ///
 /// 安全约束：
 /// - 严禁携带 URL userinfo（防止凭据混入日志/代理）；
-/// - 除回环主机（`127.0.0.1`/`localhost`/`::1`）外，严禁使用明文 `http://`/`ws://` 传输一次性 token。
+/// - 除回环、RFC 1918 局域网与 Tailscale 主机外，严禁使用明文 `http://`/`ws://` 传输一次性 token。
 pub fn build_ws2_url(
     endpoint_origin: &str,
     token: &RedactedToken,
@@ -516,9 +650,9 @@ pub fn build_ws2_url(
     let host = url
         .host_str()
         .ok_or_else(|| RelayError::InvalidUrl("Relay V2 WS 地址缺少主机名".to_owned()))?;
-    if url.scheme() == "ws" && !is_loopback_host(host) {
+    if url.scheme() == "ws" && !is_private_or_tailscale_host(host) {
         return Err(RelayError::InvalidUrl(
-            "非回环 Relay V2 WS 地址必须使用 wss:// 加密传输".to_owned(),
+            "公网 Relay V2 WS 地址必须使用 wss:// 加密传输".to_owned(),
         ));
     }
     url.set_fragment(None);
@@ -3494,31 +3628,45 @@ mod tests {
     #[test]
     fn qr_url_rejects_fragments_and_secret_params() {
         let url = build_pairing_qr_url(
-            "https://nibistudio.cn",
+            "https://relay.example.com",
             "0.1.0",
             "dev_abc",
             "mid-001",
             "Workstation A",
         )
         .expect("build qr");
-        assert!(url.starts_with("https://nibistudio.cn/remote/v4?"));
+        assert!(url.starts_with("https://relay.example.com/remote/v4?"));
         assert!(!url.contains('#'));
         assert!(!url.contains("token="));
         let parsed = parse_pairing_qr_url(&url).expect("parse qr");
         assert_eq!(parsed.sid.as_deref(), Some("dev_abc"));
         assert_eq!(parsed.mid.as_deref(), Some("mid-001"));
         assert_eq!(parsed.name.as_deref(), Some("Workstation A"));
+        assert_eq!(parsed.ticket, None);
+
+        let byo_qr = build_byo_pairing_qr_url(
+            "ws://192.168.1.50:8787",
+            "4.3.0",
+            "dev_lan",
+            "mid-lan",
+            "Studio Desk",
+            "AB34CD56",
+        )
+        .expect("build byo lan qr");
+        assert!(byo_qr.starts_with("http://192.168.1.50:8787/remote/v4?"));
+        let parsed_byo = parse_pairing_qr_url(&byo_qr).expect("parse byo lan qr");
+        assert_eq!(parsed_byo.ticket.as_deref(), Some("AB34CD56"));
 
         assert!(matches!(
-            parse_pairing_qr_url("https://nibistudio.cn/remote/v4?sid=a#secret"),
+            parse_pairing_qr_url("https://relay.example.com/remote/v4?sid=a#secret"),
             Err(RelayError::ForbiddenQrParameter(_))
         ));
         assert!(matches!(
-            parse_pairing_qr_url("https://nibistudio.cn/remote/v4?sid=a&t=legacy"),
+            parse_pairing_qr_url("https://relay.example.com/remote/v4?sid=a&t=legacy"),
             Err(RelayError::ForbiddenQrParameter(_))
         ));
         assert!(matches!(
-            parse_pairing_qr_url("https://nibistudio.cn/remote/v4?sid=a&jwt=xyz"),
+            parse_pairing_qr_url("https://relay.example.com/remote/v4?sid=a&jwt=xyz"),
             Err(RelayError::ForbiddenQrParameter(_))
         ));
     }
@@ -3526,7 +3674,7 @@ mod tests {
     #[test]
     fn pairing_session_uses_csprng_redacts_tokens_and_expires() {
         let s1 = RelayPairingSession::create(
-            "https://nibistudio.cn",
+            "https://relay.example.com",
             "0.1.0",
             None,
             "mid-1",
@@ -3536,7 +3684,7 @@ mod tests {
         )
         .expect("s1");
         let s2 = RelayPairingSession::create(
-            "https://nibistudio.cn",
+            "https://relay.example.com",
             "0.1.0",
             None,
             "mid-1",
@@ -3570,7 +3718,7 @@ mod tests {
                 body: br#"{"code":401,"msg":"expired"}"#.to_vec(),
             })
         });
-        let client_401 = RelayHttpClient::new(&transport_401, "https://api.nibistudio.cn");
+        let client_401 = RelayHttpClient::new(&transport_401, "https://relay.example.com");
         let jwt = RedactedToken::new("super-secret-jwt-value");
         let err = client_401
             .issue_token(&jwt, "device")
@@ -3588,7 +3736,7 @@ mod tests {
             let body = if req.url.ends_with("/token") {
                 br#"{"code":0,"msg":"ok","trace_id":"t1","data":{"token":"tok_abcdefghijklmnop1234","expires_in":60,"extra":true}}"#.to_vec()
             } else {
-                br#"{"code":0,"msg":"ok","data":{"device_sid":"dev_1","device_mid":"mid_1","online":true,"created_at":1700000000,"meta":{"name":"Mac","unknown":1}}}"#.to_vec()
+                br#"{"code":0,"msg":"ok","data":{"device_sid":"dev_1","device_mid":"mid_1","online":true,"created_at":1700000000,"meta":{"name":"Desk","unknown":1}}}"#.to_vec()
             };
             Ok(HttpResponse {
                 status: 200,
@@ -3596,10 +3744,10 @@ mod tests {
                 body,
             })
         });
-        let client_ok = RelayHttpClient::new(&transport_ok, "https://api.nibistudio.cn");
+        let client_ok = RelayHttpClient::new(&transport_ok, "https://relay.example.com");
         let dev = client_ok.register_device(&jwt, "mid_1").expect("register");
         assert_eq!(dev.device_sid, "dev_1");
-        assert_eq!(dev.meta_name.as_deref(), Some("Mac"));
+        assert_eq!(dev.meta_name.as_deref(), Some("Desk"));
         let issued = client_ok.issue_token(&jwt, "device").expect("token");
         assert_eq!(issued.expires_in_secs, 60);
         assert_eq!(issued.token.expose().len(), 24);
@@ -3730,15 +3878,15 @@ mod tests {
     #[test]
     fn ws2_url_and_auth_init_validate_seconds_and_redact_token() {
         let tok = RedactedToken::new("tok_secret_123456789012");
-        let url = build_ws2_url("https://nibistudio.cn", &tok, "mid-9", None).expect("ws2 url");
-        assert!(url.starts_with("wss://nibistudio.cn/api/v1/remote/ws2?"));
+        let url = build_ws2_url("https://relay.example.com", &tok, "mid-9", None).expect("ws2 url");
+        assert!(url.starts_with("wss://relay.example.com/api/v1/remote/ws2?"));
         let redacted = redact_ws2_url(&url);
         assert!(!redacted.contains("tok_secret_123456789012"));
         assert!(redacted.contains("REDACTED"));
 
         // 脱敏 URL userinfo 与 fragment
         let redacted_userinfo = redact_ws2_url(
-            "wss://alice:s3cr3t@nibistudio.cn/api/v1/remote/ws2?token=tok123&mid=m1#frag",
+            "wss://alice:s3cr3t@relay.example.com/api/v1/remote/ws2?token=tok123&mid=m1#frag",
         );
         assert!(!redacted_userinfo.contains("alice"));
         assert!(!redacted_userinfo.contains("s3cr3t"));
@@ -3746,14 +3894,14 @@ mod tests {
         assert!(!redacted_userinfo.contains("#frag"));
         assert!(redacted_userinfo.contains("REDACTED"));
 
-        // 非回环明文 http/ws 与 userinfo 必须 fail-closed 拒绝
+        // 公网明文 http/ws 与 userinfo 必须 fail-closed 拒绝
         assert!(matches!(
             build_ws2_url("http://relay.example.com", &tok, "mid-9", None),
             Err(RelayError::InvalidUrl(_))
         ));
         assert!(matches!(
             build_ws2_url(
-                "https://nibistudio.cn",
+                "https://relay.example.com",
                 &tok,
                 "mid-9",
                 Some("ws://relay.example.com/api/v1/remote/ws2")
@@ -3761,33 +3909,51 @@ mod tests {
             Err(RelayError::InvalidUrl(_))
         ));
         assert!(matches!(
-            build_ws2_url("https://alice:pw@nibistudio.cn", &tok, "mid-9", None),
+            build_ws2_url("https://alice:pw@relay.example.com", &tok, "mid-9", None),
             Err(RelayError::InvalidUrl(_))
         ));
         assert!(matches!(
             build_ws2_url(
-                "https://nibistudio.cn",
+                "https://relay.example.com",
                 &tok,
                 "mid-9",
-                Some("wss://alice:pw@nibistudio.cn/api/v1/remote/ws2")
+                Some("wss://alice:pw@relay.example.com/api/v1/remote/ws2")
             ),
             Err(RelayError::InvalidUrl(_))
         ));
 
-        // 回环地址允许明文 ws 用于本地调试/测试
+        // 回环、局域网与 Tailscale 允许明文 ws/http 用于自托管直连
         let local_ip = build_ws2_url("http://127.0.0.1:3030", &tok, "mid-9", None).expect("127");
         assert!(local_ip.starts_with("ws://127.0.0.1:3030/api/v1/remote/ws2?"));
         let local_host =
             build_ws2_url("http://localhost:3030", &tok, "mid-9", None).expect("localhost");
         assert!(local_host.starts_with("ws://localhost:3030/api/v1/remote/ws2?"));
+        let lan_ws = build_ws2_url("ws://192.168.1.50:8787", &tok, "mid-9", None).expect("lan");
+        assert!(lan_ws.starts_with("ws://192.168.1.50:8787/api/v1/remote/ws2?"));
+        let ts_ip = build_ws2_url("ws://100.100.12.34:8787", &tok, "mid-9", None).expect("ts ip");
+        assert!(ts_ip.starts_with("ws://100.100.12.34:8787/api/v1/remote/ws2?"));
+        let ts_host =
+            build_ws2_url("wss://devbox.tailnet.ts.net", &tok, "mid-9", None).expect("ts host");
+        assert!(ts_host.starts_with("wss://devbox.tailnet.ts.net/api/v1/remote/ws2?"));
         let local_v6 = build_ws2_url(
-            "https://nibistudio.cn",
+            "https://relay.example.com",
             &tok,
             "mid-9",
             Some("ws://[::1]:3030/api/v1/remote/ws2"),
         )
         .expect("::1");
         assert!(local_v6.starts_with("ws://[::1]:3030/api/v1/remote/ws2?"));
+
+        assert_eq!(
+            normalize_byo_relay_url("  wss://relay.example.com/  ").expect("norm wss"),
+            "wss://relay.example.com"
+        );
+        assert_eq!(
+            byo_relay_web_origin("ws://192.168.1.50:8787").expect("lan web origin"),
+            "http://192.168.1.50:8787"
+        );
+        assert!(normalize_byo_relay_url("").is_err());
+        assert!(normalize_byo_relay_url("ws://public.example.com:8787").is_err());
 
         // 拒绝毫秒级时间戳
         assert!(matches!(

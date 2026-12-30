@@ -1,9 +1,9 @@
 //! GPUI 宣纸书案（Folio Desk）渲染根编排模块。
 //!
-//! 从原单文件 `app/render.rs` 拆分为 8 个内聚子模块：
-//! - `topbar`：6 组精简顶栏、四阶段工作指示器、`会话 ⋯` 与 `工作台 ⊞` 弹出菜单
+//! 拆分为 7 个内聚子模块：
+//! - `topbar`：40px 一体化无边框「宣纸顶栏」（`TitleBar`）、纸上鸟应用菜单、五瓣羽阵流光指示器与分组弹出菜单
 //! - `sidebar`：可折叠侧边栏、分组拖拽、Worktree 创建记录与工作区切换 footer
-//! - `conversation`：宣纸书案草稿欢迎台、消息流与状态/交互横幅
+//! - `conversation`：宣纸书案草稿欢迎台、消息卡片流与状态/交互横幅
 //! - `composer`：立体器物感输入卡、`+` 弹出菜单、附件/引用/slash/mention 与发送条
 //! - `inspector`：右侧 4px 可拖拽分隔检查器（文件/Git/变更）与浏览器/侧栏终端覆盖层
 //! - `modals`：统一居中 `rounded-2xl` 纸墨模态抽屉宿主与系统级覆盖层
@@ -18,6 +18,7 @@ mod sidebar;
 mod topbar;
 
 use crate::app::*;
+use gpui_kit::component::window_corner_radii;
 
 pub(in crate::app) use self::inspector::is_narrow_inspector_drawer_open;
 use self::topbar::TopbarActionState;
@@ -96,6 +97,15 @@ impl Render for NibiDesktopApp {
         let palette = self
             .theme
             .palette_with_contrast(self.appearance.high_contrast);
+        // 同步宣纸书案主题色、随包三族字体、明暗模式与减少动效到 gpui_component::Theme（按需去重防循环刷新）。
+        theme::sync_gpui_component_theme_if_needed(
+            self.theme,
+            &palette,
+            &self.appearance,
+            Some(window),
+            cx,
+        );
+
         let ui_scale = self.appearance.ui_scale();
         let code_scale = f32::from(self.appearance.code_font_size_px) / 12.0;
         set_zoom_factor(crate::window_state::zoom_factor(self.zoom_level));
@@ -221,20 +231,26 @@ impl Render for NibiDesktopApp {
             match self.conversation_state.goal_status() {
                 Some("active") => Some((
                     "pause-goal",
-                    "暂停目标",
+                    self.tr("topbar.goal.pause"),
                     self.conversation_state.can_pause_goal(),
                 )),
                 Some("paused") => Some((
                     "resume-goal",
-                    "恢复目标",
+                    self.tr("topbar.goal.resume"),
                     self.conversation_state.can_resume_goal(),
                 )),
                 _ => None,
             };
         let kernel_failed = matches!(self.kernel_status, KernelStatus::Error(_));
         let (dot_color, status_text) = match &self.kernel_status {
-            KernelStatus::Starting => (palette.brand, "正在连接 Rust 内核…".to_owned()),
-            KernelStatus::Error(reason) => (palette.error, format!("内核未连接：{reason}")),
+            KernelStatus::Starting => (
+                palette.brand,
+                self.tr("topbar.kernel.connecting").to_owned(),
+            ),
+            KernelStatus::Error(reason) => (
+                palette.error,
+                self.trf("topbar.kernel.disconnected", &[("reason", reason.as_str())]),
+            ),
             KernelStatus::Ready => {
                 if draft_mode {
                     (palette.brand, self.tr("sidebar.new_task").to_owned())
@@ -268,6 +284,7 @@ impl Render for NibiDesktopApp {
 
         let topbar_state = TopbarActionState {
             sidebar_collapsed,
+            workspace_name: workspace_name.clone(),
             selected_title,
             show_session_actions,
             can_edit_session,
@@ -362,19 +379,28 @@ impl Render for NibiDesktopApp {
         let active_modal_drawer =
             self.render_active_modal_drawer(palette, &delete_title, draft_mode, window, cx);
         let system_overlays = self.render_system_overlays(palette, sidebar_collapsed, window, cx);
+        // `gpui_kit::open_window` 已由 `gpui-component` 的 Root 插件统一包裹 `window_border()`，
+        // 此处按窗口实际圆角裁切根表面（避免 Linux 客户端装饰双层阴影边距），并继承随包 Inter 字族。
+        let radii = window_corner_radii(window, cx);
 
-        h_flex()
+        v_flex()
             .id("app-root")
             .role(Role::Application)
             .aria_label("NIBI Desktop")
             .relative()
             .size_full()
-            .capture_key_down(cx.listener(
-                |this, event: &gpui_kit::KeyDownEvent, window, cx| {
+            .overflow_hidden()
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
+            .font_family(theme::font_sans())
+            .capture_key_down(
+                cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                     this.handle_shortcut_recording_key(event, cx);
                     this.handle_escape_dismiss(event, window, cx);
-                },
-            ))
+                }),
+            )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 let viewport = window.viewport_size();
                 this.handle_terminal_resize_drag(event, viewport, cx);
@@ -389,226 +415,227 @@ impl Render for NibiDesktopApp {
             )
             .bg(rgb(palette.paper))
             .text_color(rgb(palette.ink))
+            // 顶部整幅 40px 无边框「宣纸顶栏」（macOS 交通灯 / Linux 左侧窗口键 / Windows 右上窗口控制键统一承接）
+            .child(topbar)
             .child(
-                div()
-                    .id("sidebar-region")
-                    .role(Role::Navigation)
-                    .aria_label(self.tr("a11y.sidebar"))
-                    .h_full()
-                    .flex_shrink_0()
-                    .child(sidebar),
-            )
-            .child(
-                v_flex()
-                    .id("main-workspace")
-                    .role(Role::Main)
-                    .aria_label(self.tr("a11y.main"))
-                    .h_full()
+                h_flex()
                     .flex_1()
-                    .min_w_0()
-                    .on_drop(cx.listener(
-                        |this, paths: &gpui_kit::ExternalPaths, _, cx| {
-                            this.attach_dropped_paths(paths.0.iter().cloned().collect(), cx);
-                        },
-                    ))
-                    .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| {
-                        style.bg(rgb(palette.accent))
-                    })
-                    .when(!cfg!(target_os = "macos"), |this| {
-                        this.child(
-                            h_flex()
-                                .id("app-menu-bar-region")
-                                .h(px(28.))
-                                .flex_shrink_0()
-                                .items_center()
-                                .px_2()
-                                .border_b_1()
-                                .border_color(rgb(palette.border))
-                                .bg(rgb(palette.card))
-                                .child(self.app_menu_bar.clone()),
-                        )
-                    })
-                    .child(topbar)
-                    .when_some(post_update_banner, |this, banner| this.child(banner))
-                    .when(rename_mode, |this| {
-                        this.child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_2()
-                                .px_5()
-                                .py_2()
-                                .bg(rgb(palette.surface))
-                                .border_b_1()
-                                .border_color(rgb(palette.border))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .rounded(px(8.))
-                                        .border_1()
-                                        .border_color(rgb(palette.border_strong))
-                                        .bg(rgb(palette.card))
-                                        .px_2()
-                                        .py_1()
+                    .min_h_0()
+                    .w_full()
+                    .items_stretch()
+                    .child(
+                        div()
+                            .id("sidebar-region")
+                            .role(Role::Navigation)
+                            .aria_label(self.tr("a11y.sidebar"))
+                            .h_full()
+                            .flex_shrink_0()
+                            .child(sidebar),
+                    )
+                    .child(
+                        v_flex()
+                            .id("main-workspace")
+                            .role(Role::Main)
+                            .aria_label(self.tr("a11y.main"))
+                            .h_full()
+                            .flex_1()
+                            .min_w_0()
+                            .on_drop(cx.listener(|this, paths: &gpui_kit::ExternalPaths, _, cx| {
+                                this.attach_dropped_paths(paths.0.iter().cloned().collect(), cx);
+                            }))
+                            .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| {
+                                style.bg(rgb(palette.accent))
+                            })
+                            .when_some(post_update_banner, |this, banner| this.child(banner))
+                            .when(rename_mode, |this| {
+                                this.child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_4()
+                                        .py_2()
+                                        .bg(rgb(palette.surface))
+                                        .border_b_1()
+                                        .border_color(rgb(palette.border))
                                         .child(
-                                            Textarea::new(&self.rename_input)
-                                                .appearance(false)
-                                                .bordered(false)
-                                                .h(px(34.)),
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .rounded(px(8.))
+                                                .border_1()
+                                                .border_color(rgb(palette.border_strong))
+                                                .bg(rgb(palette.card))
+                                                .px_2()
+                                                .py_1()
+                                                .child(
+                                                    Textarea::new(&self.rename_input)
+                                                        .appearance(false)
+                                                        .bordered(false)
+                                                        .h(px(34.)),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("rename-save")
+                                                .primary()
+                                                .compact()
+                                                .bg(rgb(palette.primary))
+                                                .text_color(rgb(palette.primary_foreground))
+                                                .label(self.tr("common.save"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.submit_rename(window, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("rename-cancel")
+                                                .secondary()
+                                                .compact()
+                                                .label(self.tr("common.cancel"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.rename_mode = false;
+                                                    cx.notify();
+                                                })),
                                         ),
                                 )
-                                .child(
-                                    Button::new("rename-save")
-                                        .primary()
-                                        .compact()
-                                        .bg(rgb(palette.primary))
-                                        .text_color(rgb(palette.primary_foreground))
-                                        .label(self.tr("common.save"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.submit_rename(window, cx);
-                                        })),
+                            })
+                            .when(delete_confirm, |this| {
+                                let confirm_archived = selected_archived;
+                                let confirm_prompt = if confirm_archived {
+                                    self.trf(
+                                        "topbar.delete_confirm.archived",
+                                        &[("title", delete_title.as_str())],
+                                    )
+                                } else {
+                                    self.trf(
+                                        "topbar.delete_confirm.active",
+                                        &[("title", delete_title.as_str())],
+                                    )
+                                };
+                                this.child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_4()
+                                        .py_2()
+                                        .bg(rgb(palette.error_bg))
+                                        .border_b_1()
+                                        .border_color(rgb(palette.border))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .text_size(ui_px(12.))
+                                                .text_color(rgb(palette.error))
+                                                .child(confirm_prompt),
+                                        )
+                                        .child(
+                                            Button::new("delete-cancel")
+                                                .secondary()
+                                                .compact()
+                                                .label(self.tr("common.cancel"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.delete_confirm = false;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("delete-confirm")
+                                                .secondary()
+                                                .compact()
+                                                .label(if confirm_archived {
+                                                    self.tr(
+                                                        "topbar.delete_confirm.preview_permanent",
+                                                    )
+                                                } else {
+                                                    self.tr("modal.common.confirm_delete")
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if confirm_archived {
+                                                        this.preview_session_deletion(cx);
+                                                    } else {
+                                                        this.delete_selected_session(cx);
+                                                    }
+                                                })),
+                                        ),
                                 )
-                                .child(
-                                    Button::new("rename-cancel")
-                                        .secondary()
-                                        .compact()
-                                        .label(self.tr("common.cancel"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.rename_mode = false;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                    })
-                    .when(delete_confirm, |this| {
-                        let confirm_archived = selected_archived;
-                        this.child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_2()
-                                .px_5()
-                                .py_2()
-                                .bg(rgb(palette.error_bg))
-                                .border_b_1()
-                                .border_color(rgb(palette.border))
-                                .child(
+                            })
+                            .when(delete_archived_confirm, |this| {
+                                let count_str = archived_session_count.to_string();
+                                this.child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_4()
+                                        .py_2()
+                                        .bg(rgb(palette.error_bg))
+                                        .border_b_1()
+                                        .border_color(rgb(palette.border))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .text_size(ui_px(12.))
+                                                .text_color(rgb(palette.error))
+                                                .child(self.trf(
+                                                    "topbar.delete_archived_all.confirm_prompt",
+                                                    &[("count", count_str.as_str())],
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new("delete-all-archived-cancel")
+                                                .secondary()
+                                                .compact()
+                                                .label(self.tr("common.cancel"))
+                                                .disabled(delete_archived_busy)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.cancel_delete_all_archived(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("delete-all-archived-confirm")
+                                                .secondary()
+                                                .compact()
+                                                .label(if delete_archived_busy {
+                                                    self.tr("topbar.menu.deleting")
+                                                } else {
+                                                    self.tr(
+                                                        "topbar.delete_archived_all.confirm_action",
+                                                    )
+                                                })
+                                                .disabled(delete_archived_busy)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.delete_all_archived_sessions(cx);
+                                                })),
+                                        ),
+                                )
+                            })
+                            .when_some(status_notice, |this, notice| {
+                                this.child(
                                     div()
-                                        .flex_1()
-                                        .text_size(ui_px(12.))
-                                        .text_color(rgb(palette.error))
-                                        .child(if confirm_archived {
-                                            format!(
-                                                "确认永久删除归档会话「{delete_title}」？此操作会删除会话数据与文件且不可恢复。"
-                                            )
-                                        } else {
-                                            format!(
-                                                "确认删除会话「{delete_title}」？此操作会关闭会话并将其软删除。"
-                                            )
-                                        }),
+                                        .flex_shrink_0()
+                                        .px_4()
+                                        .py_2()
+                                        .bg(rgb(palette.error_bg))
+                                        .border_b_1()
+                                        .border_color(rgb(palette.border))
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(12.))
+                                                .text_color(rgb(palette.error))
+                                                .child(notice),
+                                        ),
                                 )
-                                .child(
-                                    Button::new("delete-cancel")
-                                        .secondary()
-                                        .compact()
-                                        .label(self.tr("common.cancel"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.delete_confirm = false;
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("delete-confirm")
-                                        .secondary()
-                                        .compact()
-                                        .label(if confirm_archived {
-                                            "预览并永久删除"
-                                        } else {
-                                            "确认删除"
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if confirm_archived {
-                                                this.preview_session_deletion(cx);
-                                            } else {
-                                                this.delete_selected_session(cx);
-                                            }
-                                        })),
-                                ),
-                        )
-                    })
-                    .when(delete_archived_confirm, |this| {
-                        this.child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_2()
-                                .px_5()
-                                .py_2()
-                                .bg(rgb(palette.error_bg))
-                                .border_b_1()
-                                .border_color(rgb(palette.border))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .text_size(ui_px(12.))
-                                        .text_color(rgb(palette.error))
-                                        .child(format!(
-                                            "确认删除全部 {archived_session_count} 个归档会话？此操作会逐个关闭并永久删除会话数据，不可恢复。"
-                                        )),
-                                )
-                                .child(
-                                    Button::new("delete-all-archived-cancel")
-                                        .secondary()
-                                        .compact()
-                                        .label(self.tr("common.cancel"))
-                                        .disabled(delete_archived_busy)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.cancel_delete_all_archived(cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("delete-all-archived-confirm")
-                                        .secondary()
-                                        .compact()
-                                        .label(if delete_archived_busy {
-                                            "删除中…"
-                                        } else {
-                                            "确认全部删除"
-                                        })
-                                        .disabled(delete_archived_busy)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.delete_all_archived_sessions(cx);
-                                        })),
-                                ),
-                        )
-                    })
-                    .when_some(status_notice, |this, notice| {
-                        this.child(
-                            div()
-                                .flex_shrink_0()
-                                .px_5()
-                                .py_2()
-                                .bg(rgb(palette.error_bg))
-                                .border_b_1()
-                                .border_color(rgb(palette.border))
-                                .child(
-                                    div()
-                                        .text_size(ui_px(12.))
-                                        .text_color(rgb(palette.error))
-                                        .child(notice),
-                                ),
-                        )
-                    })
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .min_w_0()
-                            .child(central_body)
-                            .when_some(inspector_docked, |this, pane| this.child(pane)),
-                    )
-                    .when_some(terminal_panel, |this, panel| this.child(panel)),
+                            })
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .min_w_0()
+                                    .child(central_body)
+                                    .when_some(inspector_docked, |this, pane| this.child(pane)),
+                            )
+                            .when_some(terminal_panel, |this, panel| this.child(panel)),
+                    ),
             )
             // 右侧窄屏覆盖抽屉与既有右边缘覆盖层（保活终端 PTY / 精确 WebView2 HWND 对齐）
             .when_some(inspector_drawer, |this, drawer| this.child(drawer))

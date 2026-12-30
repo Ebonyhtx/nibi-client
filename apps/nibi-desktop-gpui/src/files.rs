@@ -1,11 +1,16 @@
 //! 工作区文件面板：目录浏览、文件操作、搜索、基础预览与本地文件链接解析（W1-10）。
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
+use std::hash::{Hash, Hasher};
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{Image, ImageFormat};
+use gpui_kit::{HighlightStyle, Image, ImageFormat};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use crate::attachments::AttachmentPreview;
@@ -60,6 +65,7 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
+    #[allow(dead_code)]
     pub fn size_label(&self) -> String {
         if self.is_dir {
             "目录".to_owned()
@@ -148,6 +154,7 @@ pub fn list_directory(dir: &Path, root: &Path) -> Result<Vec<FileEntry>, String>
     Ok(entries)
 }
 
+#[allow(dead_code)]
 pub fn parent_directory(dir: &Path, root: &Path) -> Option<PathBuf> {
     let root_canon = canonical_root(root).ok()?;
     let dir_canon = fs::canonicalize(dir).ok()?;
@@ -853,6 +860,824 @@ pub fn create_text_file(path: &Path, root: &Path) -> Result<(), String> {
         .map_err(|error| format!("新建文件失败：{error}"))
 }
 
+pub fn create_directory(path: &Path, root: &Path) -> Result<(), String> {
+    let parent_canon = canonical_parent_within_root(path, root)?;
+    let raw_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "文件夹名不能为空。".to_owned())?;
+    let name = validate_new_name(raw_name)?;
+    let target = parent_canon.join(name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err("目标名称已存在。".to_owned());
+    }
+    fs::create_dir(&target).map_err(|error| format!("新建文件夹失败：{error}"))
+}
+
+// ── 多级文件树状态、语言识别、Tree-sitter 高亮缓存与视觉快照夹具 ──
+
+const MAX_TREE_DEPTH: usize = 16;
+const MAX_HIGHLIGHT_BYTES: usize = 256 * 1024;
+const MAX_HIGHLIGHT_LINES: usize = 4_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileTreeGitStatus {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Untracked,
+}
+
+impl FileTreeGitStatus {
+    pub fn badge_letter(self) -> &'static str {
+        match self {
+            Self::Modified => "M",
+            Self::Added => "A",
+            Self::Deleted => "D",
+            Self::Renamed => "R",
+            Self::Untracked => "U",
+        }
+    }
+
+    pub fn from_git_change(change: &crate::git::GitChange) -> Self {
+        if change.untracked {
+            return Self::Untracked;
+        }
+        if change.index_status == 'R' || change.worktree_status == 'R' {
+            return Self::Renamed;
+        }
+        if change.index_status == 'D' || change.worktree_status == 'D' {
+            return Self::Deleted;
+        }
+        if change.index_status == 'A' || change.worktree_status == 'A' {
+            return Self::Added;
+        }
+        Self::Modified
+    }
+}
+
+pub fn build_git_status_map(
+    changes: &[crate::git::GitChange],
+) -> BTreeMap<String, FileTreeGitStatus> {
+    let mut map = BTreeMap::new();
+    for change in changes {
+        let normalized = change
+            .path
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .to_owned();
+        if normalized.is_empty() {
+            continue;
+        }
+        let status = FileTreeGitStatus::from_git_change(change);
+        map.entry(normalized)
+            .and_modify(|existing| {
+                if status < *existing {
+                    *existing = status;
+                }
+            })
+            .or_insert(status);
+    }
+    map
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileIconKind {
+    Rust,
+    TypeScript,
+    JavaScript,
+    Json,
+    Toml,
+    Markdown,
+    Yaml,
+    Web,
+    Python,
+    Go,
+    Shell,
+    Sql,
+    Config,
+    Image,
+    Document,
+    Text,
+    Generic,
+}
+
+pub fn detect_file_icon_kind(path: &Path) -> FileIconKind {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        file_name.as_str(),
+        "dockerfile" | ".gitignore" | ".nibiignore" | ".env" | "cargo.lock" | "makefile"
+    ) || file_name.starts_with(".env.")
+    {
+        return FileIconKind::Config;
+    }
+    match extension_lower(path).as_str() {
+        "rs" => FileIconKind::Rust,
+        "ts" | "tsx" | "mts" | "cts" => FileIconKind::TypeScript,
+        "js" | "jsx" | "mjs" | "cjs" => FileIconKind::JavaScript,
+        "json" | "jsonc" => FileIconKind::Json,
+        "toml" => FileIconKind::Toml,
+        "md" | "markdown" | "mdx" => FileIconKind::Markdown,
+        "yaml" | "yml" => FileIconKind::Yaml,
+        "html" | "htm" | "css" | "scss" | "sass" => FileIconKind::Web,
+        "py" | "pyi" => FileIconKind::Python,
+        "go" => FileIconKind::Go,
+        "sh" | "bash" | "zsh" | "ps1" | "bat" | "cmd" => FileIconKind::Shell,
+        "sql" => FileIconKind::Sql,
+        "ini" | "cfg" | "conf" | "lock" | "xml" => FileIconKind::Config,
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" | "svg" => FileIconKind::Image,
+        "pdf" | "docx" | "xlsx" | "pptx" => FileIconKind::Document,
+        "txt" | "log" | "csv" | "tsv" => FileIconKind::Text,
+        _ => FileIconKind::Generic,
+    }
+}
+
+/// 返回 `(tree_sitter_language_id, display_badge)`。
+pub fn detect_syntax_language(path: &Path) -> (&'static str, &'static str) {
+    match extension_lower(path).as_str() {
+        "rs" => ("rust", "Rust"),
+        "ts" | "mts" | "cts" => ("typescript", "TypeScript"),
+        "tsx" => ("tsx", "TSX"),
+        "js" | "mjs" | "cjs" | "jsx" => ("javascript", "JavaScript"),
+        "json" | "jsonc" => ("json", "JSON"),
+        "toml" => ("toml", "TOML"),
+        "md" | "markdown" => ("markdown", "Markdown"),
+        "yaml" | "yml" => ("yaml", "YAML"),
+        "py" | "pyi" => ("python", "Python"),
+        "go" => ("go", "Go"),
+        "c" | "h" => ("c", "C"),
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => ("cpp", "C++"),
+        "css" | "scss" => ("css", "CSS"),
+        "html" | "htm" => ("html", "HTML"),
+        "sh" | "bash" | "zsh" => ("bash", "Shell"),
+        "sql" => ("sql", "SQL"),
+        "diff" | "patch" => ("diff", "Diff"),
+        _ => ("text", "Plain Text"),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileTreeNode {
+    pub name: String,
+    pub relative_path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub expanded: bool,
+    pub git_status: Option<FileTreeGitStatus>,
+    pub children: Vec<FileTreeNode>,
+}
+
+impl FileTreeNode {
+    #[allow(dead_code)]
+    pub fn dir(
+        name: impl Into<String>,
+        relative_path: impl Into<String>,
+        expanded: bool,
+        children: Vec<FileTreeNode>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            relative_path: normalize_tree_relative(&relative_path.into()),
+            is_dir: true,
+            size_bytes: 0,
+            expanded,
+            git_status: None,
+            children,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn file(
+        name: impl Into<String>,
+        relative_path: impl Into<String>,
+        size_bytes: u64,
+        git_status: Option<FileTreeGitStatus>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            relative_path: normalize_tree_relative(&relative_path.into()),
+            is_dir: false,
+            size_bytes,
+            expanded: false,
+            git_status,
+            children: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibleFileTreeRow {
+    pub path: PathBuf,
+    pub relative_path: String,
+    pub name: String,
+    pub depth: usize,
+    pub is_dir: bool,
+    pub expanded: bool,
+    #[allow(dead_code)]
+    pub size_bytes: u64,
+    pub git_status: Option<FileTreeGitStatus>,
+    pub descendant_git_status: Option<FileTreeGitStatus>,
+    #[allow(dead_code)]
+    pub is_demo_fixture: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct HighlightedCodeLine {
+    pub text: String,
+    pub highlights: Vec<(Range<usize>, HighlightStyle)>,
+}
+
+struct CachedSyntaxHighlight {
+    path: PathBuf,
+    lang: &'static str,
+    content_hash: u64,
+    theme_key: u8,
+    lines: Arc<Vec<HighlightedCodeLine>>,
+}
+
+#[derive(Default)]
+struct FileTreeWorkspaceState {
+    expanded_dirs: BTreeSet<String>,
+    children_cache: HashMap<String, Vec<FileEntry>>,
+    demo_tree: Option<Vec<FileTreeNode>>,
+    highlight_cache: Option<CachedSyntaxHighlight>,
+}
+
+thread_local! {
+    static FILE_TREE_UI_STATE: RefCell<HashMap<PathBuf, FileTreeWorkspaceState>> =
+        RefCell::new(HashMap::new());
+}
+
+fn normalize_tree_relative(raw: &str) -> String {
+    raw.replace('\\', "/")
+        .trim_start_matches("./")
+        .trim_matches('/')
+        .to_owned()
+}
+
+fn collect_initial_expanded_dirs(nodes: &[FileTreeNode], out: &mut BTreeSet<String>) {
+    for node in nodes {
+        if node.is_dir {
+            if node.expanded {
+                out.insert(node.relative_path.clone());
+            }
+            collect_initial_expanded_dirs(&node.children, out);
+        }
+    }
+}
+
+fn demo_node_descendant_status(node: &FileTreeNode) -> Option<FileTreeGitStatus> {
+    let mut best: Option<FileTreeGitStatus> = None;
+    for child in &node.children {
+        let candidate = child
+            .git_status
+            .or_else(|| demo_node_descendant_status(child));
+        if let Some(status) = candidate {
+            best = Some(match best {
+                Some(current) => current.min(status),
+                None => status,
+            });
+        }
+    }
+    best
+}
+
+fn flatten_demo_nodes(
+    workspace: &Path,
+    nodes: &[FileTreeNode],
+    expanded_dirs: &BTreeSet<String>,
+    depth: usize,
+    out: &mut Vec<VisibleFileTreeRow>,
+) {
+    if depth > MAX_TREE_DEPTH {
+        return;
+    }
+    for node in nodes {
+        let expanded = node.is_dir && expanded_dirs.contains(&node.relative_path);
+        let descendant_git_status = if node.is_dir {
+            demo_node_descendant_status(node)
+        } else {
+            None
+        };
+        let path = workspace.join(
+            node.relative_path
+                .replace('/', std::path::MAIN_SEPARATOR_STR),
+        );
+        out.push(VisibleFileTreeRow {
+            path,
+            relative_path: node.relative_path.clone(),
+            name: node.name.clone(),
+            depth,
+            is_dir: node.is_dir,
+            expanded,
+            size_bytes: node.size_bytes,
+            git_status: node.git_status,
+            descendant_git_status,
+            is_demo_fixture: true,
+        });
+        if expanded {
+            flatten_demo_nodes(workspace, &node.children, expanded_dirs, depth + 1, out);
+        }
+    }
+}
+
+fn descendant_git_status_for_dir(
+    dir_relative: &str,
+    status_map: &BTreeMap<String, FileTreeGitStatus>,
+) -> Option<FileTreeGitStatus> {
+    let prefix = format!("{dir_relative}/");
+    let mut best: Option<FileTreeGitStatus> = None;
+    for (path, &status) in status_map.range(prefix.clone()..) {
+        if !path.starts_with(&prefix) {
+            break;
+        }
+        best = Some(match best {
+            Some(current) => current.min(status),
+            None => status,
+        });
+    }
+    best
+}
+
+fn flatten_disk_entries(
+    workspace: &Path,
+    entries: &[FileEntry],
+    state: &mut FileTreeWorkspaceState,
+    status_map: &BTreeMap<String, FileTreeGitStatus>,
+    depth: usize,
+    out: &mut Vec<VisibleFileTreeRow>,
+) {
+    if depth > MAX_TREE_DEPTH {
+        return;
+    }
+    for entry in entries {
+        let relative = normalize_tree_relative(&relative_label(&entry.path, workspace));
+        let expanded = entry.is_dir && state.expanded_dirs.contains(&relative);
+        let git_status = status_map.get(&relative).copied();
+        let descendant_git_status = if entry.is_dir {
+            descendant_git_status_for_dir(&relative, status_map)
+        } else {
+            None
+        };
+        out.push(VisibleFileTreeRow {
+            path: entry.path.clone(),
+            relative_path: relative.clone(),
+            name: entry.name.clone(),
+            depth,
+            is_dir: entry.is_dir,
+            expanded,
+            size_bytes: entry.size_bytes,
+            git_status,
+            descendant_git_status,
+            is_demo_fixture: false,
+        });
+        if expanded {
+            if !state.children_cache.contains_key(&relative)
+                && let Ok(children) = list_directory(&entry.path, workspace)
+            {
+                state.children_cache.insert(relative.clone(), children);
+            }
+            if let Some(children) = state.children_cache.get(&relative).cloned() {
+                flatten_disk_entries(workspace, &children, state, status_map, depth + 1, out);
+            }
+        }
+    }
+}
+
+/// 注入或清除纯数据多级文件树演示夹具（供视觉快照与单测使用，不依赖磁盘或 Git 命令）。
+#[allow(dead_code)]
+pub fn set_demo_file_tree(workspace: &Path, nodes: Option<Vec<FileTreeNode>>) {
+    let key = workspace.to_path_buf();
+    FILE_TREE_UI_STATE.with(|map| {
+        let mut map = map.borrow_mut();
+        let state = map.entry(key).or_default();
+        state.expanded_dirs.clear();
+        state.children_cache.clear();
+        if let Some(ref tree) = nodes {
+            collect_initial_expanded_dirs(tree, &mut state.expanded_dirs);
+        }
+        state.demo_tree = nodes;
+    });
+}
+
+pub fn has_demo_file_tree(workspace: &Path) -> bool {
+    let key = workspace.to_path_buf();
+    FILE_TREE_UI_STATE.with(|map| {
+        map.borrow()
+            .get(&key)
+            .is_some_and(|state| state.demo_tree.is_some())
+    })
+}
+
+/// 构造一套贴近真实 Rust/GPUI 开发的纯数据多级目录树夹具，含 Git `M`/`A`/`D`/`U`/`R` 语义状态。
+#[allow(dead_code)]
+pub fn demo_rust_workspace_tree() -> Vec<FileTreeNode> {
+    vec![
+        FileTreeNode::dir(
+            "apps",
+            "apps",
+            true,
+            vec![FileTreeNode::dir(
+                "nibi-desktop-gpui",
+                "apps/nibi-desktop-gpui",
+                true,
+                vec![
+                    FileTreeNode::dir(
+                        "src",
+                        "apps/nibi-desktop-gpui/src",
+                        true,
+                        vec![
+                            FileTreeNode::dir(
+                                "app",
+                                "apps/nibi-desktop-gpui/src/app",
+                                true,
+                                vec![
+                                    FileTreeNode::dir(
+                                        "render",
+                                        "apps/nibi-desktop-gpui/src/app/render",
+                                        true,
+                                        vec![
+                                            FileTreeNode::file(
+                                                "composer.rs",
+                                                "apps/nibi-desktop-gpui/src/app/render/composer.rs",
+                                                29_420,
+                                                Some(FileTreeGitStatus::Modified),
+                                            ),
+                                            FileTreeNode::file(
+                                                "conversation.rs",
+                                                "apps/nibi-desktop-gpui/src/app/render/conversation.rs",
+                                                41_800,
+                                                Some(FileTreeGitStatus::Modified),
+                                            ),
+                                            FileTreeNode::file(
+                                                "inspector.rs",
+                                                "apps/nibi-desktop-gpui/src/app/render/inspector.rs",
+                                                54_120,
+                                                Some(FileTreeGitStatus::Modified),
+                                            ),
+                                            FileTreeNode::file(
+                                                "sidebar.rs",
+                                                "apps/nibi-desktop-gpui/src/app/render/sidebar.rs",
+                                                18_640,
+                                                Some(FileTreeGitStatus::Renamed),
+                                            ),
+                                        ],
+                                    ),
+                                    FileTreeNode::file(
+                                        "state.rs",
+                                        "apps/nibi-desktop-gpui/src/app/state.rs",
+                                        32_110,
+                                        None,
+                                    ),
+                                ],
+                            ),
+                            FileTreeNode::file(
+                                "files.rs",
+                                "apps/nibi-desktop-gpui/src/files.rs",
+                                24_860,
+                                Some(FileTreeGitStatus::Added),
+                            ),
+                            FileTreeNode::file(
+                                "git.rs",
+                                "apps/nibi-desktop-gpui/src/git.rs",
+                                21_440,
+                                Some(FileTreeGitStatus::Modified),
+                            ),
+                            FileTreeNode::file(
+                                "theme.rs",
+                                "apps/nibi-desktop-gpui/src/theme.rs",
+                                15_920,
+                                None,
+                            ),
+                            FileTreeNode::file(
+                                "visual_snapshot.rs",
+                                "apps/nibi-desktop-gpui/src/visual_snapshot.rs",
+                                9_840,
+                                Some(FileTreeGitStatus::Untracked),
+                            ),
+                            FileTreeNode::file(
+                                "legacy_panel.rs",
+                                "apps/nibi-desktop-gpui/src/legacy_panel.rs",
+                                4_120,
+                                Some(FileTreeGitStatus::Deleted),
+                            ),
+                        ],
+                    ),
+                    FileTreeNode::file(
+                        "Cargo.toml",
+                        "apps/nibi-desktop-gpui/Cargo.toml",
+                        3_140,
+                        Some(FileTreeGitStatus::Modified),
+                    ),
+                ],
+            )],
+        ),
+        FileTreeNode::dir(
+            "docs",
+            "docs",
+            false,
+            vec![FileTreeNode::file(
+                "folio-desk-themes.md",
+                "docs/design/folio-desk-themes.md",
+                4_280,
+                None,
+            )],
+        ),
+        FileTreeNode::file("DESIGN.md", "DESIGN.md", 6_512, None),
+        FileTreeNode::file("package.json", "package.json", 1_940, None),
+        FileTreeNode::file("README.md", "README.md", 8_240, None),
+    ]
+}
+
+/// 纯数据构造代码/文本预览对象（不读取磁盘，供视觉快照与单测直接赋值 `file_selected`）。
+#[allow(dead_code)]
+pub fn set_demo_file_preview(
+    path: PathBuf,
+    text: String,
+    mime: impl Into<String>,
+) -> (PathBuf, FilePreview) {
+    let bytes = text.len() as u64;
+    let preview = FilePreview {
+        preview: AttachmentPreview::Text {
+            text,
+            shown_bytes: bytes,
+            total_bytes: bytes,
+            truncated: false,
+        },
+        editable: true,
+        mime: mime.into(),
+        size_bytes: bytes,
+    };
+    (path, preview)
+}
+
+#[allow(dead_code)]
+pub fn clear_file_tree_state(workspace: &Path) {
+    let key = workspace.to_path_buf();
+    FILE_TREE_UI_STATE.with(|map| {
+        map.borrow_mut().remove(&key);
+    });
+}
+
+pub fn collapse_all_tree_dirs(workspace: &Path) {
+    let key = workspace.to_path_buf();
+    FILE_TREE_UI_STATE.with(|map| {
+        if let Some(state) = map.borrow_mut().get_mut(&key) {
+            state.expanded_dirs.clear();
+        }
+    });
+}
+
+#[allow(dead_code)]
+pub fn is_tree_dir_expanded(workspace: &Path, relative_path: &str) -> bool {
+    let key = workspace.to_path_buf();
+    let normalized = normalize_tree_relative(relative_path);
+    FILE_TREE_UI_STATE.with(|map| {
+        map.borrow()
+            .get(&key)
+            .is_some_and(|state| state.expanded_dirs.contains(&normalized))
+    })
+}
+
+pub fn toggle_tree_dir(
+    workspace: &Path,
+    relative_path: &str,
+    abs_path: &Path,
+) -> Result<bool, String> {
+    let key = workspace.to_path_buf();
+    let normalized = normalize_tree_relative(relative_path);
+    let mut needs_disk_load = false;
+    let next_expanded = FILE_TREE_UI_STATE.with(|map| {
+        let mut map = map.borrow_mut();
+        let state = map.entry(key.clone()).or_default();
+        if state.expanded_dirs.remove(&normalized) {
+            false
+        } else {
+            state.expanded_dirs.insert(normalized.clone());
+            needs_disk_load = state.demo_tree.is_none();
+            true
+        }
+    });
+    if next_expanded && needs_disk_load {
+        let children = list_directory(abs_path, workspace)?;
+        FILE_TREE_UI_STATE.with(|map| {
+            let mut map = map.borrow_mut();
+            let state = map.entry(key).or_default();
+            state.children_cache.insert(normalized, children);
+        });
+    }
+    Ok(next_expanded)
+}
+
+pub fn expand_ancestors_for_path(workspace: &Path, target: &Path) {
+    let relative = normalize_tree_relative(&relative_label(target, workspace));
+    if relative.is_empty() || relative == "." {
+        return;
+    }
+    let parts: Vec<&str> = relative.split('/').collect();
+    if parts.len() <= 1 {
+        return;
+    }
+    let key = workspace.to_path_buf();
+    let mut prefix = String::new();
+    let mut to_load = Vec::new();
+    FILE_TREE_UI_STATE.with(|map| {
+        let mut map = map.borrow_mut();
+        let state = map.entry(key.clone()).or_default();
+        for segment in &parts[..parts.len() - 1] {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(segment);
+            state.expanded_dirs.insert(prefix.clone());
+            if state.demo_tree.is_none() {
+                to_load.push(prefix.clone());
+            }
+        }
+    });
+    for rel in to_load {
+        let dir = workspace.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if let Ok(children) = list_directory(&dir, workspace) {
+            FILE_TREE_UI_STATE.with(|map| {
+                if let Some(state) = map.borrow_mut().get_mut(&key) {
+                    state.children_cache.insert(rel, children);
+                }
+            });
+        }
+    }
+}
+
+pub fn refresh_expanded_tree_dirs(workspace: &Path) {
+    let key = workspace.to_path_buf();
+    let expanded: Vec<String> = FILE_TREE_UI_STATE.with(|map| {
+        let map = map.borrow();
+        let Some(state) = map.get(&key) else {
+            return Vec::new();
+        };
+        if state.demo_tree.is_some() {
+            return Vec::new();
+        }
+        state.expanded_dirs.iter().cloned().collect()
+    });
+    if expanded.is_empty() {
+        return;
+    }
+    let mut refreshed = HashMap::new();
+    let mut stale = Vec::new();
+    for rel in expanded {
+        let dir = workspace.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        match list_directory(&dir, workspace) {
+            Ok(children) => {
+                refreshed.insert(rel, children);
+            }
+            Err(_) => {
+                stale.push(rel);
+            }
+        }
+    }
+    FILE_TREE_UI_STATE.with(|map| {
+        if let Some(state) = map.borrow_mut().get_mut(&key) {
+            for rel in stale {
+                state.expanded_dirs.remove(&rel);
+                state.children_cache.remove(&rel);
+            }
+            for (rel, children) in refreshed {
+                state.children_cache.insert(rel, children);
+            }
+        }
+    });
+}
+
+pub fn visible_file_tree_rows(
+    workspace: &Path,
+    root_entries: &[FileEntry],
+    git_changes: &[crate::git::GitChange],
+) -> Vec<VisibleFileTreeRow> {
+    let key = workspace.to_path_buf();
+    let status_map = build_git_status_map(git_changes);
+    FILE_TREE_UI_STATE.with(|map| {
+        let mut map = map.borrow_mut();
+        let state = map.entry(key).or_default();
+        let mut rows = Vec::new();
+        if let Some(demo_nodes) = state.demo_tree.clone() {
+            flatten_demo_nodes(workspace, &demo_nodes, &state.expanded_dirs, 0, &mut rows);
+        } else {
+            flatten_disk_entries(workspace, root_entries, state, &status_map, 0, &mut rows);
+        }
+        rows
+    })
+}
+
+fn hash_content(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// 以 Tree-sitter 同步高亮文本预览并按 `(workspace, path, lang, content_hash, theme_key)` 缓存。
+pub fn highlight_code_lines(
+    workspace: &Path,
+    path: &Path,
+    text: &str,
+    theme_key: u8,
+    highlight_theme: &gpui_kit::component::highlighter::HighlightTheme,
+) -> Arc<Vec<HighlightedCodeLine>> {
+    let (lang, _) = detect_syntax_language(path);
+    let content_hash = hash_content(text);
+    let workspace_key = workspace.to_path_buf();
+    let cached = FILE_TREE_UI_STATE.with(|map| {
+        map.borrow()
+            .get(&workspace_key)
+            .and_then(|state| state.highlight_cache.as_ref())
+            .filter(|entry| {
+                entry.path == path
+                    && entry.lang == lang
+                    && entry.content_hash == content_hash
+                    && entry.theme_key == theme_key
+            })
+            .map(|entry| Arc::clone(&entry.lines))
+    });
+    if let Some(lines) = cached {
+        return lines;
+    }
+
+    let raw_lines: Vec<String> = text
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .collect();
+    let highlighted: Vec<HighlightedCodeLine> = if lang == "text"
+        || text.len() > MAX_HIGHLIGHT_BYTES
+        || raw_lines.len() > MAX_HIGHLIGHT_LINES
+    {
+        raw_lines
+            .into_iter()
+            .map(|line| HighlightedCodeLine {
+                text: line,
+                highlights: Vec::new(),
+            })
+            .collect()
+    } else {
+        let normalized = raw_lines.join("\n");
+        let rope = gpui_kit::component::Rope::from_str(&normalized);
+        let mut highlighter = gpui_kit::component::highlighter::SyntaxHighlighter::new(lang);
+        highlighter.update(None, &rope, None);
+        let mut offset = 0usize;
+        raw_lines
+            .into_iter()
+            .map(|line| {
+                let line_len = line.len();
+                let line_start = offset;
+                let line_end = line_start + line_len;
+                offset = line_end + 1;
+                let mut spans = Vec::new();
+                if line_len > 0 {
+                    let raw_styles = highlighter.styles(&(line_start..line_end), highlight_theme);
+                    let mut cursor = 0usize;
+                    for (span, style) in raw_styles {
+                        if style == HighlightStyle::default() {
+                            continue;
+                        }
+                        let start = span
+                            .start
+                            .saturating_sub(line_start)
+                            .min(line_len)
+                            .max(cursor);
+                        let end = span.end.saturating_sub(line_start).min(line_len);
+                        if start < end && line.is_char_boundary(start) && line.is_char_boundary(end)
+                        {
+                            spans.push((start..end, style));
+                            cursor = end;
+                        }
+                    }
+                }
+                HighlightedCodeLine {
+                    text: line,
+                    highlights: spans,
+                }
+            })
+            .collect()
+    };
+
+    let arc = Arc::new(highlighted);
+    FILE_TREE_UI_STATE.with(|map| {
+        let mut map = map.borrow_mut();
+        let state = map.entry(workspace_key).or_default();
+        state.highlight_cache = Some(CachedSyntaxHighlight {
+            path: path.to_path_buf(),
+            lang,
+            content_hash,
+            theme_key,
+            lines: Arc::clone(&arc),
+        });
+    });
+    arc
+}
+
 pub fn save_text_file(path: &Path, root: &Path, content: &str) -> Result<(), String> {
     if !is_within_root(path, root) {
         return Err("路径不在当前工作区内。".to_owned());
@@ -1355,6 +2180,53 @@ mod tests {
             }
             other => panic!("unexpected preview: {other:?}"),
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn creates_directory_and_projects_multi_level_demo_tree() {
+        let root = temp_root("tree");
+        let sub = root.join("nested");
+        super::create_directory(&sub, &root).expect("mkdir inside root");
+        assert!(sub.is_dir());
+        assert!(super::create_directory(&sub, &root).is_err());
+        assert!(super::create_directory(&root.join("..").join("outside"), &root).is_err());
+
+        super::set_demo_file_tree(&root, Some(super::demo_rust_workspace_tree()));
+        assert!(super::has_demo_file_tree(&root));
+        let rows = super::visible_file_tree_rows(&root, &[], &[]);
+        assert!(rows.iter().any(|row| row.relative_path
+            == "apps/nibi-desktop-gpui/src/app/render/inspector.rs"
+            && row.depth == 5
+            && row.git_status == Some(super::FileTreeGitStatus::Modified)));
+        assert!(
+            rows.iter()
+                .any(|row| row.relative_path == "apps" && row.descendant_git_status.is_some())
+        );
+
+        let collapsed = super::toggle_tree_dir(&root, "apps", &root.join("apps")).expect("toggle");
+        assert!(!collapsed);
+        let rows_after = super::visible_file_tree_rows(&root, &[], &[]);
+        assert!(
+            !rows_after
+                .iter()
+                .any(|row| row.relative_path.starts_with("apps/"))
+        );
+
+        super::clear_file_tree_state(&root);
+        assert!(!super::has_demo_file_tree(&root));
+
+        let (demo_path, demo_preview) = super::set_demo_file_preview(
+            root.join("lib.rs"),
+            "fn main() {}\n".to_owned(),
+            "text/plain",
+        );
+        assert_eq!(super::detect_syntax_language(&demo_path), ("rust", "Rust"));
+        assert_eq!(
+            super::detect_file_icon_kind(&demo_path),
+            super::FileIconKind::Rust
+        );
+        assert_eq!(demo_preview.text_content(), Some("fn main() {}\n"));
         let _ = fs::remove_dir_all(&root);
     }
 }

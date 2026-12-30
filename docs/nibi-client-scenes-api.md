@@ -1,4 +1,4 @@
-> **2026-11-15 校正**：测试端点现为 `https://api-test.nibistudio.cn`，函数为 `buildRuntimeNibiApiUrl`；`off-peak-task` 已退役，服务端只发 `draft-suggestion` 与 `scheduled-task`。下文旧端点/off-peak 段落只作历史。
+> **2026-12-30 开源去中心化说明**：开源版已默认关闭中心化云端场景轮询（默认端点为空）；仅当用户显式配置自建端点（例如 `https://cloud.example.com`）时启用。下文历史接口规格仅作兼容参考。
 # ZCode Client Scenes 接口
 
 ## 目标

@@ -43,15 +43,15 @@ cargo run --locked -- release-status --json
 
 | id              | 产物                                                                                                   | 构建与验证流水线                                                                                                                     |
 | --------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `npm`           | `@nibi-studio/cli-<platform>`（`linux-x64-gnu` / `linux-arm64-gnu` / `darwin-arm64` / `win32-x64-msvc`）+ META `@nibi-studio/cli` | `.github/workflows/rust-npm-packages.yml`（从根目录 `VERSION` 读版本，npm OIDC trusted publishing，无 secrets）                     |
+| `npm`           | `@nibi-studio/cli-<platform>`（`linux-x64-gnu` / `linux-arm64-gnu` / `win32-x64-msvc`）+ META `@nibi-studio/cli` | `.github/workflows/rust-npm-packages.yml`（从根目录 `VERSION` 读版本，npm OIDC trusted publishing，无 secrets）                     |
 | `source-server` | `nibi-server-linux-x64.tar.gz`、`nibi-server-linux-arm64.tar.gz` + `source-server-release.json`（`engine: "nibi-rs"`、`zeroNode: true`） | `.github/workflows/source-server-release.yml`（`ubuntu-24.04` + `ubuntu-24.04-arm` 构建 `nibi-rs` + `nibi-xtask package-server --smoke` + `assemble-server-descriptor`） |
-| `desktop`       | Windows NSIS 安装包（unsigned beta）+ Linux 零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` + `gpui-desktop-sbom.cdx.json` + `latest*.yml` + `SHA256SUMS.txt` | `.github/workflows/gpui-desktop-package.yml`（零 Node.js；`nibi-xtask package-desktop` + `verify-compliance --smoke-kernel` + `real_kernel_e2e` + `verify-installer-e2e`）与 `.github/workflows/desktop-linux-release.yml` |
-| `plugin-market` | 官方插件市场目录                                                                                       | 目录 revision、插件版本与包 hash 由独立台账记录                                                                                      |
+| `desktop`       | Windows NSIS 安装包（开源未签名，附 `SHA256SUMS.txt`）+ Linux 零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` + `gpui-desktop-sbom.cdx.json` + `latest*.yml` + `SHA256SUMS.txt` | `.github/workflows/gpui-desktop-package.yml`（零 Node.js；`nibi-xtask package-desktop` + `verify-compliance --smoke-kernel` + `real_kernel_e2e` + `verify-installer-e2e`）与 `.github/workflows/desktop-linux-release.yml` |
+| `plugin-market` | 公开开源插件目录（`Ebonyhtx/nibi-plugin-catalog`）                                                     | 目录 revision、插件版本与包 SHA-256 由公开 GitHub 仓库维护                                                                           |
 
 ### 未签名阶段的 Windows 与 Linux 分发
 
-- **macOS 桌面包与 Source Server darwin 归档暂缓**：当前 `desktop` 发行矩阵为 `windows-x64` / `linux-x64`，`source-server` 发行 `linux-x64` / `linux-arm64`。macOS 仍保留在 `client-gates` 与 `gpui-desktop` 源码编译与单测矩阵中。
-- **Windows 公开只发 NSIS 安装包**：per-user 安装，带 `.nibi-install-manifest` 所有权清单与卸载保护（绝不删用户文件及 `~/.nibi`）；预收入阶段保持 unsigned beta，待购置 EV/OV 证书后注入 `NIBI_WINDOWS_SIGN_SCRIPT` / `NIBI_WINDOWS_SIGN_VERIFY_SCRIPT` 启用两段签验（见 [docs/desktop/gpui-phase4-release-compliance.md](desktop/gpui-phase4-release-compliance.md)）。
+- **聚焦 Windows 与 Linux，已移除 macOS CI 矩阵**：当前 `desktop` 发行矩阵为 `windows-x64` / `linux-x64`，`source-server` 发行 `linux-x64` / `linux-arm64`，`npm` 发行 `linux-x64` / `linux-arm64` / `win32-x64`。CI 矩阵聚焦 `windows-latest` 与 `ubuntu-latest`，不再运行 `macos-latest` 构建。
+- **Windows 公开只发 NSIS 安装包（取消 `W4-04` 商业签名证书采购）**：per-user 安装，带 `.nibi-install-manifest` 所有权清单与卸载保护（绝不删用户文件及 `~/.nibi`）。作为独立开源项目，已取消购买商业 Windows 代码签名证书计划，公开安装包通过 GitHub Releases 发布的 `SHA256SUMS.txt` 与 CycloneDX SBOM 校验完整性（如自托管构建者自有证书，仍保留可选 `NIBI_WINDOWS_SIGN_SCRIPT` / `NIBI_WINDOWS_SIGN_VERIFY_SCRIPT` 钩子，见 [docs/desktop/gpui-phase4-release-compliance.md](desktop/gpui-phase4-release-compliance.md)）。
 - **Linux 零 FUSE 纯 Rust `.AppImage` 与原生包**：`nibi-xtask package-desktop` 在 Linux 直接编译内嵌纯 `std` Rust 启动器并封装 `AppDir` + 56 字节 SHA-256 校验尾，产出无需 `libfuse2` 即可执行的 `.AppImage`（支持 `--appimage-version` / `--appimage-extract` / `--appimage-extract-and-run`），同时产出零 `curl`、零 Node 的 `.deb` / `.rpm` / `.pkg.tar.zst`。
 - **更新清单与强更门禁**：发布目录必须随包产出 `latest.yml`（Linux 同步 `latest-linux.yml`）、`SHA256SUMS.txt` 与 `gpui-desktop-sbom.cdx.json`，并由 `nibi-xtask verify-compliance --smoke-kernel` 验证三层版本/发布说明同源、SHA-512/SHA-256 一致性及零 Node 暂存门禁。
 
@@ -73,8 +73,8 @@ cargo run --locked -- release-status --json
    git tag v<版本> <main 的 commit>
    git push origin v<版本>
    ```
-5. 标签推送触发 `rust-npm-packages.yml`：先通过 npm OIDC 发布 4 个平台包（`@nibi-studio/cli-*`），全部确认可见后再发布 META 入口包 `@nibi-studio/cli`（版本统一读取根目录 `VERSION`，与标签严格匹配）。
-6. 通过 `gpui-desktop-package.yml` / `desktop-linux-release.yml` 与 `source-server-release.yml` 下载并核对桌面安装包、纯 Rust Source Server 归档（`nibi-server-{linux-x64,linux-arm64}.tar.gz` + `source-server-release.json`）、SBOM、`latest*.yml` 与 `SHA256SUMS.txt`，交由私有发布渠道上传至分发 CDN。
+5. 标签推送触发 `rust-npm-packages.yml`：先通过 npm OIDC 发布 3 个平台包（`@nibi-studio/cli-*`：`linux-x64-gnu`、`linux-arm64-gnu`、`win32-x64-msvc`），全部确认可见后再发布 META 入口包 `@nibi-studio/cli`（版本统一读取根目录 `VERSION`，与标签严格匹配）。
+6. 通过 `gpui-desktop-package.yml` / `desktop-linux-release.yml` 与 `source-server-release.yml` 下载并核对桌面安装包、纯 Rust Source Server 归档（`nibi-server-{linux-x64,linux-arm64}.tar.gz` + `source-server-release.json`）、SBOM、`latest*.yml` 与 `SHA256SUMS.txt`，直接随 GitHub Release 公开分发。
 7. 使用 `CHANGELOG.md` 同源文案发布 GitHub Release 页，并更新 `release/ledger.json` 记录。
 
 ## npm 包（`@nibi-studio/cli`）
@@ -83,7 +83,7 @@ cargo run --locked -- release-status --json
 
 npm 上只有两层包，版本始终等于根目录 `VERSION`：
 
-- **平台包**：`@nibi-studio/cli-<platform>`（`linux-x64-gnu`、`linux-arm64-gnu`、`darwin-arm64`、`win32-x64-msvc`；Intel Mac 与 Android 不发布），内含纯 Rust `bin/nibi-rs`（Windows 为 `bin/nibi.exe`）、`build.json` 与 `package.json`。
+- **平台包**：`@nibi-studio/cli-<platform>`（`linux-x64-gnu`、`linux-arm64-gnu`、`win32-x64-msvc`；macOS 与 Android 不发布），内含纯 Rust `bin/nibi-rs`（Windows 为 `bin/nibi.exe`）、`build.json` 与 `package.json`。
 - **META 入口包**：`@nibi-studio/cli`，只含零依赖启动器 `scripts/rust-cli/npm/bin/{nibi.js,launcher.mjs}`、README/LICENSE 与精确锁版本的 `optionalDependencies`，是**唯一**暴露全局 `nibi` bin 的 npm 包。不支持的平台 fail-closed，不回退到其他架构。
 
 ### npm 铁律
@@ -92,7 +92,7 @@ npm 上只有两层包，版本始终等于根目录 `VERSION`：
 2. **发布只从 `main` 的 `v<版本>` 标签走**，标签必须等于根目录 `VERSION`。
 3. **provenance 要求 `package.json.repository.url`** 与 OIDC 令牌仓库一致（`git+https://github.com/Ebonyhtx/nibi-client.git`），固定在 `scripts/rust-cli/npm/{package,meta-package}.mjs`。
 4. **公开仓 workflow 严禁出现 `secrets.*`**（`nibi-xtask check-policy` 强制），npm 发布只走 OIDC Trusted Publisher（最小权限仅 `npm publish`）。
-5. **META 始终最后发**：4 个平台包全部发布并经 `npm view` 核对后才发 `@nibi-studio/cli`。
+5. **META 始终最后发**：3 个平台包全部发布并经 `npm view` 核对后才发 `@nibi-studio/cli`。
 
 ## 纯 Rust Source Server 远端产物
 

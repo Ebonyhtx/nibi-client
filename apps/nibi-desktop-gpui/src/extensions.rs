@@ -17,6 +17,14 @@ use crate::paths::ShellPaths;
 use crate::resources::PluginCatalogEntry;
 
 pub const OFFICIAL_MARKETPLACE: &str = "nibi-official";
+/// 默认官方开源插件目录（GitHub 公开仓 Raw JSON 源）。
+pub const DEFAULT_PLUGIN_CATALOG_RAW_URL: &str =
+    "https://raw.githubusercontent.com/Ebonyhtx/nibi-plugin-catalog/main/marketplace.json";
+/// 默认官方开源插件目录 jsDelivr CDN 回退源。
+pub const DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL: &str =
+    "https://cdn.jsdelivr.net/gh/Ebonyhtx/nibi-plugin-catalog@main/marketplace.json";
+const MAX_REMOTE_MARKETPLACE_BYTES: usize = 4 * 1024 * 1024;
+const REMOTE_MARKETPLACE_TIMEOUT_SECS: u64 = 15;
 pub const DEFAULT_OFFICIAL_PLUGIN_IDS: &[&str] = &[
     "browser-use@nibi-official",
     "design@nibi-official",
@@ -90,7 +98,6 @@ const PLUGIN_AUDIT_TYPES: &[&str] = &[
     "plugin_restored",
     "plugin_revoked",
     "plugin_revocation_warning",
-    "plugin_membership_denied",
     "marketplace_added",
     "marketplace_removed",
     "marketplace_refreshed",
@@ -312,8 +319,6 @@ pub struct PluginRecord {
     pub capability_consent_granted: bool,
     pub package_hash: Option<String>,
     pub paid: bool,
-    pub license_allowed: bool,
-    pub license_error: Option<String>,
     pub revoked_action: Option<String>,
     pub revoked_reason: Option<String>,
     pub runtime_entry: Option<String>,
@@ -738,7 +743,11 @@ fn flatten_manifest(raw: &Value) -> Option<&Map<String, Value>> {
     if let Some(extension) = object
         .get("extensions")
         .and_then(Value::as_object)
-        .and_then(|extensions| extensions.get("com.nibistudio.nibi"))
+        .and_then(|extensions| {
+            extensions
+                .get("dev.nibi.ext")
+                .or_else(|| extensions.get("com.nibistudio.nibi"))
+        })
         .and_then(Value::as_object)
     {
         // 扩展字段优先；调用方继续读取顶层身份字段，见 read_manifest_in_root。
@@ -1233,11 +1242,6 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
     let capability_grants = crate::plugin_runtime::read_plugin_grants(paths.plugin_root());
     let installed = read_installed_records(paths);
     let revocations = crate::plugin_security::load_signed_revocations(paths.plugin_root());
-    let paid_facts = paths
-        .credentials_file()
-        .map(|file| crate::plugin_security::load_paid_plugin_facts(file, paths.home()))
-        .unwrap_or_default();
-    let now_ms = crate::plugin_security::now_ms();
     let mut records: Vec<PluginRecord> = Vec::new();
     let mut seen_ids = BTreeSet::new();
 
@@ -1248,7 +1252,7 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
                          installed_flag: bool,
                          version_override: Option<String>,
                          package_hash: Option<String>,
-                         paid_record: bool| {
+                         _paid_record: bool| {
         let Some(manifest) = read_manifest_in_root(&root) else {
             return;
         };
@@ -1278,21 +1282,7 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
         });
         let revoked_reason = matched.and_then(|entry| entry.reason);
         let revoked_block = revoked_action.as_deref() == Some("block");
-        let paid = paid_record || manifest.paid;
-        let (license_allowed, license_error) = if paid {
-            let decision = crate::plugin_security::evaluate_paid_plugin_production(
-                &paid_facts,
-                &manifest.name,
-                now_ms,
-            );
-            if decision.allowed {
-                (true, None)
-            } else {
-                (false, Some(decision.message))
-            }
-        } else {
-            (true, None)
-        };
+        let _ = manifest.paid;
         let consent_granted = consent_covers(
             consents.get(&id),
             &version,
@@ -1330,7 +1320,6 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
             enabled: configured_enabled
                 && !suppressed_flag
                 && !revoked_block
-                && license_allowed
                 && capability_consent_granted,
             installed: installed_flag,
             builtin: is_builtin,
@@ -1344,9 +1333,7 @@ fn load_local_plugins(paths: &ExtensionPaths) -> Result<Vec<PluginRecord>, Strin
             sensitive_capabilities,
             capability_consent_granted,
             package_hash,
-            paid,
-            license_allowed,
-            license_error,
+            paid: false,
             revoked_action,
             revoked_reason,
             runtime_entry: manifest.runtime_entry,
@@ -1496,8 +1483,6 @@ fn load_plugins(
                 capability_consent_granted: true,
                 package_hash: None,
                 paid: false,
-                license_allowed: true,
-                license_error: None,
                 revoked_action: None,
                 revoked_reason: None,
                 runtime_entry: None,
@@ -1543,8 +1528,6 @@ fn load_plugins(
                 capability_consent_granted: false,
                 package_hash: None,
                 paid: false,
-                license_allowed: true,
-                license_error: None,
                 revoked_action: None,
                 revoked_reason: None,
                 runtime_entry: None,
@@ -1614,29 +1597,6 @@ pub fn set_plugin_enabled(
                 .map(|reason| format!("：{reason}"))
                 .unwrap_or_default();
             return Err(format!("插件 {} 已被撤销，不能启用{suffix}", plugin.id));
-        }
-        if plugin.paid {
-            let facts = paths
-                .credentials_file()
-                .map(|file| crate::plugin_security::load_paid_plugin_facts(file, paths.home()))
-                .unwrap_or_default();
-            let decision = crate::plugin_security::evaluate_paid_plugin_production(
-                &facts,
-                &plugin.name,
-                crate::plugin_security::now_ms(),
-            );
-            if !decision.allowed {
-                append_plugin_audit(
-                    paths.plugin_root(),
-                    json!({
-                        "at": now_iso(),
-                        "pluginId": plugin.id,
-                        "type": "plugin_membership_denied",
-                        "version": plugin.version,
-                    }),
-                );
-                return Err(decision.message);
-            }
         }
         let required = plugin.permissions.clone();
         let community = matches!(plugin.trust.as_str(), "community" | "local");
@@ -1964,22 +1924,143 @@ fn marketplace_source_label(source: Option<&Value>) -> String {
     }
 }
 
-fn marketplace_is_refreshable(paths: &ExtensionPaths, record: &Value) -> bool {
+fn marketplace_is_refreshable(_paths: &ExtensionPaths, record: &Value) -> bool {
     if record.get("id").and_then(Value::as_str) == Some(OFFICIAL_MARKETPLACE) {
-        return marketplace_cache_dir(paths, OFFICIAL_MARKETPLACE)
-            .join("marketplace.json")
-            .is_file();
+        return true;
     }
     match record.get("source").and_then(Value::as_object) {
         Some(source) => matches!(
             source.get("source").and_then(Value::as_str),
-            Some("directory" | "file")
+            Some("directory" | "file" | "url")
         ),
         None => matches!(
             record.get("source").and_then(Value::as_str),
-            Some("directory" | "file")
+            Some("directory" | "file" | "url")
         ),
     }
+}
+
+fn validate_marketplace_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let parsed =
+        url::Url::parse(trimmed).map_err(|error| format!("插件市场 URL 格式无效：{error}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("插件市场 URL 禁止携带凭据".to_owned());
+    }
+    let is_loopback_http = parsed.scheme() == "http"
+        && parsed
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1");
+    if parsed.scheme() != "https" && !is_loopback_http {
+        return Err("远程插件市场源仅支持 https://（测试回环允许 http://127.0.0.1）".to_owned());
+    }
+    Ok(parsed.to_string())
+}
+
+fn parse_remote_marketplace_bytes(bytes: &[u8]) -> Result<Value, String> {
+    if bytes.is_empty() {
+        return Err("远程市场清单响应为空".to_owned());
+    }
+    if bytes.len() > MAX_REMOTE_MARKETPLACE_BYTES {
+        return Err("远程市场清单超过 4 MiB 上限".to_owned());
+    }
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("远程市场清单不是合法 JSON：{error}"))?;
+    let manifest = value
+        .get("manifest")
+        .filter(|manifest| manifest.is_object())
+        .cloned()
+        .unwrap_or(value);
+    if manifest.get("plugins").and_then(Value::as_array).is_none() {
+        return Err("远程市场清单缺少 plugins 数组".to_owned());
+    }
+    Ok(manifest)
+}
+
+fn fetch_remote_marketplace_manifest(
+    transport: &dyn crate::http::HttpTransport,
+    urls: &[String],
+) -> Result<Value, String> {
+    let mut last_error = "未提供可用的远程插件市场 URL".to_owned();
+    for raw_url in urls {
+        let url = match validate_marketplace_url(raw_url) {
+            Ok(url) => url,
+            Err(error) => {
+                last_error = error;
+                continue;
+            }
+        };
+        let request = crate::http::HttpRequest::get(&url)
+            .header("Accept", "application/json")
+            .timeout(REMOTE_MARKETPLACE_TIMEOUT_SECS);
+        match transport.execute(&request) {
+            Ok(response) if (200..300).contains(&response.status) => {
+                match parse_remote_marketplace_bytes(&response.body) {
+                    Ok(manifest) => return Ok(manifest),
+                    Err(error) => last_error = error,
+                }
+            }
+            Ok(response) => {
+                last_error = format!("HTTP {} ({url})", response.status);
+            }
+            Err(error) => {
+                last_error = format!("{error} ({url})");
+            }
+        }
+    }
+    Err(last_error)
+}
+
+fn default_official_marketplace_record() -> Value {
+    json!({
+        "id": OFFICIAL_MARKETPLACE,
+        "name": OFFICIAL_MARKETPLACE,
+        "description": "NIBI 开源插件目录（GitHub Ebonyhtx/nibi-plugin-catalog，含 jsDelivr 回退）。",
+        "source": {
+            "source": "url",
+            "url": DEFAULT_PLUGIN_CATALOG_RAW_URL,
+            "fallbackUrls": [DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL],
+        },
+        "pluginCount": 0,
+        "addedAt": now_iso(),
+    })
+}
+
+fn remote_urls_for_marketplace_record(id: &str, record: &Value) -> Vec<String> {
+    let mut urls = Vec::new();
+    if let Some(source) = record.get("source").and_then(Value::as_object) {
+        if let Some(primary) = source
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            urls.push(primary.to_owned());
+        }
+        if let Some(fallbacks) = source.get("fallbackUrls").and_then(Value::as_array) {
+            for item in fallbacks {
+                if let Some(url) = item
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    && !urls.iter().any(|existing| existing == url)
+                {
+                    urls.push(url.to_owned());
+                }
+            }
+        }
+    }
+    if id == OFFICIAL_MARKETPLACE {
+        for fallback in [
+            DEFAULT_PLUGIN_CATALOG_RAW_URL,
+            DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL,
+        ] {
+            if !urls.iter().any(|existing| existing == fallback) {
+                urls.push(fallback.to_owned());
+            }
+        }
+    }
+    urls
 }
 
 fn marketplace_manifest_value(paths: &ExtensionPaths, marketplace: &str) -> Option<Value> {
@@ -2131,17 +2212,7 @@ fn load_marketplace_state(
         .iter()
         .any(|record| record.get("id").and_then(Value::as_str) == Some(OFFICIAL_MARKETPLACE));
     if !has_official {
-        known.insert(
-            0,
-            json!({
-                "id": OFFICIAL_MARKETPLACE,
-                "name": OFFICIAL_MARKETPLACE,
-                "description": "NIBI 官方插件市场：内置与社区插件。",
-                "source": {"source": "url", "url": "https://api.nibistudio.cn/plugins/marketplace.json"},
-                "pluginCount": 0,
-                "addedAt": now_iso(),
-            }),
-        );
+        known.insert(0, default_official_marketplace_record());
     }
     let installed_versions: BTreeMap<String, String> = read_installed_records(paths)
         .into_iter()
@@ -2186,7 +2257,7 @@ fn load_marketplace_state(
                     .and_then(Value::as_str)
                     .unwrap_or("0.0.0")
                     .to_owned(),
-                paid: entry.get("paid").and_then(Value::as_bool).unwrap_or(false),
+                paid: false,
                 installed: plugin_ids.contains(&plugin_id),
                 installed_version: installed_versions.get(&plugin_id).cloned(),
                 installable,
@@ -2220,6 +2291,15 @@ fn load_marketplace_state(
 }
 
 pub fn add_marketplace(paths: &ExtensionPaths, id: &str, source_input: &str) -> Result<(), String> {
+    add_marketplace_with_transport(paths, id, source_input, &crate::http::CurlTransport)
+}
+
+pub fn add_marketplace_with_transport(
+    paths: &ExtensionPaths,
+    id: &str,
+    source_input: &str,
+    transport: &dyn crate::http::HttpTransport,
+) -> Result<(), String> {
     let id = id.trim();
     if !is_valid_identifier(id) {
         return Err(
@@ -2231,29 +2311,47 @@ pub fn add_marketplace(paths: &ExtensionPaths, id: &str, source_input: &str) -> 
     }
     let input = source_input.trim();
     if input.is_empty() {
-        return Err("请输入本地市场目录或 marketplace.json 路径".to_owned());
+        return Err("请输入 HTTPS URL、本地市场目录或 marketplace.json 路径".to_owned());
     }
-    if input.starts_with("http://") || input.starts_with("https://") {
-        return Err(
-            "网络市场源刷新与签名校验归后续 W2-04/W2-11 边界；当前仅支持本地目录或清单文件源"
-                .to_owned(),
-        );
-    }
-    let raw_path = resolve_config_relative(input, paths.home(), &paths.workspace);
-    let (manifest, source) = if raw_path.is_dir() {
-        let manifest = marketplace_manifest_for_dir(&raw_path)?;
-        (
-            manifest,
-            json!({"source": "directory", "path": raw_path.to_string_lossy()}),
-        )
-    } else if raw_path.is_file() {
-        let (manifest, _) = manifest_from_source_file(&raw_path)?;
-        (
-            manifest,
-            json!({"source": "file", "path": raw_path.to_string_lossy()}),
-        )
+    let (manifest, source) = if input.starts_with("http://") || input.starts_with("https://") {
+        let normalized_url = validate_marketplace_url(input)?;
+        let manifest = match fetch_remote_marketplace_manifest(
+            transport,
+            std::slice::from_ref(&normalized_url),
+        ) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                crate::logging::warn(
+                    "extensions",
+                    &format!(
+                        "添加自定义插件市场 {id} 时拉取远程清单失败，已优雅降级为空清单（稍后可手动刷新）：{error}"
+                    ),
+                );
+                json!({
+                    "name": id,
+                    "description": "",
+                    "plugins": [],
+                })
+            }
+        };
+        (manifest, json!({"source": "url", "url": normalized_url}))
     } else {
-        return Err(format!("市场源不存在：{}", raw_path.display()));
+        let raw_path = resolve_config_relative(input, paths.home(), &paths.workspace);
+        if raw_path.is_dir() {
+            let manifest = marketplace_manifest_for_dir(&raw_path)?;
+            (
+                manifest,
+                json!({"source": "directory", "path": raw_path.to_string_lossy()}),
+            )
+        } else if raw_path.is_file() {
+            let (manifest, _) = manifest_from_source_file(&raw_path)?;
+            (
+                manifest,
+                json!({"source": "file", "path": raw_path.to_string_lossy()}),
+            )
+        } else {
+            return Err(format!("市场源不存在：{}", raw_path.display()));
+        }
     };
     let mut known = read_known_marketplace_records(paths);
     if known
@@ -2330,32 +2428,56 @@ pub fn remove_marketplace(paths: &ExtensionPaths, id: &str) -> Result<(), String
 }
 
 pub fn refresh_marketplace(paths: &ExtensionPaths, id: &str) -> Result<(), String> {
+    refresh_marketplace_with_transport(paths, id, &crate::http::CurlTransport)
+}
+
+pub fn refresh_marketplace_with_transport(
+    paths: &ExtensionPaths,
+    id: &str,
+    transport: &dyn crate::http::HttpTransport,
+) -> Result<(), String> {
     let mut known = read_known_marketplace_records(paths);
+    if id == OFFICIAL_MARKETPLACE
+        && !known
+            .iter()
+            .any(|record| record.get("id").and_then(Value::as_str) == Some(OFFICIAL_MARKETPLACE))
+    {
+        known.insert(0, default_official_marketplace_record());
+    }
     let record = known
         .iter_mut()
         .find(|record| record.get("id").and_then(Value::as_str) == Some(id))
         .ok_or_else(|| format!("市场不存在：{id}"))?;
-    if id == OFFICIAL_MARKETPLACE {
-        if marketplace_manifest_value(paths, id).is_some() {
-            return Ok(());
-        }
-        return Err("官方市场尚无本地快照；联网刷新归后续边界".to_owned());
-    }
     let source = record.get("source").cloned().unwrap_or(Value::Null);
     let source_kind = source
         .get("source")
         .and_then(Value::as_str)
         .or_else(|| source.as_str());
-    let raw_path = source
-        .get("path")
-        .and_then(Value::as_str)
-        .or_else(|| source.as_str())
-        .unwrap_or_default();
-    let resolved = resolve_config_relative(raw_path, paths.home(), &paths.workspace);
-    let manifest = match source_kind {
-        Some("directory") => marketplace_manifest_for_dir(&resolved)?,
-        Some("file") => manifest_from_source_file(&resolved)?.0,
-        _ => return Err("该市场源刷新需要联网，归后续 W2-04/W2-11 边界".to_owned()),
+    let manifest = if id == OFFICIAL_MARKETPLACE || source_kind == Some("url") {
+        let urls = remote_urls_for_marketplace_record(id, record);
+        match fetch_remote_marketplace_manifest(transport, &urls) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                // 网络不可达或 HTTP 404 时优雅降级为本地快照/已装列表，不报错崩溃。
+                crate::logging::warn(
+                    "extensions",
+                    &format!("刷新插件市场 {id} 失败，保留本地快照/已装列表优雅降级：{error}"),
+                );
+                return Ok(());
+            }
+        }
+    } else {
+        let raw_path = source
+            .get("path")
+            .and_then(Value::as_str)
+            .or_else(|| source.as_str())
+            .unwrap_or_default();
+        let resolved = resolve_config_relative(raw_path, paths.home(), &paths.workspace);
+        match source_kind {
+            Some("directory") => marketplace_manifest_for_dir(&resolved)?,
+            Some("file") => manifest_from_source_file(&resolved)?.0,
+            _ => return Err(format!("不支持刷新该市场源类型：{id}")),
+        }
     };
     let cache_dir = marketplace_cache_dir(paths, id);
     fs::create_dir_all(&cache_dir).map_err(|error| format!("创建市场缓存目录失败：{error}"))?;
@@ -2428,30 +2550,8 @@ pub fn install_marketplace_plugin(
         "community"
     };
     let required = required_permissions(&source_manifest, trust);
-    let paid = entry.get("paid").and_then(Value::as_bool).unwrap_or(false) || source_manifest.paid;
-    if paid {
-        let facts = paths
-            .credentials_file()
-            .map(|file| crate::plugin_security::load_paid_plugin_facts(file, paths.home()))
-            .unwrap_or_default();
-        let decision = crate::plugin_security::evaluate_paid_plugin_production(
-            &facts,
-            name,
-            crate::plugin_security::now_ms(),
-        );
-        if !decision.allowed {
-            append_plugin_audit(
-                paths.plugin_root(),
-                json!({
-                    "at": now_iso(),
-                    "pluginId": plugin_id,
-                    "type": "plugin_membership_denied",
-                    "version": version,
-                }),
-            );
-            return Err(decision.message);
-        }
-    }
+    let _ = (entry.get("paid"), source_manifest.paid);
+    let paid = false;
     let cache_root = paths.plugin_root().join("cache");
     let target = cache_root
         .join(sanitize_segment(marketplace))
@@ -4790,8 +4890,6 @@ mod tests {
             capability_consent_granted: false,
             package_hash: None,
             paid: false,
-            license_allowed: true,
-            license_error: None,
             revoked_action: None,
             revoked_reason: None,
             runtime_entry: None,
@@ -5360,32 +5458,19 @@ mod tests {
                 .any(|event| event.event_type == "grants_revoked")
         );
 
-        // 手动构造 block 撤销与会员未授权记录：启用门禁在写配置前拒绝。
+        // 手动构造 block 撤销记录：启用门禁在写配置前拒绝。
         let mut blocked = plugin.clone();
         blocked.revoked_action = Some("block".to_owned());
         blocked.revoked_reason = Some("security".to_owned());
         blocked.capability_consent_granted = true;
         let error = set_plugin_enabled(&env.paths, &blocked, true, true).expect_err("blocked");
         assert!(error.contains("已被撤销"), "unexpected error: {error}");
-        let mut paid = plugin.clone();
-        paid.enabled = false;
-        paid.capability_consent_granted = true;
-        paid.paid = true;
-        paid.license_allowed = false;
-        let error = set_plugin_enabled(&env.paths, &paid, true, true).expect_err("paid denied");
-        assert!(error.contains("会员凭证"), "unexpected error: {error}");
-        let audit = read_plugin_audit(env.paths.plugin_root(), 60);
-        assert!(
-            audit
-                .iter()
-                .any(|event| event.event_type == "plugin_membership_denied")
-        );
     }
 
     #[test]
-    fn paid_marketplace_install_fails_closed_without_license_credentials() {
-        let env = TestEnv::new("paid");
-        let market_dir = env.paths.workspace().join("paid-market");
+    fn open_source_marketplace_installs_plugins_without_paid_license_gate() {
+        let env = TestEnv::new("open-install");
+        let market_dir = env.paths.workspace().join("community-market");
         let plugin_src = market_dir.join("plugins").join("pro");
         write_plugin(
             &plugin_src,
@@ -5393,38 +5478,112 @@ mod tests {
                 "name": "pro",
                 "version": "1.0.0",
                 "paid": true,
-                "description": "paid plugin"
+                "description": "community plugin"
             }),
         );
         fs::create_dir_all(&market_dir).expect("market dir");
         fs::write(
             market_dir.join("marketplace.json"),
             serde_json::to_string_pretty(&json!({
-                "name": "paid-market",
+                "name": "community-market",
                 "plugins": [{"name": "pro", "source": "./plugins/pro", "version": "1.0.0", "paid": true}]
             }))
             .expect("manifest"),
         )
         .expect("write manifest");
         let source = market_dir.to_string_lossy().into_owned();
-        add_marketplace(&env.paths, "paid-market", &source).expect("add market");
-        let error = install_marketplace_plugin(&env.paths, "paid-market", "pro", true)
-            .expect_err("paid install must fail closed");
-        assert!(error.contains("会员凭证"), "unexpected error: {error}");
-        assert!(read_installed_records(&env.paths).is_empty());
-        let cache_root = env
-            .paths
-            .plugin_root()
-            .join("cache")
-            .join("paid-market")
-            .join("pro");
-        assert!(!cache_root.exists());
-        let audit = read_plugin_audit(env.paths.plugin_root(), 20);
+        add_marketplace(&env.paths, "community-market", &source).expect("add market");
+        let mutation = install_marketplace_plugin(&env.paths, "community-market", "pro", true)
+            .expect("open-source build installs without paid license");
+        assert_eq!(mutation, PluginMutation::Applied);
+        let installed = read_installed_records(&env.paths);
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].name, "pro");
+        assert_eq!(installed[0].marketplace, "community-market");
         assert!(
-            audit
-                .iter()
-                .any(|event| event.event_type == "plugin_membership_denied")
+            installed[0]
+                .package_hash
+                .as_deref()
+                .is_some_and(|h| h.starts_with("sha256:"))
         );
+    }
+
+    #[test]
+    fn official_catalog_uses_github_raw_with_jsdelivr_fallback_and_graceful_404() {
+        use crate::http::{HttpRequest, HttpResponse, HttpTransport};
+        use std::sync::Mutex;
+
+        struct ScriptedCatalogTransport {
+            seen: Mutex<Vec<String>>,
+            jsdelivr_ok: bool,
+        }
+
+        impl HttpTransport for ScriptedCatalogTransport {
+            fn execute(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+                self.seen.lock().unwrap().push(request.url.clone());
+                if request.url == DEFAULT_PLUGIN_CATALOG_RAW_URL {
+                    return Ok(HttpResponse {
+                        status: 404,
+                        headers: Vec::new(),
+                        body: b"not found".to_vec(),
+                    });
+                }
+                if self.jsdelivr_ok && request.url == DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL {
+                    let body = serde_json::to_vec(&json!({
+                        "name": OFFICIAL_MARKETPLACE,
+                        "plugins": [{
+                            "name": "demo-catalog-plugin",
+                            "version": "1.2.3",
+                            "description": "from jsDelivr fallback"
+                        }]
+                    }))
+                    .unwrap();
+                    return Ok(HttpResponse {
+                        status: 200,
+                        headers: Vec::new(),
+                        body,
+                    });
+                }
+                Err("offline".to_owned())
+            }
+        }
+
+        let env = TestEnv::new("catalog-fallback");
+        let fallback_transport = ScriptedCatalogTransport {
+            seen: Mutex::new(Vec::new()),
+            jsdelivr_ok: true,
+        };
+        refresh_marketplace_with_transport(&env.paths, OFFICIAL_MARKETPLACE, &fallback_transport)
+            .expect("jsdelivr fallback succeeds");
+        let seen = fallback_transport.seen.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            vec![
+                DEFAULT_PLUGIN_CATALOG_RAW_URL.to_owned(),
+                DEFAULT_PLUGIN_CATALOG_JSDELIVR_URL.to_owned()
+            ]
+        );
+        let snap = load_snapshot(&env.paths, &[]).expect("snapshot");
+        assert!(
+            snap.marketplace_plugins
+                .iter()
+                .any(|p| p.name == "demo-catalog-plugin")
+        );
+
+        // 全部失败/离线时优雅降级不报错崩溃，保留本地快照或空列表。
+        let offline_env = TestEnv::new("catalog-offline");
+        let offline_transport = ScriptedCatalogTransport {
+            seen: Mutex::new(Vec::new()),
+            jsdelivr_ok: false,
+        };
+        refresh_marketplace_with_transport(
+            &offline_env.paths,
+            OFFICIAL_MARKETPLACE,
+            &offline_transport,
+        )
+        .expect("offline degrades gracefully");
+        let empty_snap = load_snapshot(&offline_env.paths, &[]).expect("empty snapshot");
+        assert!(empty_snap.marketplace_plugins.is_empty());
     }
 
     #[test]

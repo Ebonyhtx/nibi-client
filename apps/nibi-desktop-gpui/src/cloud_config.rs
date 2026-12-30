@@ -23,7 +23,7 @@ use url::{Host, Url};
 use crate::bots::{read_bounded_regular_file, truncate_utf8_chars, write_atomic_private};
 use crate::http::{HttpRequest, HttpTransport};
 use crate::i18n::{Locale, to_zh_or_en_locale};
-use crate::share::{DEFAULT_API_ORIGIN, sha256_hex};
+use crate::share::sha256_hex;
 
 pub const CLIENT_CONFIG_API_PATH: &str = "/api/v1/client/configs";
 pub const CLIENT_SCENES_API_PATH: &str = "/api/v1/client/scenes";
@@ -72,17 +72,18 @@ impl std::fmt::Display for CloudConfigError {
 
 impl std::error::Error for CloudConfigError {}
 
-/// 规范化公开云端源地址：默认 `https://`；测试显式开启时允许 `http://127.0.0.1`。
+/// 规范化公开云端源地址：开源版默认关闭中心化轮询（空值直接拒绝）；
+/// 仅在显式提供自建 `https://` 地址时启用（测试显式开启时允许 `http://127.0.0.1`）。
 pub fn normalize_cloud_origin(
     raw: &str,
     allow_loopback_http: bool,
 ) -> Result<String, CloudConfigError> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    let candidate = if trimmed.is_empty() {
-        DEFAULT_API_ORIGIN
-    } else {
-        trimmed
-    };
+    let candidate = raw.trim().trim_end_matches('/');
+    if candidate.is_empty() {
+        return Err(CloudConfigError::new(
+            "未配置云端配置端点，已关闭中心化轮询",
+        ));
+    }
     if candidate.chars().any(char::is_control) {
         return Err(CloudConfigError::new("云端端点地址不能包含控制字符"));
     }
@@ -1140,10 +1141,14 @@ mod tests {
         ]);
 
         let mut client = ClientConfigClient::new().with_ttl_ms(10_000);
+        // 开源版未配置端点时默认关闭，不发请求
+        assert!(normalize_cloud_origin("", false).is_err());
+        assert!(ClientScenesStore::new("", None).is_err());
+
         let first = client
             .get_snapshot(
                 &transport,
-                "https://api.nibistudio.cn",
+                "https://cloud.example.com",
                 "4.2.0",
                 "linux-x64",
                 1_000,
@@ -1179,7 +1184,7 @@ mod tests {
         let hit = client
             .get_snapshot(
                 &transport,
-                "https://api.nibistudio.cn",
+                "https://cloud.example.com",
                 "4.2.0",
                 "linux-x64",
                 5_000,
@@ -1194,7 +1199,7 @@ mod tests {
         let degraded = client
             .get_snapshot(
                 &transport,
-                "https://api.nibistudio.cn",
+                "https://cloud.example.com",
                 "4.2.0",
                 "linux-x64",
                 12_000,
@@ -1208,17 +1213,17 @@ mod tests {
 
         // 另一源地址不能复用旧源缓存，也不得返回非零 code
         assert!(parse_client_config_snapshot(&json!({"code": 500, "data": {}})).is_err());
-        assert!(normalize_cloud_origin("http://api.nibistudio.cn", false).is_err());
+        assert!(normalize_cloud_origin("http://cloud.example.com", false).is_err());
         assert!(normalize_cloud_origin("javascript:alert(1)", false).is_err());
-        assert!(normalize_cloud_origin("https://user:pass@api.nibistudio.cn", false).is_err());
-        assert!(normalize_cloud_origin("https://api.nibistudio.cn?token=1", false).is_err());
+        assert!(normalize_cloud_origin("https://user:pass@cloud.example.com", false).is_err());
+        assert!(normalize_cloud_origin("https://cloud.example.com?token=1", false).is_err());
 
         let cross_origin = RecordingTransport::with_responses(vec![Err("offline".to_owned())]);
         assert!(
             client
                 .get_snapshot(
                     &cross_origin,
-                    "https://other.nibistudio.cn",
+                    "https://other.example.com",
                     "4.2.0",
                     "linux-x64",
                     5_000,
@@ -1253,12 +1258,12 @@ mod tests {
                             "img": "calendar-clock",
                             "imgs": {
                                 "cn": "javascript:alert(1)",
-                                "en": "https://cdn.nibistudio.cn/icon.png"
+                                "en": "https://cdn.example.com/icon.png"
                             },
                             "share_urls": {
                                 "evil": "data:text/html,<script>",
                                 "insecure": "http://example.com/a",
-                                "safe": "https://nibistudio.cn/scenes/1"
+                                "safe": "https://share.example.com/scenes/1"
                             },
                             "defaults": {
                                 "plugins": ["pl-git"]
@@ -1288,7 +1293,7 @@ mod tests {
 
         let transport =
             RecordingTransport::with_responses(vec![ok_json(&payload), ok_json(&payload)]);
-        let mut store = ClientScenesStore::new("https://api.nibistudio.cn", Some(dir.clone()))
+        let mut store = ClientScenesStore::new("https://cloud.example.com", Some(dir.clone()))
             .expect("store")
             .with_ttl_ms(10_000);
         assert!(store.read_swr(1_000).needs_revalidate);
@@ -1321,7 +1326,7 @@ mod tests {
         assert_eq!(item.imgs.as_ref().unwrap().cn, None);
         assert_eq!(
             item.imgs.as_ref().unwrap().en.as_deref(),
-            Some("https://cdn.nibistudio.cn/icon.png")
+            Some("https://cdn.example.com/icon.png")
         );
         let share_urls = item.share_urls.as_ref().unwrap();
         assert!(!share_urls.contains_key("evil"));
@@ -1356,18 +1361,18 @@ mod tests {
         assert!(!again.changed);
 
         // 跨进程重新加载磁盘缓存
-        let reloaded = ClientScenesStore::new("https://api.nibistudio.cn", Some(dir.clone()))
+        let reloaded = ClientScenesStore::new("https://cloud.example.com", Some(dir.clone()))
             .expect("reloaded");
         assert_eq!(reloaded.read_swr(15_000).scenes.len(), 1);
 
         // 不同源地址隔离缓存
-        let other_origin = ClientScenesStore::new("https://other.nibistudio.cn", Some(dir.clone()))
-            .expect("other");
+        let other_origin =
+            ClientScenesStore::new("https://other.example.com", Some(dir.clone())).expect("other");
         assert!(other_origin.read_swr(15_000).scenes.is_empty());
 
         // 缓存损坏 fail-safe
         fs::write(scenes_cache_path(&dir), b"not-json").expect("corrupt");
-        let after_corrupt = ClientScenesStore::new("https://api.nibistudio.cn", Some(dir.clone()))
+        let after_corrupt = ClientScenesStore::new("https://cloud.example.com", Some(dir.clone()))
             .expect("after corrupt");
         assert!(after_corrupt.read_swr(15_000).scenes.is_empty());
 
@@ -1376,7 +1381,7 @@ mod tests {
         oversized
             .set_len(CLIENT_SCENES_MAX_RESPONSE_BYTES as u64 + 1)
             .expect("set_len");
-        assert!(read_scenes_cache_fail_safe(&dir, "https://api.nibistudio.cn").is_none());
+        assert!(read_scenes_cache_fail_safe(&dir, "https://cloud.example.com").is_none());
 
         // 符号链接（含悬空 symlink）fail-safe 拒绝
         #[cfg(unix)]
@@ -1386,9 +1391,9 @@ mod tests {
             let cache_path = scenes_cache_path(&dir);
             let _ = fs::remove_file(&cache_path);
             std::os::unix::fs::symlink(&target, &cache_path).expect("symlink");
-            assert!(read_scenes_cache_fail_safe(&dir, "https://api.nibistudio.cn").is_none());
+            assert!(read_scenes_cache_fail_safe(&dir, "https://cloud.example.com").is_none());
             let _ = fs::remove_file(&target);
-            assert!(read_scenes_cache_fail_safe(&dir, "https://api.nibistudio.cn").is_none());
+            assert!(read_scenes_cache_fail_safe(&dir, "https://cloud.example.com").is_none());
         }
 
         let _ = fs::remove_dir_all(&dir);

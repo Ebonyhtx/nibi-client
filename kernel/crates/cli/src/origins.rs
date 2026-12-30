@@ -13,12 +13,10 @@
 
 use nibi_kernel_platform::AccountOrigins;
 
-/// NIBI 的正式服务（Node `DEFAULT_NIBI_ENDPOINT_ORIGIN`，`packages/shared/src/nibiEndpoint.ts`）。
-const NIBI_ORIGIN: &str = "https://api.nibistudio.cn";
-/// 测试档的默认端点（Node `TEST_NIBI_ENDPOINT_ORIGIN` 同一保留位：NIBI 自有域名，测试后端
-/// 尚未部署；用 `NIBI_TEST_BASE_URL` 覆盖）。分家前这里是上游技术端点——任何默认回退到
-/// 上游都会把登录/换证发给第三方，属于端点隔离缺陷。
-const NIBI_TEST_ORIGIN: &str = "https://api-test.nibistudio.cn";
+/// NIBI 开源版不内置中心化账号或 API 默认域名；模型请求统一走用户自有 API Key / 自定义 Base URL / 本地模型。
+const NIBI_ORIGIN: &str = "";
+/// 测试档同样不内置中心化默认域名；仅在显式配置 `NIBI_TEST_BASE_URL` / `NIBI_BASE_URL` 时生效。
+const NIBI_TEST_ORIGIN: &str = "";
 const BIGMODEL_ORIGIN: &str = "https://bigmodel.cn";
 const BIGMODEL_TEST_ORIGIN: &str = "https://bigmodel.cn";
 const ZAI_API: &str = "https://api.z.ai";
@@ -111,8 +109,13 @@ pub(crate) fn account_origins(
     } else {
         BIGMODEL_ORIGIN
     };
+    let zcode_api = if nibi.is_empty() {
+        String::new()
+    } else {
+        format!("{nibi}/api/v1")
+    };
     Ok(AccountOrigins {
-        zcode_api: format!("{nibi}/api/v1"),
+        zcode_api,
         zai_api: zai,
         bigmodel_api: bigmodel,
         bigmodel_team_plans: format!("{team_plans_origin}/coding-plan/team/plans"),

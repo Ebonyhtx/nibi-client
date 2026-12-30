@@ -1,11 +1,11 @@
-# Maintainer: NIBI <contact@nibistudio.top>
+# Maintainer: NIBI Contributors <nibi@users.noreply.github.com>
 # Reference Arch Linux PKGBUILD for NIBI Desktop (GPUI native client).
 pkgname={{PACKAGE_NAME}}
 pkgver={{PACMAN_VERSION}}
 pkgrel=1
 pkgdesc="NIBI Desktop (GPUI native client)"
 arch=('x86_64' 'aarch64')
-url="https://nibistudio.cn"
+url="https://github.com/Ebonyhtx/nibi-client"
 license=('Apache-2.0')
 depends=('libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'xdg-utils')
 options=('!strip')

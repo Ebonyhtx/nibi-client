@@ -50,14 +50,17 @@ impl Transport for Fake {
         fields: &[(&str, String)],
         basic: Option<(&str, &str)>,
     ) -> Result<(u16, Value), String> {
-        self.seen.lock().unwrap_or_else(PoisonError::into_inner).push((
-            url.to_owned(),
-            fields
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                .collect(),
-            basic.map(|(id, secret)| (id.to_owned(), Some(secret.to_owned()))),
-        ));
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                url.to_owned(),
+                fields
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                    .collect(),
+                basic.map(|(id, secret)| (id.to_owned(), Some(secret.to_owned()))),
+            ));
         Ok(self
             .posts
             .lock()
@@ -81,10 +84,7 @@ async fn client_credentials_discovers_and_requests_a_token() {
                 json!({"token_endpoint": "https://auth.example.test/token"}),
             ),
         ],
-        vec![(
-            200,
-            json!({"access_token": "at", "expires_in": 3600}),
-        )],
+        vec![(200, json!({"access_token": "at", "expires_in": 3600}))],
     );
     let token = client_credentials(
         &fake,
@@ -108,7 +108,10 @@ async fn client_credentials_discovers_and_requests_a_token() {
     );
     let posts = fake.seen.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(posts[0].0, "https://auth.example.test/token");
-    assert_eq!(posts[0].1[0], ("grant_type".to_owned(), "client_credentials".to_owned()));
+    assert_eq!(
+        posts[0].1[0],
+        ("grant_type".to_owned(), "client_credentials".to_owned())
+    );
     assert_eq!(posts[0].1[1], ("scope".to_owned(), "mcp.read".to_owned()));
     assert_eq!(
         posts[0].2,
@@ -129,14 +132,19 @@ async fn discovery_falls_back_to_openid_and_the_server_origin() {
         ],
         vec![],
     );
-    let server = discover(&fake, "https://auth.example.test/mcp").await.unwrap();
+    let server = discover(&fake, "https://auth.example.test/mcp")
+        .await
+        .unwrap();
     assert_eq!(server.token_endpoint, "https://auth.example.test/t");
     assert_eq!(server.issuer.as_deref(), Some("https://auth.example.test"));
 }
 
 #[tokio::test]
 async fn a_missing_discovery_document_is_an_error() {
-    let fake = Fake::with(vec![(404, json!({})), (404, json!({})), (404, json!({}))], vec![]);
+    let fake = Fake::with(
+        vec![(404, json!({})), (404, json!({})), (404, json!({}))],
+        vec![],
+    );
     assert!(matches!(
         discover(&fake, "https://mcp.example.test").await,
         Err(OAuthError::Discovery(_))
@@ -166,7 +174,10 @@ async fn refresh_sends_the_refresh_grant_and_keeps_the_new_pair() {
     assert_eq!(token.refresh_token.as_deref(), Some("rt2"));
     assert_eq!(token.expires_at_ms, Some(65_000));
     let posts = fake.seen.lock().unwrap_or_else(PoisonError::into_inner);
-    assert_eq!(posts[0].1[1], ("refresh_token".to_owned(), "rt1".to_owned()));
+    assert_eq!(
+        posts[0].1[1],
+        ("refresh_token".to_owned(), "rt1".to_owned())
+    );
 }
 
 #[test]
@@ -232,7 +243,10 @@ fn stored_tokens_and_expiry_come_from_the_node_record() {
         Some(70_000)
     );
     // 记录缺 access_token 时按「没有」处理。
-    assert_eq!(code_for(&json!({"tokens": {"access_token": "at"}})), Some("at".to_owned()));
+    assert_eq!(
+        code_for(&json!({"tokens": {"access_token": "at"}})),
+        Some("at".to_owned())
+    );
     assert_eq!(code_for(&json!({"tokens": {}})), None);
 }
 
