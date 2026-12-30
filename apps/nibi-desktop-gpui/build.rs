@@ -77,11 +77,7 @@ fn mime_type_for_path(path: &Path) -> &'static str {
     }
 }
 
-fn collect_renderer_files(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<(String, &'static str, PathBuf)>,
-) {
+fn collect_renderer_files(root: &Path, dir: &Path, out: &mut Vec<(String, &'static str, PathBuf)>) {
     println!("cargo:rerun-if-changed={}", dir.display());
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

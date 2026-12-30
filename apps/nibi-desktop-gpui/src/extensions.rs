@@ -5584,7 +5584,10 @@ mod tests {
         let seen = fallback_transport.seen.lock().unwrap().clone();
         assert_eq!(
             seen,
-            vec![CUSTOM_PRIMARY_URL.to_owned(), CUSTOM_FALLBACK_URL.to_owned()]
+            vec![
+                CUSTOM_PRIMARY_URL.to_owned(),
+                CUSTOM_FALLBACK_URL.to_owned()
+            ]
         );
         let snap = load_snapshot(&env.paths, &[]).expect("snapshot");
         assert!(

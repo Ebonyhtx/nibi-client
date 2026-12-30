@@ -147,8 +147,7 @@ pub fn normalize_asset_request_path(raw_path: &str) -> Option<String> {
 /// 在静态内嵌表中查找资产（`O(log N)`）；对无扩展名 SPA 路由回落至 `/index.html`。
 pub fn lookup_embedded_asset(raw_path: &str) -> Option<(&'static str, &'static [u8])> {
     let normalized = normalize_asset_request_path(raw_path)?;
-    if let Ok(index) =
-        EMBEDDED_RENDERER_ASSETS.binary_search_by_key(&normalized.as_str(), |e| e.0)
+    if let Ok(index) = EMBEDDED_RENDERER_ASSETS.binary_search_by_key(&normalized.as_str(), |e| e.0)
     {
         let (_, mime, bytes) = EMBEDDED_RENDERER_ASSETS[index];
         return Some((mime, bytes));

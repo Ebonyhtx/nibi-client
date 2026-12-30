@@ -389,7 +389,11 @@ pub fn prepare_snapshot_sandbox(root: &Path) -> Result<SnapshotSandboxPaths, Str
     let _ = run_git_checked(&workspace_dir, &["add", "src/rpc_bridge.rs"]);
     let _ = run_git_checked(
         &workspace_dir,
-        &["commit", "-m", "feat(host): add loopback WebSocket RPC bridge"],
+        &[
+            "commit",
+            "-m",
+            "feat(host): add loopback WebSocket RPC bridge",
+        ],
     );
 
     // 暂存修改（Staged M）
@@ -825,7 +829,10 @@ pub fn demo_conversation_snapshot_for(session_id: &str) -> Value {
     root.insert("config".to_owned(), config);
     root.insert("modelTransition".to_owned(), Value::Null);
     root.insert("usage".to_owned(), usage);
-    root.insert("queue".to_owned(), json!({ "items": [], "autoDrain": true }));
+    root.insert(
+        "queue".to_owned(),
+        json!({ "items": [], "autoDrain": true }),
+    );
     root.insert("pendingInteractions".to_owned(), pending_interactions);
     root.insert("pendingCommands".to_owned(), json!([]));
     root.insert("backgroundWorks".to_owned(), json!([]));
@@ -903,14 +910,22 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "nibi-snapshot-unit-{}-{stamp}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("nibi-snapshot-unit-{}-{stamp}", std::process::id()));
         let sandbox = prepare_snapshot_sandbox(&root).expect("prepare sandbox");
         assert!(sandbox.workspace_dir.join("Cargo.toml").is_file());
-        assert!(sandbox.workspace_dir.join("packages/ui/src/FolioDesk.tsx").is_file());
-        assert!(sandbox.settings_dir.join(crate::paths::SETTINGS_FILE).is_file());
+        assert!(
+            sandbox
+                .workspace_dir
+                .join("packages/ui/src/FolioDesk.tsx")
+                .is_file()
+        );
+        assert!(
+            sandbox
+                .settings_dir
+                .join(crate::paths::SETTINGS_FILE)
+                .is_file()
+        );
         assert!(
             sandbox
                 .data_base_dir
@@ -944,7 +959,13 @@ mod tests {
             assert!(row["createdAt"].is_number());
             assert!(row["createdAtSeq"].is_number());
         }
-        assert_eq!(snap["pendingInteractions"][0]["payload"]["kind"], json!("userInput"));
-        assert_eq!(snap["pendingInteractions"][0]["payload"]["freeText"], json!(false));
+        assert_eq!(
+            snap["pendingInteractions"][0]["payload"]["kind"],
+            json!("userInput")
+        );
+        assert_eq!(
+            snap["pendingInteractions"][0]["payload"]["freeText"],
+            json!(false)
+        );
     }
 }

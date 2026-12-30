@@ -29,8 +29,8 @@ fn run_headless_contract_checks() -> Result<(), String> {
             ALL_VISUAL_SNAPSHOTS.len()
         ));
     }
-    let (mime, index_bytes) =
-        lookup_embedded_asset("/index.html").ok_or_else(|| "missing /index.html asset".to_owned())?;
+    let (mime, index_bytes) = lookup_embedded_asset("/index.html")
+        .ok_or_else(|| "missing /index.html asset".to_owned())?;
     if !mime.starts_with("text/html") || index_bytes.is_empty() {
         return Err("invalid embedded /index.html asset".to_owned());
     }
@@ -742,12 +742,7 @@ mod windows_webview2_snapshots {
         }
     }
 
-    fn force_exact_client_size_hwnd(
-        hwnd: HWND,
-        scale_factor: f32,
-        logical_w: u32,
-        logical_h: u32,
-    ) {
+    fn force_exact_client_size_hwnd(hwnd: HWND, scale_factor: f32, logical_w: u32, logical_h: u32) {
         let scale = scale_factor.max(1.0);
         let desired_client_w = ((logical_w as f32) * scale).round() as i32;
         let desired_client_h = ((logical_h as f32) * scale).round() as i32;

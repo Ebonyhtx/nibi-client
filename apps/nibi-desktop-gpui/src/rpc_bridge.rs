@@ -399,7 +399,10 @@ impl RpcBridge {
     }
 
     pub fn set_current_workspace(&self, path: PathBuf) {
-        *self.workspace.lock().unwrap_or_else(PoisonError::into_inner) = path.clone();
+        *self
+            .workspace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = path.clone();
         if let Ok(mut host) = self.host.lock() {
             host.set_workspace(path);
         }
@@ -463,13 +466,7 @@ impl RpcBridge {
             .broadcast_text(&frame);
     }
 
-    pub fn push_service_event(
-        &self,
-        service: &str,
-        name: &str,
-        payload: Value,
-        key: Option<&str>,
-    ) {
+    pub fn push_service_event(&self, service: &str, name: &str, payload: Value, key: Option<&str>) {
         self.hub
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

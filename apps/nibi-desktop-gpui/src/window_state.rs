@@ -69,9 +69,13 @@ pub fn min_window_logical_size() -> tao::dpi::LogicalSize<f64> {
 
 /// 从逻辑窗口恢复尺寸与最大化标志生成可持久化尺寸。
 pub fn persistable_window_size(width: f32, height: f32, maximized: bool) -> WindowSizeSettings {
-    let width = if width.is_finite() { width } else { MIN_WINDOW_WIDTH }
-        .floor()
-        .max(MIN_WINDOW_WIDTH);
+    let width = if width.is_finite() {
+        width
+    } else {
+        MIN_WINDOW_WIDTH
+    }
+    .floor()
+    .max(MIN_WINDOW_WIDTH);
     let height = if height.is_finite() {
         height
     } else {

@@ -406,7 +406,10 @@ pub fn dispatch_platform(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         "setEmbeddedBrowserSitePermission" => {
             let mut store = load_site_permission_store();
             if let Some(obj) = ctx.arg(0).and_then(Value::as_object) {
-                let origin = obj.get("origin").and_then(Value::as_str).unwrap_or_default();
+                let origin = obj
+                    .get("origin")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 let perm = obj
                     .get("permission")
                     .and_then(Value::as_str)
@@ -414,18 +417,12 @@ pub fn dispatch_platform(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 let state = obj.get("state").and_then(Value::as_str).unwrap_or("ask");
                 match state {
                     "allow" => {
-                        let _ = store.write(
-                            origin,
-                            perm,
-                            crate::browser::SitePermissionValue::Allow,
-                        );
+                        let _ =
+                            store.write(origin, perm, crate::browser::SitePermissionValue::Allow);
                     }
                     "deny" => {
-                        let _ = store.write(
-                            origin,
-                            perm,
-                            crate::browser::SitePermissionValue::Deny,
-                        );
+                        let _ =
+                            store.write(origin, perm, crate::browser::SitePermissionValue::Deny);
                     }
                     _ => {
                         let _ = store.remove(origin, perm);
@@ -947,10 +944,7 @@ fn dispatch_file_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         "listWorkspaceFilesLength" => Ok(json!(0)),
         "listWorkspaceFilesRange" => Ok(Value::String(String::new())),
         "readWorkspaceFileSearchIgnore" => {
-            let root = ctx
-                .param_str("rootPath")
-                .map(PathBuf::from)
-                .unwrap_or(ws);
+            let root = ctx.param_str("rootPath").map(PathBuf::from).unwrap_or(ws);
             let file = root.join(".nibiignore");
             if let Ok(content) = std::fs::read_to_string(&file) {
                 Ok(json!({ "content": content, "source": "file" }))
@@ -962,10 +956,7 @@ fn dispatch_file_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             Ok(json!({ "content": "node_modules/\ntarget/\n.git/\n" }))
         }
         "writeWorkspaceFileSearchIgnore" => {
-            let root = ctx
-                .param_str("rootPath")
-                .map(PathBuf::from)
-                .unwrap_or(ws);
+            let root = ctx.param_str("rootPath").map(PathBuf::from).unwrap_or(ws);
             let content = ctx.param_str("content").unwrap_or_default();
             std::fs::write(root.join(".nibiignore"), content)
                 .map_err(|e| RpcError::internal(e.to_string()))?;
@@ -1126,10 +1117,7 @@ fn dispatch_git_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         }
         "getLocalBranches" => {
             let branches = crate::git::load_branches(&ws).unwrap_or_default();
-            let current = branches
-                .iter()
-                .find(|b| b.current)
-                .map(|b| b.name.clone());
+            let current = branches.iter().find(|b| b.current).map(|b| b.name.clone());
             let items: Vec<Value> = branches
                 .into_iter()
                 .map(|b| json!({ "name": b.name, "current": b.current }))
@@ -1350,9 +1338,7 @@ fn dispatch_terminal_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .and_then(Value::as_u64)
                 .unwrap_or(28) as u16;
             let cwd = ctx.param_str("cwd");
-            let info = svc
-                .create(cols, rows, cwd)
-                .map_err(RpcError::internal)?;
+            let info = svc.create(cols, rows, cwd).map_err(RpcError::internal)?;
             Ok(json!({
                 "id": info.id,
                 "shell": info.shell,
@@ -1686,9 +1672,7 @@ fn dispatch_agent_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 && (kernel.is_none()
                     || session_id.is_empty()
                     || crate::visual_snapshot::is_demo_session_id(session_id));
-            if !use_demo_fixture
-                && let Some(k) = &kernel
-            {
+            if !use_demo_fixture && let Some(k) = &kernel {
                 let ack = k
                     .subscribe_conversation(&ws, session_id, None)
                     .map_err(RpcError::internal)?;
@@ -1765,9 +1749,7 @@ fn dispatch_agent_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .unwrap_or(crate::visual_snapshot::DEMO_SESSION_RICH_ID);
             let use_demo_fixture = ctx.bridge.snapshot_mode()
                 && (kernel.is_none() || crate::visual_snapshot::is_demo_session_id(session_id));
-            if !use_demo_fixture
-                && let Some(k) = &kernel
-            {
+            if !use_demo_fixture && let Some(k) = &kernel {
                 let ack = k
                     .resync_conversation(session_id, &sub_id, None, false)
                     .map_err(RpcError::internal)?;
@@ -1822,9 +1804,7 @@ fn dispatch_agent_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .unwrap_or(50);
             let use_demo_fixture = ctx.bridge.snapshot_mode()
                 && (kernel.is_none() || crate::visual_snapshot::is_demo_session_id(session_id));
-            if !use_demo_fixture
-                && let Some(k) = &kernel
-            {
+            if !use_demo_fixture && let Some(k) = &kernel {
                 return k
                     .rows_range(session_id, before, limit)
                     .map_err(RpcError::internal);
@@ -2274,15 +2254,9 @@ fn default_model_selection_view() -> Value {
     })
 }
 
-fn dispatch_onboarding_record_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
+fn dispatch_onboarding_record_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     match method {
-        "shouldOnboard" => {
-            // 视觉快照模式下禁止首次引导弹窗遮盖欢迎台与各场景截图。
-            if ctx.bridge.snapshot_mode() {
-                return Ok(json!(false));
-            }
-            Ok(json!(false))
-        }
+        "shouldOnboard" => Ok(json!(false)),
         "getLatestEntry" | "syncSettingsFromRecord" | "getRecords" => Ok(Value::Null),
         _ => Ok(Value::Null),
     }
@@ -2320,8 +2294,8 @@ fn dispatch_plugins_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     };
     match method {
         "listPlugins" | "getOverview" | "getPluginsOverview" | "getPluginsBootstrap" => {
-            let snap = crate::extensions::load_snapshot(&ext_paths, &[])
-                .map_err(RpcError::internal)?;
+            let snap =
+                crate::extensions::load_snapshot(&ext_paths, &[]).map_err(RpcError::internal)?;
             let plugins: Vec<Value> = snap
                 .plugins
                 .iter()
@@ -2599,7 +2573,10 @@ fn dispatch_feedback_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
 fn dispatch_oauth_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     match method {
         "getProviders" => Ok(json!([])),
-        "getActiveProvider" | "restoreCachedSession" | "restoreSession" | "pollPendingOAuth"
+        "getActiveProvider"
+        | "restoreCachedSession"
+        | "restoreSession"
+        | "pollPendingOAuth"
         | "handleCallback" => Ok(Value::Null),
         "restoreCachedSessionState" => Ok(json!({ "status": "signed_out" })),
         "getNibiMembershipStatus" => Ok(json!({
@@ -2625,17 +2602,20 @@ fn handle_start_byo_relay(ctx: &RpcContext<'_>) -> RpcResult {
         .or_else(|| ctx.param_str("serverUrl"))
         .map(str::to_owned)
         .or_else(|| {
-            crate::settings::raw_json()
-                .and_then(|v| v.get("byoRelayUrl").and_then(Value::as_str).map(str::to_owned))
+            crate::settings::raw_json().and_then(|v| {
+                v.get("byoRelayUrl")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
         })
         .unwrap_or_else(|| "wss://devbox.tailnet.ts.net".to_owned());
 
     let normalized_relay = crate::relay_v2::normalize_byo_relay_url(&raw_relay_url)
         .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-    let sid = crate::relay_v2::generate_device_sid()
-        .map_err(|e| RpcError::internal(e.to_string()))?;
-    let pairing_ticket = crate::relay_v2::generate_pairing_code()
-        .map_err(|e| RpcError::internal(e.to_string()))?;
+    let sid =
+        crate::relay_v2::generate_device_sid().map_err(|e| RpcError::internal(e.to_string()))?;
+    let pairing_ticket =
+        crate::relay_v2::generate_pairing_code().map_err(|e| RpcError::internal(e.to_string()))?;
     let hostname = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "nibi-desktop".to_owned());
