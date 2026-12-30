@@ -2359,71 +2359,70 @@ fn dispatch_model_selection_service(_ctx: &RpcContext<'_>, method: &str) -> RpcR
     }
 }
 
-fn build_provider_api_config(api_type: &str, base_url: &str, access_type: &str) -> Value {
+fn build_provider_api_config(api_type: &str, base_url: &str) -> Value {
     json!({
+        "group": "standard-personal",
         "api": {
             "type": api_type,
             "baseUrl": base_url,
         },
         "access": {
-            "type": access_type,
+            "type": "api-key",
+            "apiKey": "",
         },
     })
 }
 
-fn build_model_selection_entry(
-    model_id: &str,
-    api_type: &str,
-    base_url: &str,
-    access_type: &str,
-    supports_image: bool,
-) -> Value {
-    json!({
-        "modelId": model_id,
-        "config": {
-            "api": {
-                "type": api_type,
-                "baseUrl": base_url,
-            },
-            "access": {
-                "type": access_type,
-            },
-            "properties": {
-                "inputFormat": {
-                    "supportsImage": supports_image,
-                },
-            },
+fn build_registry_model_config(supports_image: bool) -> Value {
+    let input_format = json!({
+        "supportsText": true,
+        "supportsImage": supports_image,
+        "supportsVideo": false,
+        "supportsAudio": false,
+        "supportsPdf": true,
+    });
+    let properties = json!({
+        "requiresMfjsToolSchema": false,
+        "contextWindow": 200_000,
+        "inputFormat": input_format,
+        "outputFormat": { "supportsText": true },
+        "supportsToolCall": true,
+        "supportsJsonSchemaOutput": true,
+        "supportsNativeWebSearch": false,
+        "supportsMidConversationSystem": true,
+    });
+    let option_specs = json!({
+        "reasoningLevel": {
+            "values": ["off", "low", "medium", "high"],
+            "map": "{}",
         },
-    })
-}
-
-fn build_settings_model_candidate(
-    model_id: &str,
-    api_type: &str,
-    base_url: &str,
-    access_type: &str,
-    supports_image: bool,
-) -> Value {
-    let effective_config = json!({
-        "api": {
-            "type": api_type,
-            "baseUrl": base_url,
-        },
-        "access": {
-            "type": access_type,
-        },
-        "properties": {
-            "inputFormat": {
-                "supportsImage": supports_image,
-            },
+        "maxOutputTokens": {
+            "max": 64_000,
+            "map": "{}",
         },
     });
+    json!({
+        "enabled": true,
+        "properties": properties,
+        "optionSpecs": option_specs,
+    })
+}
+
+fn build_model_selection_entry(model_id: &str, supports_image: bool) -> Value {
+    json!({
+        "modelId": model_id,
+        "config": build_registry_model_config(supports_image),
+    })
+}
+
+fn build_settings_model_candidate(model_id: &str, supports_image: bool) -> Value {
+    let model_config = build_registry_model_config(supports_image);
     json!({
         "kind": "candidate",
         "modelId": model_id,
         "builtin": false,
-        "effectiveBuiltinConfig": {},
-        "effectiveConfig": effective_config,
+        "effectiveBuiltinConfig": model_config,
+        "effectiveConfig": build_registry_model_config(supports_image),
         "enabled": true,
         "executable": true,
         "selectable": true,
@@ -2436,25 +2435,14 @@ fn build_settings_provider(
     provider_name: &str,
     api_type: &str,
     base_url: &str,
-    access_type: &str,
     models: Vec<Value>,
 ) -> Value {
-    let effective_config = json!({
-        "group": "standard-personal",
-        "api": {
-            "type": api_type,
-            "baseUrl": base_url,
-        },
-        "access": {
-            "type": access_type,
-        },
-    });
     json!({
         "providerId": provider_id,
         "providerName": provider_name,
         "enabled": true,
         "executable": true,
-        "effectiveConfig": effective_config,
+        "effectiveConfig": build_provider_api_config(api_type, base_url),
         "issues": [],
         "models": models,
     })
@@ -2464,44 +2452,23 @@ fn default_provider_settings_view() -> Value {
     let anthropic = build_settings_provider(
         "anthropic",
         "Anthropic (BYO Key)",
-        "anthropic",
+        "anthropic-messages",
         "https://api.anthropic.com",
-        "api-key",
-        vec![build_settings_model_candidate(
-            "claude-sonnet-4-5",
-            "anthropic",
-            "https://api.anthropic.com",
-            "api-key",
-            true,
-        )],
+        vec![build_settings_model_candidate("claude-sonnet-4-5", true)],
     );
     let openai = build_settings_provider(
         "openai",
         "OpenAI Compatible",
         "openai-responses",
         "https://api.openai.com/v1",
-        "api-key",
-        vec![build_settings_model_candidate(
-            "gpt-5.4",
-            "openai-responses",
-            "https://api.openai.com/v1",
-            "api-key",
-            true,
-        )],
+        vec![build_settings_model_candidate("gpt-5.4", true)],
     );
     let ollama = build_settings_provider(
         "ollama",
         "Local Ollama",
-        "openai-completions",
+        "openai-chat-completions",
         "http://127.0.0.1:11434/v1",
-        "none",
-        vec![build_settings_model_candidate(
-            "qwen3-coder:32b",
-            "openai-completions",
-            "http://127.0.0.1:11434/v1",
-            "none",
-            false,
-        )],
+        vec![build_settings_model_candidate("qwen3-coder:32b", false)],
     );
     json!({
         "revision": 1,
@@ -2515,53 +2482,37 @@ fn default_model_selection_view() -> Value {
     let anthropic = json!({
         "providerId": "anthropic",
         "providerName": "Anthropic (BYO Key)",
-        "config": build_provider_api_config("anthropic", "https://api.anthropic.com", "api-key"),
-        "models": [build_model_selection_entry(
-            "claude-sonnet-4-5",
-            "anthropic",
-            "https://api.anthropic.com",
-            "api-key",
-            true,
-        )],
+        "config": build_provider_api_config("anthropic-messages", "https://api.anthropic.com"),
+        "models": [build_model_selection_entry("claude-sonnet-4-5", true)],
     });
     let openai = json!({
         "providerId": "openai",
         "providerName": "OpenAI Compatible",
-        "config": build_provider_api_config(
-            "openai-responses",
-            "https://api.openai.com/v1",
-            "api-key",
-        ),
-        "models": [build_model_selection_entry(
-            "gpt-5.4",
-            "openai-responses",
-            "https://api.openai.com/v1",
-            "api-key",
-            true,
-        )],
+        "config": build_provider_api_config("openai-responses", "https://api.openai.com/v1"),
+        "models": [build_model_selection_entry("gpt-5.4", true)],
     });
     let ollama = json!({
         "providerId": "ollama",
         "providerName": "Local Ollama",
         "config": build_provider_api_config(
-            "openai-completions",
+            "openai-chat-completions",
             "http://127.0.0.1:11434/v1",
-            "none",
         ),
-        "models": [build_model_selection_entry(
-            "qwen3-coder:32b",
-            "openai-completions",
-            "http://127.0.0.1:11434/v1",
-            "none",
-            false,
-        )],
+        "models": [build_model_selection_entry("qwen3-coder:32b", false)],
+    });
+    let preferred = json!({
+        "providerId": "anthropic",
+        "modelId": "claude-sonnet-4-5",
+        "options": { "reasoningLevel": "high" },
     });
     json!({
         "revision": 1,
         "providers": [anthropic, openai, ollama],
-        "preferredSelection": {
+        "preferredSelection": preferred,
+        "effectiveSelection": {
             "providerId": "anthropic",
             "modelId": "claude-sonnet-4-5",
+            "options": { "reasoningLevel": "high" },
         },
     })
 }
