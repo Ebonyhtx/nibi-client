@@ -666,15 +666,24 @@ pub fn dispatch_service(ctx: &RpcContext<'_>, raw_service: &str, method: &str) -
             "workspaceIdentity": Value::Null,
         })),
         "prompt-attachment-transfer" => Ok(json!({ "staged": true })),
-        "plugin-ui-bridge"
-        | "plugin-ui-sampling"
+        "plugin-ui-bridge" => match method {
+            "listSurfaces" => Ok(json!([])),
+            _ => Ok(json!({ "ok": true, "items": [], "surfaces": [] })),
+        },
+        "gen-ui" => match method {
+            "listState" => Ok(json!([])),
+            _ => Ok(json!({ "ok": true, "items": [], "surfaces": [] })),
+        },
+        "project-sync" => match method {
+            "listProjects" => Ok(json!([])),
+            _ => Ok(json!({ "ok": true, "items": [], "surfaces": [] })),
+        },
+        "plugin-ui-sampling"
         | "plugin-ui-app-tools"
-        | "gen-ui"
         | "app-control-navigation"
         | "provider-provisioning-target"
         | "window-project-changes"
-        | "cua-pip-session"
-        | "project-sync" => Ok(json!({ "ok": true, "items": [], "surfaces": [] })),
+        | "cua-pip-session" => Ok(json!({ "ok": true, "items": [], "surfaces": [] })),
         _ => Ok(Value::Null),
     }
 }
@@ -1464,7 +1473,7 @@ fn dispatch_git_checkpoint_service(_ctx: &RpcContext<'_>, _method: &str) -> RpcR
 
 fn dispatch_managed_worktrees_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     match method {
-        "list" | "listWorktrees" | "getGroups" => Ok(json!([])),
+        "list" | "listWorktrees" | "getGroups" | "listCreations" => Ok(json!([])),
         _ => Ok(Value::Null),
     }
 }
@@ -2110,7 +2119,12 @@ fn dispatch_agent_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             }
             Ok(json!({ "workflows": [] }))
         }
-        "listAutomations" | "listAllAutomations" => Ok(json!([])),
+        "listAutomations"
+        | "listAllAutomations"
+        | "listAutomationRuns"
+        | "readSessionMessages"
+        | "readSessionEvents"
+        | "listLocalRuntimeChildProcesses" => Ok(json!([])),
         "supportsSessionData" => Ok(json!(true)),
         _ => Ok(Value::Null),
     }
@@ -2189,7 +2203,14 @@ fn dispatch_task_controller_service(ctx: &RpcContext<'_>, method: &str) -> RpcRe
             }
             Ok(json!([]))
         }
-        "listDeletedTaskIds" | "listActiveTaskIds" | "listArchivedTasks" => Ok(json!([])),
+        "listDeletedTaskIds"
+        | "listActiveTaskIds"
+        | "listArchivedTasks"
+        | "listArchivedTaskIds"
+        | "getTaskConfigOptions"
+        | "getSessionConfigOptions"
+        | "listImportableSessions"
+        | "listCheckpoints" => Ok(json!([])),
         "subscribeControllerV4" | "resyncControllerV4" => {
             let topic = ctx
                 .param_str("topic")
@@ -2899,7 +2920,12 @@ fn dispatch_usage_stats_service(ctx: &RpcContext<'_>, _method: &str) -> RpcResul
 
 fn dispatch_bots_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     match method {
-        "listBots" | "list" => Ok(json!([])),
+        "listBots"
+        | "list"
+        | "getStorageIssues"
+        | "listWorkspaceRefs"
+        | "getUserConfigOptions"
+        | "getBotStates" => Ok(json!([])),
         _ => Ok(json!({ "ok": true })),
     }
 }
@@ -2967,6 +2993,7 @@ fn dispatch_remote_service(_ctx: &RpcContext<'_>, method: &str) -> RpcResult {
     match method {
         "readDirectory" => Ok(json!({ "hosts": [], "entries": [] })),
         "list" | "listServers" | "listProfiles" | "readCache" => Ok(json!([])),
+        "getRecentOperationLogs" => Ok(json!([])),
         _ => Ok(json!({ "ok": true })),
     }
 }
