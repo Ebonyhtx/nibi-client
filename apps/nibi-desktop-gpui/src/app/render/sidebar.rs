@@ -8,10 +8,12 @@ use gpui_kit::component::sidebar::SidebarItem;
 
 use crate::app::*;
 
+type SidebarSectionRenderFn = Rc<dyn Fn(bool, &mut Window, &mut App) -> AnyElement>;
+
 #[derive(Clone)]
 struct FolioSidebarSection {
     collapsed: bool,
-    render_fn: Rc<dyn Fn(bool, &mut Window, &mut App) -> AnyElement>,
+    render_fn: SidebarSectionRenderFn,
 }
 
 impl FolioSidebarSection {

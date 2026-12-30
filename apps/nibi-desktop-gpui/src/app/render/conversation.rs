@@ -2174,14 +2174,14 @@ impl NibiDesktopApp {
                 let locked = locked_by_self || locked_by_other;
                 let lock_badge = if locked_by_self {
                     Some(self.tr("chat.queue.editing_self").to_owned())
-                } else if let Some(lock) = &lock {
-                    Some(i18n::format(
-                        self.locale,
-                        "chat.queue.editing_other",
-                        &[("origin", lock.origin_label())],
-                    ))
                 } else {
-                    None
+                    lock.as_ref().map(|lock| {
+                        i18n::format(
+                            self.locale,
+                            "chat.queue.editing_other",
+                            &[("origin", lock.origin_label())],
+                        )
+                    })
                 };
 
                 let row_group = SharedString::from(format!("queue-row-group-{index}"));

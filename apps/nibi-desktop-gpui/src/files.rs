@@ -689,6 +689,7 @@ fn looks_binary(bytes: &[u8]) -> bool {
 pub struct FilePreview {
     pub preview: AttachmentPreview,
     pub editable: bool,
+    #[allow(dead_code)]
     pub mime: String,
     pub size_bytes: u64,
 }

@@ -2525,10 +2525,10 @@ fn sanitize_export_stem(title: &str) -> String {
         .trim()
         .chars()
         .map(|ch| {
-            if ch.is_control() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            if ch.is_control()
+                || ch.is_whitespace()
+                || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
             {
-                '-'
-            } else if ch.is_whitespace() {
                 '-'
             } else {
                 ch

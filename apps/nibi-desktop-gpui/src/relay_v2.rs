@@ -380,6 +380,7 @@ pub struct PairingQrParams {
 /// 允许：
 /// - 公网/内网加密地址：`wss://...`、`https://...`；
 /// - 回环、RFC 1918 局域网（`10/8`、`172.16/12`、`192.168/16`）与 Tailscale（`100.64/10`、`*.ts.net`、`fd7a:115c:a1e0::/48`）明文 `ws://...` / `http://...`。
+///
 /// 拒绝：空值、含 userinfo 凭据、含 `#fragment`、以及公网明文 `ws://` / `http://`。
 pub fn normalize_byo_relay_url(raw: &str) -> Result<String, RelayError> {
     let trimmed = raw.trim();
