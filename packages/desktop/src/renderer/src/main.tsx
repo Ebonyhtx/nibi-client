@@ -1,4 +1,5 @@
 /* eslint-disable max-lines -- Desktop renderer bridge 聚合平台、远端 attachment 与启动编排契约。 */
+import "./rustHostBridge.js";
 import { DatabaseStartupAdmission } from "./databaseStartupAdmission.js";
 import { initializeDesktopLocalTtft } from "./localTtftBootstrap.js";
 import { createRoot } from "react-dom/client";
@@ -80,9 +81,14 @@ function registerE2EStoreBridgesIfEnabled() {
 // 必须在 React 挂载前落地，否则首帧会按 html 上的旧 class 画一次底色（深↔浅切换会闪）。
 applyTheme(loadThemePreference());
 
-const isMacDesktop = navigator.userAgent.includes("Mac");
-const isWindowsDesktop = navigator.userAgent.includes("Windows");
-const isLinuxDesktop = !isMacDesktop && !isWindowsDesktop;
+const rustHostPlatform = window.__NIBI_RUST_HOST__?.platform;
+const isMacDesktop = !rustHostPlatform && navigator.userAgent.includes("Mac");
+const isWindowsDesktop =
+  rustHostPlatform === "win32" ||
+  rustHostPlatform === "windows" ||
+  (!rustHostPlatform && navigator.userAgent.includes("Windows"));
+const isLinuxDesktop =
+  rustHostPlatform === "linux" || (!isMacDesktop && !isWindowsDesktop);
 // macOS hidden 原生标题栏仍参与鼠标拖拽命中，深层浮层需要平台标记避开其高度。
 document.documentElement.classList.toggle("platform-mac-desktop", isMacDesktop);
 // Windows 的原生 titleBarOverlay 与 renderer 共用右上角，深层浮层拿不到
@@ -130,7 +136,9 @@ const LazyUpdateStatusWindowRoot = lazy(() =>
 
 const restoreSession = readBooleanFlag("restoreSession", true);
 const supportsSettings = readBooleanFlag("supportsSettings", true);
-const initialWorkspaceAbsPath = readStringFlag("initialWorkspacePath");
+const initialWorkspaceAbsPath =
+  readStringFlag("initialWorkspacePath") ??
+  (window.__NIBI_RUST_HOST__?.initialWorkspacePath?.trim() || undefined);
 const initialWorkspacePurpose = readStringFlag("initialWorkspacePurpose");
 const unavailableWorkspacePath = readStringFlag("unavailableWorkspacePath");
 const windowKind = readStringFlag("windowKind");

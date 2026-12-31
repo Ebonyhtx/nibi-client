@@ -338,6 +338,41 @@ export function GitPane({
     loadDiffForChange(expandedChange, currentDataset.id);
   }, [currentChanges, currentDataset.id, expandedPath, loadDiffForChange]);
 
+  const [snapshotAutoExpandTick, setSnapshotAutoExpandTick] = useState(() =>
+    typeof window !== "undefined" &&
+    (window as Window & { __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null })
+      .__NIBI_ACTIVE_SNAPSHOT_SCENE__ === "inspector-git-graph"
+      ? 1
+      : 0,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string }>).detail;
+      if (detail?.scene === "inspector-git-graph") {
+        setSnapshotAutoExpandTick((tick) => tick + 1);
+      }
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, []);
+  useEffect(() => {
+    if (snapshotAutoExpandTick === 0 || currentChanges.length === 0 || expandedPath !== null) {
+      return;
+    }
+    const preferred =
+      currentChanges.find((change) =>
+        change.workspaceRelativePath.replace(/\\/g, "/").endsWith("src/main.rs"),
+      ) ?? currentChanges[0];
+    if (!preferred) {
+      return;
+    }
+    setExpandedPath(preferred.path);
+    loadDiffForChange(preferred, currentDataset.id);
+  }, [currentChanges, currentDataset.id, expandedPath, loadDiffForChange, snapshotAutoExpandTick]);
+
   const fileChangeFindTargets = useMemo(
     () =>
       currentChanges.map((change) => {

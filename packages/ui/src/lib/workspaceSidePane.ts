@@ -1696,6 +1696,34 @@ export function openFileManagerSidePane(
   });
 }
 
+export function ensureFileManagerSidePaneTab(
+  current: WorkspaceSidePaneState | null,
+  target: FileManagerTarget,
+  initialSource?: CodeViewerSource | null,
+): WorkspaceSidePaneState {
+  const targetKey = target.workspaceIdentity?.trim() || target.workspacePath;
+  const existing = current?.tabs.find(
+    (tab): tab is FileManagerSidePaneTab =>
+      tab.type === "file-manager" &&
+      (tab.target.workspaceIdentity?.trim() || tab.target.workspacePath) === targetKey,
+  );
+  const normalizedInitialSource = initialSource ? normalizeCodeViewerSource(initialSource) : null;
+  if (existing) {
+    return activateSidePaneTab(current, {
+      ...existing,
+      target,
+      source: existing.source ?? normalizedInitialSource,
+    });
+  }
+  return activateSidePaneTab(current, {
+    id: `file-manager:${createUuid()}`,
+    type: "file-manager",
+    target,
+    source: normalizedInitialSource,
+    openedAt: Date.now(),
+  });
+}
+
 export function navigateFileManagerSidePane(
   current: WorkspaceSidePaneState | null,
   tabId: string,

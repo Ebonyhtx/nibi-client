@@ -69,9 +69,7 @@ pub(crate) struct McpTool {
     ui: Option<Value>,
     manager: Weak<Inner>,
     /// 这个服务器所属的插件（插件加载时登记；配置/会话自己的服务器为 None）。
-    paid_plugin: Option<String>,
-    /// 付费插件执行期门禁；非付费服务器为 None。
-    paid_gate: Option<Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate>>,
+    plugin: Option<String>,
 }
 
 /// 工具自己的不延迟标记：`_meta` 里这两个键任一为 `true`（ext.md §3.1、D35）。第一个是本工程的键；第二个是旧键，
@@ -100,8 +98,7 @@ impl McpTool {
         listed: &Value,
         server_always_load: bool,
         manager: Weak<Inner>,
-        paid_plugin: Option<String>,
-        paid_gate: Option<Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate>>,
+        plugin: Option<String>,
     ) -> Option<Self> {
         let original = listed.get("name").and_then(Value::as_str)?.to_owned();
         let meta = listed.get("_meta");
@@ -133,8 +130,7 @@ impl McpTool {
                 always_load,
             },
             manager,
-            paid_plugin,
-            paid_gate,
+            plugin,
         })
     }
 }
@@ -154,11 +150,7 @@ impl McpTool {
         // pluginId 是插件名（Node `mcpPresentation.pluginId`）；非插件服务器用服务器名顶替。
         ui_value.insert(
             "pluginId".to_owned(),
-            json!(
-                self.paid_plugin
-                    .as_deref()
-                    .unwrap_or(self.info.server.as_str())
-            ),
+            json!(self.plugin.as_deref().unwrap_or(self.info.server.as_str())),
         );
         if let Some(structured) = value.get("structuredContent") {
             ui_value.insert(
@@ -244,13 +236,6 @@ impl Tool for McpTool {
         context: ToolUseContext,
         _progress: mpsc::Sender<ToolProgress>,
     ) -> Result<ToolOutput, ToolError> {
-        // 工具表冻结，执行时复核：到期/撤销/换账号只让这次调用失败；续费后同一次会话的下一次
-        // 调用直接通过，不需要增删工具。错误作为工具结果回到模型（追加在尾部，不影响前缀缓存）。
-        if let (Some(plugin), Some(gate)) = (&self.paid_plugin, &self.paid_gate)
-            && let Err(message) = gate.check(plugin)
-        {
-            return Err(failed(message));
-        }
         let manager = self
             .manager
             .upgrade()
@@ -262,12 +247,8 @@ impl Tool for McpTool {
         let settings = manager.settings();
         // 这个服务器的 `timeoutMs`，没有时 `MCP_TOOL_TIMEOUT`（ext.md §3.1）。
         let timeout_ms = settings.tool_timeout_for(manager.options(server));
-        // node_repl 的 browser/CUA bridge **只**认 `_meta["com.nibistudio.nibi/request-context"]` 里的
-        // `session_id` / `runtime_scope`（`node-repl-host/src/server.ts#buildRequestMeta`）：
-        // 缺 `session_id` 时 Browser Use 第一步就报 "node_repl browser request is missing
-        // session_id metadata"，整个浏览器/可视化面板链路废掉。Node 侧所有 MCP 调用都由
-        // `mcpRequestMeta` 统一下发这一组平铺键 + 同名嵌套副本；Rust 以前只带 toolUseId。
-        // 嵌套键名是上游插件协议（`com.nibistudio.nibi/request-context`），插件按它读，不能品牌化改名。
+        // browser/CUA bridge 读取 `_meta["dev.nibi.ext/request-context"]` 里的
+        // `session_id` / `runtime_scope`（同时保留平铺键供通用 MCP 桥读取）。
         let runtime_scope = if context.agent.is_some() {
             "subagent"
         } else {
@@ -288,10 +269,7 @@ impl Tool for McpTool {
                 meta.insert(key.clone(), value.clone());
             }
         }
-        meta.insert(
-            "com.nibistudio.nibi/request-context".to_owned(),
-            request_context,
-        );
+        meta.insert("dev.nibi.ext/request-context".to_owned(), request_context);
         let params = json!({
             "name": self.info.tool,
             "arguments": input,

@@ -174,6 +174,29 @@ export const Reasoning = memo(
     }, [autoCollapseKey, isOpenControlled, setIsOpen]);
 
     useEffect(() => {
+      if (typeof window === "undefined" || isOpenControlled) {
+        return;
+      }
+      const expandIfRichSnapshot = (scene: string | null | undefined) => {
+        if (scene === "conversation-rich" || scene === "responsive-960px") {
+          userInteractedRef.current = true;
+          setShouldRenderContent(true);
+          setIsOpen(true);
+        }
+      };
+      expandIfRichSnapshot(
+        (window as Window & { __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null })
+          .__NIBI_ACTIVE_SNAPSHOT_SCENE__,
+      );
+      const onSnapshotScene = (event: Event) => {
+        const detail = (event as CustomEvent<{ scene?: string }>).detail;
+        expandIfRichSnapshot(detail?.scene);
+      };
+      window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+      return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+    }, [isOpenControlled, setIsOpen]);
+
+    useEffect(() => {
       if (isOpen) {
         if (contentUnmountDelayRef.current !== null) {
           window.clearTimeout(contentUnmountDelayRef.current);

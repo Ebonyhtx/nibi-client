@@ -188,7 +188,21 @@ async fn network_successes_and_failures_map_to_ok_and_warn() {
     let env = EnvSnapshot::default();
     let ok = check_network(&ok_probes(), &env).await;
     assert_eq!(ok.status, Status::Ok);
-    assert!(ok.detail.unwrap().contains("auth 200"));
+    assert!(ok.detail.unwrap().contains("dl 200"));
+    let configured = EnvSnapshot::from(vec![
+        (
+            "NIBI_AUTH_ORIGIN".to_owned(),
+            "https://auth.example.com".to_owned(),
+        ),
+        (
+            "NIBI_BASE_URL".to_owned(),
+            "https://api.example.com".to_owned(),
+        ),
+    ]);
+    let configured_ok = check_network(&ok_probes(), &configured).await;
+    assert_eq!(configured_ok.status, Status::Ok);
+    let detail = configured_ok.detail.unwrap();
+    assert!(detail.contains("api 200") && detail.contains("auth 200"));
     let failed = check_network(
         &FakeProbes {
             node: Ok("v22".to_owned()),

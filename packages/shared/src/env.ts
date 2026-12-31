@@ -47,8 +47,11 @@ export const NIBI_WORKSPACE_IDENTITY_ENV = "NIBI_WORKSPACE_IDENTITY" as const;
 
 // ── 运行时环境变量（不经过编译打包，启动时从 process.env 读取） ──
 // 启用调试模式，值为 inspect-brk 的端口号，如 NIBI_DEBUG=9230
-export const RUNTIME_NIBI_DEBUG =
-  typeof process !== "undefined" ? process.env.NIBI_DEBUG : undefined;
+const runtimeGlobalProcess = (
+  globalThis as typeof globalThis & { process?: { env?: Record<string, string | undefined> } }
+).process;
+
+export const RUNTIME_NIBI_DEBUG = runtimeGlobalProcess?.env?.NIBI_DEBUG;
 
 // ── 构建期可选能力（见 docs/desktop/build-time-optional-capabilities.md），未注入时一律关闭 ──
 /** ARMS RUM 上报地址；为空时 SDK 以 enable=false 初始化，不产生上报。 */

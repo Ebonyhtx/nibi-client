@@ -1,6 +1,11 @@
 import { autoUpdate } from "@floating-ui/dom";
+import { InternalChannels } from "@nibi/shared/channels";
 import type { PluginSandboxHandle } from "@nibi/shared/mcp-apps";
 import type { SandboxPagePlacement } from "../contract.js";
+
+function isRustHostEnvironment(): boolean {
+  return Boolean((window as { __NIBI_RUST_HOST__?: unknown }).__NIBI_RUST_HOST__);
+}
 
 function parkingRoot(): HTMLElement {
   const existing = document.querySelector<HTMLElement>("[data-sandbox-page-parking]");
@@ -23,6 +28,7 @@ export function createPluginUiPagePlane(events: {
   root.style.display = "none";
   parkingRoot().append(root);
   let frame: HTMLElement | null = null;
+  let cleanupFrameListeners: (() => void) | null = null;
   let handleId: string | null = null;
   let current: symbol | undefined;
   let stopLayout: (() => void) | undefined;
@@ -42,7 +48,10 @@ export function createPluginUiPagePlane(events: {
   const move = (parent: HTMLElement) => {
     if (root.parentElement === parent) return;
     if (!frame) parent.append(root);
-    else {
+    else if (isRustHostEnvironment()) {
+      if (typeof parent.moveBefore === "function") parent.moveBefore(root, null);
+      else parent.append(root);
+    } else {
       // appendChild 会触发 Electron guest 的断开重建。preload 为沙箱注册移动回调后才允许迁移。
       if (
         typeof parent.moveBefore !== "function" ||
@@ -165,6 +174,8 @@ export function createPluginUiPagePlane(events: {
   };
   const prepareUnmount = (expectedId?: string) => {
     if (expectedId && expectedId !== handleId) return;
+    cleanupFrameListeners?.();
+    cleanupFrameListeners = null;
     frame?.removeEventListener("render-process-gone", events.onCrash);
     frame?.removeEventListener("dom-ready", ready);
     frame?.removeEventListener("did-start-navigation", navigation);
@@ -233,6 +244,56 @@ export function createPluginUiPagePlane(events: {
       if (handleId === handle.sandboxId) return;
       unmount();
       handleId = handle.sandboxId;
+      if (isRustHostEnvironment()) {
+        const iframe = document.createElement("iframe");
+        iframe.setAttribute("sandbox", "allow-scripts allow-forms allow-popups");
+        iframe.setAttribute("data-nibi-retained-sandbox", "");
+        iframe.setAttribute("src", handle.shellUrl);
+        iframe.setAttribute("data-testid", "plugin-ui-webview");
+        iframe.style.cssText =
+          "display:flex;width:100%;height:100%;border:0;background:transparent;pointer-events:auto";
+        let loadSeq = 0;
+        const onLoad = () => {
+          if (disposed || handleId !== handle.sandboxId || !iframe.contentWindow) return;
+          loaded = true;
+          pluginLoaded = true;
+          const activeInitId = loadSeq === 0 ? handle.initId : handle.initId + loadSeq;
+          loadSeq += 1;
+          const channel = new MessageChannel();
+          window.postMessage(
+            {
+              type: InternalChannels.PluginSandboxPorts,
+              sandboxId: handle.sandboxId,
+              initId: activeInitId,
+            },
+            "*",
+            [channel.port2],
+          );
+          iframe.contentWindow.postMessage(
+            {
+              type: "init",
+              sandboxId: handle.sandboxId,
+              initId: activeInitId,
+            },
+            "*",
+            [channel.port1],
+          );
+        };
+        const onError = () => {
+          if (!disposed && handleId === handle.sandboxId) {
+            events.onCrash();
+          }
+        };
+        iframe.addEventListener("load", onLoad);
+        iframe.addEventListener("error", onError);
+        cleanupFrameListeners = () => {
+          iframe.removeEventListener("load", onLoad);
+          iframe.removeEventListener("error", onError);
+        };
+        frame = iframe;
+        root.append(frame);
+        return;
+      }
       frame = document.createElement("webview");
       frame.setAttribute("data-nibi-retained-sandbox", "");
       frame.setAttribute("src", handle.shellUrl);

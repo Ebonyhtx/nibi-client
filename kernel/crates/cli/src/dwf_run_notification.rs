@@ -104,16 +104,27 @@ pub(crate) fn compose_run_settled_notice(
         format!("<task-id>{}</task-id>", escape_xml(run_id)),
     ];
     if let Some(tool_use_id) = tool_use_id.filter(|id| !id.is_empty()) {
-        lines.push(format!("<tool-use-id>{}</tool-use-id>", escape_xml(tool_use_id)));
+        lines.push(format!(
+            "<tool-use-id>{}</tool-use-id>",
+            escape_xml(tool_use_id)
+        ));
     }
     lines.push(format!("<status>{run_status}</status>"));
     if let Some(reason) = stop_reason {
         lines.push(format!("<stop-reason>{}</stop-reason>", escape_xml(reason)));
     }
-    lines.push(format!("<description>{}</description>", escape_xml(&subject)));
+    lines.push(format!(
+        "<description>{}</description>",
+        escape_xml(&subject)
+    ));
     lines.push(format!(
         "<summary>{}</summary>",
-        escape_xml(&build_summary(&subject, run_status, tracker_status, stop_reason))
+        escape_xml(&build_summary(
+            &subject,
+            run_status,
+            tracker_status,
+            stop_reason
+        ))
     ));
     if run_status == "completed"
         && let Some(result) = serialize_artifact(settlement.get("artifact"))
@@ -121,7 +132,9 @@ pub(crate) fn compose_run_settled_notice(
         lines.push(format!("<result>{}</result>", escape_xml(&result)));
     }
     // provider 停下：`<error>` 是表驱动文案（多行块）；其余终态照旧一句 message。
-    let provider_stop = failure.and_then(|error| error.get("providerStop")).filter(|value| !value.is_null());
+    let provider_stop = failure
+        .and_then(|error| error.get("providerStop"))
+        .filter(|value| !value.is_null());
     if let Some(details) = provider_stop {
         lines.push(format!(
             "<error>\n{}\n</error>",
@@ -158,8 +171,7 @@ pub(crate) fn compose_run_settled_notice(
     ));
 
     let text = truncate(lines.join("\n"));
-    let manifest =
-        workflow_notification_meta(&subject, run_status, stop_reason, facts, settlement);
+    let manifest = workflow_notification_meta(&subject, run_status, stop_reason, facts, settlement);
     Some((text, manifest))
 }
 
@@ -209,19 +221,28 @@ fn workflow_notification_meta(
         && let Some(result) = serialize_artifact(settlement.get("artifact"))
     {
         if result.chars().count() > MANIFEST_RESULT_MAX {
-            meta.insert("result".into(), json!(manifest_clip(&result, MANIFEST_RESULT_MAX)));
+            meta.insert(
+                "result".into(),
+                json!(manifest_clip(&result, MANIFEST_RESULT_MAX)),
+            );
             meta.insert("resultTruncated".into(), json!(true));
         } else {
             meta.insert("result".into(), json!(result));
         }
         let prose = settlement["artifact"].is_string();
-        meta.insert("resultForm".into(), json!(if prose { "prose" } else { "json" }));
+        meta.insert(
+            "resultForm".into(),
+            json!(if prose { "prose" } else { "json" }),
+        );
     }
     if let Some(error) = settlement["error"]["message"]
         .as_str()
         .filter(|text| !text.is_empty())
     {
-        meta.insert("error".into(), json!(manifest_clip(error, MANIFEST_ERROR_MAX)));
+        meta.insert(
+            "error".into(),
+            json!(manifest_clip(error, MANIFEST_ERROR_MAX)),
+        );
     }
     // 用量 tokens 发射时不可知（只在内存态投影里），所以只带 durationMs，tokens 留给 GUI
     // 渲染期按 runId 联查（Node 同一条注释的裁决）。
@@ -257,7 +278,9 @@ fn workflow_notification_meta(
     if !facts.artifacts.is_empty() {
         let mut latest: Vec<(String, u64, usize)> = Vec::new();
         for (index, record) in facts.artifacts.iter().enumerate() {
-            let Some(id) = record["id"].as_str() else { continue };
+            let Some(id) = record["id"].as_str() else {
+                continue;
+            };
             let version = record["version"].as_u64().unwrap_or(0);
             if let Some(slot) = latest.iter_mut().find(|(known, _, _)| known == id) {
                 if version >= slot.1 {
@@ -321,7 +344,10 @@ fn workflow_notification_meta(
                 {
                     entry.insert(
                         "description".into(),
-                        json!(manifest_clip(description, MANIFEST_ARTIFACT_DESCRIPTION_MAX)),
+                        json!(manifest_clip(
+                            description,
+                            MANIFEST_ARTIFACT_DESCRIPTION_MAX
+                        )),
                     );
                 }
             }
@@ -540,7 +566,12 @@ it; they can stop it from the run card. Do not cancel or rebuild it on your own.
 const STALL_REASON_MAX_CHARS: usize = 64;
 
 /// `Workflow "{subject}" …` 的一句话摘要（Node `buildWorkflowTaskSummary`）。
-fn build_summary(subject: &str, run_status: &str, tracker_status: &str, stop_reason: Option<&str>) -> String {
+fn build_summary(
+    subject: &str,
+    run_status: &str,
+    tracker_status: &str,
+    stop_reason: Option<&str>,
+) -> String {
     let prefix = format!("Workflow \"{subject}\"");
     if run_status == "errored" {
         return format!("{prefix} errored: the script failed.");
@@ -550,7 +581,9 @@ fn build_summary(subject: &str, run_status: &str, tracker_status: &str, stop_rea
             Some("user") => format!("{prefix} was stopped by the user."),
             Some("model") => format!("{prefix} was stopped by you (TaskStop)."),
             Some("provider") => format!("{prefix} was stopped on a provider error."),
-            Some("interrupted") => format!("{prefix} was stopped: the process that owned it exited."),
+            Some("interrupted") => {
+                format!("{prefix} was stopped: the process that owned it exited.")
+            }
             Some("superseded") => format!("{prefix} was stopped and superseded by an amended run."),
             _ => format!("{prefix} was stopped."),
         };
@@ -569,10 +602,7 @@ fn serialize_artifact(value: Option<&Value>) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Null => Some("null".to_owned()),
-        other => Some(
-            serde_json::to_string_pretty(other)
-                .unwrap_or_else(|_| other.to_string()),
-        ),
+        other => Some(serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string())),
     }
 }
 
@@ -600,7 +630,10 @@ fn reports_section(items: &[Value], total: u64) -> Option<PreviewSection> {
     let mut lines: Vec<String> = Vec::new();
     let mut used = 0usize;
     for (index, item) in items.iter().enumerate() {
-        let text = clip(&serialize_artifact(Some(item)).unwrap_or_default(), REPORT_ITEM_MAX_CHARS);
+        let text = clip(
+            &serialize_artifact(Some(item)).unwrap_or_default(),
+            REPORT_ITEM_MAX_CHARS,
+        );
         let line = format!("[{}] {text}", index + 1);
         // 至少给一条：一条超长产物也比「报过 11 条但一条都看不到」有用。
         if !lines.is_empty() && used + line.chars().count() + 1 > REPORTS_PREVIEW_MAX_CHARS {
@@ -684,7 +717,10 @@ fn artifact_line(record: &Value) -> String {
         parts.push(kind.to_owned());
     }
     parts.push(format!("v{}", record["version"].as_u64().unwrap_or(0)));
-    if let Some(content_type) = record["contentType"].as_str().filter(|text| !text.is_empty()) {
+    if let Some(content_type) = record["contentType"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+    {
         parts.push(content_type.to_owned());
     }
     if PRESET_ARTIFACT_KINDS.contains(&kind) {
@@ -695,7 +731,11 @@ fn artifact_line(record: &Value) -> String {
         parts.push(format!("{bytes} bytes"));
     }
     let head = format!("- {id} ({})", parts.join(", "));
-    match record["title"].as_str().map(str::trim).filter(|title| !title.is_empty()) {
+    match record["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+    {
         Some(title) => format!("{head}: {title}"),
         None => head,
     }
@@ -819,38 +859,68 @@ fn format_provider_stop_error(details: &Value, run_id: &str) -> String {
         None => String::new(),
     };
     let model = text("modelId").unwrap_or("the current model");
-    let code = text("providerCode").or_else(|| text("reason")).unwrap_or("");
+    let code = text("providerCode")
+        .or_else(|| text("reason"))
+        .unwrap_or("");
     let resume = format!("then call ResumeWorkflowRun with run_id=\"{run_id}\"");
     let sentences: [String; 2] = match text("kind") {
         Some("auth") => [
-            format!("Sign-in to {provider_ref} expired while subagent {subagent}{phase} was running."),
-            format!("Ask the user to sign in to {provider} again, {resume}. Finished steps are kept."),
+            format!(
+                "Sign-in to {provider_ref} expired while subagent {subagent}{phase} was running."
+            ),
+            format!(
+                "Ask the user to sign in to {provider} again, {resume}. Finished steps are kept."
+            ),
         ],
         Some("not_configured") => [
-            format!("Provider {} is not configured on this machine, so subagent {subagent}{phase} could not send its request.", text("providerId").unwrap_or(provider)),
-            format!("Ask the user to configure the provider or switch this session to another model, {resume}."),
+            format!(
+                "Provider {} is not configured on this machine, so subagent {subagent}{phase} could not send its request.",
+                text("providerId").unwrap_or(provider)
+            ),
+            format!(
+                "Ask the user to configure the provider or switch this session to another model, {resume}."
+            ),
         ],
         Some("model_unavailable") => [
-            format!("Model {model} is not available on {provider} (not in the user's plan, or retired)."),
-            format!("Ask the user to switch this session to a model the plan includes, {resume}. Subagents follow the session's model."),
+            format!(
+                "Model {model} is not available on {provider} (not in the user's plan, or retired)."
+            ),
+            format!(
+                "Ask the user to switch this session to a model the plan includes, {resume}. Subagents follow the session's model."
+            ),
         ],
         Some("invalid_request") => [
-            format!("{provider} rejected subagent {subagent}{phase}'s request as invalid (code {code})."),
-            format!("Switching the session to another model usually clears this; {resume}. If it stops again with the same code, show the raw message to the user."),
+            format!(
+                "{provider} rejected subagent {subagent}{phase}'s request as invalid (code {code})."
+            ),
+            format!(
+                "Switching the session to another model usually clears this; {resume}. If it stops again with the same code, show the raw message to the user."
+            ),
         ],
         Some("quota") => match text("resetAt") {
             Some(reset_at) => [
-                format!("{provider} reports the user's usage cap is reached (code {code}); it resets at {}.", iso_millis(reset_at)),
-                format!("Tell the user; after the reset, call ResumeWorkflowRun with run_id=\"{run_id}\". Do not rebuild the workflow."),
+                format!(
+                    "{provider} reports the user's usage cap is reached (code {code}); it resets at {}.",
+                    iso_millis(reset_at)
+                ),
+                format!(
+                    "Tell the user; after the reset, call ResumeWorkflowRun with run_id=\"{run_id}\". Do not rebuild the workflow."
+                ),
             ],
             None => [
                 format!("{provider} reports the user's quota is exhausted (code {code})."),
-                format!("Ask the user to top up or upgrade the plan, or switch to another provider, {resume}."),
+                format!(
+                    "Ask the user to top up or upgrade the plan, or switch to another provider, {resume}."
+                ),
             ],
         },
         _ => [
-            format!("{provider} refused subagent {subagent}{phase}'s request with a permanent error (code {code})."),
-            format!("Resolve it with the user (the raw message below says what the provider wants), {resume}."),
+            format!(
+                "{provider} refused subagent {subagent}{phase}'s request with a permanent error (code {code})."
+            ),
+            format!(
+                "Resolve it with the user (the raw message below says what the provider wants), {resume}."
+            ),
         ],
     };
     let mut fact_lines = vec![

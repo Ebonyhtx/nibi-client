@@ -223,7 +223,8 @@ async fn a_missing_package_or_version_says_why() {
     assert_eq!(
         error,
         DownloadError::Unpublished {
-            reason: "npm package @nibi-studio/cli-linux-x64-gnu version 0.2.0 is missing".to_owned(),
+            reason: "npm package @nibi-studio/cli-linux-x64-gnu version 0.2.0 is missing"
+                .to_owned(),
             latest: Some("0.1.9".to_owned()),
         }
     );

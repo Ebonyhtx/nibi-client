@@ -47,9 +47,13 @@ impl McpConfigFiles {
             .read_file(&self.workspace, ReadFile { path: path.clone() })
             .await
             .map_err(|error| error.to_string())?;
-        let text =
-            nibi_kernel_platform::mcp_enabled_text(Some(&read.bytes), &origin.path, server, enabled)
-                .map_err(|error| error.to_string())?;
+        let text = nibi_kernel_platform::mcp_enabled_text(
+            Some(&read.bytes),
+            &origin.path,
+            server,
+            enabled,
+        )
+        .map_err(|error| error.to_string())?;
         let context = OperationContext {
             environment: self.workspace.environment.clone(),
             generation: Generation::new("cli-config"),

@@ -768,6 +768,133 @@ impl Kernel for LocalKernel {
         Ok(id)
     }
 
+    async fn create_session_with_shared_context(
+        &self,
+        request: CreateSession,
+        title: Option<String>,
+        created_at_ms: Option<u64>,
+        parent: Option<SessionId>,
+        markdown: String,
+        provenance: serde_json::Value,
+    ) -> Result<SessionId, KernelError> {
+        let id = request
+            .id
+            .clone()
+            .unwrap_or_else(|| self.ports.ids.session());
+        let inherited_dynamic_workflow = parent
+            .as_ref()
+            .and_then(|parent| self.gate.dynamic_workflow_override(parent));
+        let meta = SessionMeta {
+            id: id.clone(),
+            kind: SessionKind::Interactive,
+            parent,
+            workspace: request.workspace.clone(),
+            title: title.unwrap_or_default(),
+            trace: TraceId::new(id.as_str()),
+            created_at_ms: created_at_ms.unwrap_or_else(|| self.ports.clock.now_ms()),
+        };
+        self.ports
+            .store
+            .create(meta.clone())
+            .await
+            .map_err(|error| failed(&error))?;
+        let execution = ExecutionState::from_parts(request.mode, request.plan);
+        let facts = vec![
+            Fact::ModelSelected {
+                selection: request.selection.clone(),
+            },
+            Fact::ExecutionChanged { state: execution },
+        ];
+        let batch = FactBatch {
+            owner_epoch: OwnerEpoch::LOCAL,
+            command: None,
+            facts,
+            turn: None,
+        };
+        self.ports
+            .store
+            .commit(&id, batch)
+            .await
+            .map_err(|error| failed(&error))?;
+        // 分享导入状态记录（快照 `sharedContextImport` 的种子）：Node 的 `v4/shared_context_import`
+        // 同形状；`markdown` 在首次发送附加时才转成只给模型看的 Meta 消息。
+        let context_id = provenance["contextId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("legacy-shared-context-{}", id.as_str()));
+        let status = match provenance["status"].as_str() {
+            Some(value @ ("pending" | "reserved" | "attached" | "discarded")) => value.to_owned(),
+            _ => "pending".to_owned(),
+        };
+        let mut data = provenance.clone();
+        if let Some(object) = data.as_object_mut() {
+            object.insert("contextId".to_owned(), serde_json::json!(context_id));
+            object.insert("status".to_owned(), serde_json::json!(status));
+            object.insert("markdown".to_owned(), serde_json::json!(markdown));
+        }
+        let share_id = provenance["shareId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let key = format!(
+            "v4_shared_context_import:{}:{}",
+            id.as_str(),
+            share_id
+        );
+        self.ports
+            .store
+            .put_record(
+                &id,
+                &nibi_kernel_api::store::FrontendRecord {
+                    kind: crate::shared_context::SHARED_CONTEXT_IMPORT.to_owned(),
+                    key,
+                    data,
+                },
+            )
+            .await
+            .map_err(|error| failed(&error))?;
+        let parent_for_preferences = meta.parent.clone();
+        self.start(
+            SessionState {
+                meta,
+                messages: Vec::new(),
+                earlier: Vec::new(),
+                selection: request.selection,
+                mode: execution,
+                checkpoints: Vec::new(),
+                start: StartSource::Startup,
+                turn: None,
+                last_turn_failed: false,
+                launches: Vec::new(),
+                model_turns: Vec::new(),
+                input_intents: Vec::new(),
+                worktree_creations: Vec::new(),
+                subagent_links: Vec::new(),
+                draft: false,
+            },
+            Opened::Created,
+        );
+        if let Some(gate) = inherited_dynamic_workflow {
+            self.gate.set_dynamic_workflow(&id, gate);
+        }
+        if let Some(parent) = &parent_for_preferences {
+            self.machine
+                .commands()
+                .inherit_session_execution_preferences(parent, &id);
+        }
+        Ok(id)
+    }
+
+    async fn shared_context_attach(
+        &self,
+        session: &SessionId,
+        context_id: &str,
+    ) -> Result<Option<nibi_kernel_api::shared_context::SharedContextAttach>, KernelError> {
+        self.attach_payload(session, context_id).await.map(Some)
+    }
+
     async fn open_session_as(
         &self,
         session: &SessionId,

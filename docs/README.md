@@ -17,8 +17,36 @@
 
 ## 桌面端
 
-- [开发运行](desktop/dev-runtime.md)
-- [可配置数据目录](desktop/configurable-data-directory.md)
+- [GPUI 原生壳（feat/gpui-desktop）](../apps/nibi-desktop-gpui/README.md)：开发中（2026-12-28 恢复），已完成 W0～W2-11（自动更新与打包流程），下一项 W2-12（多语言与外观深化）
+- [GPUI 桌面端迁移实施计划](desktop/gpui-desktop-migration-plan.md)：协议覆盖缺口、Host 服务清单、Phase 0–4 与验收矩阵（含 2026-12-28 全面 Rust 化审计建议）
+- [GPUI 原生壳统一路径解析](desktop/gpui-shell-paths.md)：`ShellPaths`、`NIBI_*` 环境变量与旧 `dataBaseDir` bootstrap 映射
+- [GPUI 原生壳启动、单实例与深链](desktop/gpui-shell-launch.md)：命名互斥量/IPC 转交、`nibi://` 路由、`--open-workspace` 解析与 Windows/Linux 安装器注册项
+- [GPUI 原生壳退出清理、日志与流式渲染](desktop/gpui-shell-runtime.md)：`on_app_quit`/Job Object、内核 stderr 日志/脱敏/panic 钩子/导出、Markdown 行缓存与滚动保持、fake-kernel 契约测试
+- [GPUI 反向请求与 Provider runtime headers](desktop/gpui-reverse-requests.md)：反向请求路由器、pending/超时/取消、凭据只读解密与各协议方法最小应答
+- [GPUI 原生壳 AppControl 协议](desktop/gpui-app-control.md)：7 个 `appControl/*` 方法严格校验、幂等回执、取消/超时桥接与会话归档/置顶/打开
+- [GPUI 原生壳工作区选择与最近项目](desktop/gpui-workspace.md)：启动解析、原生目录选择、首次启动引导、`setting.json` 最近项目/最后会话持久化与移除
+- [GPUI 原生壳任务索引 SQLite 迁移](desktop/gpui-task-index.md)：`tasks-index.sqlite` schema 引导、Node `projectStorage` 0005–0009 迁移账本、旧 `gpui-task-index.json` 导入与会话元数据同步
+- [GPUI 原生壳项目、分组、未读与任务搜索](desktop/gpui-task-organization.md)：多根项目 CRUD、分组 CRUD/拖拽、未读 CAS/watermark、自动归档与取消归档例外、删除全部归档、标题/正文搜索
+- [GPUI 原生壳 Composer 完整化](desktop/gpui-composer.md)：附件状态机/V4 分块上传/并发 2/重试/取消、拖拽与粘贴、提示历史、Command 缺失字段补齐
+- [GPUI 原生壳受管 Worktree](desktop/gpui-worktree.md)：受管布局与 Git adapter、新任务/分叉创建与 `cwd`/`worktreeCreation`/`targetCwd`、失败重试/继续/放弃、面板/list/remove/prune/reaper、移除门禁、HostQuitBlocker、`worktree_root`
+- [GPUI 原生壳终端 PTY](desktop/gpui-terminal.md)：ConPTY/Unix PTY、Shell/CWD/环境探测、DSR 握手、底部多 tab 与侧栏终端、resize/输入/粘贴/复制/滚动、链接、四主题 ANSI 配色、工作区隔离/worktree 占用门禁
+- [GPUI 原生壳文件、Git 与预览深化](desktop/gpui-files-git-preview.md)：重命名/删除/搜索、512 KiB 文本与 PDF/DOCX/XLSX 文本抽取、图片/媒体信息卡、文件链接行号、Git 丢弃/推送/拉取/提交图/分支比较与 workspace 检查点
+- [GPUI 原生壳会话生命周期与订阅可靠性](desktop/gpui-session-lifecycle.md)：`session/lifecycle/getState|ensureReady|stop|restart`、激活前加载与 2 分钟 idle 回收、跨会话来源解析/跳转、未读联动（后台完成、前台离开补记与 CAS 自动清除）、重连 `logEpoch+seq` 水位续订
+- [GPUI 原生壳设置、i18n 与无障碍基础](desktop/gpui-settings-i18n-a11y.md)：`setting.json` P0 字段与原子写、数据根迁移暂存/校验/回滚、四主题+system、界面/代码/终端字体、zh-CN/en-US 目录与键检查、AccessKit role/name 基础
+- [GPUI 原生壳完整化](desktop/gpui-native-shell.md)：Windows 托盘/关闭到托盘、应用菜单、快捷键自定义与冲突检测、窗口状态/缩放、keep awake、任务通知/系统声音路由、Windows 任务栏未读角标、关于/检查更新入口与平台边界
+- [GPUI 原生壳扩展管理 CRUD / 市场](desktop/gpui-extension-management.md)：插件清单/权限同意/启停/卸载/恢复内置/审计、本地市场源与安装升级、MCP CRUD、Skills/Commands/Subagents/Hooks/Memory/Output Styles/AGENTS.md、磁盘契约与未覆盖边界
+- [GPUI 原生壳插件安全、扩展宿主与 UI bridge](desktop/plugin-security-and-runtime.md)：内容签名与签名撤销快照、包 hash 同意绑定、付费 License `plugins` 门禁、工作区 MCP trust、T1/T2/T3 Node 扩展宿主与敏感能力授权/审计、`mcp/ui*` 桥接与 `ui.surfaces[]` 投影、UI 接线与 W2-08/网络边界
+- [GPUI 原生壳动态工作流（W2-05）](desktop/gpui-dynamic-workflow.md)：`NIBI_DWF_ENGINE_CMD`/内置技能目录注入与内核 sidecar 监督边界、会话内通知/启动卡/作者工具卡/权限说明、`workflowRun.*` 增量归约、实时调试器、`/workflow` 透传与内核/打包边界
+- [GPUI 原生壳自动化 / Cron（W2-06）](desktop/gpui-automations.md)：本地时区/cron/scheduleRule/锚点与一次性/相对延迟规则、SQLite 服务与 20 上限错误码、Run Now 单飞与心跳、调度器 20 秒轮询与崩溃恢复、派发透传（automationId/工具禁写/Bot 目标/模型冻结/模式）、目标会话与任务绑定、主视图/编辑/历史/结算与边界
+- [GPUI 原生壳完整设置与系统集成](desktop/gpui-settings-system.md)：20 分区导航与分组、搜索/跳转、代理/No Proxy/CA 子进程注入、Windows 集成终端 Shell、更新/硬件加速兼容控件、窗口复位、两步首次引导、设置分组与后续任务边界
+- [GPUI 原生壳分享 / 同步 / 导入（W2-07）](desktop/gpui-share-sync-import.md)：分享、数据同步、外部导入、插件创建器与引导记录
+- [GPUI 原生壳嵌入浏览器与设计模式（W2-08）](desktop/gpui-browser-design.md)：嵌入浏览器、设计模式与 WebView2 约束
+- [GPUI 原生壳电脑操控与预装工具（W2-09）](desktop/gpui-cua-preinstalled-tools.md)：预装工具引擎/浮层、CUA 指示/设置/权限 onboarding 与内核接线
+- [GPUI 原生壳观测、反馈、存储与资源管理（W2-10）](desktop/gpui-observability-feedback.md)：模型轨迹、诊断/崩溃留档/日志导出、资源管理器、存储 catalog 扫描与清理、反馈中心与日志脱敏
+- [GPUI 原生壳自动更新与打包流程（W2-11）](desktop/gpui-auto-update-and-packaging.md)：产品版本对齐、服务端 manifest/YAML/Linux 严格格式过滤、自动更新状态机、强更 LKG、Windows/Linux 安装交接、更新 UI 与 NSIS/Linux 打包流水线
+- [GPUI × WebView2 可行性 spike](desktop/webview2-spike.md)：W0-12 结论、airspace/焦点/DPI 约束与嵌入方案选择
+- [开发运行（Electron）](desktop/dev-runtime.md)
+- [可配置数据目录（Electron）](desktop/configurable-data-directory.md)
 - [Deep link](desktop/dev-deep-link.md)
 - [自动更新](desktop/auto-update-service-manifest.md)
 - [Windows 安装器](desktop/windows-installer-overhaul-spec.md)
@@ -27,7 +55,7 @@
 
 ## CLI 与 Agent
 
-- [CLI 使用指南](../apps/nibi-cli/docs/usage/README.md)
+- [CLI 使用指南（内部 Node 运行时历史参考；公开 CLI 为 Rust `@nibi-studio/cli`）](../apps/nibi-cli/docs/usage/README.md)
 - [Bash shell provider](../apps/nibi-cli/docs/bash-shell-provider.md)
 - [Bash AST 权限语义](../apps/nibi-cli/docs/bash-tool-ast-permission-semantics.md)
 
@@ -65,12 +93,12 @@
 
 ## 上游对齐
 
-- [NIBI vs ZCode 3.18.2 parity report](upstream-parity-report.md)：当前上游基线的对齐/偏差、证据与剩余项（2026-11-21 快照，2026-11-26 补注）
+- [NIBI vs ZCode 3.18.2 parity report](upstream-parity-report.md)：当前上游基线的对齐/偏差、证据与剩余项（2026-12-19，4.3.0 基线刷新；原始快照 2026-11-21）
 - [ZCode 3.16.2 → 3.17.2 吸收方案（历史归档）](archive/upstream-legacy/zcode-3.16.2-to-3.17.2-absorption-plan.md)
 
 ## Rust 内核
 
-- [与 Node 的功能对照（切流判据）](rust-kernel-function-parity.md)：哪些已对齐、哪些是刻意的实现差异
+- [与 Node 的功能对照（已切流后的差异对照）](rust-kernel-function-parity.md)：哪些已对齐、哪些是刻意的实现差异
 - [改造台账与上游吸收记录（§5）](../kernel/CHANGELOG-FORK.md)：每一段落地的范围与证据；§5 记录跟到哪一版、为什么跟或不跟
 - [历史阶段记录（归档）](archive/rust-kernel/)：vendoring、Step 1/2、M5、DWF 路线 C 设计与 Step 4 基线；只作历史对照
 

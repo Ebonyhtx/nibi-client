@@ -346,10 +346,7 @@ async fn visualize_skill_roots_require_an_inline_view_host() {
             &format!("{visualize}/skills/visualize/SKILL.md"),
             "---\ndescription: Inline views\n---\n",
         )
-        .with_file(
-            &format!("{pdf}/plugin.json"),
-            r#"{"name": "pdf"}"#,
-        )
+        .with_file(&format!("{pdf}/plugin.json"), r#"{"name": "pdf"}"#)
         .with_file(
             &format!("{pdf}/skills/pdf/SKILL.md"),
             "---\ndescription: PDF\n---\n",
@@ -361,7 +358,6 @@ async fn visualize_skill_roots_require_an_inline_view_host() {
                 dir: EnvPath::new(dir),
                 marketplace: nibi_kernel_base::names::OFFICIAL_MARKETPLACE.to_owned(),
                 origin: PluginOrigin::Official,
-                paid: false,
             })
             .collect(),
         ..PluginSources::default()
@@ -394,10 +390,7 @@ async fn visualize_skill_roots_require_an_inline_view_host() {
 async fn a_third_party_visualize_plugin_is_not_filtered() {
     let root = "/Users/dev/plugins/visualize";
     let env = MemoryEnvironment::new(facts())
-        .with_file(
-            &format!("{root}/plugin.json"),
-            r#"{"name": "visualize"}"#,
-        )
+        .with_file(&format!("{root}/plugin.json"), r#"{"name": "visualize"}"#)
         .with_file(
             &format!("{root}/skills/visualize/SKILL.md"),
             "---\ndescription: Project view\n---\n",

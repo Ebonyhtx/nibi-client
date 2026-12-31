@@ -229,16 +229,17 @@ impl McpOAuthPort for McpOAuth {
                 // 写回同一形状（`token_type` 必须写：Node 的 reader 会校验它）。
                 let mut updated = record(&next, &client.0, client.1.as_deref(), now);
                 // 保留原来的 issuer（Node 用它做发现缓存的一致性检查）。
-                if let Some(issuer) = stored.get("issuer").filter(|value| !value.is_null()).cloned()
+                if let Some(issuer) = stored
+                    .get("issuer")
+                    .filter(|value| !value.is_null())
+                    .cloned()
                     && let Some(object) = updated.as_object_mut()
                 {
                     object.insert("issuer".to_owned(), issuer);
                 }
                 let text = serde_json::to_string(&updated)
                     .map_err(|error| format!("could not encode the OAuth record: {error}"))?;
-                self.store
-                    .save_many(&[(key.as_str(), Some(text))])
-                    .await?;
+                self.store.save_many(&[(key.as_str(), Some(text))]).await?;
                 Ok(next.access_token)
             }
         }

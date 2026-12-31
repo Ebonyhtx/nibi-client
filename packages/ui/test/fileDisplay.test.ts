@@ -31,15 +31,11 @@ describe("resolveFileDisplayDescriptor", () => {
     { extension: "flac", iconName: "audio" },
     { extension: "weba", iconName: "audio" },
   ])(
-    "maps .$extension to the $iconName icon for desktop and web",
+    "maps .$extension to the $iconName icon for desktop renderer",
     async ({ extension, iconName }) => {
       const repoRoot = new URL("../../..", import.meta.url);
       const desktopIcon = await readFile(
         new URL(`packages/desktop/src/renderer/public/material-icons/${iconName}.svg`, repoRoot),
-        "utf8",
-      );
-      const webIcon = await readFile(
-        new URL(`packages/web/public/material-icons/${iconName}.svg`, repoRoot),
         "utf8",
       );
 
@@ -48,7 +44,6 @@ describe("resolveFileDisplayDescriptor", () => {
         fileIconSrc: buildMaterialFileIconSrc(iconName),
       });
       expect(desktopIcon).toMatch(/^<svg\b/);
-      expect(webIcon).toBe(desktopIcon);
     },
   );
 

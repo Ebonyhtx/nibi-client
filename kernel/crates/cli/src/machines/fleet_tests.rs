@@ -5,6 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use nibi_kernel_api::env_registry::EnvironmentRegistry;
+use nibi_kernel_api::testing::{UnusedEnvironment, environments, machine};
 use nibi_kernel_base::{OwnedTask, TaskScope};
 use nibi_kernel_exec_client::ClientOptions;
 use nibi_kernel_exec_server::{AllowAll, ExecServer, MemoryLedger, ServerConfig};
@@ -12,8 +14,6 @@ use nibi_kernel_exec_transport::memory::{MemoryConnector, network};
 use nibi_kernel_exec_transport::{
     Connector, LinkError, ProvisionError, Provisioned, Provisioner, Ready,
 };
-use nibi_kernel_api::env_registry::EnvironmentRegistry;
-use nibi_kernel_api::testing::{UnusedEnvironment, environments, machine};
 use nibi_kernel_machines::{
     Endpoint, Machine, MachineEntry, MachineError, MachineList, MachineState, MachinesError,
 };

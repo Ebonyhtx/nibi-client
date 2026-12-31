@@ -49,9 +49,8 @@ export function WorkspaceHeaderActionSection({
           onSelectedEditorChange={onSelectedEditorChange}
         />
       ) : null}
-      {/* 分享发布接口依赖登录态；未登录时隐藏入口，避免用户打开后只能得到鉴权失败。 */}
+      {/* Route B 去中心化模式：会话分享默认走本地独立 HTML/Markdown 导出，无需官方账号登录。 */}
       {activeTaskId &&
-      user &&
       isDesktop !== false &&
       !isWebRemoteControl &&
       remoteTarget?.kind !== "server" ? (

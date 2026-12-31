@@ -1,4 +1,4 @@
-# Rust 内核与 Node 的功能对照（切流前置）
+# Rust 内核与 Node 的功能对照（已切流后的差异对照）
 
 > 目的：切默认内核的判据是「**功能不减**」，不是「协议 89/118」。这份表逐项记「Node 里由谁做、
 > Rust 里由谁做、还差什么」，每行都带可查的代码位置。改动任何一项时同步更新本表。
@@ -43,8 +43,12 @@
   模型请求（`querySource == "git_commit_message"` 走辅助档：最低推理档 + `min(5000, 模型上限)`）。
 - Rust：`kernel-api::generate_text` + `runtime::generate_text`（同一个辅助档规则、60 s 期限）+
   `protocol-nibi::generate_text`（参数/结果映射、`operationId` 唯一、按 id 取消）。
+- 可选 `sessionId`（W0-08）：`workspace/generateText` 参数可带 `sessionId`，经
+  `GenerateTextRequest.session_id` → `RequestOptions.session_id` 进入请求头/`metadata.user_id`
+  （如账号型 Provider 运行头、Anthropic 元数据）；不传时保持原来的无会话语义，GPUI「增强提示」
+  传当前会话 id，「生成提交信息」仍不传。
 - 已知差异：这一笔**不进会话用量**（Node 记 detached workspace 事实，内核没有对应表）。
-- 测试：runtime 5（辅助档规则）、protocol 5（映射与容器语义）。
+- 测试：runtime 5（辅助档规则）、protocol 6（映射与容器语义，含 `sessionId` 透传）。
 
 ## 2. 浏览器控制（已接回）
 
@@ -344,8 +348,7 @@ redirectPath)[0..24]>:authorization_credentials`）；
   `[--no-browser] [--json]`，打印 URL/短码 → 轮询 → 读资料 → 写共享凭据（`enc:v2`）→ 同步会员状态
   （失败只记警告）。退出清掉 NIBI 的五个键 + `active_provider`（只在这个值是 `nibi` 时）。
 - `kernel/crates/cli/src/nibi_session.rs` 是共享凭据的读改写（目录锁 + 原子写 + v1 惰性迁移；损坏文件不覆盖）。
-- 端点：`NIBI_AUTH_ORIGIN` 覆盖账号中心，API 根沿用 `NIBI_ENDPOINT_ORIGIN` 规则（默认
-  `https://api.nibistudio.cn/api/v1`）。
+- 端点：`NIBI_AUTH_ORIGIN` 覆盖自建账号中心，API 根沿用 `NIBI_ENDPOINT_ORIGIN` 规则（开源版默认均为空，不连中心化官服）。
 - 测试：`nibi-platform` 11 条（端点/表单、轮询、slow_down、过期、取消、刷新、资料）、`cli` 8 条单测 +
   4 条真实进程（登录写 v2 凭据与 license、JSON 形状、退出、用法错误）。
 - Rust TUI 的 `/login`（`kernel/crates/cli/src/tui_account.rs`）走同一条 `device_login`：界面显示设备码与地址、

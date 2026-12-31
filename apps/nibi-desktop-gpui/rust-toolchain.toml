@@ -1,0 +1,4 @@
+# GPUI Kit 1.0 / official GPUI 0.3.0 需要 Rust 1.100+；与 kernel/ 的 1.95 工具链隔离。
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]

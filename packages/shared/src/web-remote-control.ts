@@ -38,6 +38,10 @@ export interface WebRemoteControlContext {
   remoteSessionId?: string;
   initialTaskId?: string;
   theme?: WebRemoteControlThemeSeed;
+  /** BYO-Relay custom WebSocket URL (ws://, wss://, LAN IP, or Tailscale 100.x.y.z). */
+  relayUrl?: string;
+  /** Optional BYO-Relay shared secret or bearer token. */
+  relayToken?: string;
 }
 
 /** Renderer 只通知会话变化；main 必须重新读取本地凭据。 */
@@ -253,6 +257,10 @@ export interface WebRemoteControlStartResult {
   tokenKind?: WebRemoteControlTokenKind;
   expiresAt?: number;
   qrUrl: string;
+  /** CSPRNG one-time pairing QR URL from Rust relay_v2 build_byo_pairing_qr_url. */
+  pairingQrUrl?: string;
+  pairingCode?: string;
+  relayUrl?: string;
   connectUrl: string;
   workspacePath: string;
   workspaceIdentity?: string;
@@ -282,6 +290,10 @@ export interface WebRemoteControlStatus {
   mobileTaskView?: (WebRemoteControlMobileTaskView & { remoteSessionId?: string }) | null;
   mobileDeviceInfo?: WebRemoteControlMobileDeviceInfo;
   qrUrl?: string;
+  /** CSPRNG one-time pairing QR URL from Rust relay_v2 build_byo_pairing_qr_url. */
+  pairingQrUrl?: string;
+  pairingCode?: string;
+  relayUrl?: string;
   connectUrl?: string;
   workspacePath?: string;
   workspaceIdentity?: string;

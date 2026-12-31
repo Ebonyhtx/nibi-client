@@ -28,7 +28,8 @@ const BROWSER_ENV: [&str; 2] = [
     "NIBI_NODE_REPL_BROWSER_BROKER_TOKEN",
 ];
 
-const CUA_ENV: [&str; 12] = [
+const CUA_ENV: [&str; 13] = [
+    "NIBI_CUA_NATIVE_RUST_BROKER",
     "NIBI_CUA_PERMISSION_BROKER_SOCKET",
     "NIBI_CUA_PLUGIN_AUTHORITY",
     "NIBI_CUA_PERMISSION_BROKER_REFRESH_MARKER",
@@ -47,11 +48,7 @@ fn plugin<'a>(plugins: &'a Plugins, name: &str) -> Option<&'a Plugin> {
     plugins.0.iter().find(|plugin| plugin.name == name)
 }
 
-/// 会话的内置 `node_repl` 服务器；Host 没有提供执行面时返回 None。
-///
-/// `plugins` 是本次会话的插件快照：只有 Host 声明 `NIBI_HOST_NODE_REPL=1` 时，选择器才会放行
-/// `node-repl-host` / `computer-use`（以及有 broker 时的 `browser-use`）。`env` 是内核进程环境。
-pub(crate) fn builtin_server(
+fn legacy_node_repl_server(
     plugins: &Plugins,
     env: &BTreeMap<String, String>,
 ) -> Option<SessionMcpServer> {
@@ -112,6 +109,74 @@ pub(crate) fn builtin_server(
         oauth: None,
         protocol_version: Default::default(),
     })
+}
+
+fn rust_host_mcp_server(
+    plugins: &Plugins,
+    env: &BTreeMap<String, String>,
+) -> Option<SessionMcpServer> {
+    if env.get("NIBI_HOST_RUST_MCP").map(String::as_str) != Some("1") {
+        return None;
+    }
+    let rust_exec = env
+        .get("NIBI_RUST_MCP_EXEC_PATH")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let cua = plugin(plugins, "computer-use");
+    let browser = plugin(plugins, "browser-use");
+    let native_cua = env.get("NIBI_CUA_NATIVE_RUST_BROKER").map(String::as_str) == Some("1");
+    let has_browser_broker = env
+        .get("NIBI_NODE_REPL_BROWSER_BROKER_SOCKET")
+        .map(String::as_str)
+        .is_some_and(|value| !value.trim().is_empty());
+    if cua.is_none() && browser.is_none() && !native_cua && !has_browser_broker {
+        return None;
+    }
+    let mut server_env = BTreeMap::new();
+    if browser.is_some() || has_browser_broker {
+        if let Some(browser) = browser {
+            server_env.insert("NIBI_PLUGIN_ROOT".to_owned(), browser.dir.clone());
+        }
+        for key in BROWSER_ENV {
+            if let Some(value) = env.get(key) {
+                server_env.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    if cua.is_some() || native_cua {
+        if let Some(cua) = cua {
+            server_env.insert("NIBI_CUA_PLUGIN_ROOT".to_owned(), cua.dir.clone());
+        }
+        for key in CUA_ENV {
+            if let Some(value) = env.get(key) {
+                server_env.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    Some(SessionMcpServer {
+        name: "nibi_host".to_owned(),
+        transport: McpTransportConfig::Stdio {
+            command: rust_exec.to_owned(),
+            args: vec!["__internal-host-mcp".to_owned()],
+            env: server_env,
+            cwd: None,
+        },
+        always_load: true,
+        timeout_ms: Some(600_000),
+        isolation: McpIsolation::Workspace,
+        oauth: None,
+        protocol_version: Default::default(),
+    })
+}
+
+/// 会话的内置宿主 MCP 服务器（优先遗留 `node_repl`，否则按 `NIBI_HOST_RUST_MCP=1` 装配纯 Rust `nibi_host`）；
+/// Host 没有提供执行面时返回 None。
+pub(crate) fn builtin_server(
+    plugins: &Plugins,
+    env: &BTreeMap<String, String>,
+) -> Option<SessionMcpServer> {
+    legacy_node_repl_server(plugins, env).or_else(|| rust_host_mcp_server(plugins, env))
 }
 
 #[cfg(test)]

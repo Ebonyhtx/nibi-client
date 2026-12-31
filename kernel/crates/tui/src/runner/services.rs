@@ -252,6 +252,7 @@ impl<B: Backend> Loop<'_, B> {
             tool_choice: None,
             max_tokens: Some(2000),
             source: QuerySource::Side("btw".to_owned()),
+            session_id: None,
         };
         let cancel = CancellationToken::new();
         self.pending.push(
@@ -550,6 +551,7 @@ async fn probe_provider(
         tool_choice: None,
         max_tokens: Some(1),
         source: QuerySource::Side("provider_settings_connectivity".to_owned()),
+        session_id: None,
     };
     Some(
         kernel

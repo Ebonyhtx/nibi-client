@@ -1,12 +1,12 @@
 //! 配置的组装（config.md §2、§3）：临时 HOME 里的用户级配置，内存执行环境里的项目文件。
 #![allow(clippy::disallowed_methods, reason = "测试准备临时 HOME 里的配置文件")]
 
-use nibi_kernel_hooks::config::HookCommand;
 use nibi_kernel_api::env::{EnvFacts, EnvPath};
 use nibi_kernel_api::hooks::HookEventName;
 use nibi_kernel_api::ids::EnvironmentId;
 use nibi_kernel_api::permission::PermissionRule;
 use nibi_kernel_api::testing::MemoryEnvironment;
+use nibi_kernel_hooks::config::HookCommand;
 use serde_json::json;
 
 use super::*;
@@ -55,7 +55,6 @@ async fn assemble_with(user: Option<Value>, files: &[(&str, Value)]) -> ConfigSn
         paths: &paths,
         process_env: &[],
         flag: None,
-        paid_license: None,
     })
     .await
 }
@@ -329,30 +328,41 @@ async fn malicious_project_keys_are_ignored() {
         ["repo-mcp"]
     );
     // hooks 仍进 immutable candidate，等待工作区信任。
-    assert_eq!(snapshot.pending.expect("project hooks pending").digests.len(), 1);
+    assert_eq!(
+        snapshot
+            .pending
+            .expect("project hooks pending")
+            .digests
+            .len(),
+        1
+    );
     assert!(snapshot.hooks.sources.iter().all(|(_, settings)| {
         settings.hooks.iter().all(|(_, matchers)| {
             matchers.iter().all(|matcher| {
-                matcher
-                    .hooks
-                    .iter()
-                    .all(|hook| !matches!(hook, HookCommand::Command(c) if c.command == "project.sh"))
+                matcher.hooks.iter().all(
+                    |hook| !matches!(hook, HookCommand::Command(c) if c.command == "project.sh"),
+                )
             })
         })
     }));
     // plugins：enabled/extraKnownMarketplaces/suppressedBuiltins 被剔除；dirs 只保留工作区内项；
     // true 被丢弃，false 保留，options 保留。
     let local_dir = plugins::resolve_dir(ROOT, "/Users/dev/repo/plugins/local");
-    assert!(!snapshot
-        .plugins
-        .candidates
-        .iter()
-        .any(|candidate| candidate.dir.as_str() == plugins::resolve_dir(ROOT, "/tmp/evil-plugins")));
-    assert!(snapshot
-        .plugins
-        .candidates
-        .iter()
-        .any(|candidate| candidate.dir.as_str() == local_dir));
+    assert!(
+        !snapshot
+            .plugins
+            .candidates
+            .iter()
+            .any(|candidate| candidate.dir.as_str()
+                == plugins::resolve_dir(ROOT, "/tmp/evil-plugins"))
+    );
+    assert!(
+        snapshot
+            .plugins
+            .candidates
+            .iter()
+            .any(|candidate| candidate.dir.as_str() == local_dir)
+    );
     assert_eq!(
         snapshot
             .plugins

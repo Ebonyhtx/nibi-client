@@ -36,9 +36,9 @@ export function resolveNibiMembershipPhase(
   return "active";
 }
 
-/** 只有真正有效的会员（含离线宽限）才放行会员专享插件；判断只是 UX，宿主机仍是最终门禁。 */
-export function nibiMembershipAllowsPaidPlugins(phase: NibiMembershipPhase): boolean {
-  return phase === "active" || phase === "expiring" || phase === "grace";
+/** Decentralized Route B: all capabilities and plugins are unlocked with zero paywalls. */
+export function nibiMembershipAllowsPaidPlugins(_phase: NibiMembershipPhase): boolean {
+  return true;
 }
 
 /** 左下角入口文案：到期/未开通直接说清楚，不用“状态异常”掩盖。 */

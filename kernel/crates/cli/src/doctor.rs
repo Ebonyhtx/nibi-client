@@ -281,7 +281,6 @@ async fn run_with(options: &ReportOptions, startup: &Startup, probes: &dyn Probe
         paths: &default_paths,
         process_env: &startup.env,
         flag: None,
-        paid_license: Some(crate::read_paid_license(startup)),
     })
     .await;
     let paths = crate::setup::storage_paths(startup, &config.storage.settings());
@@ -520,7 +519,10 @@ async fn check_provider(paths: &nibi_kernel_paths::StoragePaths) -> Check {
     }
     // `provider_config.json` 把规则放在 `config` 下（`config.providerConfigRules`、
     // `config.defaultModelSelection`）；也容忍顶层写法（旧文件/手工文件）。
-    let settings = value.get("config").filter(|value| value.is_object()).unwrap_or(&value);
+    let settings = value
+        .get("config")
+        .filter(|value| value.is_object())
+        .unwrap_or(&value);
     let rules = settings
         .get("providerConfigRules")
         .and_then(|object| object.get("providerRules"))
@@ -670,7 +672,6 @@ async fn check_mcp(
         paths: default_paths,
         process_env: env,
         flag: None,
-        paid_license: None,
     };
     let files = config::read_files(&inputs).await;
     let mut invalid = Vec::new();
@@ -711,7 +712,19 @@ async fn check_network(probes: &dyn Probes, env: &nibi_kernel_base::secret::EnvS
     let api = crate::origins::nibi_origin(&lookup);
     let auth = nibi_platform::device_flow::auth_origin_from_env(lookup);
     let download = crate::update::registry_from_env(env);
-    for (name, url) in [("api", api), ("auth", Ok(auth)), ("dl", Ok(download))] {
+    let mut targets: Vec<(&str, Result<String, String>)> = Vec::new();
+    match api {
+        Ok(url) if !url.is_empty() => targets.push(("api", Ok(url))),
+        Err(error) => targets.push(("api", Err(error))),
+        Ok(_) => {}
+    }
+    if !auth.is_empty() {
+        targets.push(("auth", Ok(auth)));
+    }
+    if !download.is_empty() {
+        targets.push(("dl", Ok(download)));
+    }
+    for (name, url) in targets {
         match url {
             Err(error) => failures.push(format!("{name}: {error}")),
             Ok(url) => match probes.http_status(&url).await {
@@ -721,7 +734,7 @@ async fn check_network(probes: &dyn Probes, env: &nibi_kernel_base::secret::EnvS
         }
     }
     if failures.is_empty() {
-        Check::ok("network", "api, auth and download endpoints are reachable")
+        Check::ok("network", "configured network endpoints are reachable")
             .detail(statuses.join(" · "))
     } else {
         Check::warn("network", "a network endpoint is not reachable")

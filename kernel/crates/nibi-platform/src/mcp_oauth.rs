@@ -172,7 +172,10 @@ pub fn parse_token(value: &Value, now_ms: u64) -> Result<Token, OAuthError> {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_owned),
-        scope: value.get("scope").and_then(Value::as_str).map(str::to_owned),
+        scope: value
+            .get("scope")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         expires_at_ms: value
             .get("expires_in")
             .and_then(Value::as_u64)
@@ -249,8 +252,7 @@ pub async fn client_credentials(
     now_ms: u64,
 ) -> Result<Token, OAuthError> {
     let server = discover(transport, server_url).await?;
-    let mut fields: Vec<(&str, String)> =
-        vec![("grant_type", "client_credentials".to_owned())];
+    let mut fields: Vec<(&str, String)> = vec![("grant_type", "client_credentials".to_owned())];
     if let Some(scope) = scope.filter(|scope| !scope.trim().is_empty()) {
         fields.push(("scope", scope.to_owned()));
     }
@@ -318,7 +320,12 @@ async fn token_request(
 }
 
 /// 记录写回的 JSON（Node 的 canonical 记录形状）。
-pub fn record(token: &Token, client_id: &str, client_secret: Option<&str>, issued_at_ms: u64) -> Value {
+pub fn record(
+    token: &Token,
+    client_id: &str,
+    client_secret: Option<&str>,
+    issued_at_ms: u64,
+) -> Value {
     json!({
         "version": 2,
         "client_information": {

@@ -66,13 +66,7 @@ import {
 import { runPluginTryPromptFlow } from "@/settings/pluginTryPromptFlow.js";
 import { logger } from "@/logger.js";
 import { usePluginUninstall } from "@/settings/usePluginUninstall.js";
-import { NibiMembershipDialog } from "@/settings/NibiMembershipDialog.js";
-import { useNibiMembership } from "@/settings/useNibiMembership.js";
 import { resolvePluginErrorMessage } from "@/settings/pluginErrorMessage.js";
-import {
-  nibiMembershipAllowsPaidPlugins,
-  resolveNibiMembershipPhase,
-} from "@/settings/nibiMembershipState.js";
 import {
   buildStoreItems,
   needsPluginUpdate,
@@ -266,8 +260,6 @@ function PluginList({
     storeKey === targetKey &&
     currentAuthorityKey === (cacheAuthorityKey?.trim() || null) &&
     currentConfigScope === configScope;
-  const membership = useNibiMembership();
-  const [membershipOpen, setMembershipOpen] = useState(false);
   const storeItemById = useMemo(
     () =>
       new Map(
@@ -293,27 +285,7 @@ function PluginList({
   const consentPluginName = consentPlugin
     ? resolveManagedPluginDisplay(consentPlugin, storeItemById.get(consentPlugin.id), locale).name
     : (consentPrompt?.pluginId ?? "");
-  // 已安装/启用的会员插件：到期后“启用或打开”也先弹开通页；宿主机仍是最终门禁。
-  const isPaidPlugin = useCallback(
-    (pluginId: string): boolean => storeItemById.get(pluginId)?.paid === true,
-    [storeItemById],
-  );
-  const requireMembership = useCallback(
-    async (pluginId: string): Promise<boolean> => {
-      if (!isPaidPlugin(pluginId) || membership.canUsePaidPlugins) return false;
-      // 缓存非可用时先强制在线检查一次（刚购买/续费的场景），仍不可用才弹开通页。
-      const refreshed = await membership.refresh({ force: true });
-      const allowed =
-        refreshed !== null &&
-        refreshed.loggedIn &&
-        refreshed.membership !== null &&
-        nibiMembershipAllowsPaidPlugins(resolveNibiMembershipPhase(refreshed));
-      if (allowed) return false;
-      setMembershipOpen(true);
-      return true;
-    },
-    [isPaidPlugin, membership],
-  );
+  const requireMembership = useCallback(async (_pluginId: string): Promise<boolean> => false, []);
   const visiblePlugins = useMemo(() => {
     if (!storeMatchesTarget) return [];
     return filterPluginsByQuery(
@@ -407,9 +379,6 @@ function PluginList({
         // 需要权限同意时弹窗本身就是反馈；再弹「更新失败」会挡住弹窗并误导。
         if (state.consentPrompt?.pluginId === pluginId) return false;
         const error = state.error;
-        if (enabled && error && /会员|membership/i.test(error)) {
-          setMembershipOpen(true);
-        }
         showPluginsToast(
           resolvePluginErrorMessage(intl, error, state.errorCode) ??
             intl.formatMessage({ id: "settings.plugins.toggle.failed" }, { plugin: pluginLabel }),
@@ -954,7 +923,7 @@ function PluginList({
           onUsePrompt={(item, prompt) => {
             // 与商店页同一套门禁：未启用先启用（付费件先过会员），绝不把未启用插件的消息发进会话。
             void runPluginTryPromptFlow(item, {
-              canUsePaidPlugins: membership.canUsePaidPlugins,
+              canUsePaidPlugins: true,
               install: () => onOpenPluginStore(),
               requireMembership: () => requireMembership(item.id),
               enable: () => handleSetEnabled(item.id, true),
@@ -980,7 +949,7 @@ function PluginList({
               });
             });
           }}
-          canUsePaidPlugins={membership.canUsePaidPlugins}
+          canUsePaidPlugins
           advanced={
             selectedPlugin.packageStatus === "missing" ? undefined : (
               <PluginStoreAdvancedSection>
@@ -1219,13 +1188,6 @@ function PluginList({
         pending={uninstall.uninstalling}
         onCancel={uninstall.cancelUninstall}
         onConfirm={() => void uninstall.confirmUninstall()}
-      />
-      <NibiMembershipDialog
-        open={membershipOpen}
-        onOpenChange={(next) => {
-          setMembershipOpen(next);
-          if (!next) void membership.refresh();
-        }}
       />
     </section>
   );

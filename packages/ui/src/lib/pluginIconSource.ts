@@ -1,4 +1,3 @@
-import { migrateLegacyNibiUrl } from "@nibi/shared";
 import documentsIconUrl from "@/assets/plugin-icons/documents.png";
 import pdfIconUrl from "@/assets/plugin-icons/pdf.png";
 import pluginCreatorIconUrl from "@/assets/plugin-icons/plugin-creator.png";
@@ -26,9 +25,7 @@ export function resolvePluginIconSource(
     if (bundledIcon) return bundledIcon;
   }
   if (typeof icon !== "string") return undefined;
-  // 旧快照可能仍指向已停止解析的 api.nibistudio.top（连图标一起被打包进缓存），
-  // 读取时按 hostname 精确迁到 .cn；其它域名原样保留，交给 isTrustedImageUrl 判断。
-  const normalized = migrateLegacyNibiUrl(icon.trim());
+  const normalized = icon.trim();
   return isTrustedImageUrl(normalized) ? normalized : undefined;
 }
 

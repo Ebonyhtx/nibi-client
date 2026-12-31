@@ -8,30 +8,29 @@ import {
 import type { OAuthProviderRuntimeConfig } from "../runtimeConfig.js";
 import { readBoolean, readEnv } from "./configUtils.js";
 
-/** 账号中心常量由 @nibi/shared 单点维护（CLI/TUI 也读同一份）；这里只保留桌面端别名。 */
+/** Self-hosted / BYO OAuth provider configuration (decentralized: no built-in hosted domain). */
 export { NIBI_AUTH_ORIGIN, NIBI_OIDC_PROJECT_ID, NIBI_OIDC_SCOPE };
 
-/** OIDC native app（Zitadel 控制台里叫 nibi-desktop） */
 export const NIBI_OIDC_CLIENT_ID = NIBI_DESKTOP_OIDC_CLIENT_ID;
 
-/** 业务 API 与会员页（客户端内嵌收银台用；环境变量可覆盖，便于本地联调）。 */
-export const NIBI_API_BASE_URL = "https://api.nibistudio.cn";
-export const NIBI_MEMBERSHIP_SITE_URL = "https://nibistudio.cn/membership/";
+/** Decentralized defaults: no built-in hosted API or membership checkout URLs. */
+export const NIBI_API_BASE_URL = "";
+export const NIBI_MEMBERSHIP_SITE_URL = "";
 
 export const NIBI_OAUTH_PROVIDER_CONFIG: Omit<OAuthProviderRuntimeConfig, "appSecret"> = {
   id: NIBI_PROVIDER_ID,
   displayName: "NIBI",
-  enabled: true,
+  enabled: false,
   order: 0,
-  authorizeUrl: `${NIBI_AUTH_ORIGIN}/oauth/v2/authorize`,
-  tokenUrl: `${NIBI_AUTH_ORIGIN}/oauth/v2/token`,
-  userinfoUrl: `${NIBI_AUTH_ORIGIN}/oidc/v1/userinfo`,
+  authorizeUrl: NIBI_AUTH_ORIGIN ? `${NIBI_AUTH_ORIGIN}/oauth/v2/authorize` : "",
+  tokenUrl: NIBI_AUTH_ORIGIN ? `${NIBI_AUTH_ORIGIN}/oauth/v2/token` : "",
+  userinfoUrl: NIBI_AUTH_ORIGIN ? `${NIBI_AUTH_ORIGIN}/oidc/v1/userinfo` : "",
   appId: NIBI_OIDC_CLIENT_ID,
   redirectUri: "nibi://oauth/callback",
 };
 
 export function createNibiProviderRuntimeConfig(
-  env: NodeJS.ProcessEnv,
+  env: Record<string, string | undefined>,
 ): OAuthProviderRuntimeConfig {
   return {
     ...NIBI_OAUTH_PROVIDER_CONFIG,

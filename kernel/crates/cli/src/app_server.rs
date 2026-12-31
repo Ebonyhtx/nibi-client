@@ -8,7 +8,6 @@
 //! 标题生成与桌面 Node 一致：首条人类输入后发一次 `session_title` 侧请求（`TitleModel`），
 //! 用户可见的标题、标题来源与这条请求的用量行都按 Node 的口径。
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,9 +37,8 @@ use crate::{
     LOCAL_ENVIRONMENT, VERSION, config, limits, log, mcp, model_io, models, options, setup,
 };
 
-/// 会话级插件快照加载器：每个 `session/create` 重新读配置、已安装清单与 license。
+/// 会话级插件快照加载器：每个 `session/create` 重新读配置与已安装清单。
 struct SessionPluginLoader {
-    home: PathBuf,
     env: EnvSnapshot,
     paths: nibi_kernel_paths::StoragePaths,
     files: Arc<dyn Files>,
@@ -56,7 +54,6 @@ impl SessionPluginLoader {
             paths: &self.paths,
             process_env: &self.env,
             flag: None,
-            paid_license: Some(crate::read_paid_license_from(&self.home, &self.env)),
         }
     }
 }
@@ -404,7 +401,6 @@ where
         paths: &paths,
         process_env: &startup.env,
         flag: None,
-        paid_license: Some(crate::read_paid_license(&startup)),
     })
     .await;
     let paths = setup::storage_paths(&startup, &config.storage.settings());
@@ -501,7 +497,7 @@ where
         &config,
     )
     .await;
-    // 浏览器 broker 的 socket/token 只交给内核装配的 `node_repl` 子进程（runtime 只按白名单复制）。
+    // 浏览器 broker 的 socket/token 只交给内核装配的 `node_repl` / `nibi_host` 子进程（runtime 只按白名单复制）。
     if let Some((socket, token)) = &browser_broker
         && let Some(env) = extensions.node_repl_env.as_mut()
     {
@@ -514,6 +510,20 @@ where
             token.clone(),
         );
     }
+    // 纯 Rust 内置 Host MCP（`NIBI_HOST_RUST_MCP=1`）：未显式传入可执行路径时回落为当前 `nibi-rs`。
+    if let Some(env) = extensions.node_repl_env.as_mut()
+        && env.get("NIBI_HOST_RUST_MCP").map(String::as_str) == Some("1")
+        && env
+            .get("NIBI_RUST_MCP_EXEC_PATH")
+            .map(String::as_str)
+            .is_none_or(|value| value.trim().is_empty())
+        && let Some(exe) = crate::serve_current_exe()
+    {
+        env.insert(
+            "NIBI_RUST_MCP_EXEC_PATH".to_owned(),
+            exe.to_string_lossy().into_owned(),
+        );
+    }
     // 插件按会话解析：启动只加载元数据（skill/命令/agent/hooks 与工作区目录），MCP 连接由会话快照
     // 各建一套——避免启动快照 + 会话快照两套连接，同时保留 `workspace/readPresentation` 的插件命令。
     extensions.config.plugin_mcp_per_session = true;
@@ -521,7 +531,6 @@ where
     // （Node `--stdio` 协议入口传 `includeVisualize: true`；TUI / `-p` 仍按无宿主过滤）。
     extensions.config.host_inline_view = true;
     let session_loader = Arc::new(SessionPluginLoader {
-        home: startup.home.clone(),
         env: startup.env.clone(),
         paths: paths.clone(),
         files: local_machine.files().clone(),
@@ -544,9 +553,9 @@ where
     )));
     // 回复语言读取（`session/readReplyLanguage`）：只有这个入口在服务 Host 协议时装上；
     // CLI/TUI 没有可应答的 Host 内存，不装即不公告。
-    extensions.reply_language = Some(Arc::new(
-        nibi_kernel_protocol_nibi::HostReplyLanguage::new(context.clone()),
-    ));
+    extensions.reply_language = Some(Arc::new(nibi_kernel_protocol_nibi::HostReplyLanguage::new(
+        context.clone(),
+    )));
     // App-exclusive 会话控制（ListProjects / OpenSession / SetSessionArchived / SetSessionPinned）：
     // 只有这个入口服务桌面 Host，槽装上后 runtime 才注册这 4 个工具；CLI/TUI 不装即不暴露。
     let app_control_host = Arc::new(nibi_kernel_protocol_nibi::HostAppControl::new(
@@ -604,35 +613,22 @@ where
         // 本进程在服务 Host 协议：动态工作流的灰度缺省是「没有策略 = 关闭」，与 CLI/TUI 的
         // 「不参加灰度、工具全注册」分开。
         .with_host_serving();
-    // DWF 引擎 sidecar（路线 C）：Host/开发经 `NIBI_DWF_ENGINE_CMD` 指过来；缺席时三条 DWF 命令保持
-    // `fault.command.capabilityUnsupported`。
-    let workflow_engine = startup.env.get("NIBI_DWF_ENGINE_CMD").and_then(|text| {
-        match crate::dwf_engine_client::SidecarCommand::parse(text) {
-            Ok(command) => Some(Arc::new(crate::dwf_engine_client::SidecarEngine::new(
-                command,
-                spawner.clone(),
-                ids.clone(),
-                local_machine.clone(),
-                paths.database().as_path().to_path_buf(),
-                platform.clone(),
-                store.clone(),
-            ))),
-            Err(error) => {
-                tracing::warn!(
-                    event = "app.dwf.engine.invalid",
-                    error = %error,
-                    "NIBI_DWF_ENGINE_CMD is invalid; workflow commands stay unsupported"
-                );
-                None
-            }
-        }
-    });
-    let kernel = match &workflow_engine {
-        Some(engine) => kernel.with_workflow_engine(
-            engine.clone() as Arc<dyn nibi_kernel_api::workflow::WorkflowEngine>
-        ),
-        None => kernel,
-    };
+    // DWF 引擎装配（迁移边界）：
+    // - 显式配置了 `NIBI_DWF_ENGINE_CMD` 且命令可用时，仍委托外部 Node sidecar（兼容历史 JS/TS 脚本）。
+    // - 未配置、配置无效或命令不可执行时，自动启用内置纯 Rust `RustWorkflowEngine`，不再降级为
+    //   `fault.command.capabilityUnsupported`。
+    let workflow_engine = select_workflow_engine(
+        &startup.env,
+        &spawner,
+        &ids,
+        &clock,
+        &local_machine,
+        &paths,
+        &platform,
+        &store,
+    )
+    .await;
+    let kernel = kernel.with_workflow_engine(workflow_engine.as_trait());
     kernel.replace_hooks(config.hooks.clone());
     // 工作区钩子的评审（NIBI `requestWorkspaceHookReview` 等四条命令）：用户层 hooks 参与 digest 的
     // 默认超时与输出上限，信任记录落 `~/.nibi` 的共享信任库（与 Node CLI、App 同一份文件）。
@@ -654,17 +650,11 @@ where
     // 归档 reader 让 ForkSession 在创建子会话前拒绝 App 任务索引里已归档的目标。
     let archive_reader: Arc<dyn nibi_kernel_api::session_control::SessionArchiveReader> =
         app_control_host.clone();
-    kernel.install_session_control_host_with_services(
-        Some(app_control_host),
-        Some(archive_reader),
-    );
-    kernel.set_paid_plugin_gate(crate::paid_plugin_gate(&startup.home, &startup.env));
+    kernel.install_session_control_host_with_services(Some(app_control_host), Some(archive_reader));
     kernel.start_extensions().await;
     // 常驻会话池：目标 8 / 高水位 16 / 空闲 10 分钟；请求租约释放触发收敛，60 s sampler 兜底。
     kernel.start_resident_pool();
-    if let Some(engine) = workflow_engine {
-        engine.attach_kernel(kernel.clone() as Arc<dyn nibi_kernel_api::session_api::Kernel>);
-    }
+    workflow_engine.attach_kernel(kernel.clone() as Arc<dyn nibi_kernel_api::session_api::Kernel>);
     state.ready().await;
     let defaults = Defaults {
         selection,
@@ -708,6 +698,97 @@ where
     }
     telemetry.stop();
     Ok(())
+}
+
+enum ActiveWorkflowEngine {
+    Rust(Arc<crate::dwf_rust_engine::RustWorkflowEngine>),
+    Sidecar(Arc<crate::dwf_engine_client::SidecarEngine>),
+}
+
+impl ActiveWorkflowEngine {
+    fn as_trait(&self) -> Arc<dyn nibi_kernel_api::workflow::WorkflowEngine> {
+        match self {
+            Self::Rust(engine) => engine.clone(),
+            Self::Sidecar(engine) => engine.clone(),
+        }
+    }
+
+    fn attach_kernel(&self, kernel: Arc<dyn nibi_kernel_api::session_api::Kernel>) {
+        match self {
+            Self::Rust(engine) => engine.attach_kernel(kernel),
+            Self::Sidecar(engine) => engine.attach_kernel(kernel),
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "wires workflow engine backend from app-server startup dependencies"
+)]
+async fn select_workflow_engine(
+    env: &EnvSnapshot,
+    spawner: &nibi_kernel_base::Spawner,
+    ids: &Arc<NodeIds>,
+    clock: &Arc<SystemClock>,
+    local_machine: &nibi_kernel_api::machine::MachineEnv,
+    paths: &nibi_kernel_paths::StoragePaths,
+    platform: &Arc<nibi_kernel_platform::Platform>,
+    store: &Arc<NodeStore>,
+) -> ActiveWorkflowEngine {
+    if let Some(text) = env
+        .get("NIBI_DWF_ENGINE_CMD")
+        .filter(|value| !value.trim().is_empty())
+    {
+        match crate::dwf_engine_client::SidecarCommand::parse(text) {
+            Ok(command) => {
+                if crate::dwf_rust_engine::command_is_available(&command.command, env.get("PATH"))
+                    .await
+                {
+                    tracing::info!(
+                        event = "app.dwf.engine.sidecar",
+                        command = %command.command,
+                        "explicit NIBI_DWF_ENGINE_CMD configured; delegating DWF to external sidecar"
+                    );
+                    return ActiveWorkflowEngine::Sidecar(Arc::new(
+                        crate::dwf_engine_client::SidecarEngine::new(
+                            command,
+                            spawner.clone(),
+                            ids.clone(),
+                            local_machine.clone(),
+                            paths.database().as_path().to_path_buf(),
+                            platform.clone(),
+                            store.clone(),
+                        ),
+                    ));
+                }
+                tracing::warn!(
+                    event = "app.dwf.engine.sidecar_missing",
+                    command = %command.command,
+                    "NIBI_DWF_ENGINE_CMD binary not found; falling back to built-in pure-Rust workflow engine (legacy JS/TS scripts will return unsupported_script_format)"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(
+                    event = "app.dwf.engine.invalid",
+                    error = %error,
+                    "NIBI_DWF_ENGINE_CMD is invalid; falling back to built-in pure-Rust workflow engine (legacy JS/TS scripts will return unsupported_script_format)"
+                );
+            }
+        }
+    }
+    tracing::info!(
+        event = "app.dwf.engine.rust",
+        "using built-in pure-Rust workflow engine (structured JSON/DSL; configure NIBI_DWF_ENGINE_CMD for legacy JS/TS scripts)"
+    );
+    ActiveWorkflowEngine::Rust(Arc::new(crate::dwf_rust_engine::RustWorkflowEngine::new(
+        spawner.clone(),
+        ids.clone(),
+        clock.clone(),
+        local_machine.clone(),
+        paths.database().as_path().to_path_buf(),
+        paths.root().as_path().join("workflows"),
+        platform.clone(),
+    )))
 }
 
 #[cfg(test)]

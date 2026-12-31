@@ -46,6 +46,8 @@ import {
   useRootTelemetryAndBridgeEffects,
   type RemoteWorkspaceConnectionDeps,
 } from "@/root-shell/index.js";
+import { applyTheme, type Theme } from "@/useTheme.js";
+import { setPendingSettingsSectionIntent } from "@/lib/settingsNavigation.js";
 import { useNibiSessionStore } from "@/store/nibiSessionStore.js";
 import { registerBaseWorkspaceServices } from "@/store/remoteWorkspaceSessionStore.js";
 import { useNibiStore } from "@/store/StoreProvider.js";
@@ -118,6 +120,7 @@ function RootInner({
     management: services.sourceServerManagementService,
   });
   const theme = useNibiStore((state) => state.theme);
+  const setTheme = useNibiStore((state) => state.setTheme);
   const user = useNibiStore((state) => state.user);
   const isRestoringOAuthSession = useNibiStore((state) => state.isRestoringOAuthSession);
   useWebRemoteControlAuthSync(platform, services.oauthService, user?.id, isRestoringOAuthSession);
@@ -221,11 +224,39 @@ function RootInner({
   });
 
   useEffect(() => {
-    // 跨 workspace 任务列表需要一个稳定的“本地/root services”入口。
-    // 桌面端 renderer 启动时会注册一次，但 Web 和测试入口也会直接挂 Root；
-    // 这里再以 Root props 兜底注册，避免当前激活远端 workspace 时本地列表误用远端 host。
     registerBaseWorkspaceServices(services);
+    if (typeof window !== "undefined") {
+      (window as Window & { __NIBI_SNAPSHOT_READY__?: boolean }).__NIBI_SNAPSHOT_READY__ = true;
+    }
   }, [services]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string; theme?: Theme }>).detail;
+      if (!detail) return;
+      if (detail.theme) {
+        setTheme(detail.theme);
+        applyTheme(detail.theme);
+      }
+      if (detail.scene === "settings-theme-gallery") {
+        setPendingSettingsSectionIntent("appearance");
+        tabStoreApi.getState().openSettingsTab();
+        return;
+      }
+      const state = tabStoreApi.getState();
+      const firstWorkspace = state.tabs.find(isWorkspaceTab);
+      if (firstWorkspace) {
+        state.activateTab(firstWorkspace.id);
+      } else if (initialWorkspaceAbsPath) {
+        state.addTab(initialWorkspaceAbsPath);
+      }
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, [initialWorkspaceAbsPath, setTheme, tabStoreApi]);
   useBotBroadcastEffects(services, tabStoreApi);
 
   const remoteHistoryDepsRef = useRef<RemoteWorkspaceConnectionDeps | null>(null);

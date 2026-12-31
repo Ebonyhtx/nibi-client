@@ -11,10 +11,13 @@ function fileHash(path: string): string {
 }
 
 describe("update dialog brand icon", () => {
-  it("uses the same NIBI app icon as the desktop build", () => {
-    // UpdateStatusDialog 直接引用 public/icon_512@2x.png；它曾残留上游 Z 图标。
-    expect(fileHash(resolve(repoRoot, "public/icon_512@2x.png"))).toBe(
-      fileHash(resolve(repoRoot, "packages/desktop/build/icon.png")),
+  it("uses the same NIBI app icon as the desktop shell and renderer", () => {
+    const publicIconHash = fileHash(resolve(repoRoot, "public/icon_512@2x.png"));
+    expect(publicIconHash).toBe(
+      fileHash(resolve(repoRoot, "apps/nibi-desktop-gpui/assets/icon.png")),
+    );
+    expect(publicIconHash).toBe(
+      fileHash(resolve(repoRoot, "packages/desktop/src/renderer/public/nibi-app-icon.png")),
     );
   });
 });

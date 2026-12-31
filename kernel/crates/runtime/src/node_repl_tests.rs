@@ -19,7 +19,6 @@ fn plugin(name: &str, dir: &str) -> Plugin {
         marketplace: "inline".to_owned(),
         dir: dir.to_owned(),
         manifest: json!({}),
-        paid: false,
         skill_dirs: Vec::new(),
         command_dirs: Vec::new(),
         data_dir: None,
@@ -130,7 +129,8 @@ fn standalone_sentinel_socket_is_copied_to_the_shared_host() {
     let server = builtin_server(&plugins, &env).expect("the host plugin is present");
     let (_, _, env) = stdio(&server);
     assert_eq!(
-        env.get("NIBI_CUA_PERMISSION_BROKER_SOCKET").map(String::as_str),
+        env.get("NIBI_CUA_PERMISSION_BROKER_SOCKET")
+            .map(String::as_str),
         Some("in-process")
     );
     assert_eq!(
@@ -209,4 +209,94 @@ fn browser_use_gets_the_broker_credentials() {
         Some(token.as_str())
     );
     assert!(!env.contains_key("NIBI_CUA_PLUGIN_ROOT"));
+}
+
+#[test]
+fn rust_host_mcp_starts_without_node_and_projects_only_cua_and_browser_env() {
+    let plugins = Plugins(Vec::new());
+    let env = BTreeMap::from([
+        ("NIBI_HOST_RUST_MCP".to_owned(), "1".to_owned()),
+        (
+            "NIBI_RUST_MCP_EXEC_PATH".to_owned(),
+            "/opt/nibi/nibi-rs".to_owned(),
+        ),
+        ("NIBI_CUA_NATIVE_RUST_BROKER".to_owned(), "1".to_owned()),
+        (
+            "NIBI_CUA_PERMISSION_BROKER_SOCKET".to_owned(),
+            "127.0.0.1:41234".to_owned(),
+        ),
+        (
+            "NIBI_CUA_PLUGIN_AUTHORITY".to_owned(),
+            "deadbeef0123456789abcdef01234567".to_owned(),
+        ),
+        (
+            "NIBI_NODE_REPL_BROWSER_BROKER_SOCKET".to_owned(),
+            "/tmp/browser.sock".to_owned(),
+        ),
+        (
+            "NIBI_NODE_REPL_BROWSER_BROKER_TOKEN".to_owned(),
+            "browser-tok".to_owned(),
+        ),
+        ("NIBI_API_KEY".to_owned(), "must-not-leak".to_owned()),
+    ]);
+
+    let server = builtin_server(&plugins, &env).expect("pure-Rust nibi_host should be assembled");
+    assert_eq!(server.name, "nibi_host");
+    assert!(server.always_load);
+    assert_eq!(server.timeout_ms, Some(600_000));
+    assert_eq!(server.isolation, McpIsolation::Workspace);
+    let (command, args, projected) = stdio(&server);
+    assert_eq!(command, "/opt/nibi/nibi-rs");
+    assert_eq!(args, ["__internal-host-mcp"]);
+    assert_eq!(
+        projected
+            .get("NIBI_CUA_NATIVE_RUST_BROKER")
+            .map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        projected
+            .get("NIBI_CUA_PERMISSION_BROKER_SOCKET")
+            .map(String::as_str),
+        Some("127.0.0.1:41234")
+    );
+    assert_eq!(
+        projected
+            .get("NIBI_CUA_PLUGIN_AUTHORITY")
+            .map(String::as_str),
+        Some("deadbeef0123456789abcdef01234567")
+    );
+    assert_eq!(
+        projected
+            .get("NIBI_NODE_REPL_BROWSER_BROKER_SOCKET")
+            .map(String::as_str),
+        Some("/tmp/browser.sock")
+    );
+    assert_eq!(
+        projected
+            .get("NIBI_NODE_REPL_BROWSER_BROKER_TOKEN")
+            .map(String::as_str),
+        Some("browser-tok")
+    );
+    assert!(!projected.contains_key("NIBI_API_KEY"));
+    assert!(!projected.contains_key("ELECTRON_RUN_AS_NODE"));
+}
+
+#[test]
+fn rust_host_mcp_fails_closed_without_exec_path_or_capabilities() {
+    let plugins = Plugins(Vec::new());
+    let missing_exec = BTreeMap::from([
+        ("NIBI_HOST_RUST_MCP".to_owned(), "1".to_owned()),
+        ("NIBI_CUA_NATIVE_RUST_BROKER".to_owned(), "1".to_owned()),
+    ]);
+    assert!(builtin_server(&plugins, &missing_exec).is_none());
+
+    let no_capabilities = BTreeMap::from([
+        ("NIBI_HOST_RUST_MCP".to_owned(), "1".to_owned()),
+        (
+            "NIBI_RUST_MCP_EXEC_PATH".to_owned(),
+            "/opt/nibi/nibi-rs".to_owned(),
+        ),
+    ]);
+    assert!(builtin_server(&plugins, &no_capabilities).is_none());
 }

@@ -1,55 +1,80 @@
-// Computer Use Helper macOS permission service — services-side descriptor registration.
-//
-// As part of the single-package merge the type definitions + functional helpers
-// (CuaPermissionStatus, CuaPermissionStatusResult, isCuaPermissionStatusAvailable,
-// shouldRunCuaScreenCaptureProbe, ICuaPermissionService interface, etc.) moved
-// to @nibi/cua/src/broker/ports.ts. The descriptor registration itself stays in
-// services (host control plane — depends on services' createServiceDescriptor
-// + @nibi/shared ServiceChannels), so services internal callers (node.ts,
-// accessor.ts, services/index.ts) and ui consumers (via @nibi/services root
-// export) keep importing `ICuaPermissionService` from this exact path.
-//
-// producer 只拥有 type contract；VALUE descriptor 继续由 services 的
-// createServiceDescriptor 创建，避免 producer 反向依赖 RPC/service registry。
+// Computer Use Helper permission service — pure browser contract & descriptor.
+// Self-contained TS type definitions (no @nibi/cua dependency in Route B browser workspace).
 
 import { ServiceChannels } from "@nibi/shared";
 
 import { createServiceDescriptor } from "../descriptors.js";
 
-// Type layer — type-only imports from the consolidated package (erased by TS
-// at compile time; Vite never resolves @nibi/cua for these).
-import type {
-  CuaPermissionState,
-  CuaPermissionStatus,
-  CuaPermissionStatusUnavailable,
-  CuaPermissionStatusResult,
-  CuaPermissionStatusQueryOptions,
-  CuaPermissionRestartResult,
-  CuaPermissionRestartOptions,
-  ICuaPermissionService as BrokerICuaPermissionService,
-} from "@nibi/cua/broker";
+export type CuaPermissionState = "granted" | "stale" | "denied" | "unknown";
 
-// Re-export types for consumers.
-export type {
-  CuaPermissionState,
-  CuaPermissionStatus,
-  CuaPermissionStatusUnavailable,
-  CuaPermissionStatusResult,
-  CuaPermissionStatusQueryOptions,
-  CuaPermissionRestartResult,
-  CuaPermissionRestartOptions,
-};
+export interface CuaPermissionStatus {
+  available?: true;
+  platform?: string;
+  grantOwner: string | null;
+  owner?: { display_name?: string } | null;
+  accessibility: CuaPermissionState;
+  accessibility_probe_ok?: boolean;
+  accessibilityProbeOk?: boolean;
+  grantOwnerDisplayName?: string | null;
+  screenRecording: CuaPermissionState;
+  screenCaptureProbeOk?: boolean;
+  idle?: boolean;
+  reason?: string;
+}
 
-// 只从 producer 的纯 ports subpath 复用值谓词。这里不能从 Node-only broker barrel
-// re-export，否则 renderer bundle 会引入 process/node:path/node:crypto；也不能再复制实现，
-// 否则“省略 options 是否主动抓屏”这种隐私契约会再次漂移。
-export {
-  isCuaPermissionStatusAvailable,
-  shouldRunCuaScreenCaptureProbe,
-} from "@nibi/cua/broker/ports";
+export interface CuaPermissionStatusUnavailable {
+  available: false;
+  reason: string;
+  idle?: boolean;
+  grantOwnerDisplayName?: string | null;
+}
 
-export interface ICuaPermissionService extends BrokerICuaPermissionService {}
+export type CuaPermissionStatusResult = CuaPermissionStatus | CuaPermissionStatusUnavailable;
 
-export const ICuaPermissionService = createServiceDescriptor<BrokerICuaPermissionService>(
+export interface CuaPermissionStatusQueryOptions {
+  probeScreenCapture?: boolean;
+  [key: string]: unknown;
+}
+
+export interface CuaPermissionRestartResult {
+  ok: boolean;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface CuaPermissionRestartOptions {
+  onboardingSessionId?: string;
+  reason?: string;
+  beforeFreshStart?: () => void;
+  [key: string]: unknown;
+}
+
+export interface ICuaPermissionService {
+  getStatus(
+    workspacePath: string,
+    workspaceIdentity?: string,
+    options?: CuaPermissionStatusQueryOptions,
+  ): Promise<CuaPermissionStatusResult>;
+  restartHelper(
+    workspacePath?: string,
+    workspaceIdentity?: string,
+    options?: CuaPermissionRestartOptions,
+  ): Promise<CuaPermissionRestartResult>;
+}
+
+export function isCuaPermissionStatusAvailable(
+  result: CuaPermissionStatusResult | undefined,
+): result is CuaPermissionStatus {
+  return Boolean(result) && typeof result === "object" && result?.available === true;
+}
+
+export function shouldRunCuaScreenCaptureProbe(
+  _state: CuaPermissionState | undefined,
+  _options?: CuaPermissionStatusQueryOptions,
+): boolean {
+  return false;
+}
+
+export const ICuaPermissionService = createServiceDescriptor<ICuaPermissionService>(
   ServiceChannels.CuaPermission,
 );

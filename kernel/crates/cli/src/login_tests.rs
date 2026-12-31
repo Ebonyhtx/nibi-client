@@ -76,8 +76,8 @@ fn the_service_origins_follow_the_nibi_environment_rules() {
         }
     };
     let (auth, api) = origins(&read(vec![])).unwrap();
-    assert_eq!(auth, "https://auth.nibistudio.cn");
-    assert_eq!(api, "https://api.nibistudio.cn/api/v1");
+    assert_eq!(auth, "");
+    assert_eq!(api, "");
     let (auth, api) = origins(&read(vec![
         ("NIBI_AUTH_ORIGIN", "https://auth.test/"),
         ("NIBI_BASE_URL", "https://api.test/"),
@@ -118,15 +118,23 @@ fn user() -> UserProfile {
 #[tokio::test]
 async fn the_session_round_trips_and_is_written_as_v2() {
     let (_dir, store) = temporary_store();
-    session::save_session(&store, &token(), &user()).await.unwrap();
+    session::save_session(&store, &token(), &user())
+        .await
+        .unwrap();
 
     assert_eq!(store.load(session::ACCESS_TOKEN_KEY).as_deref(), Some("at"));
-    assert_eq!(store.load(session::REFRESH_TOKEN_KEY).as_deref(), Some("rt"));
+    assert_eq!(
+        store.load(session::REFRESH_TOKEN_KEY).as_deref(),
+        Some("rt")
+    );
     let stored_user: Value =
         serde_json::from_str(&store.load(session::USER_INFO_KEY).unwrap()).unwrap();
     assert_eq!(stored_user["id"], "user-1");
     // active provider 指向 NIBI，值全部是 `enc:v2:`（每安装钥匙）。
-    assert_eq!(store.load(session::ACTIVE_PROVIDER_KEY).as_deref(), Some("nibi"));
+    assert_eq!(
+        store.load(session::ACTIVE_PROVIDER_KEY).as_deref(),
+        Some("nibi")
+    );
     let raw = std::fs::read_to_string(store.path()).unwrap();
     let raw: Value = serde_json::from_str(&raw).unwrap();
     for key in [
@@ -147,7 +155,9 @@ async fn the_session_round_trips_and_is_written_as_v2() {
 #[tokio::test]
 async fn logout_clears_the_account_keys_but_not_another_provider() {
     let (_dir, store) = temporary_store();
-    session::save_session(&store, &token(), &user()).await.unwrap();
+    session::save_session(&store, &token(), &user())
+        .await
+        .unwrap();
     store
         .save_many(&[("oauth:zai:access_token", Some("zai".to_owned()))])
         .await
@@ -197,10 +207,12 @@ async fn a_corrupt_credentials_file_is_not_overwritten() {
     let file = dir.path().join("credentials.json");
     std::fs::write(&file, "{not json").unwrap();
     let store = Store::open(&file, |_| None);
-    assert!(store
-        .save_many(&[(session::ACCESS_TOKEN_KEY, Some("at".to_owned()))])
-        .await
-        .is_err());
+    assert!(
+        store
+            .save_many(&[(session::ACCESS_TOKEN_KEY, Some("at".to_owned()))])
+            .await
+            .is_err()
+    );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "{not json");
 }
 
@@ -220,7 +232,9 @@ fn license_facts_and_membership_text_match_node() {
     );
     assert_eq!(
         session::format_membership(
-            Some(&json!({"status": "active", "plan": "pro", "expiresAt": "2027-01-02T03:04:05.000Z"})),
+            Some(
+                &json!({"status": "active", "plan": "pro", "expiresAt": "2027-01-02T03:04:05.000Z"})
+            ),
             None
         ),
         "Membership: pro (active until 2027-01-02)"

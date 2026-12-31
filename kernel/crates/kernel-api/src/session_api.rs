@@ -106,6 +106,13 @@ pub enum Command {
     SetWorktreeCreation {
         creation: WorktreeCreation,
     },
+    /// 分享导入的共享上下文（`sharedContext`）：协议层在首条 `context_refs` 带
+    /// `shared_context_import` 的提交之前发；会话 actor 追加一条只给模型看的 Meta user 消息
+    /// （源 `shared_context`，`origin_meta` 带 provenance）并落库，随后才提交用户输入。
+    AttachSharedContext {
+        text: String,
+        provenance: Value,
+    },
     Interrupt,
     /// 进程要退出（修复线 F38，docs/specs/rust-cli/session-lifecycle.md §3.5）：以 [`crate::abort::AbortReason::Shutdown`]
     /// 中止在跑的回合（之后这个回合不再记录），此后不再开回合。没有回合在跑时也 `Accepted`。
@@ -1288,6 +1295,35 @@ pub trait Kernel: Send + Sync {
         _session: &SessionId,
         _context_id: &str,
     ) -> Result<Option<crate::shared_context::SharedContextImportState>, KernelError> {
+        Err(KernelError::Unsupported {
+            what: "shared context imports".to_owned(),
+        })
+    }
+
+    /// 建会话并写入 `sharedContext` 分享导入：正文不落成可见用户消息（首次发送带 `context_refs`
+    /// 时才附加为只给模型看的 Meta 消息）；同时落 `v4/shared_context_import` 会话记录（快照
+    /// `sharedContextImport` 的种子）。缺省 `Unsupported`，调用方 fail-closed。
+    async fn create_session_with_shared_context(
+        &self,
+        _request: CreateSession,
+        _title: Option<String>,
+        _created_at_ms: Option<u64>,
+        _parent: Option<SessionId>,
+        _markdown: String,
+        _provenance: Value,
+    ) -> Result<SessionId, KernelError> {
+        Err(KernelError::Unsupported {
+            what: "shared context import".to_owned(),
+        })
+    }
+
+    /// 首次发送附加共享上下文：把 `pending`/`reserved` 的导入记录标成 `attached` 并返回正文与
+    /// provenance（由协议层追加 Meta 消息）；不存在或已验证附加时返回稳定错误。缺省 `Unsupported`。
+    async fn shared_context_attach(
+        &self,
+        _session: &SessionId,
+        _context_id: &str,
+    ) -> Result<Option<crate::shared_context::SharedContextAttach>, KernelError> {
         Err(KernelError::Unsupported {
             what: "shared context imports".to_owned(),
         })

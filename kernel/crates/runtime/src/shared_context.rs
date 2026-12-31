@@ -79,6 +79,78 @@ impl LocalKernel {
         Ok(state(&record, &title))
     }
 
+    /// 首次发送附加共享上下文：`pending`/`reserved` → `attached`，返回正文与 provenance。
+    /// 记录里的 `markdown` 是 Rust 导入时写入的候选正文（Node 写在消息 part 上）；附加后正文
+    /// 进入 Meta 消息，记录里保留原文仅作追溯。
+    pub(crate) async fn attach_payload(
+        &self,
+        session: &SessionId,
+        context_id: &str,
+    ) -> Result<nibi_kernel_api::shared_context::SharedContextAttach, KernelError> {
+        let records = self
+            .ports
+            .store
+            .records(session, SHARED_CONTEXT_IMPORT)
+            .await
+            .map_err(|error| KernelError::Failed {
+                message: error.to_string(),
+            })?;
+        let record = records
+            .into_iter()
+            .find(|record| record.data["contextId"].as_str() == Some(context_id))
+            .ok_or_else(|| KernelError::Failed {
+                message: "fault.command.inputRejected: shared context import is missing".to_owned(),
+            })?;
+        let status = record.data["status"].as_str().unwrap_or_default();
+        if !matches!(status, "pending" | "reserved") {
+            return Err(KernelError::Failed {
+                message: "fault.command.inputRejected: shared context import is no longer attachable"
+                    .to_owned(),
+            });
+        }
+        let markdown = record.data["markdown"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| KernelError::Failed {
+                message: "fault.command.inputRejected: shared context content is unavailable"
+                    .to_owned(),
+            })?
+            .to_owned();
+        let mut data: Value = record.data.clone();
+        if let Some(object) = data.as_object_mut() {
+            object.insert("status".to_owned(), serde_json::json!("attached"));
+        }
+        self.ports
+            .store
+            .put_record(
+                session,
+                &FrontendRecord {
+                    kind: record.kind,
+                    key: record.key,
+                    data: data.clone(),
+                },
+            )
+            .await
+            .map_err(|error| KernelError::Failed {
+                message: error.to_string(),
+            })?;
+        let mut provenance = data;
+        if let Some(object) = provenance.as_object_mut() {
+            object.remove("markdown");
+        }
+        let title = self.session_title(session).await;
+        let state = self
+            .shared_context_entry(session)
+            .await?
+            .and_then(|record| state(&record, &title));
+        Ok(nibi_kernel_api::shared_context::SharedContextAttach {
+            markdown,
+            provenance,
+            state,
+        })
+    }
+
     /// NIBI `discardSharedContext`：只允许把还没附加（`pending`）的一条标成 `discarded`。
     /// 返回更新后的状态；没有可放进快照的元数据（标题/分享地址缺）时返回 None，但写入照常发生。
     pub(crate) async fn discard_import(

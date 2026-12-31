@@ -4,6 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use nibi_kernel_api::env::EnvPath;
+use nibi_kernel_api::machine::MachineEnv;
 use nibi_kernel_env_local::{LocalEnvironment, LocalMcpTransport};
 use nibi_kernel_exec_server::ServerConfig;
 use nibi_kernel_exec_wire::admin::ExecutorStatus;
@@ -12,8 +14,6 @@ use nibi_kernel_executor_host::admin::{self, Stopped};
 use nibi_kernel_executor_host::file_ledger::Retention;
 use nibi_kernel_executor_host::proxy::{self, DaemonCommand, ProxyConfig};
 use nibi_kernel_executor_host::resident::{Resident, ResidentConfig, StartError};
-use nibi_kernel_api::env::EnvPath;
-use nibi_kernel_api::machine::MachineEnv;
 use nibi_kernel_node_store::SystemClock;
 use nibi_kernel_paths::{ExecutorPaths, StorageSettings};
 

@@ -176,7 +176,7 @@ describe("WorkspaceHeaderActionSection", () => {
     );
   });
 
-  it("未登录时不展示分享入口", async () => {
+  it("Route B 本地导出分享不要求登录账号", async () => {
     const { WorkspaceHeaderActionSection } =
       await import("@/WorkspaceHeaderSections/WorkspaceHeaderActionSection.js");
 
@@ -193,7 +193,7 @@ describe("WorkspaceHeaderActionSection", () => {
       }),
     );
 
-    expect(html).not.toContain("conversationShare.trigger");
+    expect(html).toContain("conversationShare.trigger");
   });
 
   it("renders the help menu trigger before the terminal toggle", async () => {
@@ -303,7 +303,9 @@ describe("WorkspaceHeaderActionSection", () => {
     );
     expect(capturedHeaderHelp.openFeatureRequest).toHaveBeenCalledTimes(1);
     expect(capturedHeaderHelp.openCommunity).toHaveBeenCalledTimes(1);
-    expect(capturedHeaderHelp.openExternal).toHaveBeenCalledWith("https://nibistudio.cn/docs");
+    expect(capturedHeaderHelp.openExternal).toHaveBeenCalledWith(
+      "https://github.com/Ebonyhtx/nibi-client#readme",
+    );
     expect(capturedHeaderHelp.exportLogs).not.toHaveBeenCalled();
   });
 

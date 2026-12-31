@@ -221,7 +221,8 @@ impl Builder {
         if self.folded.is_empty() {
             return;
         }
-        let joined = self.folded.drain(..).collect::<Vec<_>>().join("\n\n");
+        let joined = self.folded.join("\n\n");
+        self.folded.clear();
         match self.last_role() {
             Some(ApiRole::System) => {
                 if let Some(ContentBlock::Text { text }) = self
@@ -342,7 +343,10 @@ pub(crate) fn normalize<'a>(
         let Message::User(user) = message else {
             return false;
         };
-        if !matches!(user.origin, nibi_kernel_api::message::UserOrigin::Meta { .. }) {
+        if !matches!(
+            user.origin,
+            nibi_kernel_api::message::UserOrigin::Meta { .. }
+        ) {
             return false;
         }
         match user.content.as_slice() {

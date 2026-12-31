@@ -49,7 +49,6 @@ import {
 } from "@/settings/pluginStoreListing.js";
 import {
   NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID,
-  NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
 } from "@nibi/shared";
 import type { NibiPluginScope } from "@nibi/shared";
 import {
@@ -230,10 +229,7 @@ export function PluginStorePage({
   // 管理视图不展示市场列表，刷新推迟到切回商店时，避免和 PluginsSection 的 discovery 抢带宽。
   useEffect(() => {
     if (view === "manage") return;
-    for (const marketplaceId of [
-      NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID,
-      NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
-    ]) {
+    for (const marketplaceId of [NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID]) {
       const marketplace = marketplaces.find((item) => item.id === marketplaceId);
       if (!marketplace) continue;
       if (!claimMarketplaceAutoRefresh(marketplaceId, marketplace.lastUpdated)) continue;
@@ -844,6 +840,19 @@ export function PluginStorePage({
                 <Store className="size-3.5" aria-hidden="true" />
               </Button>
             </ControlHintTooltip>
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              className="font-medium"
+              data-testid="plugin-store-add-custom-source"
+              onClick={() => {
+                setAddMarketplaceError(null);
+                setAddSourceOpen(true);
+              }}
+            >
+              {intl.formatMessage({ id: "pluginCreator.addMarketplace" })}
+            </Button>
             <PluginAddMenu
               testId="plugin-store-create"
               variant="secondary"

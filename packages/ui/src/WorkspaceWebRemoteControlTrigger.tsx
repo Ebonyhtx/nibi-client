@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Smartphone } from "lucide-react";
 import type { WebRemoteControlStatus } from "@nibi/shared";
 import {
@@ -135,6 +135,18 @@ function WorkspaceWebRemoteControlTriggerContent({
   // resolver 按 identity 校验后的 live session，未恢复时让弹层保持 remote-waiting。
   const currentRemoteSessionId = mappedRemoteSessionId ?? undefined;
   const [webRemoteControlOpen, setWebRemoteControlOpen] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string }>).detail;
+      if (!detail?.scene) return;
+      setWebRemoteControlOpen(detail.scene === "byo-relay-pairing");
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, []);
   const remoteControlStatus = useWebRemoteControlStatus();
   const triggerPresentation = getWebRemoteControlTriggerPresentation(
     remoteControlStatus,

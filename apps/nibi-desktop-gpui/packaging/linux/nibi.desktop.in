@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name={{PRODUCT_NAME}}
+GenericName=AI Development Workspace
+Comment=NIBI Desktop App
+Exec={{EXEC_PATH}} %U
+Icon={{ICON_NAME}}
+Terminal=false
+Categories=Development;Utility;
+MimeType=x-scheme-handler/nibi;
+StartupWMClass=nibi-desktop-gpui
+StartupNotify=true

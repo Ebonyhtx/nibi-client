@@ -1,8 +1,8 @@
 //! `plugins` 段、插件存储根与插件候选（config.md §2.1、ext.md §4.1）。
 #![allow(clippy::disallowed_methods, reason = "测试准备临时目录里的插件清单")]
 
-use nibi_kernel_ext::plugins::PluginOrigin;
 use nibi_kernel_api::permission::RuleSource;
+use nibi_kernel_ext::plugins::PluginOrigin;
 use nibi_kernel_paths::StoragePaths;
 use serde_json::{Map, Value, json};
 
@@ -151,7 +151,7 @@ async fn candidates_follow_the_node_order() {
         suppressed_builtins: vec!["nibi-guide@nibi-official".to_owned()],
         options: Default::default(),
     };
-    let sources = sources(section.clone(), &repo, &root, None, &[]).await;
+    let sources = sources(section.clone(), &repo, &root, &[]).await;
     let candidates: Vec<(String, &str, PluginOrigin)> = sources
         .candidates
         .iter()
@@ -193,7 +193,7 @@ async fn sources_of(
     section: PluginSection,
     root: &nibi_kernel_paths::StoragePath,
 ) -> nibi_kernel_ext::plugins::PluginSources {
-    sources(section, "/Users/dev/repo", root, None, &[]).await
+    sources(section, "/Users/dev/repo", root, &[]).await
 }
 
 #[test]
@@ -206,8 +206,5 @@ fn config_dirs_resolve_like_node_path_resolve() {
     assert_eq!(resolve_dir(&repo, &absolute), absolute);
     assert_eq!(resolve_dir(&repo, "./kit"), resolved(&[&repo, "kit"]));
     assert_eq!(resolve_dir(&repo, "../kit/"), resolved(&[&base, "kit"]));
-    assert_eq!(
-        resolve_dir(&repo, "~/kit"),
-        resolved(&[&repo, "~", "kit"])
-    );
+    assert_eq!(resolve_dir(&repo, "~/kit"), resolved(&[&repo, "~", "kit"]));
 }

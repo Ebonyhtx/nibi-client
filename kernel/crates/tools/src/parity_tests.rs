@@ -1,4 +1,4 @@
-//! X02：Rust 侧内置工具注册表与 `packages/shared/src/kernel-contract/tool-parity.json` 的机械对拍。
+//! X02：Rust 侧内置工具注册表与 `kernel/crates/tools/tests/fixtures/tool-parity.json` 的机械对拍。
 //!
 //! 覆盖：`nibi-kernel-tools` 能静态构造的全部内置工具（名称、只读标记、`check_permissions`
 //! 的 Ask 行为）与错误码分类；TodoRead / TodoWrite 由 `nibi-kernel-agents` 注册，这里把它们
@@ -32,14 +32,14 @@ use crate::test_more::Ctx;
 use crate::{
     BashTool, BuiltinTools, CronBoard, FileTools, FillWorkflowHoleTool, GetWorkflowRunTool,
     MonitorTool, ReadFileState, ReportFindingsTool, ResolveWorkflowQuestionTool,
-    ScheduleWakeupTool, ToolCatalog, app_control_tools, authoring_tools, cron_tools_with, file_tools,
-    interaction_tools, session_control_tools, topic_tools, web_tools, worktree_tools,
+    ScheduleWakeupTool, ToolCatalog, app_control_tools, authoring_tools, cron_tools_with,
+    file_tools, interaction_tools, session_control_tools, topic_tools, web_tools, worktree_tools,
 };
 
-/// canonical 清单；路径从 crate 根推仓库根（kernel/crates/tools → ../../../packages/...）。
+/// canonical 清单（crate 内自包含 fixture：`kernel/crates/tools/tests/fixtures/tool-parity.json`）。
 const CANONICAL: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../packages/shared/src/kernel-contract/tool-parity.json"
+    "/tests/fixtures/tool-parity.json"
 ));
 
 #[derive(Debug, Clone, Deserialize)]
@@ -231,10 +231,7 @@ fn registry() -> Vec<Arc<dyn Tool>> {
         // App-exclusive 的 4 个工具：只在 App 入口装端口后由 runtime 注册；对拍同样只看
         // 名字、只读标记与 Ask 行为。
         .with_tools(app_control_tools(Arc::new(std::sync::OnceLock::new())))
-        .with_tools(topic_tools(
-            Arc::new(EmptyReads),
-            Some(Arc::new(StubTopic)),
-        ));
+        .with_tools(topic_tools(Arc::new(EmptyReads), Some(Arc::new(StubTopic))));
     let mut tools = builtin.tools();
     // TodoRead / TodoWrite 是 agents 层的工具（与 Node 同名、同语义）；X02 的 Rust 覆盖面包含它们。
     tools.extend(nibi_kernel_agents::todo_tools(Arc::new(

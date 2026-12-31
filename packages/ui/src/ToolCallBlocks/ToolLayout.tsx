@@ -166,6 +166,29 @@ function ToolLayoutComponent({
   }, [resolvedPersistOpenKey]);
 
   useEffect(() => {
+    if (typeof window === "undefined" || !canToggle || hasSummaryAction) {
+      return;
+    }
+    const expandIfRichSnapshot = (scene: string | null | undefined) => {
+      if (scene === "conversation-rich" || scene === "responsive-960px") {
+        setToolLayoutOpenState(resolvedPersistOpenKey, true);
+        setShouldRenderContent(true);
+        setIsOpen(true);
+      }
+    };
+    expandIfRichSnapshot(
+      (window as Window & { __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null })
+        .__NIBI_ACTIVE_SNAPSHOT_SCENE__,
+    );
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string }>).detail;
+      expandIfRichSnapshot(detail?.scene);
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, [canToggle, hasSummaryAction, resolvedPersistOpenKey]);
+
+  useEffect(() => {
     // edit/read 这类工具有“完成后默认自动展开”的需求，
     // 但 forceOpen 会把卡片彻底锁死成不可收起。
     // 这里改成一次性的 autoOpen：首次满足条件时自动展开一次，之后仍允许用户手动关闭。

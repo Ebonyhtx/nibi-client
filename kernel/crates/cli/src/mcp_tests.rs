@@ -281,10 +281,7 @@ fn the_startup_wait_follows_the_variables() {
     assert_eq!(prewait(&[("NIBI_MCP_STARTUP_WAIT_MS", "750")], true), 750);
     assert_eq!(prewait(&[("NIBI_MCP_STARTUP_WAIT_MS", "0")], true), 0);
     // 负数不合法（`int({min: 0})`）：当作没设。
-    assert_eq!(
-        prewait(&[("NIBI_MCP_STARTUP_WAIT_MS", "-1")], false),
-        2_000
-    );
+    assert_eq!(prewait(&[("NIBI_MCP_STARTUP_WAIT_MS", "-1")], false), 2_000);
     // allow 规则点名的服务器。
     let allowed = ["mcp__slow".to_owned(), "Bash(sleep:*)".to_owned()];
     let named = startup(&[], (false, &McpFlags::default()), 30_000, &allowed);

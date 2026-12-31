@@ -181,8 +181,8 @@ async fn connects_lists_and_calls_tools() {
         .into_iter()
         .find(|(_, message)| message["method"] == "tools/call")
         .unwrap();
-    // `_meta`：本工程的 tool_use ID + node_repl 需要的 request-context（平铺键与
-    // `com.nibistudio.nibi/request-context` 嵌套副本各一份）。缺 session_id 时 Browser Use 会拒绝调用。
+    // `_meta`：本工程的 tool_use ID + request-context（平铺键与
+    // `dev.nibi.ext/request-context` 嵌套副本各一份）。缺 session_id 时 Browser Use 会拒绝调用。
     let request_context = json!({
         "session_id": "sess_1",
         "turn_id": "run_1",
@@ -195,10 +195,7 @@ async fn connects_lists_and_calls_tools() {
     for (key, value) in request_context.as_object().unwrap() {
         expected_meta.insert(key.clone(), value.clone());
     }
-    expected_meta.insert(
-        "com.nibistudio.nibi/request-context".to_owned(),
-        request_context,
-    );
+    expected_meta.insert("dev.nibi.ext/request-context".to_owned(), request_context);
     assert_eq!(
         call.1["params"]["_meta"],
         serde_json::Value::Object(expected_meta)
@@ -479,26 +476,35 @@ fn the_logged_failure_reason_is_cut_to_300_characters() {
 
 /// 只回 `read` 工具、tools/call 按调用次序作答的服务器：前 `hang` 次调用不回话（保持进行中），
 /// 之后成功；`error` 给定时每次调用都回那条 JSON-RPC 错误。
-fn retrying_server(hang: usize, error: Option<(i64, &'static str)>) -> Arc<crate::test_support::Handler> {
+fn retrying_server(
+    hang: usize,
+    error: Option<(i64, &'static str)>,
+) -> Arc<crate::test_support::Handler> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let calls = Arc::new(AtomicUsize::new(0));
-    server(json!({"tools": {}}), None, move |method, _params| match method {
-        "tools/list" => Some(Ok(json!({"tools": [
-            {"name": "read", "inputSchema": {"type": "object"}}
-        ]}))),
-        "tools/call" => {
-            if let Some((code, message)) = error {
-                return Some(Err((code, message.to_owned())));
+    server(
+        json!({"tools": {}}),
+        None,
+        move |method, _params| match method {
+            "tools/list" => Some(Ok(json!({"tools": [
+                {"name": "read", "inputSchema": {"type": "object"}}
+            ]}))),
+            "tools/call" => {
+                if let Some((code, message)) = error {
+                    return Some(Err((code, message.to_owned())));
+                }
+                if calls.fetch_add(1, Ordering::SeqCst) < hang {
+                    // 进行中：不回答，等连接被断开。
+                    None
+                } else {
+                    Some(Ok(
+                        json!({"content": [{"type": "text", "text": "retried"}]}),
+                    ))
+                }
             }
-            if calls.fetch_add(1, Ordering::SeqCst) < hang {
-                // 进行中：不回答，等连接被断开。
-                None
-            } else {
-                Some(Ok(json!({"content": [{"type": "text", "text": "retried"}]})))
-            }
-        }
-        _ => None,
-    })
+            _ => None,
+        },
+    )
 }
 
 fn remote_manager(fake: Arc<FakeMcp>, scope: &TaskScope) -> McpManager {
@@ -556,7 +562,11 @@ async fn a_call_retrying_once_after_the_http_session_expires() {
     fake.drop_server("web", true);
     let output = call.await.unwrap().unwrap();
     assert_eq!(text(&output), "retried");
-    assert_eq!(tool_calls(&fake), 2, "the call must be retried exactly once");
+    assert_eq!(
+        tool_calls(&fake),
+        2,
+        "the call must be retried exactly once"
+    );
     assert_eq!(handshakes(&fake), 2, "the reconnect must handshake once");
 }
 
@@ -568,19 +578,25 @@ async fn a_call_retrying_once_when_the_server_reports_connection_closed() {
     let counted = seen.clone();
     let fake = Arc::new(FakeMcp::default().with(
         "web",
-        server(json!({"tools": {}}), None, move |method, _params| match method {
-            "tools/list" => Some(Ok(json!({"tools": [
-                {"name": "read", "inputSchema": {"type": "object"}}
-            ]}))),
-            "tools/call" => {
-                if counted.fetch_add(1, Ordering::SeqCst) == 0 {
-                    Some(Err((-32000, "Connection closed".to_owned())))
-                } else {
-                    Some(Ok(json!({"content": [{"type": "text", "text": "retried"}]})))
+        server(
+            json!({"tools": {}}),
+            None,
+            move |method, _params| match method {
+                "tools/list" => Some(Ok(json!({"tools": [
+                    {"name": "read", "inputSchema": {"type": "object"}}
+                ]}))),
+                "tools/call" => {
+                    if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                        Some(Err((-32000, "Connection closed".to_owned())))
+                    } else {
+                        Some(Ok(
+                            json!({"content": [{"type": "text", "text": "retried"}]}),
+                        ))
+                    }
                 }
-            }
-            _ => None,
-        }),
+                _ => None,
+            },
+        ),
     ));
     let scope = TaskScope::root("test", |_| {});
     let manager = remote_manager(fake.clone(), &scope);
@@ -589,17 +605,20 @@ async fn a_call_retrying_once_when_the_server_reports_connection_closed() {
     let (progress, _ignored) = mpsc::channel(4);
     let output = read.call(json!({}), context, progress).await.unwrap();
     assert_eq!(text(&output), "retried");
-    assert_eq!(tool_calls(&fake), 2, "the call must be retried exactly once");
+    assert_eq!(
+        tool_calls(&fake),
+        2,
+        "the call must be retried exactly once"
+    );
     assert_eq!(handshakes(&fake), 2, "the reconnect must handshake once");
 }
 
 /// 服务端其余 JSON-RPC 错误（包括 -32000 但消息不是连接关闭）不重试：服务器明说的错误重发没有意义。
 #[tokio::test]
 async fn a_server_json_rpc_error_is_not_retried() {
-    let fake = Arc::new(FakeMcp::default().with(
-        "web",
-        retrying_server(0, Some((-32000, "quota exceeded"))),
-    ));
+    let fake = Arc::new(
+        FakeMcp::default().with("web", retrying_server(0, Some((-32000, "quota exceeded")))),
+    );
     let scope = TaskScope::root("test", |_| {});
     let manager = remote_manager(fake.clone(), &scope);
     manager.wait_ready().await;
@@ -644,10 +663,17 @@ async fn concurrent_callers_share_the_reconnect_and_each_retry_once() {
     }
     assert_eq!(tool_calls(&fake), 2);
     fake.drop_server("web", true);
-    let outputs = [first.await.unwrap().unwrap(), second.await.unwrap().unwrap()];
+    let outputs = [
+        first.await.unwrap().unwrap(),
+        second.await.unwrap().unwrap(),
+    ];
     for output in &outputs {
         assert_eq!(text(output), "retried");
     }
     assert_eq!(tool_calls(&fake), 4, "each caller retries exactly once");
-    assert_eq!(handshakes(&fake), 2, "concurrent callers share one reconnect");
+    assert_eq!(
+        handshakes(&fake),
+        2,
+        "concurrent callers share one reconnect"
+    );
 }

@@ -167,10 +167,7 @@ impl Store {
         if let Err(error) = self.save_many(&entries).await {
             tracing::warn!(event = "nibi.login.logout_failed", error = %error, "clearing the account failed");
         }
-        entries
-            .into_iter()
-            .map(|(key, _)| key.to_owned())
-            .collect()
+        entries.into_iter().map(|(key, _)| key.to_owned()).collect()
     }
 
     /// 设备标识（Node `ensureDeviceId`）：已有且长度合法就复用，否则生成一个 UUID。
@@ -232,10 +229,7 @@ pub fn user_info_value(user: &UserProfile) -> Value {
 }
 
 /// `POST {api}/licenses/check` 的地址与头（Node `syncNibiLicense`）。
-pub fn license_request(
-    api_base_url: &str,
-    access_token: &str,
-) -> (String, Vec<(String, String)>) {
+pub fn license_request(api_base_url: &str, access_token: &str) -> (String, Vec<(String, String)>) {
     (
         format!("{}/licenses/check", api_base_url.trim_end_matches('/')),
         vec![
@@ -350,7 +344,9 @@ pub fn format_membership(membership: Option<&Value>, license_expires_at: Option<
                 .and_then(Value::as_str)
                 .or(license_expires_at);
             match expires {
-                Some(expires) => format!("Membership: {plan} (active until {})", format_date(expires)),
+                Some(expires) => {
+                    format!("Membership: {plan} (active until {})", format_date(expires))
+                }
                 None => format!("Membership: {plan}"),
             }
         }
@@ -398,8 +394,16 @@ pub fn account_user(user: &Value) -> Value {
     if let Some(id) = user.get("id") {
         out.insert("user_id".to_owned(), id.clone());
     }
-    for (from, to) in [("email", "email"), ("name", "name"), ("avatarUrl", "avatar")] {
-        if let Some(value) = user.get(from).and_then(Value::as_str).filter(|v| !v.is_empty()) {
+    for (from, to) in [
+        ("email", "email"),
+        ("name", "name"),
+        ("avatarUrl", "avatar"),
+    ] {
+        if let Some(value) = user
+            .get(from)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+        {
             out.insert(to.to_owned(), json!(value));
         }
     }

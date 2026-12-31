@@ -43,8 +43,8 @@ use std::path::Path;
 
 use nibi_kernel_base::secret::EnvSnapshot;
 
-use crate::args::Mode;
 use crate::Startup;
+use crate::args::Mode;
 
 /// 哨兵 socket 值：node_repl 宿主据此在本进程内自起 broker。
 /// 与 `packages/computer-use/broker-socket-path.js` 的 `IN_PROCESS_BROKER_SOCKET` 钉成相等。
@@ -144,7 +144,10 @@ fn explicit_node(env: &EnvSnapshot) -> Option<String> {
     reason = "入口 crate 是唯一读取进程事实的位置（README §4）"
 )]
 fn current_exe_dir() -> Option<std::path::PathBuf> {
-    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(Path::to_path_buf)
 }
 
 async fn node_at(dir: &Path) -> Option<String> {

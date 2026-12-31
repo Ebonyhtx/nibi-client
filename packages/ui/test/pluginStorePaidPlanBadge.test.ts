@@ -11,19 +11,18 @@ vi.mock("@/ControlHintTooltip.js", () => ({
     createElement("span", { "data-tooltip-title": title }, children),
 }));
 
-// 付费套餐提示：市场目录条目的 `listing.requiresPaidPlan` 决定商店卡片与详情页标题
-// 右侧是否出现渐变徽标。缺字段（无需套餐/老目录）时整个标记不渲染，
-// 见 docs/plugin-marketplace-ui-ux.md「降级矩阵」。
+// Route B de-commercialization: paid plan badges are never rendered in the
+// plugin store card or detail header regardless of `listing.requiresPaidPlan`.
 function makeItem(requiresPaidPlan: boolean | undefined): StorePluginItem {
   return {
-    id: "pro-plugin@nibi-official",
-    name: "pro-plugin",
-    marketplace: "nibi-official",
+    id: "custom-plugin@custom-marketplace",
+    name: "custom-plugin",
+    marketplace: "custom-marketplace",
     installed: false,
     restorable: false,
     orphaned: false,
     listing: {
-      displayName: "Pro Plugin",
+      displayName: "Custom Plugin",
       ...(requiresPaidPlan === undefined ? {} : { requiresPaidPlan }),
     },
   };
@@ -68,29 +67,15 @@ async function renderDetail(item: StorePluginItem): Promise<string> {
   );
 }
 
-describe("plugin store paid plan badge", () => {
-  it("marks a plugin that needs a paid plan on the store card title", async () => {
-    const html = await renderCard(makeItem(true));
-    expect(html).toContain('data-testid="plugin-store-paid-plan-badge"');
-    expect(html).toContain("Coding Plan");
-    expect(html).toContain('data-tooltip-title="This plugin works better with a Coding Plan"');
-  });
-
-  it("marks a plugin that needs a paid plan on the detail title", async () => {
-    const html = await renderDetail(makeItem(true));
-    expect(html).toContain('data-testid="plugin-store-paid-plan-badge"');
-    expect(html).toContain("Coding Plan");
-    expect(html).toContain('data-tooltip-title="This plugin works better with a Coding Plan"');
-  });
-
-  it("omits the badge when the plan is not required and when the field is absent", async () => {
-    for (const requiresPaidPlan of [false, undefined] as const) {
-      expect(await renderCard(makeItem(requiresPaidPlan))).not.toContain(
-        "plugin-store-paid-plan-badge",
-      );
-      expect(await renderDetail(makeItem(requiresPaidPlan))).not.toContain(
-        "plugin-store-paid-plan-badge",
-      );
+describe("plugin store paid plan badge (de-commercialized)", () => {
+  it("never renders a paid plan badge on store card or detail views", async () => {
+    for (const requiresPaidPlan of [true, false, undefined] as const) {
+      const cardHtml = await renderCard(makeItem(requiresPaidPlan));
+      const detailHtml = await renderDetail(makeItem(requiresPaidPlan));
+      expect(cardHtml).not.toContain("plugin-store-paid-plan-badge");
+      expect(cardHtml).not.toContain("Coding Plan");
+      expect(detailHtml).not.toContain("plugin-store-paid-plan-badge");
+      expect(detailHtml).not.toContain("Coding Plan");
     }
   });
 });

@@ -1,0 +1,51 @@
+[
+  {
+    "toolId": "python",
+    "displayName": "Python",
+    "license": "PSF-2.0 + MIT (python-build-standalone) + bundled pip licenses",
+    "sourceUrl": "https://github.com/astral-sh/python-build-standalone/releases/tag/20261026",
+    "obligations": "LICENSES/python/* (20 files) and wheel dist-info licenses shipped in archive"
+  },
+  {
+    "toolId": "qpdf",
+    "displayName": "qpdf",
+    "license": "Apache-2.0",
+    "sourceUrl": "https://github.com/qpdf/qpdf/releases/tag/v12.4.2",
+    "obligations": "LICENSES/qpdf/* shipped in archive"
+  },
+  {
+    "toolId": "pandoc",
+    "displayName": "Pandoc",
+    "license": "GPL-2.0+",
+    "sourceUrl": "https://github.com/jgm/pandoc/releases/tag/3.13",
+    "obligations": "LICENSES + SOURCES.json (source pointer and sha256) shipped in archive"
+  },
+  {
+    "toolId": "poppler",
+    "displayName": "Poppler",
+    "license": "GPL-2.0+",
+    "sourceUrl": "https://github.com/oschwartz10612/poppler-windows/releases/tag/v26.09.0-0",
+    "obligations": "LICENSES + SOURCES.json shipped in archive"
+  },
+  {
+    "toolId": "libreoffice",
+    "displayName": "LibreOffice",
+    "license": "MPL-2.0",
+    "sourceUrl": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/",
+    "obligations": "MSI license files shipped in archive; neutral trademark wording"
+  },
+  {
+    "toolId": "nibi-math-venv",
+    "displayName": "数学建模 Python 环境",
+    "license": "PSF-2.0 + pip package licenses (BSD/MIT/Apache)",
+    "sourceUrl": "https://www.python.org/downloads/release/python-31210/",
+    "obligations": "wheel dist-info licenses shipped in archive"
+  },
+  {
+    "toolId": "nibi-math-tex",
+    "displayName": "数学建模 TeX Live",
+    "license": "TeX Live mixed (mostly LPPL)",
+    "sourceUrl": "https://mirrors.tuna.tsinghua.edu.cn/CTAN/systems/texlive/tlnet",
+    "obligations": "per-package license declarations shipped in archive"
+  }
+]

@@ -11,7 +11,7 @@
 > 本文只描述已经过仓库内文件核对的事实。每条结论都给出可检查的仓库路径（必要时带行号）。
 > 无法从仓库核实的（线上市场内容、发布流水线、外部账号状态）统一标注 **未核实**，不做推断。
 >
-> 编写日期：2026-11-25。核对基线：本产品仓库（分支 `dev`）。
+> 编写日期：2026-11-25。核对基线：本产品仓库 Electron 主线（分支 `dev`；GPUI 迁移分支 `feat/gpui-desktop` 的覆盖情况见其自身文档）。
 > 2026-11-25 的插件实现已全部提交入库，本文引用的文件与测试在 HEAD 上可直接核对。
 >
 > **行号会漂移**：本文引用的行号是核对当时的值。多个插件文件在同一批改动里被并行编辑，
@@ -67,7 +67,7 @@
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 官方市场唯一 id（内置 + CDN 共用 `nibi-official`） | done | `contracts/src/plugins/index.ts:31`（`NIBI_OFFICIAL_PLUGIN_MARKETPLACE = "nibi-official"`）；`adapters/src/plugins/index.ts:573-586`（内置与缓存都写同一 id）；`official-marketplace.ts:44` / `:81` |
-| 官方目录源 URL | done | `official-marketplace.ts`（`NIBI_OFFICIAL_PLUGIN_MARKETPLACE` 常量拼装）；撤销名单 `plugin-revocations.ts:33`（`https://dl.nibistudio.cn/plugins/plugin-revocations.json`，与市场清单同目录） |
+| 官方目录源 URL | done | 开源版不内置默认远端目录 URL（免费内置能力离线可用，支持用户自定义 GitHub / HTTPS / 本地插件源）；撤销名单由对应自定义目录源或本地配置提供 |
 | 市场卡片零来源标签 | done | `PluginStorePage.tsx:893-937`：来源行 `settings.plugins.detail.source`（`:902-905`）位于 `PluginStoreAdvancedSection` 内（`PluginStoreDetailView.tsx:636-648`，「更多详情」折叠区）；卡片 `PluginStoreCard.tsx` 无来源标签 |
 | 来源只在详情页「高级信息」 | done | 同上；文案映射 `pluginStoreListing.ts:33-60`（`resolvePluginOriginLabelId`） |
 | 已安装列表来源标签收敛 | partial | `InstalledPluginManagement.tsx:159` / `:196` 仍渲染 `sourceLabel`（`pluginSourceLabel.ts` 只分「内置」/「从 X 安装」两类行为性标签）。属于计划 §10.8 允许的两类，但仍在列表行而非折叠区 |
@@ -193,12 +193,12 @@
 - ~~撤销列表的新鲜度~~ **已补（2026-11-25）**：启动后 fire-and-forget 刷新，24h TTL 节流
   （`maybeRefreshPluginRevocations`）；失败也写尝试时间，避免离线时每次启动重试；
   `NIBI_PLUGIN_REVOCATIONS_REFRESH=off` 可关闭，`force` 绕过 TTL。E2E 回放与测试进程跳过。
-- ~~撤销列表的生产者~~ **已补（2026-11-25，发布链侧）**：`NIBI-Site/tools/content-publish.py`
-  新增 `publish-revocations`：校验条目、单调 revision、原子写、签名；`verify` 增加撤销名单的
+- ~~撤销列表的生产者~~ **已补（2026-11-25，历史发布链侧）**：历史私有发布脚本新增
+  `publish-revocations`：校验条目、单调 revision、原子写、签名；`verify` 增加撤销名单的
   签名/revision 校验与**分发端点逐字节比对**（Windows `file://` 盘符解析 bug 一并修掉）。
   客户端 URL 与服务端落点对齐为 `/plugins/plugin-revocations.json`（与市场清单同目录）。
   仍差一步**运维动作**：把生成的文件部署到分发桶（需要发布权限，未执行）。
-  **应急操作手册见 `NIBI-Site/deploy/RUNBOOK.md` §19**（含生效时机、解除撤销与回滚禁忌）。
+  **历史应急操作手册由私有运维文档维护**（含生效时机、解除撤销与回滚禁忌；公开仓不记录私有仓路径）。
   已实测：服务器真实私钥签出的名单，用客户端内置公钥验签通过；发布/签名/幂等/非法输入/
   分发比对全部通过（演练在服务器 /tmp 进行，残留已清理，线上无改动）。
 - ~~审计「最近 10 条」未接 UI~~ **已补（2026-11-25）**：`plugins/audit` RPC + 服务层 5 处接线
@@ -397,7 +397,7 @@ commit `b9fe0aba`；第二轮 run `45568243858`），Linux 容器 `ci` 预设通
 
 1. **线上官方市场实际条目数**（是否只剩 `math-modeling` 等）：市场内容在服务端/CDN，不在本仓库。
 2. **签名私钥与 kid 轮换操作流程**：仓库内只有公钥表（`nibiContentSignature.ts:39`），私钥托管与轮换审批在仓库外。
-3. **撤销名单的真实线上内容**（`https://dl.nibistudio.cn/plugins/plugin-revocations.json`）：需要网络访问与运营权限。
+3. **撤销名单的真实线上内容**（公开插件目录仓库对应 `plugin-revocations.json`）：需要网络访问核验。
 4. **GitHub Actions run 45331930481 的原始日志**：本文只引用仓库内已记录的 run id 与结果摘要，
    未直接访问 GitHub 核实。
 5. ~~2026-11-25 各项实现是否已通过完整测试套件~~ **已核实（同日补跑；以本批最终结果为准）**：

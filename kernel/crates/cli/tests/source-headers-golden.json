@@ -10,10 +10,6 @@
       "release": "24.6.0",
       "headers": [
         [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
-        [
           "User-Agent",
           "NIBI/0.1.52"
         ],
@@ -66,10 +62,6 @@
       "arch": "arm64",
       "release": "24.6.0",
       "headers": [
-        [
-          "HTTP-Referer",
-          "https://api-test.nibistudio.cn"
-        ],
         [
           "User-Agent",
           "NIBI/0.1.52"
@@ -239,10 +231,6 @@
       "release": "24.6.0",
       "headers": [
         [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
-        [
           "User-Agent",
           "NIBI/3.4.5"
         ],
@@ -296,10 +284,6 @@
       "release": "24.6.0",
       "headers": [
         [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
-        [
           "User-Agent",
           "NIBI/unknown"
         ],
@@ -348,10 +332,6 @@
       "arch": "arm64",
       "release": "24.6.0",
       "headers": [
-        [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
         [
           "User-Agent",
           "NIBI/3.4.5-beta.1"
@@ -404,10 +384,6 @@
       "release": "24.6.0",
       "headers": [
         [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
-        [
           "User-Agent",
           "NIBI/unknown"
         ],
@@ -455,10 +431,6 @@
       "release": "24.6.0",
       "headers": [
         [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
-        [
           "User-Agent",
           "NIBI/unknown"
         ],
@@ -503,10 +475,6 @@
       "arch": "arm64",
       "release": "24.6.0",
       "headers": [
-        [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
         [
           "User-Agent",
           "NIBI/0.1.52"
@@ -559,10 +527,6 @@
       "release": "24.6.0",
       "headers": [
         [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
-        [
           "User-Agent",
           "NIBI/0.1.52"
         ],
@@ -613,10 +577,6 @@
       "arch": "x64",
       "release": "10.0.22631",
       "headers": [
-        [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
         [
           "User-Agent",
           "NIBI/0.1.52"
@@ -669,10 +629,6 @@
       "release": "6.8.0-45-generic",
       "headers": [
         [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
-        [
           "User-Agent",
           "NIBI/0.1.52"
         ],
@@ -724,10 +680,6 @@
       "release": " ",
       "headers": [
         [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
-        [
           "User-Agent",
           "NIBI/0.1.52"
         ],
@@ -774,10 +726,6 @@
       "arch": "x64",
       "release": "14.1-RELEASE",
       "headers": [
-        [
-          "HTTP-Referer",
-          "https://api.nibistudio.cn"
-        ],
         [
           "User-Agent",
           "NIBI/0.1.52"

@@ -19,7 +19,7 @@ Electron bundle 的 `Info.plist` 没有 `CFBundleURLTypes`，系统登记后得�
 
 仅在 macOS Dev 启动脚本中准备一个本地 `NIBI Dev.app` bundle：
 
-1. 以当前 checkout 的 Electron runtime 为源，在 `.codex-runtime/desktop-dev/` 下准备副本。
+1. 以当前 checkout 的 Electron runtime 为源，在 `.nibi-runtime/desktop-dev/` 下准备副本。
 2. 只修改副本的 `Info.plist`，写入：
    - `CFBundleIdentifier=dev.nibi.app.development`；
    - `CFBundleName/CFBundleDisplayName=NIBI Dev`；
@@ -50,7 +50,7 @@ pnpm dev:desktop:test
   endpoint 语义不改变。
 - 该修复保证“Dev 已启动后点击线上页面”的场景。Dev 未启动时的 macOS 冷启动仍需要
   独立的 packaged launcher，不在本次最小修复范围内。
-- 不删除或覆盖 `node_modules/electron`；生成的 `.codex-runtime/` 仅为可重建的本地产物。
+- 不删除或覆盖 `node_modules/electron`；生成的 `.nibi-runtime/` 仅为可重建的本地产物。
 
 ## 验收标准
 
@@ -59,5 +59,5 @@ pnpm dev:desktop:test
    `com.github.electron`。
 3. 线上 Share 页面仍显示原 CTA 和原 `nibi://share/import` href。
 4. Dev 已运行时点击 CTA，不出现 Electron 默认页，现有 Dev 窗口收到 `ShareImport`。
-5. Dev endpoint 为 `https://api-test.nibistudio.cn`（上游原值 `https://zcode.z.ai` 仅作历史参考），导入请求与页面环境一致。
+5. Dev endpoint 由 `NIBI_BASE_URL` / `NIBI_SHARE_API_ORIGIN` 指定（开源版默认不绑定已退役中心化域名），导入请求与页面环境一致。
 6. 原有 deep-link parser/route 单测继续通过。

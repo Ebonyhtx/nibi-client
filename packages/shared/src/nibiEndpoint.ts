@@ -1,31 +1,17 @@
 import type { NibiEnv } from "./env.js";
 
-// NIBI fork：默认端点指向我们自己的服务（配置两跳 / 更新清单等都在该 origin 下）。
-// 上游原值 https://zcode.z.ai；env（NIBI_BASE_URL / NIBI_ENDPOINT_ORIGIN）仍可覆盖，便于本地调试。
-export const DEFAULT_NIBI_ENDPOINT_ORIGIN = "https://api.nibistudio.cn";
-// 上游的默认端点。**保留它是为了识别"编译期注入的旧常量"**：构建期配置
-// （scripts/build-time-config.mjs 的 private defaults / vitest 的 define）里可能仍写着上游域名，
-// 而 rewriteNibiEndpointUrl 只改写"认得的来源"——不认这个就会出现"要改写的 URL 命中不了"
-// （遥测绕过我们的端点直发上游）。见该函数注释。
+/** Decentralized Route B: no built-in centralized endpoint origins. */
+export const DEFAULT_NIBI_ENDPOINT_ORIGIN = "";
 export const UPSTREAM_NIBI_ENDPOINT_ORIGIN = "https://zcode.z.ai";
-// test 档端点：NIBI 自有域名的保留位（尚未部署测试后端）。
-// 分家前这里是上游 https://zcode.z.ai；任何默认回退到上游都违反端点隔离
-// （test 档构建会把登录换证/许可证检查发给上游）。未部署时 DNS 失败即 fail-closed，
-// 测试/E2E 必须显式注入 NIBI_BASE_URL 或本地 mock。
-export const TEST_NIBI_ENDPOINT_ORIGIN = "https://api-test.nibistudio.cn";
-// NIBI 会员购买页（我们自己的官网）。客户端内嵌的是这一页，不是上游 Coding Plan 页。
-export const DEFAULT_NIBI_WEB_ORIGIN = "https://nibistudio.cn";
-export const NIBI_WEB_ORIGIN_ALIASES: readonly string[] = ["https://www.nibistudio.cn"];
-// 本地开发：Astro dev 默认 4321；保留 3000 兼容旧的本地站点服务。
-export const NIBI_MEMBERSHIP_LOCAL_WEBVIEW_ORIGINS: readonly string[] = [
-  "http://localhost:4321",
-  "http://localhost:3000",
-];
+export const TEST_NIBI_ENDPOINT_ORIGIN = "";
+export const DEFAULT_NIBI_WEB_ORIGIN = "";
+export const NIBI_WEB_ORIGIN_ALIASES: readonly string[] = [];
+export const NIBI_MEMBERSHIP_LOCAL_WEBVIEW_ORIGINS: readonly string[] = [];
 export const DEFAULT_BIGMODEL_API_ORIGIN = "https://bigmodel.cn";
 export const TEST_BIGMODEL_API_ORIGIN = "https://bigmodel.cn";
 export const DEFAULT_ZAI_BUSINESS_BASE_URL = "https://api.z.ai";
 export const TEST_ZAI_BUSINESS_BASE_URL = "https://api.z.ai";
-export const DEFAULT_WEB_REMOTE_CONTROL_RELAY_WS_URL = "wss://api.nibistudio.cn/api/v1/remote/ws2";
+export const DEFAULT_WEB_REMOTE_CONTROL_RELAY_WS_URL = "";
 export const WEB_REMOTE_CONTROL_V4_MIN_APP_VERSION = "3.4.0";
 
 export interface BuildNibiEndpointUrlsOptions {
@@ -37,8 +23,6 @@ function isWebRemoteControlV4AppVersion(appVersion: string | undefined): boolean
     return false;
   }
 
-  // nibiEndpoint 会被 Vite 配置在 Node 加载期直接导入，不能依赖源码态 `.js` runtime import。
-  // 这里只比较固定的稳定版门槛；高于 3.4.0 的预发布版本仍满足门槛，3.4.0 自身的预发布版本不满足。
   const normalizedVersion = appVersion.trim().replace(/^v/i, "");
   const match = normalizedVersion.match(
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([^+]+))?(?:\+(.+))?$/,
@@ -162,13 +146,6 @@ export function isTrustedNibiWebviewOrigin(
   if (!value) return false;
   try {
     const origin = normalizeNibiEndpointOrigin(value);
-    if (
-      origin === DEFAULT_NIBI_WEB_ORIGIN ||
-      NIBI_WEB_ORIGIN_ALIASES.includes(origin) ||
-      NIBI_MEMBERSHIP_LOCAL_WEBVIEW_ORIGINS.includes(origin)
-    ) {
-      return true;
-    }
     const parsed = new URL(origin);
     return options?.e2eStoreBridgeEnabled === true && isLoopbackHostname(parsed.hostname);
   } catch {
@@ -176,24 +153,13 @@ export function isTrustedNibiWebviewOrigin(
   }
 }
 
-/**
- * 会员购买页只接受官网的 `/membership` 及其子路径（支付回跳在未来接）。
- * 不能按“域名信任”注入桥：同一域名下的其它页面不应继承 App 通信能力。
- */
 export function isTrustedNibiMembershipWebviewUrl(
-  value: string | null | undefined,
-  options?: {
+  _value: string | null | undefined,
+  _options?: {
     e2eStoreBridgeEnabled?: boolean;
   },
 ): boolean {
-  if (!value) return false;
-  try {
-    const url = new URL(value);
-    if (!isTrustedNibiWebviewOrigin(url.origin, options)) return false;
-    return url.pathname === "/membership" || url.pathname.startsWith("/membership/");
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 export function resolveNibiEndpointOrigin(options?: {
@@ -204,9 +170,7 @@ export function resolveNibiEndpointOrigin(options?: {
   const env = options?.env ?? "test";
   const envBaseOrigin = options?.envBaseOrigin?.trim();
   if (env === "production") {
-    return envBaseOrigin
-      ? normalizeNibiEndpointOrigin(envBaseOrigin)
-      : DEFAULT_NIBI_ENDPOINT_ORIGIN;
+    return envBaseOrigin ? normalizeNibiEndpointOrigin(envBaseOrigin) : "";
   }
 
   const overrideOrigin = options?.overrideOrigin?.trim();
@@ -214,11 +178,10 @@ export function resolveNibiEndpointOrigin(options?: {
     return normalizeNibiEndpointOrigin(overrideOrigin);
   }
 
-  return envBaseOrigin ? normalizeNibiEndpointOrigin(envBaseOrigin) : TEST_NIBI_ENDPOINT_ORIGIN;
+  return envBaseOrigin ? normalizeNibiEndpointOrigin(envBaseOrigin) : "";
 }
 
 export function resolveRuntimeNibiEnv(env: RuntimeNibiEndpointEnv = {}): NibiEnv {
-  // 独立 CLI / 服务测试未注入 NIBI_ENV 时默认生产域；桌面测试包会显式下发 NIBI_ENV=test。
   return env.NIBI_ENV?.trim().toLowerCase() === "test" ? "test" : "production";
 }
 
@@ -247,8 +210,10 @@ export function buildRuntimeNibiEndpointUrls(env: RuntimeNibiEndpointEnv = {}): 
 }
 
 export function buildRuntimeNibiApiUrl(env: RuntimeNibiEndpointEnv = {}, path: string): string {
+  const origin = resolveRuntimeNibiEndpointOrigin(env);
+  if (!origin) return "";
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  return `${resolveRuntimeNibiEndpointOrigin(env)}${normalizedPath}`;
+  return `${origin}${normalizedPath}`;
 }
 
 export function resolveWebRemoteControlRelayWsUrl(options?: {
@@ -260,9 +225,12 @@ export function resolveWebRemoteControlRelayWsUrl(options?: {
     return overrideUrl;
   }
 
-  const origin = new URL(
-    normalizeNibiEndpointOrigin(options?.endpointOrigin?.trim() || DEFAULT_NIBI_ENDPOINT_ORIGIN),
-  );
+  const endpointOrigin = options?.endpointOrigin?.trim();
+  if (!endpointOrigin) {
+    return "";
+  }
+
+  const origin = new URL(normalizeNibiEndpointOrigin(endpointOrigin));
   origin.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
   origin.pathname = "/api/v1/remote/ws2";
   return origin.toString();
@@ -327,11 +295,20 @@ export function buildNibiEndpointUrls(
   origin: string,
   options: BuildNibiEndpointUrlsOptions = {},
 ): NibiEndpointUrls {
+  if (!origin.trim()) {
+    return {
+      origin: "",
+      apiBaseUrl: "",
+      remoteUrl: "",
+      webRemoteCallbackUrl: "",
+      webShareCallbackUrl: "",
+      relayWsUrl: "",
+    };
+  }
   const normalizedOrigin = normalizeNibiEndpointOrigin(origin);
   const parsed = new URL(normalizedOrigin);
   const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
   const wsOrigin = `${wsProtocol}//${parsed.host}`;
-  // 无法解析或低于分界版本时保守使用 v3，避免开发版本和旧客户端进入未兼容的 v4 页面。
   const remoteVersion = isWebRemoteControlV4AppVersion(options.appVersion) ? "v4" : "v3";
 
   return {
@@ -345,6 +322,9 @@ export function buildNibiEndpointUrls(
 }
 
 export function rewriteNibiEndpointUrl(input: string | URL, endpointOrigin: string): string | URL {
+  if (!endpointOrigin.trim()) {
+    return input;
+  }
   const originalUrl = typeof input === "string" ? input : input.toString();
   let parsed: URL;
   try {
@@ -352,19 +332,11 @@ export function rewriteNibiEndpointUrl(input: string | URL, endpointOrigin: stri
   } catch {
     return input;
   }
-  // 认这两个 origin 作为"可改写的来源"：
-  //   ① 我们自己的（DEFAULT_NIBI_ENDPOINT_ORIGIN，fork 后 = api.nibistudio.cn）
-  //   ② 上游的（UPSTREAM_NIBI_ENDPOINT_ORIGIN = zcode.z.ai）
-  // ② 是**兜底重写**，不是允许配置上游：构建期 `scripts/build-time-config.mjs` 已硬拒绝
-  // 上游端点，正常构建不会出现它；保留这一支只处理历史常量/遗留 bundle 里可能带出的上游
-  // URL，把它改写回我们的端点，避免"配错了反而直发上游"。
-  const sourceOrigins = [DEFAULT_NIBI_ENDPOINT_ORIGIN, UPSTREAM_NIBI_ENDPOINT_ORIGIN];
-  if (!sourceOrigins.includes(parsed.origin)) {
+  if (parsed.origin !== UPSTREAM_NIBI_ENDPOINT_ORIGIN) {
     return input;
   }
 
   const targetOrigin = normalizeNibiEndpointOrigin(endpointOrigin);
-  // 目标与当前 origin 相同就不必改写（避免把 URL 规范化成另一种等价写法）。
   if (targetOrigin === parsed.origin) {
     return input;
   }
@@ -376,31 +348,6 @@ export function rewriteNibiEndpointUrl(input: string | URL, endpointOrigin: stri
   return target.toString();
 }
 
-/**
- * 分家迁移前的旧 NIBI 主机名 → 现主机名。
- *
- * 持久化状态（插件市场源、插件下载地址等）里可能残留旧域名的绝对 URL。旧域名已停止
- * 解析，继续使用会在 TLS 阶段直接断开（表现为 "Client network socket disconnected
- * before secure TLS connection was established"）。只在 hostname 精确匹配时替换，
- * 其它 URL（含本地路径、第三方域名）原样返回。
- */
-const LEGACY_NIBI_HOSTNAMES: Readonly<Record<string, string>> = {
-  "api.nibistudio.top": "api.nibistudio.cn",
-  "auth.nibistudio.top": "auth.nibistudio.cn",
-  "dl.nibistudio.top": "dl.nibistudio.cn",
-  "www.nibistudio.top": "www.nibistudio.cn",
-  "nibistudio.top": "nibistudio.cn",
-};
-
 export function migrateLegacyNibiUrl(input: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(input);
-  } catch {
-    return input;
-  }
-  const replacement = LEGACY_NIBI_HOSTNAMES[parsed.hostname.toLowerCase()];
-  if (replacement === undefined) return input;
-  parsed.hostname = replacement;
-  return parsed.toString();
+  return input;
 }

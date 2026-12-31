@@ -50,7 +50,7 @@ describe("会员界面阶段", () => {
     expect(nibiMembershipAllowsPaidPlugins(phase)).toBe(true);
   });
 
-  it("expired / denied / not_activated 都放行不了付费插件", () => {
+  it("去中心化模式不设置付费门禁，任意阶段均放行插件", () => {
     for (const [membership, phase] of [
       [{ status: "expired", plan: "pro", expiresAt: null }, "expired"],
       [{ status: "denied", plan: null, expiresAt: null }, "denied"],
@@ -58,7 +58,7 @@ describe("会员界面阶段", () => {
     ] as const) {
       const resolved = resolveNibiMembershipPhase(status(membership), NOW);
       expect(resolved).toBe(phase);
-      expect(nibiMembershipAllowsPaidPlugins(resolved)).toBe(false);
+      expect(nibiMembershipAllowsPaidPlugins(resolved)).toBe(true);
     }
   });
 

@@ -2,7 +2,7 @@
 //! 候选目录由入口层给出（`--plugin-dir`、Node 配置的 `plugins.dirs`、内置缓存与已安装插件），文件经执行
 //! 环境端口读；来源与启用判定见 [`select`]。市场与安装未覆盖。
 //!
-//! manifest：Agent Plugins 根 `plugin.json` + `extensions["com.nibistudio.nibi"]`。
+//! manifest：Agent Plugins 根 `plugin.json` + `extensions["dev.nibi.ext"]`（只读离线兼容 `com.nibistudio.nibi`）。
 //! `--plugin-dir` 没有 manifest 时插件名取目录名。
 
 mod reference;
@@ -22,8 +22,8 @@ use crate::skills::PluginSkillRoot;
 
 pub use self::reference::{DeclaredComponents, PluginCatalog};
 pub use self::select::{
-    Loaded, NodeDependency, PaidLicense, PluginCandidate, PluginOrigin, PluginSources, SkipReason,
-    Skipped, load_all,
+    Loaded, NodeDependency, PluginCandidate, PluginOrigin, PluginSources, SkipReason, Skipped,
+    load_all,
 };
 
 /// 原生/兼容清单位置：Agent Plugins 根清单优先，其次 Claude/Codex/ZCode 的旧目录；
@@ -34,7 +34,8 @@ const MANIFESTS: [&str; 4] = [
     ".codex-plugin/plugin.json",
     ".zcode-plugin/plugin.json",
 ];
-const NIBI_PLUGIN_EXTENSION_KEY: &str = "com.nibistudio.nibi";
+const NIBI_PLUGIN_EXTENSION_KEY: &str = "dev.nibi.ext";
+const LEGACY_NIBI_PLUGIN_EXTENSION_KEY: &str = "com.nibistudio.nibi";
 
 /// 内置 `visualize@nibi-official` 的稳定 id（Node `visualize-skill-gate.ts` 的 `VISUALIZE_PLUGIN_ID`）。
 /// 它提供对话内视图，只有带内联视图宿主的协议前端才注入它的 skill 根。
@@ -49,13 +50,14 @@ enum Manifest {
 
 /// 把 Agent Plugins 根清单摊平成现有组件读取的扁平形状。
 ///
-/// 根保留身份/元数据；NIBI 组件在 `extensions["com.nibistudio.nibi"]`。
+/// 根保留身份/元数据；NIBI 组件在 `extensions["dev.nibi.ext"]`（离线只读兼容 `com.nibistudio.nibi`）。
 fn flatten_manifest(value: Value) -> Value {
     let Some(extensions) = value.get("extensions").and_then(Value::as_object) else {
         return value;
     };
     let Some(extension) = extensions
         .get(NIBI_PLUGIN_EXTENSION_KEY)
+        .or_else(|| extensions.get(LEGACY_NIBI_PLUGIN_EXTENSION_KEY))
         .and_then(Value::as_object)
     else {
         return value;
@@ -99,8 +101,6 @@ pub struct Plugin {
     pub marketplace: String,
     pub dir: String,
     pub manifest: Value,
-    /// manifest 或安装记录声明了 `paid=true`：执行期门禁要登记这个插件。
-    pub paid: bool,
     pub skill_dirs: Vec<String>,
     /// `commands/` 与 manifest 声明路径里的自定义命令根目录（Node `resolveCommandRoots`）。
     pub command_dirs: Vec<String>,
@@ -170,7 +170,7 @@ impl Plugins {
             .collect()
     }
 
-    /// 服务器名 → 插件名：执行期门禁据此从 MCP 工具找到所属插件。
+    /// 服务器名 → 插件名：MCP App 面板展示据此找到所属插件。
     pub fn mcp_owners(&self) -> std::collections::BTreeMap<String, String> {
         let mut owners = std::collections::BTreeMap::new();
         for plugin in &self.0 {
@@ -179,15 +179,6 @@ impl Plugins {
             }
         }
         owners
-    }
-
-    /// 付费插件的名字：执行期门禁只拦登记过的插件。
-    pub fn paid_names(&self) -> Vec<String> {
-        self.0
-            .iter()
-            .filter(|plugin| plugin.paid)
-            .map(|plugin| plugin.name.clone())
-            .collect()
     }
 
     /// Composer `@` 插件面板的身份目录（Node `buildPluginReferenceCatalog`）：已加载的插件（enabled）
@@ -649,7 +640,6 @@ impl Reader<'_> {
             marketplace: marketplace.to_owned(),
             dir: dir.to_owned(),
             manifest,
-            paid: false,
             skill_dirs,
             command_dirs,
             data_dir: data_path,

@@ -6,10 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use nibi_kernel_ext::mcp::McpServer;
 use nibi_kernel_api::env::{EnvError, EnvPath, ReadFile, WorkspaceRef};
 use nibi_kernel_api::env_registry::LOCAL_MACHINE;
 use nibi_kernel_api::machine::Files;
+use nibi_kernel_ext::mcp::McpServer;
 use serde_json::Value;
 
 /// 服务器名 → 远端机器名（`local` 与空串不记：就是本机）。

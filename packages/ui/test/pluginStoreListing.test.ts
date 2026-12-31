@@ -78,12 +78,7 @@ describe("pluginStoreListing", () => {
     };
   }
 
-  it("routes publisherClass platform to public, community to community, and other sources to personal", () => {
-    expect(resolvePluginStoreSegment(makeStoreItem("nibi-plugin-catalog", "platform"))).toBe("public");
-    expect(resolvePluginStoreSegment(makeStoreItem("nibi-plugin-catalog", "nibi"))).toBe("public");
-    expect(resolvePluginStoreSegment(makeStoreItem("nibi-plugin-catalog", "community"))).toBe(
-      "community",
-    );
+  it("routes official built-ins to public and custom sources to personal", () => {
     expect(resolvePluginStoreSegment(makeStoreItem("custom-market"))).toBe("personal");
     expect(resolvePluginStoreSegment(makeStoreItem("nibi-official", "platform"))).toBe("public");
   });
@@ -527,24 +522,23 @@ describe("pluginStoreListing", () => {
   it("orders personal marketplace groups by lastUpdated descending, sinking unknown to the end", () => {
     const groups = [
       { marketplace: "claude-plugins-official", title: "Claude Code Plugins", items: [] },
-      { marketplace: "nibi-plugins-test", title: "nibi-plugins-test", items: [] },
+      { marketplace: "alpha-custom-market", title: "alpha-custom-market", items: [] },
       { marketplace: "never-refreshed", title: "never-refreshed", items: [] },
-      { marketplace: "paid-demo-market", title: "paid-demo-market", items: [] },
+      { marketplace: "beta-demo-market", title: "beta-demo-market", items: [] },
     ];
     const sorted = sortPersonalMarketplaceGroups(
       groups,
       [
         makeMarketplace({ id: "claude-plugins-official", lastUpdated: "2026-01-01T00:00:00Z" }),
-        makeMarketplace({ id: "nibi-plugins-test", lastUpdated: "2026-08-20T12:00:00Z" }),
-        makeMarketplace({ id: "paid-demo-market", lastUpdated: "2026-08-20T12:00:00Z" }),
+        makeMarketplace({ id: "alpha-custom-market", lastUpdated: "2026-08-20T12:00:00Z" }),
+        makeMarketplace({ id: "beta-demo-market", lastUpdated: "2026-08-20T12:00:00Z" }),
         // never-refreshed 无记录：没有 lastUpdated，按缺失沉底。
       ],
       "en-US",
     );
     expect(sorted.map((group) => group.marketplace)).toEqual([
-      // 最近刷新的在前；同刻（nibi-plugins-test / paid-demo-market）按显示名字母序，Nibi 在前。
-      "nibi-plugins-test",
-      "paid-demo-market",
+      "alpha-custom-market",
+      "beta-demo-market",
       "claude-plugins-official",
       "never-refreshed",
     ]);

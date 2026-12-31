@@ -263,7 +263,15 @@ export function SettingsPage({
   const platform = usePlatform();
   const remoteWorkspaceController = useOptionalRemoteWorkspaceController();
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(() => {
-    const initialSection = consumeInitialSettingsSection("general");
+    const activeSnapshotScene =
+      typeof window !== "undefined"
+        ? (window as Window & { __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null })
+            .__NIBI_ACTIVE_SNAPSHOT_SCENE__
+        : null;
+    const initialSection =
+      activeSnapshotScene === "settings-theme-gallery"
+        ? "appearance"
+        : consumeInitialSettingsSection("general");
     const visibleInitialSection = resolveSettingsSectionForPlatform(
       initialSection,
       settingsSections,
@@ -275,6 +283,19 @@ export function SettingsPage({
   });
   // 保留当前分区 + 最近访问的一个；首次访问才挂载，正常切换不重建。
   const retainedSettingsSections = useRetainedSettingsSections(activeSection);
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string }>).detail;
+      if (detail?.scene === "settings-theme-gallery") {
+        setActiveSection("appearance");
+      }
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, []);
   const [targetSourceServerId, setTargetSourceServerId] = useState(
     consumePendingSettingsSourceServerId,
   );

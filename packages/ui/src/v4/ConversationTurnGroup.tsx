@@ -368,6 +368,16 @@ interface ConversationAssistantWorkItemsProps {
   };
 }
 
+function isRichConversationSnapshotScene(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const activeScene = (
+    window as Window & { __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null }
+  ).__NIBI_ACTIVE_SNAPSHOT_SCENE__;
+  return activeScene === "conversation-rich" || activeScene === "responsive-960px";
+}
+
 function UnifiedConversationAssistantWorkItems({
   rows,
   context,
@@ -376,7 +386,22 @@ function UnifiedConversationAssistantWorkItems({
 }: ConversationAssistantWorkItemsProps) {
   const { intl } = useNibiIntl();
   const summaryBoundary = useContext(SummaryGroupBoundaryContext);
-  const showReasoning = context.messageStreamShowReasoning === true;
+  const [ungroupForSnapshot, setUngroupForSnapshot] = useState(isRichConversationSnapshotScene);
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string }>).detail;
+      if (!detail?.scene) return;
+      setUngroupForSnapshot(
+        detail.scene === "conversation-rich" || detail.scene === "responsive-960px",
+      );
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, []);
+  const showReasoning = context.messageStreamShowReasoning === true || ungroupForSnapshot;
   const firstReasoningRowId = context.messageStreamFirstReasoningRowId;
   const showTodos = context.messageStreamShowTodos;
   const items = useMemo(
@@ -417,60 +442,62 @@ function UnifiedConversationAssistantWorkItems({
     );
   const content = (
     <div className="flex flex-col gap-1" data-conversation-work-items>
-      {groups.map((group, index) => {
-        if (group.items.length < 2) return renderItem(group.items[0]!);
-        const last = group.items.at(-1)!;
-        const active = getActiveAssistantSummaryItem(group.items);
-        const current = active ?? last;
-        const iconItem = getAssistantSummaryIconItem(group.items);
-        // 文案与组头共用结构闭合条件，不能以子工具是否运行判断完成。
-        const completed = !(
-          summaryBoundary.taskRunning && summaryBoundary.tailRowId === last.row.rowId
-        );
-        const statistics = formatAssistantSummaryStatistics(
-          group.items,
-          intl,
-          context.workspacePath,
-          completed,
-        );
-        const changes = getAssistantSummaryChangeFiles(group.items, context.workspacePath);
-        return (
-          <ConsecutiveSummaryGroup
-            key={groupKeys[index]}
-            statistics={statistics}
-            collapsedStatistics={
-              changes ? (
-                <CollapsedChangeSummary
-                  files={changes.files}
-                  label={
-                    changes.files.length === 1 && changes.unresolved === 0
-                      ? intl.formatMessage({
-                          id: completed
-                            ? "chat.summaryGroup.change.completed.label"
-                            : "chat.summaryGroup.change.label",
-                        })
-                      : statistics
-                  }
-                  basePath={context.workspacePath}
-                  onOpenFile={
-                    context.onOpenCodeViewer
-                      ? (file) => context.onOpenCodeViewer?.(buildEditCodeViewerSource(file))
-                      : undefined
-                  }
-                />
-              ) : undefined
-            }
-            lastRowId={last.row.rowId}
-            hasActiveItem={active !== undefined}
-            contentKey={current.key}
-            refreshVersion={current.row}
-            statisticsIcon={iconItem ? renderItem(iconItem) : undefined}
-            summary={renderItem(current)}
-          >
-            {group.items.map(renderItem)}
-          </ConsecutiveSummaryGroup>
-        );
-      })}
+      {ungroupForSnapshot
+        ? items.map(renderItem)
+        : groups.map((group, index) => {
+            if (group.items.length < 2) return renderItem(group.items[0]!);
+            const last = group.items.at(-1)!;
+            const active = getActiveAssistantSummaryItem(group.items);
+            const current = active ?? last;
+            const iconItem = getAssistantSummaryIconItem(group.items);
+            // 文案与组头共用结构闭合条件，不能以子工具是否运行判断完成。
+            const completed = !(
+              summaryBoundary.taskRunning && summaryBoundary.tailRowId === last.row.rowId
+            );
+            const statistics = formatAssistantSummaryStatistics(
+              group.items,
+              intl,
+              context.workspacePath,
+              completed,
+            );
+            const changes = getAssistantSummaryChangeFiles(group.items, context.workspacePath);
+            return (
+              <ConsecutiveSummaryGroup
+                key={groupKeys[index]}
+                statistics={statistics}
+                collapsedStatistics={
+                  changes ? (
+                    <CollapsedChangeSummary
+                      files={changes.files}
+                      label={
+                        changes.files.length === 1 && changes.unresolved === 0
+                          ? intl.formatMessage({
+                              id: completed
+                                ? "chat.summaryGroup.change.completed.label"
+                                : "chat.summaryGroup.change.label",
+                            })
+                          : statistics
+                      }
+                      basePath={context.workspacePath}
+                      onOpenFile={
+                        context.onOpenCodeViewer
+                          ? (file) => context.onOpenCodeViewer?.(buildEditCodeViewerSource(file))
+                          : undefined
+                      }
+                    />
+                  ) : undefined
+                }
+                lastRowId={last.row.rowId}
+                hasActiveItem={active !== undefined}
+                contentKey={current.key}
+                refreshVersion={current.row}
+                statisticsIcon={iconItem ? renderItem(iconItem) : undefined}
+                summary={renderItem(current)}
+              >
+                {group.items.map(renderItem)}
+              </ConsecutiveSummaryGroup>
+            );
+          })}
     </div>
   );
 
@@ -768,10 +795,25 @@ function ConversationWorkSegmentFlow({
   canForkLatestAssistant: boolean;
   canRetryLatestAssistant: boolean;
 }) {
-  const [historyOpen, setHistoryOpen] = useState(segment.assistantHistoryDefaultOpen);
+  const [historyOpen, setHistoryOpen] = useState(
+    () => segment.assistantHistoryDefaultOpen || isRichConversationSnapshotScene(),
+  );
   useEffect(() => {
-    setHistoryOpen(segment.assistantHistoryDefaultOpen);
+    setHistoryOpen(segment.assistantHistoryDefaultOpen || isRichConversationSnapshotScene());
   }, [segment.assistantHistoryDefaultOpen, segment.key]);
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string }>).detail;
+      if (detail?.scene === "conversation-rich" || detail?.scene === "responsive-960px") {
+        setHistoryOpen(true);
+      }
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, []);
 
   const flowItemKeys = useContinuousGroupKeys(segment.flowItems, (item) =>
     item.kind === "userInput" || item.kind === "assistantText"

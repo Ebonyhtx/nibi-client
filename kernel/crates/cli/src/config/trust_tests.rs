@@ -1,6 +1,6 @@
 //! 项目 hooks 的信任（config.md §4、§5）：digest 与 Node 对拍、准入与 `-p` 的提示。
-use nibi_kernel_hooks::config::HookCommand;
 use nibi_kernel_api::hooks::HookEventName;
+use nibi_kernel_hooks::config::HookCommand;
 use nibi_kernel_platform::{ConfigFile, TrustRecord};
 use serde_json::json;
 
@@ -163,4 +163,3 @@ async fn the_user_storage_dir_moves_the_trust_store() {
     assert!(hooks.bundle.is_none());
     assert!(hooks.pending().is_none());
 }
-

@@ -1,0 +1,21 @@
+# Maintainer: NIBI Contributors <nibi@users.noreply.github.com>
+# Reference Arch Linux PKGBUILD for NIBI Desktop (Pure-Rust WebView native client).
+pkgname={{PACKAGE_NAME}}
+pkgver={{PACMAN_VERSION}}
+pkgrel=1
+pkgdesc="NIBI Desktop (Pure-Rust WebView native client)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Ebonyhtx/nibi-client"
+license=('Apache-2.0')
+depends=('gtk3' 'webkit2gtk-4.1' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'fontconfig' 'xdg-utils')
+options=('!strip')
+
+package() {
+  install -dm755 "$pkgdir/opt/$pkgname"
+  cp -a "$srcdir/stage/." "$pkgdir/opt/$pkgname/"
+  printf "pacman\n" > "$pkgdir/opt/$pkgname/resources/package-type"
+  install -dm755 "$pkgdir/usr/bin"
+  ln -s "/opt/$pkgname/nibi-desktop-gpui" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "$srcdir/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+  install -Dm644 "$srcdir/$pkgname.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/$pkgname.png"
+}

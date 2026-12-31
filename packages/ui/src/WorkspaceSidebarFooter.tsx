@@ -30,7 +30,6 @@ import {
   ArrowLeft,
   Copy,
   PencilRuler,
-  Gem,
   Globe,
   Loader2,
   LogInIcon,
@@ -41,9 +40,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { NibiMembershipDialog } from "@/settings/NibiMembershipDialog.js";
-import { nibiMembershipEntryLabelKey } from "@/settings/nibiMembershipState.js";
-import { useNibiMembership } from "@/settings/useNibiMembership.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { useShortcutCommandLabel } from "@/shortcuts/useShortcutBindings.js";
@@ -180,11 +176,6 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
       : intl.formatMessage({ id: "settings.title" });
   const usageButtonClick = onUsageClick ?? onSettingsButtonClick;
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [membershipOpen, setMembershipOpen] = useState(false);
-  const membership = useNibiMembership();
-  const membershipEntryLabel = intl.formatMessage({
-    id: nibiMembershipEntryLabelKey(membership.phase),
-  });
   const [desktopZoomLevel, setDesktopZoomLevel] = useState(0);
   const runDesktopZoomCommand = useCallback(
     (command: (typeof DesktopCommandIds)["ZoomIn" | "ZoomOut" | "ResetZoom"]) => {
@@ -448,26 +439,6 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
             <DropdownMenuSeparator />
             {/* Bugfix: 升级入口状态不再以菜单开关为生命周期边界。 */}
             <WorkspaceSidebarFooterUsageSummaryContent onUsageClick={usageButtonClick} />
-            {/* 与上游一致：升级/会员入口放在左下角账户菜单，而不是市场顶部常驻促销条。 */}
-            {isDesktop ? (
-              <DropdownMenuItem
-                data-testid="sidebar-membership-entry"
-                className={
-                  membership.phase === "expired" ||
-                  membership.phase === "expiring" ||
-                  membership.phase === "grace" ||
-                  membership.phase === "denied"
-                    ? "text-warning"
-                    : undefined
-                }
-                onSelect={() => setMembershipOpen(true)}
-              >
-                <Gem className="size-4" />
-                {membershipEntryLabel}
-              </DropdownMenuItem>
-            ) : null}
-            {/* 「邀请好友」是上游的 rewards 功能：入口点开的是 上游 rewards 页面，
-                属于别家的站点与活动，NIBI 不提供。2026-10-20 移除（连同 RewardsProvider）。 */}
             {onLogin && !user ? (
               <>
                 <DropdownMenuSeparator />
@@ -517,15 +488,6 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
           </ControlHintTooltip>
         </div>
       </div>
-      {isDesktop ? (
-        <NibiMembershipDialog
-          open={membershipOpen}
-          onOpenChange={(next) => {
-            setMembershipOpen(next);
-            if (!next) void membership.refresh();
-          }}
-        />
-      ) : null}
     </footer>
   );
 });

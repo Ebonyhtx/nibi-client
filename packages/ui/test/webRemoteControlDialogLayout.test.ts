@@ -153,41 +153,15 @@ describe("WebRemoteControlDialog layout", () => {
     feedbackMocks.getActiveProvider.mockImplementation(async () => "nibi");
   });
 
-  it("auth-required 显示登录入口，无二维码、生成中、复制链接或错误toast", async () => {
-    // 对话框打开后可能重新同步一次状态（effect 重跑/StrictMode）；只给 Once 时第二次拿到
-    // undefined，慢机器上会把已经渲染好的 auth-required 状态覆盖回 idle。
-    platformMock.getWebRemoteControlStatus.mockResolvedValue({ status: "auth-required" });
-    const onOpenChange = vi.fn();
-    const view = render(
-      createElement(WebRemoteControlDialog, {
-        open: true,
-        onOpenChange,
-        workspacePath: "/tmp/project",
-      }),
-    );
-    const login = await view.findByRole("button", { name: "webRemoteControl.authRequired.login" });
-    expect(view.container.textContent).toContain("webRemoteControl.authRequired.title");
-    expect(view.container.textContent).toContain("webRemoteControl.authRequired.description");
-    expect(view.container.textContent).not.toContain("webRemoteControl.generating");
-    expect(view.queryByTestId("web-remote-control-copy-link-row")).toBeNull();
-    expect(view.queryByRole("img")).toBeNull();
-    expect(platformMock.startWebRemoteControl).not.toHaveBeenCalled();
-    expect(feedbackMocks.toast).not.toHaveBeenCalled();
-    fireEvent.click(login);
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(feedbackMocks.requestLoginEntry).toHaveBeenCalledOnce();
-  });
-
-  it("左下角仍处于已登录态时，auth-required 会先续期并自动恢复启动远控", async () => {
-    feedbackMocks.user = { id: "user-1", username: "admin", displayName: "NIBI Admin" };
-    platformMock.getWebRemoteControlStatus.mockResolvedValue({ status: "auth-required" });
-    platformMock.startWebRemoteControl.mockResolvedValueOnce({
+  it("renders BYO-Relay URL/token controls and pairing QR code without login gate", async () => {
+    platformMock.getWebRemoteControlStatus.mockResolvedValue({
       status: "running",
-      sessionId: "sid-refreshed",
+      sessionId: "sid-byo",
       workspacePath: "/tmp/project",
-      qrUrl: "https://nibi.example/remote?sid=sid-refreshed",
+      relayUrl: "ws://100.64.0.10:8787/ws2",
+      pairingQrUrl: "http://100.64.0.10:8787/remote/v4?sid=sid-byo&ticket=abc123",
+      connectUrl: "http://100.64.0.10:8787/remote/v4?sid=sid-byo&ticket=abc123",
     });
-
     const view = render(
       createElement(WebRemoteControlDialog, {
         open: true,
@@ -195,49 +169,9 @@ describe("WebRemoteControlDialog layout", () => {
         workspacePath: "/tmp/project",
       }),
     );
-
-    await waitFor(() => expect(feedbackMocks.refreshToken).toHaveBeenCalledWith("nibi"));
-    await waitFor(() =>
-      expect(platformMock.notifyWebRemoteControlAuthStateChanged).toHaveBeenCalledWith({
-        state: "signed-in",
-      }),
-    );
-    await waitFor(() => expect(platformMock.startWebRemoteControl).toHaveBeenCalledOnce());
+    expect(await view.findByTestId("byo-relay-url-input")).toBeTruthy();
+    expect(view.queryByTestId("byo-relay-token-input")).toBeTruthy();
     expect(view.queryByRole("button", { name: "webRemoteControl.authRequired.login" })).toBeNull();
-  });
-
-  it("左下角已登录但 refresh_token 已失效时，同步清理假登录态保持两端一致", async () => {
-    feedbackMocks.user = { id: "user-1", username: "admin", displayName: "NIBI Admin" };
-    feedbackMocks.refreshToken.mockRejectedValueOnce(new Error("invalid_grant"));
-    platformMock.getWebRemoteControlStatus.mockResolvedValue({ status: "auth-required" });
-
-    const view = render(
-      createElement(WebRemoteControlDialog, {
-        open: true,
-        onOpenChange: vi.fn(),
-        workspacePath: "/tmp/project",
-      }),
-    );
-
-    await view.findByRole("button", { name: "webRemoteControl.authRequired.login" });
-    expect(feedbackMocks.logout).toHaveBeenCalledWith("nibi");
-    expect(feedbackMocks.setUser).toHaveBeenCalledWith(null);
-    expect(platformMock.startWebRemoteControl).not.toHaveBeenCalled();
-  });
-  it("启动因缺少JWT失败时读取main的auth-required状态，不展示失败toast", async () => {
-    platformMock.getWebRemoteControlStatus
-      .mockResolvedValueOnce({ status: "idle" })
-      .mockResolvedValueOnce({ status: "auth-required" });
-    platformMock.startWebRemoteControl.mockRejectedValueOnce(new Error("auth-required"));
-    const view = render(
-      createElement(WebRemoteControlDialog, {
-        open: true,
-        onOpenChange: vi.fn(),
-        workspacePath: "/tmp/project",
-      }),
-    );
-    await view.findByRole("button", { name: "webRemoteControl.authRequired.login" });
-    expect(feedbackMocks.toast).not.toHaveBeenCalled();
   });
   it("treats native start cancellation as idle without failure UI", async () => {
     platformMock.startWebRemoteControl.mockResolvedValueOnce({ status: "cancelled" });

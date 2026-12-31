@@ -7868,7 +7868,7 @@ const koKR: Record<string, string> = {
   "nibi.login.desktopOnly":
     "NIBI에 로그인하려면 데스크톱 앱이 필요하며 웹 버전에서는 아직 지원되지 않습니다.",
   "nibi.membership.dialog.bannedHint":
-    '현재 이 계정은 로그인하거나 멤버십 혜택을 사용할 수 없습니다. 오류라고 생각되면 제목을 "Account appeal - 사용자 이름"으로 하여 계정 정보와 간단한 설명을 contact@nibistudio.cn으로 보내 주세요. 전체 요청을 접수한 날로부터 영업일 기준 7일 이내에 회신드리겠습니다.',
+    '현재 이 계정은 로그인하거나 멤버십 혜택을 사용할 수 없습니다. 오류라고 생각되면 제목을 "Account appeal - 사용자 이름"으로 하여 계정 정보와 간단한 설명을 your self-hosted administrator으로 보내 주세요. 전체 요청을 접수한 날로부터 영업일 기준 7일 이내에 회신드리겠습니다.',
   "nibi.membership.dialog.bannedTitle": "계정 정지됨",
   "nibi.membership.dialog.close": "닫기",
   "nibi.membership.dialog.loadError":

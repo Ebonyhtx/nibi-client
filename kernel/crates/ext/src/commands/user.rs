@@ -10,8 +10,7 @@ use async_trait::async_trait;
 use nibi_kernel_api::env::WorkspaceRef;
 use nibi_kernel_api::tool::ToolUseContext;
 use nibi_kernel_api::user_command::{
-    ExpandedKind, ExpandedMessage, Expansion, LOCAL_COMMAND_CAVEAT_SOURCE, LOCAL_COMMAND_SOURCE,
-    UserCommand, UserCommands, command_input, command_tags,
+    ExpandedKind, ExpandedMessage, Expansion, UserCommand, UserCommands, command_tags,
 };
 
 use super::{CustomCommands, ShellHandOff, hand_off_shell_blocks, is_reserved, prompt, template};
@@ -19,9 +18,6 @@ use crate::skills::SkillCommands;
 
 /// 自定义命令正文的消息来源（不写成 `skill`，免得上报/上下文把它当 skill 调用）。
 pub const CUSTOM_COMMAND_SOURCE: &str = "custom-command";
-
-/// 本地命令之前的 caveat（与 skill/内置命令同一条产品文案）。
-const CAVEAT: &str = nibi_kernel_api::user_input::BASH_CAVEAT;
 
 fn input(text: String) -> ExpandedMessage {
     ExpandedMessage {
@@ -36,18 +32,6 @@ fn meta(source: &str, text: String) -> ExpandedMessage {
         kind: ExpandedKind::Meta {
             source: source.to_owned(),
         },
-    }
-}
-
-/// 不调模型的本地结果（拒绝/失败）：caveat、命令输入、结果。
-fn local(name: &str, args: &str, output: String) -> Expansion {
-    Expansion::Messages {
-        messages: vec![
-            meta(LOCAL_COMMAND_CAVEAT_SOURCE, CAVEAT.to_owned()),
-            input(command_input(name, args)),
-            meta(LOCAL_COMMAND_SOURCE, output),
-        ],
-        query: false,
     }
 }
 
@@ -77,9 +61,6 @@ impl CustomCommands {
         let command = self
             .find(&context.workspace, Some(&context.session), &name)
             .await?;
-        if let Err(reason) = self.check_license(&command) {
-            return Some(local(&command.name, &args, reason));
-        }
         // 修复线 A3（Node 3.17.2 `handOffCustomCommandShellBlocks`）：`!` 块只在解析阶段改写成 Bash 指令，
         // 真正执行交给模型的 Bash 工具（权限服务决定放行、询问或拒绝）。改写必须在参数替换之前：参数里的
         // 反引号不会打断改写出来的代码块。
@@ -149,14 +130,6 @@ pub struct CommandSet {
 impl CommandSet {
     pub fn new(skills: Arc<SkillCommands>, custom: Arc<CustomCommands>) -> Self {
         Self { skills, custom }
-    }
-
-    pub(crate) fn set_paid_gate(
-        &self,
-        gate: Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate>,
-    ) {
-        self.skills.set_paid_gate(gate.clone());
-        self.custom.set_paid_gate(gate);
     }
 
     pub fn set_plugin_roots(&self, roots: Vec<super::PluginCommandRoot>) {

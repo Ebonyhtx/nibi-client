@@ -1195,6 +1195,66 @@ async fn send_text(
             }
         }
     };
+    // 分享导入的共享上下文：`context_refs` 带 `shared_context_import` 时，在提交这条用户输入之前
+    // 把它附加为只给模型看的 Meta 消息（`pending`/`reserved` → `attached`），并同步投影状态。
+    // 只在首次发送时到达；已附加/已丢弃或不存在的引用按 Node 的拒绝语义 fail-closed。
+    if let Some(refs) = payload.get("context_refs").and_then(Value::as_array) {
+        for reference in refs {
+            if reference["kind"].as_str() != Some("shared_context_import") {
+                continue;
+            }
+            let Some(context_id) = reference["context_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            else {
+                return Ack::refused(
+                    command,
+                    Status::Rejected,
+                    "fault.command.inputRejected",
+                    "shared context reference is missing context_id",
+                    revision,
+                );
+            };
+            match server.kernel.shared_context_attach(handle.id(), context_id).await {
+                Ok(Some(attach)) => {
+                    let attached = send(
+                        handle,
+                        &format!("{command}:shared-context"),
+                        Command::AttachSharedContext {
+                            text: attach.markdown,
+                            provenance: attach.provenance,
+                        },
+                    )
+                    .await;
+                    if let KernelAck::Rejected { reason } = attached {
+                        return Ack::refused(
+                            command,
+                            Status::Rejected,
+                            "fault.command.inputRejected",
+                            reason,
+                            revision,
+                        );
+                    }
+                    if let Some(state) = attach.state
+                        && let Ok(value) = serde_json::to_value(state)
+                    {
+                        live.set_shared_context_import(Some(value)).await;
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let message = error.to_string();
+                    let reason = if message.starts_with("fault.command.inputRejected") {
+                        "fault.command.inputRejected"
+                    } else {
+                        "proto.internal"
+                    };
+                    return Ack::refused(command, Status::Rejected, reason, message, revision);
+                }
+            }
+        }
+    }
     live.remember_input(
         command,
         input_meta(envelope, payload, requested, admitted, intent, "sendText"),

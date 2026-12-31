@@ -210,6 +210,64 @@ export function WorkspaceFileTree({
 
   const rootLoading = treeData.loadingDirectoryPaths.has(workspacePath);
   const rootLoaded = treeData.loadedDirectoryPaths.has(workspacePath);
+  const [snapshotExpandTick, setSnapshotExpandTick] = useState(() =>
+    typeof window !== "undefined" &&
+    (window as Window & { __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null })
+      .__NIBI_ACTIVE_SNAPSHOT_SCENE__ === "workspace-filetree-terminal"
+      ? 1
+      : 0,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string }>).detail;
+      if (detail?.scene === "workspace-filetree-terminal") {
+        setSnapshotExpandTick((tick) => tick + 1);
+      }
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, []);
+  useEffect(() => {
+    if (snapshotExpandTick === 0 || !rootLoaded) {
+      return;
+    }
+    const topLevelDirs = treeData.rows.filter(
+      (row) => row.type === "directory" && row.depth === 0 && !row.expanded,
+    );
+    if (topLevelDirs.length === 0) {
+      return;
+    }
+    let disposed = false;
+    treeData.setExpandedPaths((current) => {
+      const next = new Set(current);
+      for (const dir of topLevelDirs) {
+        next.add(dir.path);
+      }
+      return next;
+    });
+    void (async () => {
+      for (const dir of topLevelDirs) {
+        if (disposed) return;
+        await treeData.loadDirectory(
+          dir.path,
+          getWorkspaceFileTreeDirectoryLoadDepth(workspacePath, dir.path),
+        );
+      }
+    })();
+    return () => {
+      disposed = true;
+    };
+  }, [
+    rootLoaded,
+    snapshotExpandTick,
+    treeData.loadDirectory,
+    treeData.rows,
+    treeData.setExpandedPaths,
+    workspacePath,
+  ]);
   const rootError = treeData.errorByDirectory.get(workspacePath) ?? null;
   const blockingRootError = getWorkspaceFileTreeBlockingRootError({
     rootLoaded,

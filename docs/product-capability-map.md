@@ -1,6 +1,6 @@
 # ZCode 产品能力关系图
 
-> 范围说明：这份能力图保留上游能力全集用于架构对照。Coding Plan、Team Plan、Start Plan、Off-Peak、官方 MCP 等商业能力已从 NIBI 4.0 移除，图中对应节点不代表当前产品范围；当前实现以代码为准。
+> 范围说明：这份能力图保留上游能力全集用于架构对照。Coding Plan、Team Plan、Start Plan、Off-Peak、官方 MCP 等商业能力已从 NIBI 4.0 移除，图中对应节点不代表当前产品范围；当前实现以代码为准。本图不包含 GPUI 原生桌壳（`apps/nibi-desktop-gpui`）；GPUI 架构与迁移状态见 `docs/desktop/gpui-desktop-migration-plan.md`。
 
 ## 目标
 

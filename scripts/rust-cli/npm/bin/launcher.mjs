@@ -24,7 +24,6 @@ export const META_PACKAGE_NAME = "@nibi-studio/cli";
 export const PLATFORM_PACKAGES = Object.freeze({
   "linux-x64": "@nibi-studio/cli-linux-x64-gnu",
   "linux-arm64": "@nibi-studio/cli-linux-arm64-gnu",
-  "darwin-arm64": "@nibi-studio/cli-darwin-arm64",
   "win32-x64": "@nibi-studio/cli-win32-x64-msvc",
 });
 

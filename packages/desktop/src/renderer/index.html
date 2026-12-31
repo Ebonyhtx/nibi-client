@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' blob: http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob: file: http: https: nibi-media: nibi-browser-restore:; font-src 'self' data: blob:; media-src 'self' data: blob: file: nibi-media:; worker-src 'self' blob:; frame-src 'self' nibi-plugin-sandbox: nibi-html: blob: data: http: https:; connect-src 'self' ws: wss: http: https: blob: data: nibi-media:; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' blob: http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob: file: http: https: nibi-media: nibi-browser-restore:; font-src 'self' data: blob:; media-src 'self' data: blob: file: http: https: nibi-media:; worker-src 'self' blob:; frame-src 'self' nibi-plugin-sandbox: nibi-html: blob: data: http: https:; connect-src 'self' ws: wss: http: https: blob: data: nibi-media:; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
     <title>NIBI</title>
     <style>
@@ -229,7 +229,7 @@
     <div id="loading" class="[app-region:drag]" role="status" aria-busy="true" aria-label="Loading...">
       <div class="startup-logo-shell">
         <!-- NIBI 应用图标（由 tools/make-nibi-app-icons.py 从品牌鸟合成，与任务栏/安装包同一份）。 -->
-        <img src="/nibi-app-icon.png" alt="" class="startup-logo" aria-hidden="true" />
+        <img src="./nibi-app-icon.png" alt="" class="startup-logo" aria-hidden="true" />
       </div>
     </div>
     <script type="module">

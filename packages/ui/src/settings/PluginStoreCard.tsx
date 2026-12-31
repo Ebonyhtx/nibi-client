@@ -1,5 +1,4 @@
 import {
-  Crown,
   Download,
   Loader2,
   MoreHorizontal,
@@ -65,69 +64,14 @@ export function isWorkspaceTrustPending(
  * hover 提示走 ControlHintTooltip（Root Provider 的 delayDuration=0，即时弹出），
  * 不用原生 title——后者有约 1s 系统延迟。
  */
-export function PluginStorePaidPlanBadge({
-  item,
-}: {
+export function PluginStorePaidPlanBadge(_props: {
   item: Pick<StorePluginItem, "id" | "listing" | "paid">;
 }) {
-  const { intl } = useNibiIntl();
-  // 收费商品（paid）与上游的「需要付费套餐才好用」（requiresPaidPlan）是两件事：
-  // 前者由宿主门禁强制，文案必须说「会员专享」；后者只是使用条件提示。
-  if (item.paid) {
-    const label = intl.formatMessage({ id: "settings.plugins.store.membersOnly" });
-    return (
-      <span
-        data-testid="plugin-store-members-only-badge"
-        data-plugin-id={item.id}
-        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-plugin-paid-plan-badge)] px-1.5 py-0.5 text-ui-sm leading-none whitespace-nowrap text-[var(--color-plugin-paid-plan-badge-foreground)]"
-        aria-label={label}
-      >
-        <Crown className="size-3" aria-hidden="true" />
-        {label}
-      </span>
-    );
-  }
-  if (!item.listing?.requiresPaidPlan) return null;
-  const label = intl.formatMessage({ id: "settings.plugins.store.requiresPaidPlan" });
-  const badgeLabel = intl.formatMessage({ id: "settings.plugins.store.paidPlanBadge" });
-  return (
-    <ControlHintTooltip title={label}>
-      <span
-        data-testid="plugin-store-paid-plan-badge"
-        data-plugin-id={item.id}
-        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-plugin-paid-plan-badge)] px-1.5 py-0.5 text-ui-sm leading-none whitespace-nowrap text-[var(--color-plugin-paid-plan-badge-foreground)]"
-        aria-label={label}
-      >
-        <Crown className="size-3" aria-hidden="true" />
-        {badgeLabel}
-      </span>
-    </ControlHintTooltip>
-  );
+  return null;
 }
 
-/**
- * 已安装付费件被门禁停用时，卡片必须明说「已停用」——否则用户只看到会员 Banner 异常，
- * 却不知道这个插件为什么点了没反应。仅在已安装、收费、且运行时明确 enabled=false 时出现；
- * 手动停用的普通插件不显示（那不是异常，只是用户选择）。
- */
-export function PluginStoreDisabledBadge({ item }: { item: StorePluginItem }) {
-  const { intl } = useNibiIntl();
-  if (!item.installed || !item.paid || !item.info || item.info.enabled) return null;
-  const label = intl.formatMessage({ id: "settings.plugins.store.disabled" });
-  const hint = intl.formatMessage({ id: "settings.plugins.store.disabledHint" });
-  return (
-    <ControlHintTooltip title={hint}>
-      <span
-        data-testid="plugin-store-disabled-badge"
-        data-plugin-id={item.id}
-        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/14 px-1.5 py-0.5 text-ui-sm leading-none whitespace-nowrap text-warning"
-        aria-label={label}
-      >
-        <Power className="size-3" aria-hidden="true" />
-        {label}
-      </span>
-    </ControlHintTooltip>
-  );
+export function PluginStoreDisabledBadge(_props: { item: StorePluginItem }) {
+  return null;
 }
 
 /**

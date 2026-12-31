@@ -30,6 +30,7 @@ pub(crate) async fn run(
     cancel: CancellationToken,
 ) -> Result<GenerateTextReply, KernelError> {
     let (selection, max_tokens) = resolve_options(kernel, &request).await;
+    let session_id = request.session_id;
     let model_request = ModelRequest {
         selection: selection.clone(),
         system: request.system,
@@ -44,6 +45,7 @@ pub(crate) async fn run(
         // Provider 补丁以请求自己的上限改写 max_tokens：把同一个值交给它（与标题请求同一条纪律）。
         options: RequestOptions {
             provider_max_output_tokens: Some(max_tokens),
+            session_id,
             ..RequestOptions::default()
         },
     };

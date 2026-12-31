@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+HERE="$(dirname "$(readlink -f "$0")")"
+export NIBI_KERNEL_BIN="${NIBI_KERNEL_BIN:-$HERE/usr/bin/resources/rust-kernel/nibi-rs}"
+exec "$HERE/usr/bin/nibi-desktop-gpui" "$@"

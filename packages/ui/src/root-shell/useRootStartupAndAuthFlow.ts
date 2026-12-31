@@ -30,11 +30,10 @@ import type { IServiceAccessor } from "@nibi/services";
 import type { AppSettings, UserInfo } from "@nibi/shared";
 
 /**
- * 首启账号门：无模型提供方且未登录时显示应用内登录 Hero（2026-10-29 起开启）。
- * 用户点「稍后再说」后写持久化标记，之后启动不再打扰——避免"跳过"用户每次开机被拦。
- * Web 远控根不启用（provider guard 内部已排除），不会覆盖手机端首页。
+ * Decentralized Route B: no startup hosted account login gate.
+ * Users enter the workspace directly and configure any provider/local model in Settings.
  */
-const NIBI_ACCOUNT_GATE_ENABLED = true;
+const NIBI_ACCOUNT_GATE_ENABLED = false;
 const ACCOUNT_GATE_DISMISSED_STORAGE_KEY = "nibi:account-gate:dismissed";
 
 function isAccountGateDismissed(): boolean {

@@ -171,8 +171,32 @@ export function OnboardingDialog(props: {
   ]);
 
   useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = () => {
+      clearOnboardingDialogRequest();
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, [clearOnboardingDialogRequest]);
+
+  useEffect(() => {
     if (!onboardingDialogRequested) {
       return;
+    }
+    if (typeof window !== "undefined") {
+      const hostWindow = window as Window & {
+        __NIBI_RUST_HOST__?: { snapshotScene?: string | null };
+        __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null;
+      };
+      if (
+        hostWindow.__NIBI_RUST_HOST__?.snapshotScene ||
+        hostWindow.__NIBI_ACTIVE_SNAPSHOT_SCENE__
+      ) {
+        clearOnboardingDialogRequest();
+        return;
+      }
     }
 
     setView(onboardingDialogRequested === "migration" ? "wizard" : "welcome");

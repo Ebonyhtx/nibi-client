@@ -247,6 +247,7 @@ export function App({
     handleOpenWhiteboard,
     handleOpenDeveloperTools,
     handleOpenFileManager,
+    handleEnsureFileManagerForSnapshot,
     handleNavigateFileManager,
     handleCodeViewerFocusRequestApplied,
     handleOpenPluginMarket,
@@ -973,6 +974,170 @@ export function App({
     () => addPluginStoreOpenListener(handleOpenPluginStoreForScope),
     [handleOpenPluginStoreForScope],
   );
+  const pendingSnapshotSceneSeqRef = useRef(0);
+  const [pendingSnapshotScene, setPendingSnapshotScene] = useState<{
+    scene: string;
+    seq: number;
+  } | null>(() => {
+    if (typeof window === "undefined") {
+      return null;
+    }
+    const activeScene = (
+      window as Window & { __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null }
+    ).__NIBI_ACTIVE_SNAPSHOT_SCENE__;
+    if (activeScene && activeScene !== "settings-theme-gallery") {
+      return { scene: activeScene, seq: 0 };
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const onSnapshotScene = (event: Event) => {
+      const detail = (event as CustomEvent<{ scene?: string }>).detail;
+      const scene = detail?.scene;
+      if (!scene) return;
+      if (scene === "settings-theme-gallery") {
+        setPendingSnapshotScene(null);
+        return;
+      }
+      pendingSnapshotSceneSeqRef.current += 1;
+      setPendingSnapshotScene({ scene, seq: pendingSnapshotSceneSeqRef.current });
+    };
+    window.addEventListener("nibi:snapshot-scene", onSnapshotScene);
+    return () => window.removeEventListener("nibi:snapshot-scene", onSnapshotScene);
+  }, []);
+
+  useEffect(() => {
+    if (!isWorkspaceVisible || !pendingSnapshotScene) {
+      return;
+    }
+    const { scene } = pendingSnapshotScene;
+    setPendingSnapshotScene(null);
+
+    const PREFERRED_RICH_SNAPSHOT_SESSION_ID = "sess-webview2-rich-stream";
+    const pickFirstSeededTaskId = (): string | null => {
+      const sessionState = useNibiSessionStore.getState();
+      const wsState = sessionState.getWorkspaceState(workspaceAbsPath, workspaceIdentity);
+      const visible = getVisibleTaskMetas(wsState);
+      if (visible.some((task) => task.taskId === PREFERRED_RICH_SNAPSHOT_SESSION_ID)) {
+        return PREFERRED_RICH_SNAPSHOT_SESSION_ID;
+      }
+      const queryCache = useTaskQueryCacheStore.getState();
+      const cachedIds = selectQuickPickConversationTaskIds({
+        workspacePath: workspaceAbsPath,
+        workspaceIdentity,
+        resultsByQueryKey: queryCache.resultsByQueryKey,
+        taskMetaByEntityKey: queryCache.taskMetaByEntityKey,
+        fallbackTaskIds: [],
+      });
+      if (cachedIds.includes(PREFERRED_RICH_SNAPSHOT_SESSION_ID)) {
+        return PREFERRED_RICH_SNAPSHOT_SESSION_ID;
+      }
+      const rustHost =
+        typeof window !== "undefined"
+          ? (window as Window & { __NIBI_RUST_HOST__?: { snapshotScene?: string | null } })
+              .__NIBI_RUST_HOST__
+          : undefined;
+      if (rustHost?.snapshotScene) {
+        return PREFERRED_RICH_SNAPSHOT_SESSION_ID;
+      }
+      if (visible[0]?.taskId) return visible[0].taskId;
+      return cachedIds[0] ?? null;
+    };
+
+    switch (scene) {
+      case "welcome-desk":
+        setWorkspaceMainView("chat");
+        setIsSidePaneCollapsed(true);
+        setIsTerminalOpen(false);
+        useNibiSessionStore
+          .getState()
+          .startDraft(workspaceAbsPath, undefined, workspaceIdentity);
+        break;
+      case "conversation-rich":
+      case "responsive-960px": {
+        setWorkspaceMainView("chat");
+        setIsSidePaneCollapsed(true);
+        setIsTerminalOpen(false);
+        const firstTaskId = pickFirstSeededTaskId();
+        if (firstTaskId) {
+          handleSelectTask(workspaceAbsPath, firstTaskId, workspaceIdentity);
+        }
+        break;
+      }
+      case "workspace-filetree-terminal": {
+        setWorkspaceMainView("chat");
+        const firstTaskId = pickFirstSeededTaskId();
+        if (firstTaskId) {
+          handleSelectTask(workspaceAbsPath, firstTaskId, workspaceIdentity);
+        }
+        const useBackslash = workspaceAbsPath.includes("\\") && !workspaceAbsPath.includes("/");
+        const trimmedWorkspace = workspaceAbsPath.replace(/[\\/]+$/, "");
+        const mainRsPath = useBackslash
+          ? `${trimmedWorkspace}\\src\\main.rs`
+          : `${trimmedWorkspace}/src/main.rs`;
+        handleEnsureFileManagerForSnapshot(
+          {
+            workspacePath: workspaceAbsPath,
+            ...(workspaceIdentity ? { workspaceIdentity } : {}),
+            ...(workspaceRpcTarget.remoteSessionId
+              ? { workspaceRemoteSessionId: workspaceRpcTarget.remoteSessionId }
+              : {}),
+          },
+          {
+            type: "file",
+            title: "main.rs",
+            path: mainRsPath,
+            workspacePath: workspaceAbsPath,
+            ...(workspaceIdentity ? { workspaceIdentity } : {}),
+            ...(workspaceRpcTarget.remoteSessionId
+              ? { workspaceRemoteSessionId: workspaceRpcTarget.remoteSessionId }
+              : {}),
+          },
+        );
+        setIsSidePaneCollapsed(false);
+        setIsTerminalOpen(true);
+        break;
+      }
+      case "inspector-git-graph": {
+        setWorkspaceMainView("chat");
+        setIsTerminalOpen(false);
+        const firstTaskId = pickFirstSeededTaskId();
+        if (firstTaskId) {
+          handleSelectTask(workspaceAbsPath, firstTaskId, workspaceIdentity);
+        }
+        handleOpenGit();
+        setIsSidePaneCollapsed(false);
+        break;
+      }
+      case "plugin-marketplace-clean":
+        setIsSidePaneCollapsed(true);
+        setIsTerminalOpen(false);
+        setWorkspaceMainView("plugin-store");
+        break;
+      case "byo-relay-pairing":
+        setWorkspaceMainView("chat");
+        setIsSidePaneCollapsed(true);
+        setIsTerminalOpen(false);
+        break;
+      default:
+        break;
+    }
+  }, [
+    handleEnsureFileManagerForSnapshot,
+    handleOpenGit,
+    handleSelectTask,
+    isWorkspaceVisible,
+    pendingSnapshotScene,
+    setIsSidePaneCollapsed,
+    setIsTerminalOpen,
+    workspaceAbsPath,
+    workspaceIdentity,
+    workspaceRpcTarget.remoteSessionId,
+  ]);
   const handleSelectAdjacentConversation = useCallback(
     (direction: "previous" | "next") => {
       runVisibleWorkspaceCommand(() => {

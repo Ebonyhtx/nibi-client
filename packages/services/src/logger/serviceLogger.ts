@@ -24,7 +24,8 @@ export function createServiceLogger(
     isDebugEnabled?: boolean | (() => boolean);
   },
 ): ServiceLogger {
-  const pid = options?.pid ?? process.pid;
+  const runtimeProcess = (globalThis as typeof globalThis & { process?: { pid?: number } }).process;
+  const pid = options?.pid ?? runtimeProcess?.pid ?? 0;
   const sink = options?.sink ?? console;
   const debugOption = options?.isDebugEnabled;
   const resolveDebugEnabled: () => boolean =

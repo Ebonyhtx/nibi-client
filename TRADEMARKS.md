@@ -31,5 +31,5 @@ their respective owners. NIBI does not claim ownership of those names.
 
 ## Contact
 
-For permission to use NIBI marks beyond these terms, contact
-`contact@nibistudio.cn`.
+For permission to use NIBI marks beyond these terms, open an issue or contact
+the maintainers via <https://github.com/Ebonyhtx/nibi-client>.

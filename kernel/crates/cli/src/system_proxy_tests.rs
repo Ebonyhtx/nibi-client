@@ -100,7 +100,10 @@ fn scutil_exceptions_become_no_proxy_rules() {
                   2 : *.corp\n    3 : localhost\n  }\n  HTTPSEnable : 1\n  \
                   HTTPSProxy : 127.0.0.1\n  HTTPSPort : 7897\n}\n";
     let parsed = parse_scutil(output);
-    assert_eq!(parsed.exceptions, ["*.local", "169.254/16", "*.corp", "localhost"]);
+    assert_eq!(
+        parsed.exceptions,
+        ["*.local", "169.254/16", "*.corp", "localhost"]
+    );
     assert_eq!(
         no_proxy_from_exceptions(&parsed.exceptions),
         "localhost,127.0.0.1,::1,.local,.corp"

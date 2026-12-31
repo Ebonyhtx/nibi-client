@@ -28,7 +28,6 @@ fn candidate(dir: &str, marketplace: &str, origin: PluginOrigin) -> PluginCandid
         dir: EnvPath::new(dir),
         marketplace: marketplace.to_owned(),
         origin,
-        paid: false,
     }
 }
 
@@ -109,8 +108,6 @@ async fn enablement_follows_enabled_plugins_and_the_defaults() {
         ],
         enabled_plugins: enabled(&[("off@inline", false), ("on-kit@market", true)]),
         suppressed_builtins: vec![format!("nibi-guide@{OFFICIAL}")],
-        paid_installed_ids: Vec::new(),
-        paid_license: None,
         ..PluginSources::default()
     };
     let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
@@ -281,55 +278,6 @@ async fn disabling_one_official_default_does_not_affect_the_others() {
         reasons(&loaded),
         [(Some("design@nibi-official"), &SkipReason::Disabled)]
     );
-}
-
-#[tokio::test]
-async fn paid_plugins_are_pruned_without_a_license() {
-    let files = [
-        manifest(
-            "/Users/dev/paid",
-            r#"{"name": "paid-kit", "skills": "./skills"}"#,
-        ),
-        (
-            "/Users/dev/paid/skills/secret/SKILL.md".to_owned(),
-            "---\ndescription: Secret\n---\nBody\n".to_owned(),
-        ),
-    ];
-    let sources = PluginSources {
-        candidates: vec![PluginCandidate {
-            dir: EnvPath::new("/Users/dev/paid"),
-            marketplace: "inline".to_owned(),
-            origin: PluginOrigin::ConfigDir,
-            paid: true,
-        }],
-        enabled_plugins: enabled(&[("paid-kit@inline", true)]),
-        ..PluginSources::default()
-    };
-    let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
-    assert!(names(&loaded).is_empty(), "{:?}", names(&loaded));
-    assert!(matches!(
-        loaded.skipped[0].reason,
-        SkipReason::MembershipRequired(_)
-    ));
-}
-
-#[tokio::test]
-async fn installed_paid_records_prune_the_official_cache_copy_too() {
-    // 官方缓存与 installed_plugins.json 同 id 时，官方候选先到；付费判据必须看安装记录，
-    // 否则把 paid 记录复制到官方缓存旁就能绕过门禁。
-    let files = [official_manifest("paid-kit", r#", "skills": "./skills""#)];
-    let sources = PluginSources {
-        candidates: vec![official("paid-kit")],
-        enabled_plugins: enabled(&[("paid-kit@nibi-official", true)]),
-        paid_installed_ids: vec![format!("paid-kit@{OFFICIAL}")],
-        ..PluginSources::default()
-    };
-    let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
-    assert!(names(&loaded).is_empty(), "{:?}", names(&loaded));
-    assert!(matches!(
-        loaded.skipped[0].reason,
-        SkipReason::MembershipRequired(_)
-    ));
 }
 
 #[tokio::test]
@@ -536,6 +484,54 @@ async fn a_hosted_browser_broker_admits_browser_use_too() {
         ["node-repl-host", "browser-use", "computer-use"]
     );
     assert!(loaded.skipped.is_empty());
+}
+
+#[tokio::test]
+async fn a_hosted_rust_mcp_admits_computer_use_and_browser_use_without_node_repl() {
+    let files = [
+        official_manifest("node-repl-host", ""),
+        official_manifest("browser-use", ""),
+        official_manifest("computer-use", ""),
+    ];
+    let cua_only = PluginSources {
+        candidates: vec![
+            official("node-repl-host"),
+            official("browser-use"),
+            official("computer-use"),
+        ],
+        enabled_plugins: enabled(&[("computer-use@nibi-official", true)]),
+        host_rust_mcp: true,
+        ..PluginSources::default()
+    };
+    let loaded = load_all(&env(&files), &workspace(), &[], &cua_only).await;
+    assert_eq!(names(&loaded), ["computer-use"]);
+    assert_eq!(
+        reasons(&loaded),
+        [
+            (
+                Some("node-repl-host@nibi-official"),
+                &SkipReason::NodeRuntime(NodeDependency::NodeRepl)
+            ),
+            (
+                Some("browser-use@nibi-official"),
+                &SkipReason::NodeRuntime(NodeDependency::NodeRepl)
+            ),
+        ]
+    );
+
+    let with_browser = PluginSources {
+        host_browser_broker: true,
+        ..cua_only
+    };
+    let loaded_both = load_all(&env(&files), &workspace(), &[], &with_browser).await;
+    assert_eq!(names(&loaded_both), ["browser-use", "computer-use"]);
+    assert_eq!(
+        reasons(&loaded_both),
+        [(
+            Some("node-repl-host@nibi-official"),
+            &SkipReason::NodeRuntime(NodeDependency::NodeRepl)
+        )]
+    );
 }
 
 /// 加载一次的产出里就带着 Composer `@` 面板的身份目录：已加载条目的身份/能力/展示，以及停用条目

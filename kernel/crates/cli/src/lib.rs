@@ -21,6 +21,7 @@ mod config;
 mod doctor;
 mod dwf_engine_client;
 mod dwf_run_notification;
+mod dwf_rust_engine;
 mod editor;
 mod effort;
 mod embedded;
@@ -29,6 +30,7 @@ mod executor_run;
 mod flags;
 mod help;
 mod hooks_trust;
+mod host_mcp_bridge;
 mod limits;
 mod log;
 mod log_writer;
@@ -45,12 +47,13 @@ mod network;
 mod nibi_session;
 mod options;
 mod origins;
-mod provider;
 mod output;
 mod peers;
 mod prepare_storage;
 mod print_format;
+mod provider;
 mod request_headers;
+mod serve;
 mod signals;
 mod skills;
 mod ssh_executor;
@@ -65,17 +68,19 @@ use anyhow::{Context, Result};
 
 use crate::args::{Invocation, Mode, cli_rules, names_search_tools, parse, version_line};
 use crate::output::{eprint_line, eprint_raw, help_width, print_line, print_raw, write_lossy};
-use nibi_kernel_base::TaskScope;
-use nibi_kernel_base::secret::{EnvSnapshot, RedactedString};
-use nibi_kernel_env_local::{LocalCronStore, LocalEnvironment, LocalMcpTransport};
-use nibi_kernel_headless::PrintOptions;
 use nibi_kernel_api::env::{EnvPath, WorkspaceRef};
 use nibi_kernel_api::ids::EnvironmentId;
 use nibi_kernel_api::permission::PermissionMode;
 use nibi_kernel_api::provider::ModelDirectory;
+use nibi_kernel_base::TaskScope;
+use nibi_kernel_base::secret::{EnvSnapshot, RedactedString};
+use nibi_kernel_env_local::{LocalCronStore, LocalEnvironment, LocalMcpTransport};
+use nibi_kernel_headless::PrintOptions;
 use nibi_kernel_net::Egress;
 use nibi_kernel_node_store::{NodeIds, NodeStore, SystemClock};
-use nibi_kernel_paths::{StoragePaths, StorageSettings, expand_home, home_dir_with, user_name_with};
+use nibi_kernel_paths::{
+    StoragePaths, StorageSettings, expand_home, home_dir_with, user_name_with,
+};
 use nibi_kernel_platform::{AccountServices, CredentialSecret, History, Platform, node_platform};
 use nibi_kernel_runtime::{
     ContextConfig, Defaults, ExtConfig, Extensions, LocalKernel, Ports, Surface, TitleModel,
@@ -89,8 +94,8 @@ mod time_zone;
 mod tui;
 mod tui_account;
 mod tui_machines;
-mod tui_provider;
 mod tui_mcp;
+mod tui_provider;
 mod update;
 mod workspace_trust;
 
@@ -134,71 +139,6 @@ struct Startup {
     uid: Option<u32>,
     /// 运行的平台与 Windows 的系统版本（TUI 的按键规则与颜色级别，修复线 F65）。
     os: nibi_kernel_tui::Os,
-}
-
-/// 付费插件门禁的授权事实：从 NIBI v2 凭据读 token/device/state（与 Node 同一份文件）。
-pub(crate) fn read_paid_license(startup: &Startup) -> nibi_kernel_ext::plugins::PaidLicense {
-    read_paid_license_from(&startup.home, &startup.env)
-}
-
-/// 同 [`read_paid_license`]，给只持有 home/env 的调用方（会话级插件快照加载器）。
-pub(crate) fn read_paid_license_from(
-    home: &std::path::Path,
-    env: &nibi_kernel_base::secret::EnvSnapshot,
-) -> nibi_kernel_ext::plugins::PaidLicense {
-    let paths = nibi_platform::paths::NibiPaths::resolve(home, |key| {
-        env.get(key).map(str::to_owned)
-    });
-    let credentials = nibi_platform::license_store::read_license_credentials(
-        &paths.credentials(),
-        |key| env.get(key).map(str::to_owned),
-    );
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "synchronous license validity window check against current wall clock"
-    )]
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default();
-    nibi_kernel_ext::plugins::PaidLicense {
-        token: credentials.token.unwrap_or_default(),
-        device_id: credentials.device_id,
-        refusal: credentials.refusal,
-        account_identity: credentials.account_identity,
-        now_ms,
-    }
-}
-
-/// 执行期门禁的凭据来源：每次按需读 v2 凭据（带 5 秒 TTL 缓存，续费/拒绝不会拖太久）。
-struct CredentialPaidLicenseSource {
-    home: PathBuf,
-    env: EnvSnapshot,
-}
-
-impl nibi_platform::paid_plugin::PaidLicenseSource for CredentialPaidLicenseSource {
-    fn load(&self) -> nibi_platform::paid_plugin::PaidLicenseFacts {
-        let paid = read_paid_license_from(&self.home, &self.env);
-        nibi_platform::paid_plugin::PaidLicenseFacts {
-            token: paid.token,
-            device_id: paid.device_id,
-            refusal: paid.refusal,
-            account_identity: paid.account_identity,
-        }
-    }
-}
-
-/// 运行期付费插件门禁（工具表冻结，执行时复核）。
-pub(crate) fn paid_plugin_gate(
-    home: &std::path::Path,
-    env: &EnvSnapshot,
-) -> Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate> {
-    Arc::new(nibi_platform::paid_plugin::PaidPluginRuntime::new(Arc::new(
-        CredentialPaidLicenseSource {
-            home: home.to_path_buf(),
-            env: env.clone(),
-        },
-    )))
 }
 
 /// 非空（去掉首尾空白）的环境变量值。
@@ -452,7 +392,6 @@ async fn session(
         paths: &paths,
         process_env: &startup.env,
         flag: resolved.settings.as_ref(),
-        paid_license: Some(read_paid_license(&startup)),
     })
     .await;
     // 会话库与产物目录按 Node 的 `storage.sessionDbPath` / `storage.dir`（用户级 → 项目级 → 环境变量，
@@ -467,8 +406,9 @@ async fn session(
     let tui_mode = matches!(mode, Mode::Tui);
     let updates = setup::updates(tui_mode, &startup, &config, &paths, (&egress, &clock)).await;
     let os = startup.os;
-    let ask =
-        async |info| nibi_kernel_tui::update::ask(info, &vars, config.locale, config.theme, os).await;
+    let ask = async |info| {
+        nibi_kernel_tui::update::ask(info, &vars, config.locale, config.theme, os).await
+    };
     if let Some(code) = update::offer(updates.as_ref(), ask, &stop, &startup.env).await? {
         return Ok(code);
     }
@@ -546,7 +486,8 @@ async fn session(
                 .and_then(|(source, rules)| workspace_trust::grants(source, rules)),
         };
         let (locale, theme) = (config.locale, config.theme);
-        let ask = async |prompt| nibi_kernel_tui::trust::ask(prompt, &vars, locale, theme, os).await;
+        let ask =
+            async |prompt| nibi_kernel_tui::trust::ask(prompt, &vars, locale, theme, os).await;
         // 信任对话框期间收到退出信号：放弃对话框（它的终端守卫随之恢复终端），不建会话。
         let outcome = tokio::select! {
             outcome = workspace_trust::ensure(inputs, ask) => outcome?,
@@ -662,8 +603,6 @@ async fn session(
     kernel.set_agent_state_source(crate::agent_state::source(paths.root()));
     // 会话控制（8 个模型工具）的拥有者端口：注册表在内核里建好，这里拿到 `Arc` 之后接上。
     kernel.install_session_control_host();
-    // 付费插件执行期门禁：工具表在会话创建时冻结，调用时按当前 license 复核。
-    kernel.set_paid_plugin_gate(crate::paid_plugin_gate(&startup.home, &startup.env));
     kernel.replace_hooks(config.hooks.clone());
     let local = config::local_rules(kernel.ports().store.as_ref(), &workspace).await;
     kernel.replace_permission_rules(
@@ -818,6 +757,22 @@ fn args() -> Vec<String> {
     std::env::args().skip(1).collect()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "入口 crate 是唯一读取 cwd 的位置（spec §4）"
+)]
+fn serve_cwd() -> Result<PathBuf> {
+    std::env::current_dir().context("reading the current directory")
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "入口 crate 是唯一读取进程事实（current_exe）的位置（spec §4）"
+)]
+fn serve_current_exe() -> Option<PathBuf> {
+    std::env::current_exe().ok()
+}
+
 /// 可执行文件入口；`src/main.rs` 只转发到这里，cdylib 也复用同一套 lib。
 pub fn main_entry() -> ExitCode {
     // 内嵌的 rg：以工具的名字启动时直接跑它，不做 zcode 的任何初始化（embedded-search.md §3，F53）。
@@ -828,6 +783,24 @@ pub fn main_entry() -> ExitCode {
     if let Some(code) = app_server::dispatch(&args) {
         return code;
     }
+    if args.first().map(String::as_str) == Some("__internal-host-mcp") {
+        let env: EnvSnapshot = setup::process_env().into();
+        return host_mcp_bridge::run(&env);
+    }
+    if args.first().map(String::as_str) == Some("serve") {
+        let env: EnvSnapshot = setup::process_env().into();
+        let cwd = match serve_cwd() {
+            Ok(cwd) => cwd,
+            Err(error) => {
+                eprint_line(&format!("nibi serve: {error:#}"));
+                return ExitCode::FAILURE;
+            }
+        };
+        let current_exe = serve_current_exe();
+        if let Some(code) = serve::try_run(&args, &env, &cwd, current_exe.as_deref()) {
+            return code;
+        }
+    }
     // Provider 的查看与配置（只读写本机文件）。
     let job = match provider::parse(&args) {
         Some(Ok(command)) => Job::Providers(command),
@@ -836,63 +809,63 @@ pub fn main_entry() -> ExitCode {
             return ExitCode::FAILURE;
         }
         None => match login::parse(&args) {
-        Some(Ok(command)) => Job::Account(command),
-        Some(Err(usage)) => {
-            eprint_line(&format!("Error: {usage}"));
-            return ExitCode::FAILURE;
-        }
-        None => match hooks_trust::parse(&args) {
-            Some(Ok(command)) => Job::Trust(command),
-            Some(Err(text)) => {
-                eprint_raw(&text);
+            Some(Ok(command)) => Job::Account(command),
+            Some(Err(usage)) => {
+                eprint_line(&format!("Error: {usage}"));
                 return ExitCode::FAILURE;
             }
-            // `zcode update` / `upgrade`（update.md §9，F48）：commander 的报错原样写 stderr，退出码 1。
-            None => match update::parse(&args) {
-                Some(Ok(command)) => Job::Update(command),
+            None => match hooks_trust::parse(&args) {
+                Some(Ok(command)) => Job::Trust(command),
                 Some(Err(text)) => {
-                    eprint_line(&text);
+                    eprint_raw(&text);
                     return ExitCode::FAILURE;
                 }
-                None => match local_command(&args) {
-                    Some(Ok(job)) => job,
+                // `zcode update` / `upgrade`（update.md §9，F48）：commander 的报错原样写 stderr，退出码 1。
+                None => match update::parse(&args) {
+                    Some(Ok(command)) => Job::Update(command),
                     Some(Err(text)) => {
                         eprint_line(&text);
                         return ExitCode::FAILURE;
                     }
-                    None => match parse(&args) {
-                        Ok(Invocation {
-                            mode: Mode::Version,
-                            ..
-                        }) => {
-                            print_line(&version_line(VERSION));
-                            return ExitCode::SUCCESS;
-                        }
-                        // 帮助写 stdout、退出码 0（commander `outputHelp`，cli-args.md §3）。
-                        Ok(Invocation {
-                            mode: Mode::Help, ..
-                        }) => {
-                            print_raw(&help::render(help_width()));
-                            return ExitCode::SUCCESS;
-                        }
-                        // 解析时的警告（`--effort` 的值不认识，cli-args.md §1.4）先写 stderr，照常运行。
-                        Ok(invocation) => {
-                            for warning in &invocation.warnings {
-                                eprint_line(warning);
-                            }
-                            Job::Session(Box::new(invocation))
-                        }
-                        // 缺陷修复（F40）：以前是自拟的 `zcode: unsupported arguments: …`、退出码 2；正确的是
-                        // commander 的原文（`error: unknown option '…'` 等）或 `Error: …`，退出码 1（cli-args.md §2.2）。
-                        Err(message) => {
-                            eprint_line(&message);
+                    None => match local_command(&args) {
+                        Some(Ok(job)) => job,
+                        Some(Err(text)) => {
+                            eprint_line(&text);
                             return ExitCode::FAILURE;
                         }
+                        None => match parse(&args) {
+                            Ok(Invocation {
+                                mode: Mode::Version,
+                                ..
+                            }) => {
+                                print_line(&version_line(VERSION));
+                                return ExitCode::SUCCESS;
+                            }
+                            // 帮助写 stdout、退出码 0（commander `outputHelp`，cli-args.md §3）。
+                            Ok(Invocation {
+                                mode: Mode::Help, ..
+                            }) => {
+                                print_raw(&help::render(help_width()));
+                                return ExitCode::SUCCESS;
+                            }
+                            // 解析时的警告（`--effort` 的值不认识，cli-args.md §1.4）先写 stderr，照常运行。
+                            Ok(invocation) => {
+                                for warning in &invocation.warnings {
+                                    eprint_line(warning);
+                                }
+                                Job::Session(Box::new(invocation))
+                            }
+                            // 缺陷修复（F40）：以前是自拟的 `zcode: unsupported arguments: …`、退出码 2；正确的是
+                            // commander 的原文（`error: unknown option '…'` 等）或 `Error: …`，退出码 1（cli-args.md §2.2）。
+                            Err(message) => {
+                                eprint_line(&message);
+                                return ExitCode::FAILURE;
+                            }
+                        },
                     },
                 },
             },
         },
-    },
     };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -908,9 +881,7 @@ pub fn main_entry() -> ExitCode {
         Job::Account(command) => runtime.block_on(setup::account(command)),
         Job::Providers(command) => runtime.block_on(setup::providers(command)),
         Job::Trust(command) => runtime.block_on(setup::trust(command)),
-        Job::Update(update::Command::Check { json }) => {
-            runtime.block_on(setup::update_check(json))
-        }
+        Job::Update(update::Command::Check { json }) => runtime.block_on(setup::update_check(json)),
         Job::Update(command) => {
             let env = EnvSnapshot::from(setup::process_env());
             runtime.block_on(update::command(command, &env, &mut std::io::stdout()))

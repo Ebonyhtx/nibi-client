@@ -30,7 +30,22 @@ export function createDesktopPlatform(options: {
     canSelectFilePath: true,
     canOpenLocalFiles: true,
     pluginSandbox: createDesktopPluginSandboxPlatform(),
-    createLocalMediaPreviewUrl: buildLocalMediaPreviewUrl,
+    createLocalMediaPreviewUrl: (filePath: string) => {
+      const host = window.__NIBI_RUST_HOST__;
+      if (host?.mediaOrigin) {
+        try {
+          const url = new URL("/media", host.mediaOrigin);
+          url.searchParams.set("path", filePath);
+          if (host.token) {
+            url.searchParams.set("token", host.token);
+          }
+          return url.toString();
+        } catch {
+          // Fall back to custom protocol URL if mediaOrigin is malformed.
+        }
+      }
+      return buildLocalMediaPreviewUrl(filePath);
+    },
     isLocalDevelopmentRuntime: options.isLocalDevelopmentRuntime,
     selectDirectory: () => window.nibi.selectDirectory(),
     selectDirectories: () => window.nibi.selectDirectories(),

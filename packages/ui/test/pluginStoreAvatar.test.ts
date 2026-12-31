@@ -51,21 +51,6 @@ describe("PluginStoreAvatar", () => {
     expect(html).not.toContain("lucide-blocks");
   });
 
-  it("rewrites legacy NIBI icon hosts that were cached before the domain migration", () => {
-    const html = renderToStaticMarkup(
-      createElement(PluginStoreAvatar, {
-        item: {
-          name: "legacy-plugin",
-          listing: { icon: "https://api.nibistudio.top/plugins/icons/legacy.png" },
-        },
-        className: "size-10",
-      }),
-    );
-
-    expect(html).toContain('src="https://api.nibistudio.cn/plugins/icons/legacy.png"');
-    expect(html).not.toContain("api.nibistudio.top");
-  });
-
   it("renders a deterministic initial avatar instead of an empty container", () => {
     const html = renderToStaticMarkup(
       createElement(PluginStoreAvatar, {

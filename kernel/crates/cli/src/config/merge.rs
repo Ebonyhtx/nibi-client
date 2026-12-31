@@ -2,8 +2,8 @@
 //!
 //! 输入是按优先级排好的层（用户级在前，项目级自根向工作区根），都已是 JSON 对象；这里不做 IO。
 
-use nibi_kernel_ext::mcp::{McpScope, McpServer, parse_node_servers};
 use nibi_kernel_api::permission::{PermissionMode, RuleSource};
+use nibi_kernel_ext::mcp::{McpScope, McpServer, parse_node_servers};
 use nibi_kernel_platform::UiLocale;
 use serde_json::{Map, Value};
 
@@ -97,7 +97,10 @@ pub(crate) fn theme(
         let Some(value) = layer.object.get("ui").and_then(|ui| ui.get("theme")) else {
             continue;
         };
-        match value.as_str().and_then(nibi_kernel_platform::UiTheme::parse) {
+        match value
+            .as_str()
+            .and_then(nibi_kernel_platform::UiTheme::parse)
+        {
             Some(theme) => merged = Some(theme),
             None => warnings.push(format!("{}: unknown ui.theme {value}", layer.path)),
         }
@@ -179,10 +182,18 @@ pub(crate) fn skills_enabled(layers: &[Layer<'_>]) -> bool {
     let mut feature = true;
     let mut skills = true;
     for layer in layers {
-        if let Some(value) = layer.object.get("skills").and_then(|section| section.get("enabled")) {
+        if let Some(value) = layer
+            .object
+            .get("skills")
+            .and_then(|section| section.get("enabled"))
+        {
             skills = value.as_bool().unwrap_or(true);
         }
-        if let Some(value) = layer.object.get("features").and_then(|section| section.get("skill")) {
+        if let Some(value) = layer
+            .object
+            .get("features")
+            .and_then(|section| section.get("skill"))
+        {
             feature = value.as_bool().unwrap_or(true);
         }
     }

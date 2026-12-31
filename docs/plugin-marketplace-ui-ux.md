@@ -1,4 +1,4 @@
-> **2026-11-15 校正**：官方市场 id 现为 `nibi-official`，目录源为 `https://api.nibistudio.cn/plugins/marketplace.json`；文中 `nibi-official`（已全局替换）与 `cdn-zcode.z.ai` 资源路径只作历史。
+> **2026-12-30 开源去中心化校正**：开源版不内置默认远端插件目录 URL，免费内置能力离线开箱可用，用户可在插件页自由配置自定义 GitHub / HTTPS / 本地插件源；所有付费插件门禁已移除。文中历史资源路径只作历史参考。
 # Plugin Marketplace UI/UX 规格 V2 —— 插件商店化重设计
 
 > 2026-07-14 全面重写。本版将插件设置页重做为展示型的"插件商店页"，
@@ -25,15 +25,13 @@
   「高级信息」折叠区内**（`PluginStorePage.tsx` 的 `advanced` + `PluginStoreAdvancedSection`），
   不在信息区直出。
 
-公开与社区分段共同使用官方市场 `nibi-official`（内置插件 + CDN zip 插件，目录源
-`https://api.nibistudio.cn/plugins/marketplace.json`），按发布条目 `publisherType` 区分维护归属；个人分段承载其余一切
-个人来源（claude-plugins-official、用户自加市场、inline）。
+公开与社区分段承载内置能力及用户配置的自定义目录源（支持自定义 GitHub / HTTPS `marketplace.json` 与本地目录），按发布条目 `publisherType` 区分维护归属；个人分段承载其余一切
+个人来源（用户自加市场、inline）。
 
 ### 官方市场单一身份与合并合同
 
-`nibi-official` 是 NIBI 官方市场唯一 id。内置插件和 CDN 插件不是两个市场，
-而是同一市场的两个目录分片；不得再注册、展示或生成 `nibi-plugins` 市场及
-`<name>@nibi-plugins` 插件 id。
+`nibi-official` 是历史内置目录合并合同使用的单一市场 id。内置插件和远端目录分片不是两个市场，
+而是同一市场的两个目录分片；不得再注册、展示或生成旧版独立插件市场 id 及对应别名。
 
 ```text
 应用内置目录分片 ─┐
@@ -45,7 +43,7 @@ CDN 目录分片 ─────┘                    └─ 所有插件 id: <
 
 | 边界     | 决策                                                      | 剪枝 / 非目标                                  |
 | -------- | --------------------------------------------------------- | ---------------------------------------------- |
-| 市场身份 | 内置与 CDN 统一使用 `nibi-official`              | 不保留 `nibi-plugins` alias，不迁移旧测试数据 |
+| 市场身份 | 内置与自定义目录统一使用标准市场 id              | 不保留历史旧市场 alias，不迁移旧测试数据 |
 | 刷新语义 | 刷新官方市场只替换 CDN 分片，再与当前应用内置分片重新合并 | CDN 刷新不得删除或改写内置插件缓存             |
 | 同名冲突 | CDN 市场条目优先，忽略内置分片中的同名目录条目            | 仅改变合并目录选择，不删除或改写应用内置缓存   |
 | 更新来源 | 内置分片随应用版本更新；CDN 分片由市场刷新更新            | 不把内置插件二进制改成 CDN 热更新              |

@@ -1,9 +1,14 @@
 //! `standalone_cua` 的形态判定、执行面解析与快照自签。
-#![allow(clippy::disallowed_methods, reason = "测试准备临时目录里的假 node 可执行文件")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "测试准备临时目录里的假 node 可执行文件"
+)]
 
 use nibi_kernel_base::secret::EnvSnapshot;
 
-use super::{eligible, explicit_node, mint_authority, mint_into_env, node_at, node_on_path, should_self_sign};
+use super::{
+    eligible, explicit_node, mint_authority, mint_into_env, node_at, node_on_path, should_self_sign,
+};
 use crate::args::Mode;
 
 fn snapshot(pairs: &[(&str, &str)]) -> EnvSnapshot {

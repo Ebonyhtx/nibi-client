@@ -3,6 +3,7 @@ import type {
   ConversationShareAccessMode,
   ConversationShareCapabilities,
   ConversationShareContinuation,
+  ConversationShareErrorKind,
   ConversationSharePreview,
   ConversationShareRecord,
   Locale,
@@ -12,7 +13,8 @@ import type { WireConversationRow } from "@nibi/shared/nibi-protocol-v4";
 import { Event as RpcEvent, type Event } from "@nibi/rpc";
 
 import { createServiceDescriptor } from "../descriptors.js";
-import type { ConversationShareClientErrorKind } from "./conversationShareHttpClient.js";
+
+export type ConversationShareClientErrorKind = ConversationShareErrorKind;
 
 export type ConversationShareSelection =
   | { kind: "all" }

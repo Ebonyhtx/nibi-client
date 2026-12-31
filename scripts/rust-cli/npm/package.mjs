@@ -31,13 +31,12 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** 可打包的平台（Android 自 2026-11-17 起不进入发布矩阵：NIBI-GO 已自建内核；
- *  这里保留其打包能力供手动验证。发布矩阵见 `.github/workflows/rust-npm-packages.yml`；
- *  Intel Mac 不发布）。 */
+ *  这里保留其打包能力供手动验证。发布矩阵见 `.github/workflows/rust-npm-packages.yml`：
+ *  聚焦 linux-x64 / linux-arm64 / win32-x64，不发布 macOS 平台包）。 */
 const TARGETS = {
   "x86_64-unknown-linux-gnu": { id: "linux-x64-gnu", os: "linux", cpu: "x64", format: "elf" },
   "aarch64-unknown-linux-gnu": { id: "linux-arm64-gnu", os: "linux", cpu: "arm64", format: "elf" },
-  "aarch64-apple-darwin": { id: "darwin-arm64", os: "darwin", cpu: "arm64", format: "macho" },
-  // Windows 平台包只服务本机命令行；远端执行器的 `Platform` 表仍只有 linux/darwin。
+  // Windows 平台包只服务本机命令行。
   "x86_64-pc-windows-msvc": { id: "win32-x64-msvc", os: "win32", cpu: "x64", format: "pe" },
   // NIBI-GO 的本机内核（Phase C）：Android 只消费 npm 包，不经过内核的 ssh-connect `Platform`。
   "aarch64-linux-android": { id: "android-arm64", os: "android", cpu: "arm64", format: "elf" },
@@ -46,14 +45,6 @@ const TARGETS = {
 const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 const PE_DOS_MAGIC = Buffer.from([0x4d, 0x5a]);
 const PE_SIGNATURE = Buffer.from([0x50, 0x45, 0x00, 0x00]);
-// Mach-O：32/64 位、小端/大端，以及 universal（fat）头。
-const MACHO_MAGICS = [
-  Buffer.from([0xce, 0xfa, 0xed, 0xfe]),
-  Buffer.from([0xcf, 0xfa, 0xed, 0xfe]),
-  Buffer.from([0xfe, 0xed, 0xfa, 0xce]),
-  Buffer.from([0xfe, 0xed, 0xfa, 0xcf]),
-  Buffer.from([0xca, 0xfe, 0xba, 0xbe]),
-];
 
 export function packageIdForTarget(target) {
   const platform = TARGETS[target];
@@ -153,16 +144,9 @@ export function assertBinaryMatchesTarget(bytes, target) {
   const matches =
     platform.format === "elf"
       ? bytes.subarray(0, 4).equals(ELF_MAGIC)
-      : platform.format === "pe"
-        ? isPeExecutable(bytes)
-        : MACHO_MAGICS.some((magic) => bytes.subarray(0, 4).equals(magic));
+      : isPeExecutable(bytes);
   if (!matches) {
-    const expected =
-      platform.format === "elf"
-        ? "Linux ELF"
-        : platform.format === "pe"
-          ? "Windows PE"
-          : "Mach-O";
+    const expected = platform.format === "elf" ? "Linux ELF" : "Windows PE";
     throw new Error(
       `binary does not look like a ${expected} executable; refusing to package it for ${target}`,
     );

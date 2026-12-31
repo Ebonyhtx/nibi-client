@@ -4471,10 +4471,16 @@ export type NibiProtocolSessionMethodContract =
   (typeof nibiProtocolSessionMethodContracts)[keyof typeof nibiProtocolSessionMethodContracts];
 
 // 启动入口的独立存储命令与严格结果 schema，和 CLI 共用一份契约。
-export {
-  STORAGE_MIGRATION_COMMAND,
-  storageMigrationReportSchema,
-} from "../sqlite-migrations/contract.js";
+export const STORAGE_MIGRATION_COMMAND = "storage-migrate";
+export const storageMigrationReportSchema = z
+  .object({
+    version: z.literal(1),
+    kind: z.literal("storage-migrated"),
+    applied: z.array(z.string()),
+    backupPath: z.string().optional(),
+    backupSkipped: z.boolean(),
+  })
+  .strict();
 
 /** 仅存储准备子进程的私有控制帧，原始路径不进入业务事件或遥测。 */
 export const nibiStoragePreparationFrameSchema = z.discriminatedUnion("method", [

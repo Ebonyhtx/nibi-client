@@ -114,15 +114,14 @@ after(async () => {
   await rm(root, { force: true, recursive: true });
 });
 
-test("the launcher maps exactly the four published platform packages", () => {
+test("the launcher maps exactly the three published platform packages", () => {
   assert.deepEqual(Object.keys(PLATFORM_PACKAGES), [
     "linux-x64",
     "linux-arm64",
-    "darwin-arm64",
     "win32-x64",
   ]);
   // Android 仍在 package.mjs 的 TARGETS 里（手动打包能力），但不在发布矩阵；
-  // 平台包清单只覆盖实际发布/由 META 安装的那四个。
+  // 平台包清单只覆盖实际发布/由 META 安装的那三个。
   assert.deepEqual(
     Object.values(PLATFORM_PACKAGES).sort(),
     Object.values(TARGETS)
@@ -132,20 +131,21 @@ test("the launcher maps exactly the four published platform packages", () => {
   );
   assert.equal(platformPackageName({ platform: "linux", arch: "x64" }), "@nibi-studio/cli-linux-x64-gnu");
   assert.equal(platformPackageName({ platform: "linux", arch: "arm64" }), "@nibi-studio/cli-linux-arm64-gnu");
-  assert.equal(platformPackageName({ platform: "darwin", arch: "arm64" }), "@nibi-studio/cli-darwin-arm64");
   assert.equal(platformPackageName({ platform: "win32", arch: "x64" }), "@nibi-studio/cli-win32-x64-msvc");
+  assert.throws(() => platformPackageName({ platform: "darwin", arch: "arm64" }), /unsupported platform/u);
   assert.throws(() => platformPackageName({ platform: "android", arch: "arm64" }), /unsupported platform/u);
 });
 
 test("unsupported platforms fail closed with the supported list", () => {
   for (const platform of [
     { platform: "win32", arch: "arm64" },
+    { platform: "darwin", arch: "arm64" },
     { platform: "darwin", arch: "x64" },
     { platform: "linux", arch: "s390x" },
   ]) {
     assert.throws(
       () => platformPackageName(platform),
-      /unsupported platform .*; supported platforms: linux-x64, linux-arm64, darwin-arm64, win32-x64/u,
+      /unsupported platform .*; supported platforms: linux-x64, linux-arm64, win32-x64/u,
     );
   }
 });
@@ -160,7 +160,6 @@ test("the META manifest pins exact platform versions and exposes only the nibi b
   assert.deepEqual(manifest.optionalDependencies, {
     "@nibi-studio/cli-linux-x64-gnu": "4.2.0",
     "@nibi-studio/cli-linux-arm64-gnu": "4.2.0",
-    "@nibi-studio/cli-darwin-arm64": "4.2.0",
     "@nibi-studio/cli-win32-x64-msvc": "4.2.0",
   });
   for (const version of Object.values(manifest.optionalDependencies)) {
@@ -244,11 +243,11 @@ test("a missing optional platform package produces an actionable error", () => {
   assert.throws(
     () =>
       resolvePlatformBinary({
-        platform: "darwin",
+        platform: "linux",
         arch: "arm64",
         requireFrom: resolveRequireFrom,
       }),
-    /@nibi-studio\/cli-darwin-arm64 package is not installed for darwin-arm64; reinstall @nibi-studio\/cli with optional dependencies enabled/u,
+    /@nibi-studio\/cli-linux-arm64-gnu package is not installed for linux-arm64; reinstall @nibi-studio\/cli with optional dependencies enabled/u,
   );
 });
 
@@ -387,7 +386,7 @@ test("unsupported platforms and missing packages exit 1 with a readable message"
 
     const missing = fakeStdio();
     runLauncher({
-      platform: "darwin",
+      platform: "linux",
       arch: "arm64",
       requireFrom: resolveRequireFrom,
       spawnImpl: () => {
@@ -396,7 +395,7 @@ test("unsupported platforms and missing packages exit 1 with a readable message"
       stderr: missing,
     });
     assert.equal(process.exitCode, 1);
-    assert.match(missing.text, /not installed for darwin-arm64/u);
+    assert.match(missing.text, /not installed for linux-arm64/u);
   } finally {
     process.exitCode = previousExitCode;
   }

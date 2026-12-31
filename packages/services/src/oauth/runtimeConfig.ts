@@ -1,7 +1,7 @@
 import type { OAuthProviderId } from "@nibi/shared";
 import { createNibiProviderRuntimeConfig } from "./providers/nibiProviderConfig.js";
 
-/** Provider 运行时配置（仅 host process 可见） */
+/** Provider 运行时配置（浏览器安全契约） */
 export interface OAuthProviderRuntimeConfig {
   id: OAuthProviderId;
   displayName: string;
@@ -21,13 +21,9 @@ export interface OAuthRuntimeConfig {
   providers: OAuthProviderRuntimeConfig[];
 }
 
-/**
- * 从运行时环境变量生成 OAuth 配置。
- *
- * NIBI 只登录自家账号中心；智谱 Z.ai / BigModel 的账号 OAuth 已整体删除。
- * 模型接入仍保留 API Key / Coding Plan API Key 模板，与账号登录是两条链。
- */
-export function createOAuthRuntimeConfig(env: NodeJS.ProcessEnv = process.env): OAuthRuntimeConfig {
+export function createOAuthRuntimeConfig(
+  env: Record<string, string | undefined> = {},
+): OAuthRuntimeConfig {
   return {
     providers: [createNibiProviderRuntimeConfig(env)],
   };

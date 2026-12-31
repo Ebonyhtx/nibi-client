@@ -100,10 +100,7 @@ fn windows_names_drop_exe_and_case() {
 fn the_verbatim_prefix_is_dropped() {
     for (path, expected) in [
         (r"\\?\C:\Users\dev\nibi.exe", r"C:\Users\dev\nibi.exe"),
-        (
-            r"\\?\UNC\server\share\nibi.exe",
-            r"\\server\share\nibi.exe",
-        ),
+        (r"\\?\UNC\server\share\nibi.exe", r"\\server\share\nibi.exe"),
         (r"\\?\C:\", r"C:\"),
         // 不是盘符的 `\\?\` 形式（卷 GUID）与太短的原样（要求长度至少 7、第 6 个字符是 `:`）。
         (r"\\?\Volume{0b1c}\nibi.exe", r"\\?\Volume{0b1c}\nibi.exe"),

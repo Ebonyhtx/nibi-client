@@ -4,11 +4,11 @@
 //! 这里只做与 IO 无关的解析与校验（commander 里抛的错误：缺值、取值不合法、未知选项）；要读文件或看目录
 //! 的校验（`--system-prompt-file`、`--settings`、`--add-dir`）在入口读完环境之后做（`flags.rs`）。
 
-use nibi_kernel_headless::SessionTarget;
 use nibi_kernel_api::ids::SessionId;
 use nibi_kernel_api::permission::{
     PermissionMode, PermissionRules, RuleBehavior, RuleSource, SourcedRule,
 };
+use nibi_kernel_headless::SessionTarget;
 use nibi_kernel_policy::rules::parse_rule;
 
 use crate::commander::{Arity, OptionSpec, split, suggestion};

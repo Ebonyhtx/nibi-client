@@ -8024,7 +8024,7 @@ const jaJP: Record<string, string> = {
   "nibi.login.desktopOnly":
     "NIBI へのサインインにはデスクトップアプリが必要です。Web 版ではまだサポートされていません。",
   "nibi.membership.dialog.bannedHint":
-    "現在このアカウントではサインインおよびメンバーシップ特典をご利用いただけません。誤りだと思われる場合は、件名を「Account appeal - ユーザー名」として contact@nibistudio.cn 宛にメールでアカウント詳細と簡単な説明をお送りください。必要書類の受領後 7 営業日以内に返信いたします。",
+    "現在このアカウントではサインインおよびメンバーシップ特典をご利用いただけません。誤りだと思われる場合は、件名を「Account appeal - ユーザー名」として your self-hosted administrator 宛にメールでアカウント詳細と簡単な説明をお送りください。必要書類の受領後 7 営業日以内に返信いたします。",
   "nibi.membership.dialog.bannedTitle": "アカウントは一時停止中です",
   "nibi.membership.dialog.close": "閉じる",
   "nibi.membership.dialog.loadError":

@@ -8,15 +8,16 @@ import {
   isSameWebRemoteControlStatus,
   getFailureDescription,
 } from "@/web-remote-control/domain/presentation.js";
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { BotProvider, WebRemoteControlStatus } from "@nibi/shared";
-import { NIBI_PROVIDER_ID } from "@nibi/shared";
 import {
   Bot as BotIcon,
   ChevronRightIcon,
   CopyIcon,
+  Link2,
   LoaderCircle,
   MonitorSmartphone,
+  ShieldCheck,
   Smartphone,
   Unplug,
   XIcon,
@@ -27,6 +28,7 @@ const LazyBotsDialog = lazy(() =>
   import("@/BotsDialog.js").then((module) => ({ default: module.BotsDialog })),
 );
 import { Button } from "@/components/ui/button.js";
+import { Input } from "@/components/ui/input.js";
 import { NibiWorkingIndicator } from "@/components/mobile-ui/NibiWorkingIndicator.js";
 import {
   Dialog,
@@ -36,29 +38,32 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { toast } from "@/components/ui/toast.js";
-import { useNibiStore } from "@/store/StoreProvider.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
-import { useOAuth } from "@/hooks/useOAuth.js";
-import { useOptionalServices } from "@/hooks/useServices.js";
 import { useNibiIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { getBotProviderRegionTagLabelId } from "@/botsUi.js";
 
-function isInvalidRefreshGrantError(error: unknown): boolean {
-  const status =
-    error && typeof error === "object" && "status" in error
-      ? (error as { status?: unknown }).status
-      : undefined;
-  if (status === 400 || status === 401 || status === 403) return true;
-  const message = (error instanceof Error ? error.message : String(error ?? "")).toLowerCase();
-  return (
-    message.includes("invalid_grant") ||
-    message.includes("refresh_token") ||
-    message.includes("refresh token") ||
-    message.includes("没有可用的登录 provider") ||
-    message.includes("请重新登录") ||
-    /\bhttp\s*(400|401|403)\b/u.test(message)
-  );
+const BYO_RELAY_URL_STORAGE_KEY = "nibi:byo-relay-url";
+
+function readSavedByoRelayUrl(): string {
+  try {
+    return localStorage.getItem(BYO_RELAY_URL_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveByoRelayUrl(url: string): void {
+  try {
+    const trimmed = url.trim();
+    if (trimmed) {
+      localStorage.setItem(BYO_RELAY_URL_STORAGE_KEY, trimmed);
+    } else {
+      localStorage.removeItem(BYO_RELAY_URL_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage failures
+  }
 }
 
 type RemoteControlBotProvider = Extract<BotProvider, "weixin" | "feishu" | "lark" | "telegram">;
@@ -85,29 +90,6 @@ function getStatusPillClassName(status: WebRemoteControlStatus): string {
   }
 }
 
-function WebRemoteControlLoginButton({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
-  const { intl } = useNibiIntl();
-  const requestLoginEntry = useNibiStore((state) => state.requestLoginEntry);
-  const { loadingProviders } = useOAuth();
-
-  return (
-    <Button
-      type="button"
-      data-testid="web-remote-control-login"
-      className="enabled:cursor-pointer"
-      disabled={loadingProviders}
-      onClick={() => {
-        // 远控中继只认 NIBI 账号（relay 的 401 就是 NIBI token 失效）：显式指定 provider。
-        // 不传 provider 时缓存用户会被统一入口当成"已登录"直接关页，远控仍然进不去。
-        onOpenChange(false);
-        requestLoginEntry(NIBI_PROVIDER_ID, "app-login");
-      }}
-    >
-      {intl.formatMessage({ id: "webRemoteControl.authRequired.login" })}
-    </Button>
-  );
-}
-
 export const WebRemoteControlDialog = memo(function WebRemoteControlDialogComponent({
   open,
   onOpenChange,
@@ -124,23 +106,20 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
   initialTaskId?: string;
 }) {
   const platform = usePlatform();
-  const oauthService = useOptionalServices()?.oauthService ?? null;
-  const user = useNibiStore((state) => state.user);
-  const setUser = useNibiStore((state) => state.setUser);
-  const oauthServiceRef = useRef(oauthService);
-  oauthServiceRef.current = oauthService;
-  const userRef = useRef(user);
-  userRef.current = user;
-  const setUserRef = useRef(setUser);
-  setUserRef.current = setUser;
-  const { intl } = useNibiIntl();
+  const { intl, locale } = useNibiIntl();
+  const isZh = typeof locale === "string" && locale.toLowerCase().startsWith("zh");
   const [status, setStatus] = useState<WebRemoteControlStatus>({
     status: "idle",
   });
+  const [relayUrl, setRelayUrl] = useState<string>(() => readSavedByoRelayUrl());
+  const [relayToken, setRelayToken] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [botsDialogOpen, setBotsDialogOpen] = useState(false);
   const [botEntryProvider, setBotEntryProvider] = useState<RemoteControlBotProvider | null>(null);
+
+  const effectiveQrUrl = status.pairingQrUrl || status.qrUrl || null;
+  const effectiveConnectUrl = status.connectUrl || status.pairingQrUrl || status.qrUrl || null;
 
   const statusLabel = useMemo(
     () => getStatusLabel(status, intl.formatMessage),
@@ -169,10 +148,12 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
 
     const syncWebRemoteControlStatus = async () => {
       setLoading(true);
-
       try {
         const currentStatus = await platform.getWebRemoteControlStatus();
-        let nextStatus: WebRemoteControlStatus;
+        if (cancelled) return;
+        if (currentStatus.relayUrl && !relayUrl.trim()) {
+          setRelayUrl(currentStatus.relayUrl);
+        }
         const canReuseCurrent =
           isSameWebRemoteControlTarget(
             currentStatus,
@@ -181,79 +162,36 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
             remoteSessionId,
           ) || isReusableWebRemoteControlSession(currentStatus);
 
-        let shouldStart = false;
-        if (currentStatus.status === "auth-required") {
-          // 侧边栏显示 NIBI 已登录却进入 auth-required（常见于开机断网导致 access token 未续期）：
-          // 仅在 activeProvider 确认为 NIBI 时先尝试续期并解除门禁；若是其它兼容渠道或 refresh_token 已失效，则保持一致。
-          if (userRef.current && oauthServiceRef.current) {
-            try {
-              const activeProvider = await oauthServiceRef.current.getActiveProvider();
-              if (activeProvider === NIBI_PROVIDER_ID) {
-                await oauthServiceRef.current.refreshToken(NIBI_PROVIDER_ID);
-                platform.notifyWebRemoteControlAuthStateChanged?.({ state: "signed-in" });
-                shouldStart = true;
-              }
-            } catch (refreshError) {
-              logger.warn("[WebRemoteControlDialog] 已登录态续期远控认证失败", refreshError);
-              if (isInvalidRefreshGrantError(refreshError)) {
-                await oauthServiceRef.current.logout(NIBI_PROVIDER_ID).catch(() => {});
-                setUserRef.current?.(null);
-              }
-            }
-          }
-        } else if (!canReuseCurrent) {
-          shouldStart = true;
-        }
-
-        if (shouldStart) {
+        if (canReuseCurrent || currentStatus.pairingQrUrl || currentStatus.qrUrl) {
+          setStatus(currentStatus);
+        } else {
+          const savedRelay = readSavedByoRelayUrl().trim();
           const startResult = await platform.startWebRemoteControl({
             workspacePath,
             workspaceIdentity,
             remoteSessionId,
             initialTaskId,
+            ...(savedRelay ? { relayUrl: savedRelay } : {}),
           });
-          // 兼容仍可返回 cancelled 的平台实现；当前 Desktop 不再叠加原生确认。
-          nextStatus = startResult.status === "cancelled" ? { status: "idle" } : startResult;
-        } else {
-          nextStatus = currentStatus;
-        }
-        // Bugfix: 手机端默认主题已统一收敛到 dark，不再依赖二维码 URL 透传 theme。
-        // 这里去掉启动参数里的 theme，避免桌面端主题无意义地参与远控链路。
-
-        if (!cancelled) {
-          setStatus(nextStatus);
-          logger.info("[WebRemoteControlDialog] Web 远程控制状态已同步", {
-            workspacePath,
-            workspaceIdentity: workspaceIdentity ?? "none",
-            remoteSessionId: remoteSessionId ?? "none",
-            initialTaskId: initialTaskId ?? "none",
-            status: nextStatus.status,
-            sessionId: nextStatus.sessionId ?? "none",
-          });
+          if (!cancelled) {
+            const nextStatus: WebRemoteControlStatus =
+              startResult.status === "cancelled" ? { status: "idle" } : startResult;
+            setStatus(nextStatus);
+            if (nextStatus.relayUrl && !savedRelay) {
+              setRelayUrl(nextStatus.relayUrl);
+            }
+          }
         }
       } catch (error) {
-        const currentStatus = await platform.getWebRemoteControlStatus().catch(() => null);
-        if (currentStatus?.status === "auth-required") {
-          if (!cancelled) setStatus(currentStatus);
-          return;
-        }
         const message = error instanceof Error ? error.message : String(error);
         if (!cancelled) {
           setStatus({
-            status: "error",
+            status: "idle",
             workspacePath,
             remoteSessionId,
             error: message,
           });
-          toast(intl.formatMessage({ id: "webRemoteControl.startFailed" }, { error: message }));
         }
-        logger.error("[WebRemoteControlDialog] 启动 Web 远程控制失败", {
-          workspacePath,
-          workspaceIdentity: workspaceIdentity ?? "none",
-          remoteSessionId: remoteSessionId ?? "none",
-          initialTaskId: initialTaskId ?? "none",
-          error: message,
-        });
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -263,62 +201,103 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
 
     void syncWebRemoteControlStatus();
 
-    return () => {
-      cancelled = true;
-    };
-  }, [intl, open, platform, remoteSessionId, workspaceIdentity, workspacePath, initialTaskId]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    let cancelled = false;
-
-    const pollWebRemoteControlStatus = async () => {
-      try {
-        const nextStatus = await platform.getWebRemoteControlStatus();
-        if (cancelled) {
-          return;
-        }
-
-        const shouldApplyStatus =
-          isSameWebRemoteControlTarget(
-            nextStatus,
-            workspacePath,
-            workspaceIdentity,
-            remoteSessionId,
-          ) ||
-          isReusableWebRemoteControlSession(nextStatus) ||
-          nextStatus.status === "auth-required" ||
-          nextStatus.status === "idle" ||
-          nextStatus.status === "error";
-        if (!shouldApplyStatus) {
-          return;
-        }
-
-        setStatus((currentStatus) =>
-          isSameWebRemoteControlStatus(currentStatus, nextStatus) ? currentStatus : nextStatus,
-        );
-      } catch {
-        // Bugfix: Web 远程控制的状态变化发生在 main / relay 侧，
-        // 如果弹层只在打开时同步一次，状态会长期停在“等待连接”。
-        // 这里用轻量轮询补齐状态刷新；单次失败时静默忽略，避免打断用户操作。
+    const disposeStatusSub = platform.onWebRemoteControlStatusChanged?.((nextStatus) => {
+      if (cancelled) return;
+      if (nextStatus.relayUrl && !relayUrl.trim()) {
+        setRelayUrl(nextStatus.relayUrl);
       }
-    };
+      setStatus((currentStatus) =>
+        isSameWebRemoteControlStatus(currentStatus, nextStatus) ? currentStatus : nextStatus,
+      );
+    });
 
     const intervalId = window.setInterval(() => {
-      void pollWebRemoteControlStatus();
-    }, 1000);
+      void platform
+        .getWebRemoteControlStatus()
+        .then((nextStatus) => {
+          if (cancelled) return;
+          const shouldApply =
+            isSameWebRemoteControlTarget(
+              nextStatus,
+              workspacePath,
+              workspaceIdentity,
+              remoteSessionId,
+            ) ||
+            isReusableWebRemoteControlSession(nextStatus) ||
+            nextStatus.status === "idle" ||
+            nextStatus.status === "error";
+          if (!shouldApply) return;
+          setStatus((currentStatus) =>
+            isSameWebRemoteControlStatus(currentStatus, nextStatus) ? currentStatus : nextStatus,
+          );
+        })
+        .catch(() => {});
+    }, 1500);
 
     return () => {
       cancelled = true;
+      disposeStatusSub?.();
       window.clearInterval(intervalId);
     };
-  }, [open, platform, remoteSessionId, workspaceIdentity, workspacePath]);
+  }, [initialTaskId, open, platform, remoteSessionId, workspaceIdentity, workspacePath]);
+
+  const startSession = useCallback(
+    async (overrideRelayUrl?: string, overrideToken?: string) => {
+      const targetRelayUrl = (overrideRelayUrl ?? relayUrl).trim();
+      const targetRelayToken = (overrideToken ?? relayToken).trim();
+      setLoading(true);
+      try {
+        saveByoRelayUrl(targetRelayUrl);
+        const startResult = await platform.startWebRemoteControl({
+          workspacePath,
+          workspaceIdentity,
+          remoteSessionId,
+          initialTaskId,
+          ...(targetRelayUrl ? { relayUrl: targetRelayUrl } : {}),
+          ...(targetRelayToken ? { relayToken: targetRelayToken } : {}),
+        });
+        const nextStatus: WebRemoteControlStatus =
+          startResult.status === "cancelled" ? { status: "idle" } : startResult;
+        setStatus(nextStatus);
+        if (nextStatus.relayUrl && !targetRelayUrl) {
+          setRelayUrl(nextStatus.relayUrl);
+        }
+        logger.info("[WebRemoteControlDialog] BYO-Relay 远控会话已启动", {
+          workspacePath,
+          status: nextStatus.status,
+          sessionId: nextStatus.sessionId ?? "none",
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setStatus({
+          status: "error",
+          workspacePath,
+          remoteSessionId,
+          error: message,
+        });
+        toast(intl.formatMessage({ id: "webRemoteControl.startFailed" }, { error: message }));
+        logger.error("[WebRemoteControlDialog] 启动 BYO-Relay 远控失败", {
+          workspacePath,
+          error: message,
+        });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      initialTaskId,
+      intl,
+      platform,
+      relayToken,
+      relayUrl,
+      remoteSessionId,
+      workspaceIdentity,
+      workspacePath,
+    ],
+  );
 
   useEffect(() => {
-    if (!status.qrUrl) {
+    if (!effectiveQrUrl) {
       setQrDataUrl(null);
       return;
     }
@@ -328,7 +307,7 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
 
     void import("qrcode")
       .then(({ default: QRCode }) =>
-        QRCode.toDataURL(status.qrUrl!, {
+        QRCode.toDataURL(effectiveQrUrl, {
           margin: 1,
           width: 320,
         }),
@@ -346,25 +325,19 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
     return () => {
       cancelled = true;
     };
-  }, [status.qrUrl]);
+  }, [effectiveQrUrl]);
 
   const handleCopyLink = async () => {
-    if (!status.connectUrl) {
+    if (!effectiveConnectUrl) {
       return;
     }
 
     try {
-      await navigator.clipboard.writeText(status.connectUrl);
+      await navigator.clipboard.writeText(effectiveConnectUrl);
       toast(intl.formatMessage({ id: "webRemoteControl.copyLink.copied" }));
-      logger.info("[WebRemoteControlDialog] 已复制 Web 远程控制链接", {
-        workspacePath,
-        remoteSessionId: remoteSessionId ?? "none",
-        sessionId: status.sessionId ?? "none",
-      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       toast(intl.formatMessage({ id: "webRemoteControl.copyLinkFailed" }, { error: message }));
-      logger.error("[WebRemoteControlDialog] 复制 Web 远程控制链接失败", message);
     }
   };
 
@@ -373,57 +346,31 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
     try {
       await platform.stopWebRemoteControl();
       setStatus({ status: "idle" });
-      onOpenChange(false);
       toast(intl.formatMessage({ id: "webRemoteControl.stopSuccess" }));
-      logger.info("[WebRemoteControlDialog] 已关闭 Web 远程控制", {
-        workspacePath,
-        remoteSessionId: remoteSessionId ?? "none",
-      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       toast(intl.formatMessage({ id: "webRemoteControl.stopFailed" }, { error: message }));
-      logger.error("[WebRemoteControlDialog] 关闭 Web 远程控制失败", message);
     } finally {
       setLoading(false);
     }
   };
 
   const handleDialogOpenChange = (nextOpen: boolean) => {
-    logger.info("[WebRemoteControlDialog] 弹层开关状态变化", {
-      workspacePath,
-      remoteSessionId: remoteSessionId ?? "none",
-      nextOpen,
-    });
     onOpenChange(nextOpen);
   };
 
   const handleDismiss = () => {
-    logger.info("[WebRemoteControlDialog] 用户点击右上角关闭按钮", {
-      workspacePath,
-      remoteSessionId: remoteSessionId ?? "none",
-      sessionId: status.sessionId ?? "none",
-      status: status.status,
-    });
     handleDialogOpenChange(false);
   };
 
   const handleOpenBotEntry = (provider: RemoteControlBotProvider) => {
     setBotEntryProvider(provider);
     setBotsDialogOpen(true);
-    logger.info("[WebRemoteControlDialog] 打开 Bot Channel 配置入口", {
-      workspacePath,
-      workspaceIdentity: workspaceIdentity ?? "none",
-      provider,
-    });
   };
 
   const handleOpenBotsDialog = () => {
     setBotEntryProvider(null);
     setBotsDialogOpen(true);
-    logger.info("[WebRemoteControlDialog] 打开 Bots 总配置入口", {
-      workspacePath,
-      workspaceIdentity: workspaceIdentity ?? "none",
-    });
   };
 
   return (
@@ -431,19 +378,12 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
       <Dialog open={open} onOpenChange={handleDialogOpenChange}>
         <DialogContent
           showCloseButton={false}
-          // Bugfix: Mobile Remote Control 弹窗之前比 Remote Connect 更宽也更贴近窗口边缘，
-          // 启动二维码和 Bot Channel 内容时会显得层级不一致。这里复用 Remote Connect 的外层尺寸，
-          // 但不强制撑满高度；远控内容比 Remote Connect 少，内容自适应能避免窗口显得空。
           className="max-h-[calc(100vh-6rem)] max-w-4xl gap-0 overflow-hidden rounded-2xl p-0"
         >
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            // Bugfix: 这个弹窗会贴近桌面窗口顶部显示，默认 close 在 Electron drag 区里容易点不中。
-            // 这里改成显式点击关闭，并把按钮本身标成 no-drag，保证右上角关闭动作能稳定命中。
-            // Bugfix: 远控弹层内可点击控件之前没有显式 pointer cursor，桌面端 hover 时不像可操作元素。
-            // 这里仅给启用态补手指指针，禁用态仍沿用 Button 的 disabled 交互语义。
             className="absolute top-2 right-2 enabled:cursor-pointer [app-region:no-drag]"
             onClick={handleDismiss}
           >
@@ -476,160 +416,197 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
                 data-testid="web-remote-control-scan-card"
                 className="flex min-h-[340px] flex-col rounded-xl border border-border bg-card p-4"
               >
-                {status.status === "auth-required" ? (
-                  <div
-                    data-testid="web-remote-control-auth-required"
-                    className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-6 text-center"
+                <div className="mb-3 flex items-start gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-primary"
                   >
-                    <div className="flex size-12 items-center justify-center rounded-2xl border border-border bg-surface text-primary">
-                      <MonitorSmartphone className="size-6" />
+                    <Smartphone className="size-4" />
+                  </span>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-ui-base font-semibold text-foreground">
+                      {intl.formatMessage({
+                        id: "webRemoteControl.mobileQr.title",
+                      })}
                     </div>
-                    <div className="space-y-1.5">
-                      <h3 className="text-ui-base font-semibold text-foreground">
-                        {intl.formatMessage({ id: "webRemoteControl.authRequired.title" })}
-                      </h3>
-                      <p className="max-w-xs text-ui-sm leading-relaxed text-foreground-subtle">
-                        {intl.formatMessage({ id: "webRemoteControl.authRequired.description" })}
-                      </p>
-                    </div>
-                    <WebRemoteControlLoginButton onOpenChange={onOpenChange} />
+                    <p className="text-ui-sm leading-relaxed text-foreground-subtle">
+                      {isZh
+                        ? "通过自建 Relay（ws:// / wss:// / 局域网 / Tailscale 100.x.y.z）生成一次性 CSPRNG 配对二维码，无需官方账号登录。"
+                        : "Connect via your own BYO-Relay (ws://, wss://, LAN IP, or Tailscale 100.x.y.z) with a one-time CSPRNG pairing QR code — no central account required."}
+                    </p>
                   </div>
-                ) : (
-                  <>
-                    <div className="mb-3 flex items-start gap-2.5">
+                </div>
+
+                {/* BYO-Relay endpoint + optional bearer token form */}
+                <div
+                  data-testid="web-remote-control-byo-relay-form"
+                  className="mb-3 space-y-2 rounded-xl border border-border/80 bg-surface/65 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="nibi-byo-relay-url"
+                      className="flex items-center gap-1.5 text-ui-xs font-semibold text-foreground"
+                    >
+                      <Link2 className="size-3.5 text-primary" aria-hidden="true" />
+                      {isZh ? "BYO-Relay 中继地址" : "BYO-Relay URL"}
+                    </label>
+                    <span className="inline-flex items-center gap-1 text-ui-xs text-foreground-subtle">
+                      <ShieldCheck className="size-3 text-success" aria-hidden="true" />
+                      {isZh ? "一次性配对票据" : "One-time CSPRNG ticket"}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Input
+                      id="nibi-byo-relay-url"
+                      data-testid="byo-relay-url-input"
+                      type="text"
+                      value={relayUrl}
+                      onChange={(e) => setRelayUrl(e.target.value)}
+                      placeholder="wss://relay.example.com/ws2 · ws://100.64.0.10:8787/ws2"
+                      className="h-8 flex-1 font-mono text-ui-xs"
+                    />
+                    <Input
+                      id="nibi-byo-relay-token"
+                      data-testid="byo-relay-token-input"
+                      type="password"
+                      value={relayToken}
+                      onChange={(e) => setRelayToken(e.target.value)}
+                      placeholder={isZh ? "访问令牌（可选）" : "Token (optional)"}
+                      className="h-8 sm:w-36 font-mono text-ui-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="byo-relay-connect-button"
+                      className="h-8 shrink-0 enabled:cursor-pointer"
+                      disabled={loading}
+                      onClick={() => void startSession()}
+                    >
+                      {loading ? (
+                        <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                      ) : null}
+                      {status.status === "idle"
+                        ? isZh
+                          ? "生成二维码"
+                          : "Start Pairing"
+                        : isZh
+                          ? "重新配对"
+                          : "Reconnect"}
+                    </Button>
+                  </div>
+                </div>
+
+                <div
+                  data-testid="web-remote-control-connection-card"
+                  className="mb-3 rounded-xl border border-border/80 bg-surface/80 p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <div className="text-ui-sm font-semibold text-foreground">
+                          {statusLabel}
+                        </div>
+                        <div
+                          className={`inline-flex min-w-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-ui-xs font-medium ${getStatusPillClassName(status)}`}
+                        >
+                          <span
+                            className={`size-1.5 shrink-0 rounded-full ${statusDotClassName}`}
+                          />
+                          <span className="truncate">{statusTagLabel}</span>
+                        </div>
+                      </div>
+                      <div className="text-ui-xs leading-relaxed text-foreground-subtle">
+                        {statusDetail}
+                      </div>
+                    </div>
+                    {loading ? (
+                      <LoaderCircle className="size-4 animate-spin text-foreground-subtle motion-reduce:animate-none" />
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 gap-1.5 enabled:cursor-pointer"
+                        onClick={() => void handleStop()}
+                        disabled={status.status === "idle"}
+                      >
+                        <Unplug className="size-3.5" />
+                        {intl.formatMessage({ id: "webRemoteControl.stop" })}
+                      </Button>
+                    )}
+                  </div>
+                  {failureDescription ? (
+                    <div className="mt-2.5 rounded-lg border border-destructive/20 bg-destructive-surface px-3 py-2 text-ui-xs leading-relaxed text-destructive-surface-foreground">
+                      <p>{failureDescription}</p>
+                      {status.failure?.message && status.failure.message !== failureDescription ? (
+                        <p className="mt-1 opacity-85">{status.failure.message}</p>
+                      ) : null}
+                    </div>
+                  ) : status.error ? (
+                    <p className="mt-2.5 text-ui-xs leading-relaxed text-destructive">
+                      {status.error}
+                    </p>
+                  ) : null}
+                  <div
+                    data-testid="web-remote-control-copy-link-row"
+                    className="mt-2.5 flex items-center justify-between gap-2.5 border-t border-border pt-2.5"
+                  >
+                    <div className="min-w-0 flex-1 text-ui-xs leading-relaxed text-foreground-subtle">
+                      {intl.formatMessage({
+                        id: "webRemoteControl.copyLink.description",
+                      })}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0 gap-1.5 enabled:cursor-pointer"
+                      onClick={() => void handleCopyLink()}
+                      disabled={!effectiveConnectUrl || loading}
+                    >
+                      <CopyIcon className="size-3.5" />
+                      {intl.formatMessage({ id: "webRemoteControl.copyLink" })}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-border bg-surface/50 px-4 py-4">
+                  {qrDataUrl ? (
+                    <div className="relative rounded-2xl bg-white p-3.5 shadow-[var(--nibi-shadow-card)] ring-1 ring-black/8">
                       <span
                         aria-hidden="true"
-                        className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-primary"
-                      >
-                        <Smartphone className="size-4" />
-                      </span>
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="text-ui-base font-semibold text-foreground">
-                          {intl.formatMessage({
-                            id: "webRemoteControl.mobileQr.title",
-                          })}
-                        </div>
-                        <p className="text-ui-sm leading-relaxed text-foreground-subtle">
-                          {intl.formatMessage({
-                            id: "webRemoteControl.mobileQr.description",
-                          })}
-                        </p>
-                      </div>
+                        className="pointer-events-none absolute -top-1 -left-1 size-4 rounded-tl-md border-t-2 border-l-2 border-primary/45"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-1 -right-1 size-4 rounded-tr-md border-t-2 border-r-2 border-primary/45"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -bottom-1 -left-1 size-4 rounded-bl-md border-b-2 border-l-2 border-primary/45"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -right-1 -bottom-1 size-4 rounded-br-md border-r-2 border-b-2 border-primary/45"
+                      />
+                      <img
+                        data-testid="web-remote-control-qr-image"
+                        src={qrDataUrl}
+                        alt={intl.formatMessage({ id: "webRemoteControl.qrAlt" })}
+                        className="size-52 max-w-full rounded-md"
+                      />
                     </div>
-
-                    <div
-                      data-testid="web-remote-control-connection-card"
-                      className="mb-3 rounded-xl border border-border/80 bg-surface/80 p-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2.5">
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex min-w-0 flex-wrap items-center gap-2">
-                            <div className="text-ui-sm font-semibold text-foreground">
-                              {statusLabel}
-                            </div>
-                            <div
-                              className={`inline-flex min-w-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-ui-xs font-medium ${getStatusPillClassName(status)}`}
-                            >
-                              <span
-                                className={`size-1.5 shrink-0 rounded-full ${statusDotClassName}`}
-                              />
-                              <span className="truncate">{statusTagLabel}</span>
-                            </div>
-                          </div>
-                          <div className="text-ui-xs leading-relaxed text-foreground-subtle">
-                            {statusDetail}
-                          </div>
-                        </div>
-                        {loading ? (
-                          <LoaderCircle className="size-4 animate-spin text-foreground-subtle motion-reduce:animate-none" />
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="shrink-0 gap-1.5 enabled:cursor-pointer"
-                            onClick={() => void handleStop()}
-                            disabled={status.status === "idle"}
-                          >
-                            <Unplug className="size-3.5" />
-                            {intl.formatMessage({ id: "webRemoteControl.stop" })}
-                          </Button>
-                        )}
-                      </div>
-                      {failureDescription ? (
-                        <div className="mt-2.5 rounded-lg border border-destructive/20 bg-destructive-surface px-3 py-2 text-ui-xs leading-relaxed text-destructive-surface-foreground">
-                          <p>{failureDescription}</p>
-                          {status.failure?.message &&
-                          status.failure.message !== failureDescription ? (
-                            <p className="mt-1 opacity-85">{status.failure.message}</p>
-                          ) : null}
-                        </div>
-                      ) : status.error ? (
-                        <p className="mt-2.5 text-ui-xs leading-relaxed text-destructive">
-                          {status.error}
-                        </p>
-                      ) : null}
-                      <div
-                        data-testid="web-remote-control-copy-link-row"
-                        className="mt-2.5 flex items-center justify-between gap-2.5 border-t border-border pt-2.5"
-                      >
-                        <div className="min-w-0 flex-1 text-ui-xs leading-relaxed text-foreground-subtle">
-                          {intl.formatMessage({
-                            id: "webRemoteControl.copyLink.description",
-                          })}
-                        </div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="shrink-0 gap-1.5 enabled:cursor-pointer"
-                          onClick={() => void handleCopyLink()}
-                          disabled={!status.connectUrl || loading}
-                        >
-                          <CopyIcon className="size-3.5" />
-                          {intl.formatMessage({ id: "webRemoteControl.copyLink" })}
-                        </Button>
-                      </div>
+                  ) : (
+                    <div className="flex flex-col items-center gap-3 py-8 text-center text-ui-sm text-foreground-subtle">
+                      <NibiWorkingIndicator
+                        phase="starting"
+                        label={intl.formatMessage({
+                          id: "webRemoteControl.generating",
+                        })}
+                      />
                     </div>
-
-                    <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-border bg-surface/50 px-4 py-4">
-                      {qrDataUrl ? (
-                        <div className="relative rounded-2xl bg-white p-3.5 shadow-[var(--nibi-shadow-card)] ring-1 ring-black/8">
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute -top-1 -left-1 size-4 rounded-tl-md border-t-2 border-l-2 border-primary/45"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute -top-1 -right-1 size-4 rounded-tr-md border-t-2 border-r-2 border-primary/45"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute -bottom-1 -left-1 size-4 rounded-bl-md border-b-2 border-l-2 border-primary/45"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute -right-1 -bottom-1 size-4 rounded-br-md border-r-2 border-b-2 border-primary/45"
-                          />
-                          <img
-                            src={qrDataUrl}
-                            alt={intl.formatMessage({ id: "webRemoteControl.qrAlt" })}
-                            className="size-52 max-w-full rounded-md"
-                          />
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center gap-3 py-8 text-center text-ui-sm text-foreground-subtle">
-                          <NibiWorkingIndicator
-                            phase="starting"
-                            label={intl.formatMessage({
-                              id: "webRemoteControl.generating",
-                            })}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
+                  )}
+                </div>
               </section>
 
               <section className="flex min-h-[340px] flex-col rounded-xl border border-border bg-card p-4">
@@ -664,8 +641,6 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
                         className="group flex min-h-0 cursor-pointer items-center gap-3 rounded-xl border border-border/70 bg-surface/60 px-3 py-2.5 text-left transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:border-input-border-focused"
                         onClick={() => handleOpenBotEntry(entry.provider)}
                       >
-                        {/* Bugfix: 远控 Bot Channel 入口原来用通用 lucide 图标，用户无法一眼区分微信、飞书和 Telegram。
-                            这里直接复用 BotsDialog 的渠道 logo，不再额外包裹容器，保证品牌图标本身作为视觉识别。 */}
                         <ProviderIcon provider={entry.provider} className="size-10 shrink-0" />
                         <span className="min-w-0 flex-1 space-y-0.5">
                           <span className="flex min-w-0 items-center gap-1.5 text-ui-sm font-semibold text-foreground">

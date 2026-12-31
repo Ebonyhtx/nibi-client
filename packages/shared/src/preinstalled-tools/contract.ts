@@ -23,13 +23,7 @@ export const preinstalledToolsReleaseSchema = z.enum(["production", "preview", "
 export type PreinstalledToolsRelease = z.infer<typeof preinstalledToolsReleaseSchema>;
 
 /**
- * CDN 下载基址（Main 进程 env；逗号分隔多个候选，按书写顺序逐个尝试，照上游
- * 同名环境变量的 override 语义（变量名按 NIBI 身份前缀））。
- *
- * Main 侧有内置默认分发域名（`https://dl.nibistudio.cn`，见 desktopPreinstalledToolsDownload.ts
- * 的 `NIBI_PREINSTALLED_TOOLS_DEFAULT_CDN_BASE_URL`）：变量未设置 = 用默认域名；设置了合法
- * 候选 = 整体替换默认（内网镜像/调试桶）；设置但全部非法 = 视为未配置并记录，不回退默认。
- * 桶内容就绪归制品上传波次；基址在场管理面即出现「下载/更新/安装」按钮。
+ * 预装工具自定义镜像基址（可选环境变量；默认不内置集中分发域名）。
  */
 export const NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL_ENV = "NIBI_PREINSTALLED_TOOLS_CDN_BASE_URL";
 

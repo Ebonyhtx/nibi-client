@@ -140,10 +140,7 @@ impl Account for PlatformAccount {
         let nibi = self.nibi.clone();
         async move {
             // provider 模板的凭据与 NIBI 账号的键一起清（`nibi logout` 清的是后者的那几个键）。
-            platform
-                .logout()
-                .await
-                .map_err(|error| error.to_string())?;
+            platform.logout().await.map_err(|error| error.to_string())?;
             nibi.store.clear_account().await;
             Ok(nibi.store.path().display().to_string())
         }

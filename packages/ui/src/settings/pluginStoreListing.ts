@@ -14,7 +14,6 @@ import {
   FALLBACK_PLUGIN_STORE_CATEGORY as FALLBACK_CATEGORY,
   formatCanonicalPluginName,
   isPublicStoreMarketplaceId,
-  NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
   resolveLocalizedText,
   resolvePluginDisplayName,
   NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID,
@@ -270,12 +269,6 @@ export interface StoreCategoryGroup {
 export type PluginStoreSegment = "public" | "community" | "personal";
 
 export function resolvePluginStoreSegment(item: StorePluginItem): PluginStoreSegment {
-  // 插件目录源不是官方市场，但它的 platform 条目要和 NIBI 官方条目一起出现在“公开”；
-  // community 条目仍进“社区”。其它自定义源继续落“个人”。分段只是浏览属性，
-  // 信任级仍由 marketplace 决定（插件目录源是 community）。
-  if (item.marketplace === NIBI_PLUGIN_CATALOG_MARKETPLACE_ID) {
-    return item.listing?.publisherClass === "community" ? "community" : "public";
-  }
   if (!isPublicStoreMarketplaceId(item.marketplace)) return "personal";
   return item.listing?.publisherType === "community" ? "community" : "public";
 }
@@ -297,7 +290,6 @@ export interface PersonalMarketplaceGroup {
 
 const OFFICIAL_MARKETPLACE_ORDER = [
   NIBI_OFFICIAL_PLUGIN_MARKETPLACE_ID,
-  NIBI_PLUGIN_CATALOG_MARKETPLACE_ID,
   DEFAULT_MARKETPLACE_ID,
 ] as const;
 
@@ -378,7 +370,7 @@ export function buildStoreItems(input: {
         info?.packageStatus === "missing" ? false : summary.installed || info !== undefined,
       restorable: false,
       orphaned: false,
-      paid: summary.paid === true,
+      paid: false,
       ...(summary.listing ? { listing: summary.listing } : {}),
       summary,
       ...(info ? { info } : {}),
@@ -412,7 +404,7 @@ export function buildStoreItems(input: {
       installed: false,
       restorable: true,
       orphaned: false,
-      paid: summary.paid === true,
+      paid: false,
       ...(summary.listing ? { listing: summary.listing } : {}),
       summary,
     });

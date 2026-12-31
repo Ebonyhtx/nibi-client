@@ -181,7 +181,9 @@ describe("WindowsCaptionMenuButton", () => {
       }),
     );
     expect(capturedWindowsCaptionMenu.openFeatureRequest).toHaveBeenCalledTimes(1);
-    expect(capturedWindowsCaptionMenu.openExternal).toHaveBeenCalledWith("https://nibistudio.cn/docs");
+    expect(capturedWindowsCaptionMenu.openExternal).toHaveBeenCalledWith(
+      "https://github.com/Ebonyhtx/nibi-client#readme",
+    );
     expect(capturedWindowsCaptionMenu.exportLogs).toHaveBeenCalledTimes(1);
   });
 

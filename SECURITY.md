@@ -10,9 +10,9 @@ may already be resolved.
 
 Please report security issues **privately**:
 
-- Use GitHub's private vulnerability reporting on this repository
-  (Security → Report a vulnerability), or
-- Email `contact@nibistudio.cn` with the subject `[SECURITY] NIBI client`.
+- Use GitHub's private vulnerability reporting on this repository:
+  <https://github.com/Ebonyhtx/nibi-client/security/advisories/new>
+  (Security → Report a vulnerability).
 
 Do **not** open a public issue, discussion, or pull request that describes an
 unfixed vulnerability.
@@ -73,5 +73,6 @@ We will not pursue legal action for good-faith security research that:
 - gives us reasonable time to fix the issue before public disclosure
 - does not access data that is not yours
 
-If you are unsure whether an action is allowed, ask first at
-`contact@nibistudio.cn`.
+If you are unsure whether an action is allowed, ask first through GitHub
+Security Advisories at
+<https://github.com/Ebonyhtx/nibi-client/security/advisories/new>.
