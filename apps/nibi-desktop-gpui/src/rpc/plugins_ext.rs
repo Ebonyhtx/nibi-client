@@ -6105,19 +6105,53 @@ fn scan_local_workflows(ws: &Path, scope: &str) -> Value {
     })
 }
 
+fn merge_kernel_workflows(local: &mut Value, res: &Value) {
+    let mut seen: BTreeSet<String> = local
+        .get("workflows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("name").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    let extra = res
+        .get("workflows")
+        .or_else(|| res.get("entries"))
+        .and_then(Value::as_array);
+    if let Some(extra) = extra
+        && let Some(dest) = local.get_mut("workflows").and_then(Value::as_array_mut)
+    {
+        for item in extra {
+            if let Some(name) = item.get("name").and_then(Value::as_str)
+                && !name.is_empty()
+                && !seen.insert(name.to_owned())
+            {
+                continue;
+            }
+            dest.push(item.clone());
+        }
+    }
+    if let Some(extra_invalid) = res.get("invalid").and_then(Value::as_array)
+        && let Some(dest) = local.get_mut("invalid").and_then(Value::as_array_mut)
+    {
+        dest.extend_from_slice(extra_invalid);
+    }
+}
+
 fn dispatch_workflows_method(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
-    let ws = ctx.workspace_path();
+    let ws = resolve_workspace_dir(ctx);
     let scope = ctx.param_str("scope").unwrap_or("project");
     let kernel = ctx.bridge.ensure_kernel().ok().flatten();
 
     match method {
         "listSavedWorkflows" => {
+            let mut local = scan_local_workflows(&ws, scope);
             if let Some(k) = &kernel
                 && let Ok(res) = k.list_workflows(&ws, scope)
             {
-                return Ok(res);
+                merge_kernel_workflows(&mut local, &res);
             }
-            Ok(scan_local_workflows(&ws, scope))
+            Ok(local)
         }
         "getSavedWorkflow" => {
             let name = ctx
@@ -6125,6 +6159,7 @@ fn dispatch_workflows_method(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .ok_or_else(|| RpcError::invalid_params("missing workflow name"))?;
             if let Some(k) = &kernel
                 && let Ok(res) = k.get_workflow(&ws, name, scope)
+                && res.get("ok").and_then(Value::as_bool) != Some(false)
             {
                 return Ok(res);
             }
@@ -6209,6 +6244,7 @@ fn dispatch_workflows_method(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .ok_or_else(|| RpcError::invalid_params("missing workflow meta"))?;
             if let Some(k) = &kernel
                 && let Ok(res) = k.update_workflow_meta(&ws, name, meta, scope)
+                && res.get("ok").and_then(Value::as_bool) != Some(false)
             {
                 return Ok(res);
             }
@@ -6232,6 +6268,7 @@ fn dispatch_workflows_method(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .ok_or_else(|| RpcError::invalid_params("missing workflow name"))?;
             if let Some(k) = &kernel
                 && let Ok(res) = k.delete_workflow(&ws, name, scope)
+                && res.get("ok").and_then(Value::as_bool) != Some(false)
             {
                 return Ok(res);
             }
@@ -6255,6 +6292,7 @@ fn dispatch_workflows_method(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .ok_or_else(|| RpcError::invalid_params("missing workflow name"))?;
             if let Some(k) = &kernel
                 && let Ok(res) = k.move_workflow(&ws, name)
+                && res.get("ok").and_then(Value::as_bool) != Some(false)
             {
                 return Ok(res);
             }

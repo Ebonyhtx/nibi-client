@@ -1558,9 +1558,9 @@ fn normalize_raw_v4_rows(raw_rows: &[Value]) -> Vec<Value> {
     headers
 }
 
-fn load_conversation_rows_for_share(
-    ctx: &RpcContext<'_>,
-) -> Result<(Vec<Value>, u64, String, Option<Arc<KernelClient>>), RpcError> {
+type ShareRowsBundle = (Vec<Value>, u64, String, Option<Arc<KernelClient>>);
+
+fn load_conversation_rows_for_share(ctx: &RpcContext<'_>) -> Result<ShareRowsBundle, RpcError> {
     if let Some(arg0) = ctx.arg(0) {
         if let Some(raw_rows) = arg0.get("rows").and_then(Value::as_array) {
             return Ok((

@@ -113,7 +113,7 @@ fn string_list(value: &Value) -> Vec<String> {
 }
 
 pub(crate) fn builtin_provider_config_json() -> Value {
-    serde_json::from_str::<Value>(BUILTIN_PROVIDER_CONFIG).unwrap_or_else(|_| Value::Null)
+    serde_json::from_str::<Value>(BUILTIN_PROVIDER_CONFIG).unwrap_or(Value::Null)
 }
 
 pub fn load_provider_templates() -> Vec<ProviderTemplate> {
