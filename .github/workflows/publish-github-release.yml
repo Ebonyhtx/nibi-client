@@ -1,0 +1,161 @@
+name: publish-github-release
+
+# 纯云端零密钥 GitHub Release 发布工作流（仅手动触发）：
+# 直接在 GitHub Actions 云端内网拉取已通过全量验收的桌面安装包与 Source Server 产物，
+# 校验原始 SHA-256 一致性并生成统一 SHA256SUMS.txt，使用 CHANGELOG.md 同源文案发布 Release。
+# 所有 action 钉到完整 commit SHA，严禁引用 secrets.*（public-repo-policy 要求）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v5.0.0)"
+        required: true
+        type: string
+      package_run_id:
+        description: "Verified gpui-desktop-package workflow run ID"
+        required: true
+        type: string
+      server_run_id:
+        description: "Verified source-server-release workflow run ID"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-github-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish release (${{ inputs.tag }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
+      SERVER_RUN_ID: ${{ inputs.server_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Validate tag matches VERSION
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          EXPECTED_TAG="v${VERSION}"
+          if [[ "$RELEASE_TAG" != "$EXPECTED_TAG" ]]; then
+            echo "Tag mismatch: requested $RELEASE_TAG, but VERSION is $VERSION" >&2
+            exit 1
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Download verified desktop and Source Server artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/in/win" "$RUNNER_TEMP/in/linux" "$RUNNER_TEMP/in/server" "$RUNNER_TEMP/out"
+          gh run download "$PACKAGE_RUN_ID" --repo "$GITHUB_REPOSITORY" -n gpui-desktop-windows-x64 -D "$RUNNER_TEMP/in/win"
+          gh run download "$PACKAGE_RUN_ID" --repo "$GITHUB_REPOSITORY" -n gpui-desktop-linux-x64 -D "$RUNNER_TEMP/in/linux"
+          gh run download "$SERVER_RUN_ID" --repo "$GITHUB_REPOSITORY" -n source-server-release -D "$RUNNER_TEMP/in/server"
+
+      - name: Verify upstream checksums and assemble unified release directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          WIN="$RUNNER_TEMP/in/win"
+          LINUX="$RUNNER_TEMP/in/linux"
+          SERVER="$RUNNER_TEMP/in/server"
+          OUT="$RUNNER_TEMP/out"
+
+          # Verify Windows and Linux artifact checksums against their CI-generated manifests
+          (cd "$WIN" && sha256sum -c SHA256SUMS.txt --ignore-missing)
+          (cd "$LINUX" && sha256sum -c SHA256SUMS.txt --ignore-missing)
+
+          # Copy desktop installers, update feeds, and CycloneDX SBOM
+          cp "$WIN"/*-setup.exe "$OUT/"
+          cp "$WIN/latest.yml" "$OUT/"
+          cp "$WIN/gpui-desktop-sbom.cdx.json" "$OUT/"
+          if compgen -G "$WIN/nibi-server-*.tar.gz" >/dev/null; then
+            cp "$WIN"/nibi-server-*.tar.gz "$OUT/"
+          fi
+
+          cp "$LINUX"/*.AppImage "$OUT/"
+          cp "$LINUX"/*.deb "$OUT/"
+          cp "$LINUX"/*.rpm "$OUT/"
+          cp "$LINUX"/*.pkg.tar.zst "$OUT/"
+          cp "$LINUX/latest-linux.yml" "$OUT/"
+
+          # Copy multi-arch Linux Source Server archives and canonical descriptor
+          cp "$SERVER"/nibi-server-*.tar.gz "$OUT/"
+          cp "$SERVER/source-server-release.json" "$OUT/"
+
+          # Generate unified SHA256SUMS.txt covering all published assets
+          (cd "$OUT" && sha256sum -- * | sort -k2 > "$RUNNER_TEMP/SHA256SUMS.txt")
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" "$OUT/SHA256SUMS.txt"
+          ls -lh "$OUT"
+          cat "$OUT/SHA256SUMS.txt"
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          awk -v ver="$RELEASE_VERSION" '
+            BEGIN { capture = 0 }
+            $0 ~ ("^## \\[" ver "\\] - ") || $0 ~ ("^## " ver " - ") { capture = 1; next }
+            capture && /^## / { exit }
+            capture { print }
+          ' CHANGELOG.md > "$NOTES"
+
+          if [[ ! -s "$NOTES" ]]; then
+            echo "Failed to extract CHANGELOG.md section for $RELEASE_VERSION" >&2
+            exit 1
+          fi
+
+          cat <<'EOF' >> "$NOTES"
+
+---
+
+### 完整性校验（`SHA256SUMS.txt`）与 Windows SmartScreen 说明
+
+本版本为开源未签名安装包，所有二进制均由 GitHub Actions 公开工作流构建并随本页发布 `SHA256SUMS.txt` 与 CycloneDX SBOM（`gpui-desktop-sbom.cdx.json`）。
+
+- **Windows（PowerShell）校验**：
+  ```powershell
+  Get-FileHash .\NIBI-*-windows-x64-setup.exe -Algorithm SHA256
+  ```
+  核对与 `SHA256SUMS.txt` 完全一致后，若 Windows Defender SmartScreen 提示未知发布者，点击 **「更多信息 / More info」→「仍要运行 / Run anyway」** 即可安装。
+- **Linux 校验**：
+  ```bash
+  sha256sum -c SHA256SUMS.txt --ignore-missing
+  ```
+EOF
+          cat "$NOTES"
+
+      - name: Create or update GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/out"
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "NIBI ${RELEASE_VERSION}" \
+              --notes-file "$NOTES" \
+              --latest
+            gh release upload "$RELEASE_TAG" "$OUT"/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$OUT"/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "NIBI ${RELEASE_VERSION}" \
+              --notes-file "$NOTES" \
+              --latest
+          fi
