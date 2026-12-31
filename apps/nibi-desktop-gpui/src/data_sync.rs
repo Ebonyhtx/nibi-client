@@ -157,7 +157,7 @@ pub fn canonical_json(value: &Value) -> String {
     crate::share::canonical_json(value)
 }
 
-fn item_hash(meta: &Value, files: &BTreeMap<String, Vec<u8>>) -> String {
+pub(crate) fn item_hash(meta: &Value, files: &BTreeMap<String, Vec<u8>>) -> String {
     let file_hashes = files
         .iter()
         .map(|(path, bytes)| (path.clone(), Value::String(sha256_hex(bytes))))
@@ -365,7 +365,10 @@ fn agents_state_path(paths: &ExtensionPaths) -> PathBuf {
     paths.storage_root().join("v2").join("agents-state.json")
 }
 
-fn export_items(paths: &ExtensionPaths, category: SyncCategory) -> Result<Vec<SyncItem>, String> {
+pub(crate) fn export_items(
+    paths: &ExtensionPaths,
+    category: SyncCategory,
+) -> Result<Vec<SyncItem>, String> {
     match category {
         SyncCategory::Skills => export_skills(paths),
         SyncCategory::Commands => export_commands(paths),
@@ -928,7 +931,7 @@ fn find_item_index(items: &[Value], key: &str) -> Option<usize> {
         .position(|item| item["key"].as_str() == Some(key))
 }
 
-fn current_item_hash(
+pub(crate) fn current_item_hash(
     paths: &ExtensionPaths,
     category: SyncCategory,
     key: &str,
@@ -949,7 +952,7 @@ fn config_skill_enabled(config: &Map<String, Value>, path_key: &str) -> Option<b
         .and_then(Value::as_bool)
 }
 
-fn apply_item(
+pub(crate) fn apply_item(
     paths: &ExtensionPaths,
     category: SyncCategory,
     item: &SyncItem,

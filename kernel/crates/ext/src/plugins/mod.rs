@@ -22,8 +22,8 @@ use crate::skills::PluginSkillRoot;
 
 pub use self::reference::{DeclaredComponents, PluginCatalog};
 pub use self::select::{
-    Loaded, NodeDependency, PaidLicense, PluginCandidate, PluginOrigin, PluginSources, SkipReason,
-    Skipped, load_all,
+    Loaded, NodeDependency, PluginCandidate, PluginOrigin, PluginSources, SkipReason, Skipped,
+    load_all,
 };
 
 /// 原生/兼容清单位置：Agent Plugins 根清单优先，其次 Claude/Codex/ZCode 的旧目录；
@@ -101,8 +101,6 @@ pub struct Plugin {
     pub marketplace: String,
     pub dir: String,
     pub manifest: Value,
-    /// manifest 或安装记录声明了 `paid=true`：执行期门禁要登记这个插件。
-    pub paid: bool,
     pub skill_dirs: Vec<String>,
     /// `commands/` 与 manifest 声明路径里的自定义命令根目录（Node `resolveCommandRoots`）。
     pub command_dirs: Vec<String>,
@@ -172,7 +170,7 @@ impl Plugins {
             .collect()
     }
 
-    /// 服务器名 → 插件名：执行期门禁据此从 MCP 工具找到所属插件。
+    /// 服务器名 → 插件名：MCP App 面板展示据此找到所属插件。
     pub fn mcp_owners(&self) -> std::collections::BTreeMap<String, String> {
         let mut owners = std::collections::BTreeMap::new();
         for plugin in &self.0 {
@@ -181,15 +179,6 @@ impl Plugins {
             }
         }
         owners
-    }
-
-    /// 付费插件的名字：执行期门禁只拦登记过的插件。
-    pub fn paid_names(&self) -> Vec<String> {
-        self.0
-            .iter()
-            .filter(|plugin| plugin.paid)
-            .map(|plugin| plugin.name.clone())
-            .collect()
     }
 
     /// Composer `@` 插件面板的身份目录（Node `buildPluginReferenceCatalog`）：已加载的插件（enabled）
@@ -651,7 +640,6 @@ impl Reader<'_> {
             marketplace: marketplace.to_owned(),
             dir: dir.to_owned(),
             manifest,
-            paid: false,
             skill_dirs,
             command_dirs,
             data_dir: data_path,

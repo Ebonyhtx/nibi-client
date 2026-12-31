@@ -4,6 +4,9 @@ use nibi_desktop_gpui::{launch, logging, paths, single_instance, webview_shell};
 
 fn main() {
     logging::init_logging();
+    if !webview_shell::ensure_webview2_runtime_available() {
+        return;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let initial = launch::LaunchRequest::from_args(&args);
     let mut launch_server = None;

@@ -728,7 +728,6 @@ fn build_startup(workspace_path: &Path, env: &EnvSnapshot) -> Result<crate::Star
 }
 
 struct SessionPluginLoader {
-    home: PathBuf,
     env: EnvSnapshot,
     paths: StoragePaths,
     files: Arc<dyn Files>,
@@ -743,7 +742,6 @@ impl SessionPluginLoader {
             paths: &self.paths,
             process_env: &self.env,
             flag: None,
-            paid_license: Some(crate::read_paid_license_from(&self.home, &self.env)),
         }
     }
 }
@@ -950,7 +948,6 @@ async fn assemble_kernel(
         paths: &paths,
         process_env: &startup.env,
         flag: None,
-        paid_license: Some(crate::read_paid_license(&startup)),
     })
     .await;
     let paths = setup::storage_paths(&startup, &config.storage.settings());
@@ -1043,7 +1040,6 @@ async fn assemble_kernel(
     extensions.config.plugin_mcp_per_session = true;
     extensions.config.host_inline_view = false;
     let session_loader = Arc::new(SessionPluginLoader {
-        home: startup.home.clone(),
         env: startup.env.clone(),
         paths: paths.clone(),
         files: local_machine.files().clone(),
@@ -1110,7 +1106,6 @@ async fn assemble_kernel(
     let kernel = Arc::new(kernel);
     kernel.set_agent_state_source(crate::agent_state::source(paths.root()));
     kernel.install_session_control_host();
-    kernel.set_paid_plugin_gate(crate::paid_plugin_gate(&startup.home, &startup.env));
     kernel.start_extensions().await;
     kernel.start_resident_pool();
     workflow_engine.attach_kernel(kernel.clone() as Arc<dyn nibi_kernel_api::session_api::Kernel>);

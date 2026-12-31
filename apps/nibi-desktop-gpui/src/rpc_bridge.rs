@@ -11,6 +11,7 @@ use std::net::TcpListener as StdTcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -21,6 +22,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc as tokio_mpsc;
 
+use crate::app_control::{
+    APP_CONTROL_TIMEOUT, AppControlAction, AppControlBridge, AppControlCall, AppControlReceipts,
+    OpenSessionCheck, UI_TARGET, list_projects_response, ok_result, open_session_check,
+    session_archived_response, set_session_archived_response, set_session_pinned_response,
+};
+use crate::automation::AutomationService;
 use crate::browser_preview::LocalPreviewKey;
 use crate::embedded_assets::{extract_query_param, read_local_media_file};
 use crate::host::{Host, HostEvent};
@@ -31,9 +38,14 @@ use crate::terminal::{TerminalEvent, TerminalService};
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 const MAX_WS_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
+const BROADCAST_CLAIM_TTL: Duration = Duration::from_secs(30);
+
+static NEXT_BRIDGE_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+
+type ShutdownHook = Box<dyn FnOnce() + Send + 'static>;
 
 /// 桥接层发往原生窗口壳（`tao` + `wry`）的窗口级命令。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ShellCommand {
     StartDrag,
     Minimize,
@@ -47,6 +59,41 @@ pub enum ShellCommand {
     UpdateUnreadBadge(usize),
     RelaunchApp,
     OpenWorkspacePath(PathBuf),
+    OpenChildWindow(String),
+    ClearAllData,
+    BrowserSyncSurface {
+        tab_id: String,
+        url: Option<String>,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        scale_factor: f64,
+        visible: bool,
+    },
+    BrowserNavigate {
+        tab_id: String,
+        url: String,
+    },
+    BrowserReload {
+        tab_id: String,
+    },
+    BrowserGoBack {
+        tab_id: String,
+    },
+    BrowserGoForward {
+        tab_id: String,
+    },
+    BrowserStop {
+        tab_id: String,
+    },
+    BrowserCloseTab {
+        tab_id: String,
+    },
+    BrowserSetZoom {
+        tab_id: String,
+        scale: f64,
+    },
 }
 
 /// 主窗口壳同步给桥接层的窗口态快照。
@@ -190,8 +237,141 @@ impl ConnectionHub {
     }
 }
 
+/// 可跨线程克隆的事件推送句柄，供后台监听/调度器异步向 WebView 广播事件。
+#[derive(Clone)]
+pub(crate) struct RpcEventEmitter {
+    hub: Arc<Mutex<ConnectionHub>>,
+    shutdown_flag: Arc<AtomicBool>,
+}
+
+impl RpcEventEmitter {
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.shutdown_flag.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn push_platform_event(&self, name: &str, payload: Value) {
+        let frame = json!({
+            "event": true,
+            "domain": "platform",
+            "service": "platform",
+            "name": name,
+            "payload": payload,
+        })
+        .to_string();
+        self.hub
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .broadcast_text(&frame);
+    }
+
+    pub(crate) fn push_service_event(
+        &self,
+        service: &str,
+        name: &str,
+        payload: Value,
+        key: Option<&str>,
+    ) {
+        self.hub
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .broadcast_service_event(service, name, &payload, key);
+    }
+}
+
+enum BroadcastClaimEntry {
+    Pending { token: String, expires_at: Instant },
+    Committed,
+}
+
+/// 桥接实例内 `broadcast` 频道的跨窗口租约与提交注册表。
+#[derive(Default)]
+pub(crate) struct BroadcastClaimRegistry {
+    next_token_id: u64,
+    claims: HashMap<String, BroadcastClaimEntry>,
+}
+
+impl BroadcastClaimRegistry {
+    fn evict_expired(&mut self, now: Instant) {
+        self.claims.retain(|_, entry| match entry {
+            BroadcastClaimEntry::Pending { expires_at, .. } => *expires_at > now,
+            BroadcastClaimEntry::Committed => true,
+        });
+    }
+
+    pub(crate) fn acquire(&mut self, key: &str) -> Value {
+        let now = Instant::now();
+        self.evict_expired(now);
+        if let Some(existing) = self.claims.get(key) {
+            return match existing {
+                BroadcastClaimEntry::Committed => json!({ "status": "committed" }),
+                BroadcastClaimEntry::Pending { expires_at, .. } => {
+                    let remaining_ms = expires_at
+                        .saturating_duration_since(now)
+                        .as_millis()
+                        .clamp(50, 1_000) as u64;
+                    json!({
+                        "status": "busy",
+                        "retryAfterMs": remaining_ms,
+                    })
+                }
+            };
+        }
+        self.next_token_id = self.next_token_id.saturating_add(1);
+        let token = format!("claim-{}", self.next_token_id);
+        self.claims.insert(
+            key.to_owned(),
+            BroadcastClaimEntry::Pending {
+                token: token.clone(),
+                expires_at: now + BROADCAST_CLAIM_TTL,
+            },
+        );
+        json!({
+            "status": "acquired",
+            "lease": {
+                "key": key,
+                "token": token,
+            },
+        })
+    }
+
+    pub(crate) fn try_claim(&mut self, key: &str) -> bool {
+        let now = Instant::now();
+        self.evict_expired(now);
+        if self.claims.contains_key(key) {
+            return false;
+        }
+        self.claims
+            .insert(key.to_owned(), BroadcastClaimEntry::Committed);
+        true
+    }
+
+    pub(crate) fn commit(&mut self, key: &str, token: &str) {
+        let now = Instant::now();
+        self.evict_expired(now);
+        let should_commit = matches!(
+            self.claims.get(key),
+            Some(BroadcastClaimEntry::Pending { token: current, .. }) if current == token
+        );
+        if should_commit {
+            self.claims
+                .insert(key.to_owned(), BroadcastClaimEntry::Committed);
+        }
+    }
+
+    pub(crate) fn release(&mut self, key: &str, token: &str) {
+        let should_remove = matches!(
+            self.claims.get(key),
+            Some(BroadcastClaimEntry::Pending { token: current, .. }) if current == token
+        );
+        if should_remove {
+            self.claims.remove(key);
+        }
+    }
+}
+
 /// 纯 Rust 回环 WebSocket RPC 桥实例。
 pub struct RpcBridge {
+    instance_id: u64,
     port: u16,
     token: String,
     device_id: String,
@@ -199,11 +379,15 @@ pub struct RpcBridge {
     snapshot_mode: bool,
     snapshot_scene: Option<String>,
     shutdown_flag: Arc<AtomicBool>,
+    shutdown_hooks: Mutex<Vec<ShutdownHook>>,
     hub: Arc<Mutex<ConnectionHub>>,
     chrome: Arc<Mutex<WindowChromeSnapshot>>,
     shell_sender: Option<Arc<dyn Fn(ShellCommand) + Send + Sync>>,
     terminal_service: Arc<TerminalService>,
     host: Arc<Mutex<Host>>,
+    automation_service: Option<Arc<AutomationService>>,
+    app_control_bridge: Arc<AppControlBridge>,
+    broadcast_claims: Mutex<BroadcastClaimRegistry>,
     kernel_generation: AtomicU64,
     relay_state: Arc<Mutex<ByoRelayRuntimeState>>,
     preview_key: LocalPreviewKey,
@@ -239,10 +423,30 @@ impl RpcBridge {
 
         let (term_tx, term_rx) = smol::channel::unbounded::<TerminalEvent>();
         let terminal_service = Arc::new(TerminalService::new(term_tx, Arc::new(|_| false)));
-        let host = Host::new(workspace_path.clone());
+        let mut host = Host::new(workspace_path.clone());
+        let automation_service = crate::paths::ShellPaths::resolve().and_then(|paths| {
+            let db_path = paths.config_dir().join("automations.sqlite");
+            match AutomationService::open(&db_path) {
+                Ok(service) => Some(Arc::new(service)),
+                Err(error) => {
+                    crate::logging::warn(
+                        "rpc-bridge",
+                        &format!("初始化 automations.sqlite 失败：{error}"),
+                    );
+                    None
+                }
+            }
+        });
+        if let Some(service) = &automation_service {
+            host.set_automation_service(Arc::clone(service));
+        }
+        let (app_control_bridge, app_control_rx) = AppControlBridge::channel(APP_CONTROL_TIMEOUT);
+        host.set_app_control_dispatcher(Arc::clone(&app_control_bridge));
         let host_events = host.subscribe_events();
+        let instance_id = NEXT_BRIDGE_INSTANCE_ID.fetch_add(1, Ordering::Relaxed);
 
         let bridge = Arc::new(Self {
+            instance_id,
             port,
             token,
             device_id: config.device_id,
@@ -250,6 +454,7 @@ impl RpcBridge {
             snapshot_mode: config.snapshot_mode,
             snapshot_scene: config.snapshot_scene,
             shutdown_flag: Arc::new(AtomicBool::new(false)),
+            shutdown_hooks: Mutex::new(Vec::new()),
             hub: Arc::new(Mutex::new(ConnectionHub::default())),
             chrome: Arc::new(Mutex::new(WindowChromeSnapshot {
                 is_maximized: false,
@@ -259,6 +464,9 @@ impl RpcBridge {
             shell_sender: config.shell_sender,
             terminal_service,
             host: Arc::new(Mutex::new(host)),
+            automation_service,
+            app_control_bridge,
+            broadcast_claims: Mutex::new(BroadcastClaimRegistry::default()),
             kernel_generation: AtomicU64::new(0),
             relay_state: Arc::new(Mutex::new(ByoRelayRuntimeState {
                 status: "idle".to_owned(),
@@ -360,7 +568,46 @@ impl RpcBridge {
                 }
             });
 
+        // 4. 启动 ReverseRouter AppControl 反向控制工作线程
+        let app_ctrl_bridge = Arc::clone(&bridge);
+        let _ = std::thread::Builder::new()
+            .name("nibi-rpc-app-control".to_owned())
+            .spawn(move || {
+                let mut receipts = AppControlReceipts::default();
+                while !app_ctrl_bridge.shutdown_flag.load(Ordering::Acquire) {
+                    let Ok(call) = app_control_rx.recv_blocking() else {
+                        break;
+                    };
+                    handle_app_control_call(&app_ctrl_bridge, call, &mut receipts);
+                }
+            });
+
         Ok(bridge)
+    }
+
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutdown_flag.load(Ordering::Acquire)
+    }
+
+    pub fn register_shutdown_hook(&self, hook: impl FnOnce() + Send + 'static) {
+        if self.is_shutting_down() {
+            hook();
+            return;
+        }
+        let mut hooks = self
+            .shutdown_hooks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.is_shutting_down() {
+            drop(hooks);
+            hook();
+            return;
+        }
+        hooks.push(Box::new(hook));
     }
 
     pub fn port(&self) -> u16 {
@@ -403,7 +650,7 @@ impl RpcBridge {
             .workspace
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = path.clone();
-        if let Ok(mut host) = self.host.lock() {
+        if let Ok(mut host) = self.host().lock() {
             host.set_workspace(path);
         }
     }
@@ -531,15 +778,58 @@ impl RpcBridge {
         )
     }
 
+    pub(crate) fn event_emitter(&self) -> RpcEventEmitter {
+        RpcEventEmitter {
+            hub: Arc::clone(&self.hub),
+            shutdown_flag: Arc::clone(&self.shutdown_flag),
+        }
+    }
+
+    pub(crate) fn automation_service(&self) -> Option<Arc<AutomationService>> {
+        self.automation_service.clone()
+    }
+
+    /// 统计当前已连接内核中正在运行/预热/后台执行的会话数量（绝不冷启动内核）。
+    pub(crate) fn running_agent_session_count(&self) -> usize {
+        let connected_kernel = self
+            .host()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .kernel()
+            .cloned();
+        let Some(kernel) = connected_kernel else {
+            return 0;
+        };
+        let ws = self.current_workspace();
+        let Ok(sessions) = kernel.list_sessions(&ws) else {
+            return 0;
+        };
+        sessions
+            .into_iter()
+            .filter(|session| {
+                matches!(session.phase.as_str(), "running" | "prewarming")
+                    || session.has_background_work
+            })
+            .count()
+    }
+
+    pub(crate) fn broadcast_claims(&self) -> &Mutex<BroadcastClaimRegistry> {
+        &self.broadcast_claims
+    }
+
     pub(crate) fn terminal_service(&self) -> &Arc<TerminalService> {
         &self.terminal_service
+    }
+
+    pub(crate) fn host(&self) -> &Arc<Mutex<Host>> {
+        &self.host
     }
 
     pub(crate) fn relay_state(&self) -> &Arc<Mutex<ByoRelayRuntimeState>> {
         &self.relay_state
     }
 
-    pub(crate) fn preview_key(&self) -> &LocalPreviewKey {
+    pub fn preview_key(&self) -> &LocalPreviewKey {
         &self.preview_key
     }
 
@@ -549,6 +839,13 @@ impl RpcBridge {
 
     pub(crate) fn window_tabs(&self) -> &Arc<Mutex<Vec<String>>> {
         &self.window_tabs
+    }
+
+    pub(crate) fn watchers_snapshot(&self) -> BTreeMap<String, PathBuf> {
+        self.watchers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub(crate) fn register_watcher(&self, path: PathBuf) -> String {
@@ -570,7 +867,7 @@ impl RpcBridge {
 
     /// 确保当前工作区已连接本地 `nibi-rs` 内核；若快照模式且未提供真实内核则优雅返回 `None`。
     pub(crate) fn ensure_kernel(&self) -> Result<Option<Arc<crate::kernel::KernelClient>>, String> {
-        let mut host = self.host.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut host = self.host().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = host.kernel() {
             return Ok(Some(Arc::clone(existing)));
         }
@@ -593,10 +890,140 @@ impl RpcBridge {
 
     pub fn shutdown(&self) {
         self.shutdown_flag.store(true, Ordering::Release);
-        if let Ok(mut host) = self.host.lock() {
-            host.shutdown_kernel_gracefully(std::time::Duration::from_millis(200));
+        self.app_control_bridge.cancel_all();
+        self.terminal_service.dispose_all();
+        let hooks = {
+            let mut guard = self
+                .shutdown_hooks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *guard)
+        };
+        for hook in hooks {
+            hook();
+        }
+        if let Ok(mut host) = self.host().lock() {
+            host.shutdown_kernel_gracefully(Duration::from_millis(200));
         }
     }
+}
+
+fn handle_app_control_call(
+    bridge: &RpcBridge,
+    call: AppControlCall,
+    receipts: &mut AppControlReceipts,
+) {
+    if call.is_cancelled() {
+        return;
+    }
+    let req = call.request().clone();
+    let ws_path = if req.envelope.workspace_path.trim().is_empty() {
+        bridge.current_workspace()
+    } else {
+        PathBuf::from(&req.envelope.workspace_path)
+    };
+    let ws_str = ws_path.to_string_lossy().into_owned();
+    let reply = match req.action {
+        AppControlAction::ListProjects { query } => {
+            let task_index = crate::task_index::load_task_index(&ws_path);
+            list_projects_response(&task_index, &ws_path, query.as_deref())
+        }
+        AppControlAction::OpenSession { session_id } => {
+            let task_index = crate::task_index::load_task_index(&ws_path);
+            match open_session_check(&task_index, &session_id) {
+                Ok(OpenSessionCheck::Open) => {
+                    if ws_path.is_dir() && ws_path != bridge.current_workspace() {
+                        bridge.set_current_workspace(ws_path.clone());
+                        bridge.push_platform_event(
+                            "openWorkspacePath",
+                            Value::String(ws_str.clone()),
+                        );
+                    }
+                    let mut event_payload = json!({
+                        "requestId": req.envelope.call_id,
+                        "sessionId": session_id,
+                        "workspacePath": ws_str,
+                    });
+                    if let Some(identity) = req.envelope.workspace_identity.as_deref()
+                        && let Some(obj) = event_payload.as_object_mut()
+                    {
+                        obj.insert(
+                            "workspaceIdentity".to_owned(),
+                            Value::String(identity.to_owned()),
+                        );
+                    }
+                    bridge.push_service_event(
+                        "app-control-navigation",
+                        "onDidOpenSession",
+                        event_payload,
+                        None,
+                    );
+                    bridge.push_platform_event(
+                        "focusTab",
+                        json!({
+                            "sessionId": session_id,
+                            "workspacePath": ws_str,
+                        }),
+                    );
+                    ok_result(json!({
+                        "status": "opened",
+                        "uiTarget": UI_TARGET,
+                    }))
+                }
+                Ok(OpenSessionCheck::Archived) => ok_result(json!({
+                    "status": "unavailable",
+                    "reason": "project.task-not-found",
+                })),
+                Err(error) => error.into_reply(),
+            }
+        }
+        AppControlAction::SetSessionArchived {
+            session_id,
+            archived,
+            request_id,
+        } => {
+            let mut task_index = crate::task_index::load_task_index(&ws_path);
+            set_session_archived_response(
+                &mut task_index,
+                receipts,
+                &req.envelope.caller_session_id,
+                &session_id,
+                archived,
+                &request_id,
+            )
+        }
+        AppControlAction::SetSessionPinned {
+            session_id,
+            pinned,
+            request_id,
+        } => {
+            let mut task_index = crate::task_index::load_task_index(&ws_path);
+            set_session_pinned_response(
+                &mut task_index,
+                receipts,
+                &req.envelope.caller_session_id,
+                &session_id,
+                pinned,
+                &request_id,
+            )
+        }
+        AppControlAction::SessionArchived { session_id } => {
+            let task_index = crate::task_index::load_task_index(&ws_path);
+            session_archived_response(&task_index, &session_id)
+        }
+        AppControlAction::SessionCreated { session_id } => {
+            bridge.push_platform_event(
+                "focusTab",
+                json!({
+                    "sessionId": session_id,
+                    "workspacePath": ws_str,
+                }),
+            );
+            ok_result(json!({ "accepted": true }))
+        }
+        AppControlAction::Cancel => ok_result(json!({})),
+    };
+    call.respond(reply);
 }
 
 fn forward_kernel_event(bridge: &RpcBridge, event: KernelEvent) {
@@ -1552,6 +1979,61 @@ mod tests {
         assert_eq!(sys_parsed["ok"], json!(true));
         assert!(sys_parsed["result"]["platform"].is_string());
 
+        assert!(bridge.instance_id() > 0);
+        assert!(!bridge.is_shutting_down());
+        let hook_fired = Arc::new(AtomicBool::new(false));
+        let hook_flag = Arc::clone(&hook_fired);
+        bridge.register_shutdown_hook(move || {
+            hook_flag.store(true, Ordering::Release);
+        });
+        let watcher_id = bridge.register_watcher(std::env::temp_dir());
+        assert!(bridge.watchers_snapshot().contains_key(&watcher_id));
+        bridge.unregister_watcher(&watcher_id);
+        assert!(!bridge.watchers_snapshot().contains_key(&watcher_id));
+        assert_eq!(bridge.running_agent_session_count(), 0);
+        let emitter = bridge.event_emitter();
+        assert!(!emitter.is_shutting_down());
+
         bridge.shutdown();
+        assert!(bridge.is_shutting_down());
+        assert!(emitter.is_shutting_down());
+        assert!(hook_fired.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn broadcast_claim_registry_enforces_lease_commit_and_try_claim() {
+        let mut registry = BroadcastClaimRegistry::default();
+        let first = registry.acquire("sync:daily");
+        assert_eq!(first["status"], json!("acquired"));
+        let token = first["lease"]["token"]
+            .as_str()
+            .expect("lease token")
+            .to_owned();
+
+        let busy = registry.acquire("sync:daily");
+        assert_eq!(busy["status"], json!("busy"));
+        assert!(busy["retryAfterMs"].as_u64().unwrap_or(0) >= 50);
+        assert!(!registry.try_claim("sync:daily"));
+
+        // Mismatched token must not release active lease
+        registry.release("sync:daily", "wrong-token");
+        assert_eq!(registry.acquire("sync:daily")["status"], json!("busy"));
+
+        // Matching token releases lease so next caller acquires
+        registry.release("sync:daily", &token);
+        let second = registry.acquire("sync:daily");
+        assert_eq!(second["status"], json!("acquired"));
+        let second_token = second["lease"]["token"]
+            .as_str()
+            .expect("second token")
+            .to_owned();
+        registry.commit("sync:daily", &second_token);
+        assert_eq!(registry.acquire("sync:daily")["status"], json!("committed"));
+        assert!(!registry.try_claim("sync:daily"));
+
+        // Atomic try_claim succeeds only once
+        assert!(registry.try_claim("once:key"));
+        assert!(!registry.try_claim("once:key"));
+        assert_eq!(registry.acquire("once:key")["status"], json!("committed"));
     }
 }

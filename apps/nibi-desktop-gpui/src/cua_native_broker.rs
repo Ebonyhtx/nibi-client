@@ -260,6 +260,13 @@ pub fn encode_rgba_png_base64(
     Ok((encoded, byte_length))
 }
 
+/// Captures the live desktop screen as a PNG base64 string and byte length.
+/// Returns `None` gracefully on headless displays or unsupported platforms.
+pub fn capture_live_screen_png_base64() -> Option<(String, usize)> {
+    let (width, height, rgba) = capture_native_screen_rgba(None)?;
+    encode_rgba_png_base64(width, height, &rgba).ok()
+}
+
 fn synthetic_fallback_display() -> NativeDisplayInfo {
     NativeDisplayInfo {
         id: "display-synthetic-0".to_owned(),
@@ -1197,9 +1204,9 @@ pub fn dispatch_native_broker_request(state: &mut NativeCuaBrokerState, request:
     };
 
     let outcome: Result<Value, BrokerError> = match method {
-        "ping" => Ok(handle_ping(state)),
-        "getPermissionStatus" => Ok(handle_get_permission_status(state)),
-        "requestAccess" => handle_request_access(&params, state),
+        "ping" | "helper_health" => Ok(handle_ping(state)),
+        "getPermissionStatus" | "permission_status" => Ok(handle_get_permission_status(state)),
+        "requestAccess" | "request_access" => handle_request_access(&params, state),
         "listDisplays" => Ok(handle_list_displays()),
         "cursorPosition" => Ok(handle_cursor_position(state)),
         "screenshot" => handle_screenshot(&params, state),

@@ -281,7 +281,6 @@ async fn run_with(options: &ReportOptions, startup: &Startup, probes: &dyn Probe
         paths: &default_paths,
         process_env: &startup.env,
         flag: None,
-        paid_license: Some(crate::read_paid_license(startup)),
     })
     .await;
     let paths = crate::setup::storage_paths(startup, &config.storage.settings());
@@ -673,7 +672,6 @@ async fn check_mcp(
         paths: default_paths,
         process_env: env,
         flag: None,
-        paid_license: None,
     };
     let files = config::read_files(&inputs).await;
     let mut invalid = Vec::new();

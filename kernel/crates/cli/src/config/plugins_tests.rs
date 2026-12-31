@@ -151,7 +151,7 @@ async fn candidates_follow_the_node_order() {
         suppressed_builtins: vec!["nibi-guide@nibi-official".to_owned()],
         options: Default::default(),
     };
-    let sources = sources(section.clone(), &repo, &root, None, &[]).await;
+    let sources = sources(section.clone(), &repo, &root, &[]).await;
     let candidates: Vec<(String, &str, PluginOrigin)> = sources
         .candidates
         .iter()
@@ -193,7 +193,7 @@ async fn sources_of(
     section: PluginSection,
     root: &nibi_kernel_paths::StoragePath,
 ) -> nibi_kernel_ext::plugins::PluginSources {
-    sources(section, "/Users/dev/repo", root, None, &[]).await
+    sources(section, "/Users/dev/repo", root, &[]).await
 }
 
 #[test]

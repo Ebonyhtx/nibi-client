@@ -131,11 +131,9 @@ jobs:
             throw "Missing built renderer bundle: packages/desktop/out/renderer/index.html"
           }
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        if: runner.os == 'Windows'
         with:
           toolchain: "1.95.0"
-      - name: Build Rust kernel (nibi-rs.exe) for Windows WebView2 snapshots
-        if: runner.os == 'Windows'
+      - name: Build Rust kernel (nibi-rs) for E2E and snapshot tests
         working-directory: kernel
         run: cargo build --locked --release -p nibi-kernel-cli --bin nibi-rs
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -151,6 +149,29 @@ jobs:
       - name: cargo test
         working-directory: apps/nibi-desktop-gpui
         run: cargo test --locked
+      - name: Run GPUI full-wiring E2E tests against real nibi-rs (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/nibi-desktop-gpui
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_BIN="$(realpath ../../kernel/target/release/nibi-rs)"
+          test -x "$KERNEL_BIN"
+          NIBI_REAL_KERNEL_BIN="$KERNEL_BIN" NIBI_REQUIRE_REAL_KERNEL=1 \
+            cargo test --locked --test rpc_full_wiring_e2e
+      - name: Run GPUI full-wiring E2E tests against real nibi-rs.exe (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/nibi-desktop-gpui
+        shell: pwsh
+        run: |
+          $kernelBin = (Resolve-Path "../../kernel/target/release/nibi-rs.exe").Path
+          if (-not (Test-Path $kernelBin)) {
+            throw "Missing built kernel binary: $kernelBin"
+          }
+          $env:NIBI_REAL_KERNEL_BIN = $kernelBin
+          $env:NIBI_REQUIRE_REAL_KERNEL = "1"
+          cargo test --locked --test rpc_full_wiring_e2e
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure Windows virtual display (1920x1080)
         if: runner.os == 'Windows'
         shell: pwsh

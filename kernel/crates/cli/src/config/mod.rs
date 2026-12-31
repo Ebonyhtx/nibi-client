@@ -44,8 +44,6 @@ pub(crate) struct ConfigInputs<'a> {
     /// `--settings` 给的配置（docs/specs/rust-cli/cli-args.md §8）：Node 配置的同一种写法，排在项目级之后（文件层里
     /// 优先级最高），命令行的单项参数仍在它之上。
     pub(crate) flag: Option<&'a Map<String, Value>>,
-    /// 付费插件发现层门禁的授权事实（token/设备/refusal）。`None` 时付费件一律拒绝。
-    pub(crate) paid_license: Option<nibi_kernel_ext::plugins::PaidLicense>,
 }
 
 /// `--settings` 一层在警告里的名字。
@@ -312,14 +310,7 @@ pub(crate) async fn plugin_snapshot(inputs: &ConfigInputs<'_>) -> nibi_kernel_ex
     let plugin_root = inputs
         .paths
         .plugin_storage(storage.dir.as_deref(), std::path::Path::new(root));
-    let sources = plugins::sources(
-        section,
-        root,
-        &plugin_root,
-        inputs.paid_license.clone(),
-        inputs.process_env,
-    )
-    .await;
+    let sources = plugins::sources(section, root, &plugin_root, inputs.process_env).await;
     for warning in warnings {
         tracing::warn!(warning, "plugin snapshot config");
     }
@@ -330,8 +321,7 @@ pub(crate) async fn plugin_snapshot(inputs: &ConfigInputs<'_>) -> nibi_kernel_ex
 /// 配置的身份指纹」，不做全量解析。指纹由合并后的 `plugins` 段、安装清单与官方缓存目录列表组成：
 /// 启停改 `enabledPlugins`、安装/卸载与更新改 `installed_plugins.json`、内置缓存随应用更新——
 /// 任一变化都翻指纹。插件目录内原位改 manifest 不进指纹（不在启停/安装/卸载这条变更面上），
-/// 下一次配置或安装变化会重新解析；付费 license 同样不进指纹（`plugin_snapshot` 的既有口径：
-/// 会员刷新后新会话生效，老会话保持原快照）。读不出时返回 None（内核按「有变化」处理）。
+/// 下一次配置或安装变化会重新解析。读不出时返回 None（内核按「有变化」处理）。
 pub(crate) async fn plugin_snapshot_identity(inputs: &ConfigInputs<'_>) -> Option<String> {
     let Files {
         user_path,
@@ -519,14 +509,7 @@ pub(crate) async fn assemble(inputs: &ConfigInputs<'_>) -> ConfigSnapshot {
     let plugin_root = inputs
         .paths
         .plugin_storage(storage.dir.as_deref(), std::path::Path::new(root));
-    let plugins = plugins::sources(
-        plugin_section,
-        root,
-        &plugin_root,
-        inputs.paid_license.clone(),
-        inputs.process_env,
-    )
-    .await;
+    let plugins = plugins::sources(plugin_section, root, &plugin_root, inputs.process_env).await;
     let user_hooks = match user_object.and_then(|object| object.get("hooks")) {
         Some(value) => {
             let (parsed, found) = NodeHooks::from_json(value);

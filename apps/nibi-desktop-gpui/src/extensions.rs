@@ -229,47 +229,47 @@ impl ExtensionPaths {
         }
     }
 
-    fn user_skills_roots(&self) -> Vec<PathBuf> {
+    pub(crate) fn user_skills_roots(&self) -> Vec<PathBuf> {
         vec![
             self.home.join(".nibi").join("skills"),
             self.home.join(".agents").join("skills"),
         ]
     }
 
-    fn workspace_skills_roots(&self) -> Vec<PathBuf> {
+    pub(crate) fn workspace_skills_roots(&self) -> Vec<PathBuf> {
         vec![
             self.workspace.join(".nibi").join("skills"),
             self.workspace.join(".agents").join("skills"),
         ]
     }
 
-    fn user_commands_roots(&self) -> Vec<PathBuf> {
+    pub(crate) fn user_commands_roots(&self) -> Vec<PathBuf> {
         vec![
             self.home.join(".nibi").join("commands"),
             self.home.join(".agents").join("commands"),
         ]
     }
 
-    fn workspace_commands_roots(&self) -> Vec<PathBuf> {
+    pub(crate) fn workspace_commands_roots(&self) -> Vec<PathBuf> {
         vec![
             self.workspace.join(".nibi").join("commands"),
             self.workspace.join(".agents").join("commands"),
         ]
     }
 
-    fn user_agents_root(&self) -> PathBuf {
+    pub(crate) fn user_agents_root(&self) -> PathBuf {
         self.storage_root.join("agents")
     }
 
-    fn workspace_agents_root(&self) -> PathBuf {
+    pub(crate) fn workspace_agents_root(&self) -> PathBuf {
         self.workspace.join(".nibi").join("agents")
     }
 
-    fn agents_state_path(&self) -> PathBuf {
+    pub(crate) fn agents_state_path(&self) -> PathBuf {
         self.storage_root.join("v2").join("agents-state.json")
     }
 
-    fn user_output_styles_dir(&self) -> PathBuf {
+    pub(crate) fn user_output_styles_dir(&self) -> PathBuf {
         self.home.join(".claude").join("output-styles")
     }
 
@@ -277,15 +277,15 @@ impl ExtensionPaths {
         self.home.join(".claude").join("settings.json")
     }
 
-    fn user_memory_path(&self) -> PathBuf {
+    pub(crate) fn user_memory_path(&self) -> PathBuf {
         self.home.join(".claude").join("memory").join("MEMORY.md")
     }
 
-    fn project_memories_root(&self) -> PathBuf {
+    pub(crate) fn project_memories_root(&self) -> PathBuf {
         self.cli_root.join("memories").join("projects")
     }
 
-    fn personalization_path(&self) -> PathBuf {
+    pub(crate) fn personalization_path(&self) -> PathBuf {
         self.home.join(".nibi").join("AGENTS.md")
     }
 }
@@ -987,13 +987,16 @@ fn consent_covers(
     true
 }
 
-fn read_plugin_consents(plugin_root: &Path) -> Map<String, Value> {
+pub(crate) fn read_plugin_consents(plugin_root: &Path) -> Map<String, Value> {
     read_json_value_tolerant(&plugin_root.join("plugin-consents.json"))
         .and_then(|value| value.get("plugins").and_then(Value::as_object).cloned())
         .unwrap_or_default()
 }
 
-fn write_plugin_consents(plugin_root: &Path, plugins: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn write_plugin_consents(
+    plugin_root: &Path,
+    plugins: &Map<String, Value>,
+) -> Result<(), String> {
     write_json_atomic(
         &plugin_root.join("plugin-consents.json"),
         &json!({"version": 1, "plugins": Value::Object(plugins.clone())}),
@@ -3758,7 +3761,7 @@ pub fn set_command_enabled(
 
 // ── Subagents ─────────────────────────────────────────────────────────────
 
-fn subagent_state(paths: &ExtensionPaths) -> Result<Map<String, Value>, String> {
+pub(crate) fn subagent_state(paths: &ExtensionPaths) -> Result<Map<String, Value>, String> {
     let path = paths.agents_state_path();
     let mut state = read_json_object_strict(&path)?;
     if !state
@@ -3791,7 +3794,10 @@ fn subagent_state(paths: &ExtensionPaths) -> Result<Map<String, Value>, String> 
     Ok(state)
 }
 
-fn write_subagent_state(paths: &ExtensionPaths, state: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn write_subagent_state(
+    paths: &ExtensionPaths,
+    state: &Map<String, Value>,
+) -> Result<(), String> {
     write_json_atomic(&paths.agents_state_path(), &Value::Object(state.clone()))
 }
 
@@ -4068,7 +4074,10 @@ fn hook_event_valid(event: &str) -> bool {
     HOOK_EVENTS.contains(&event)
 }
 
-fn load_hooks_from_config(path: &Path, scope: ExtensionScope) -> Result<Vec<HookRecord>, String> {
+pub(crate) fn load_hooks_from_config(
+    path: &Path,
+    scope: ExtensionScope,
+) -> Result<Vec<HookRecord>, String> {
     let config = read_json_object_strict(path)?;
     let Some(hooks_root) = config.get("hooks").and_then(Value::as_object) else {
         return Ok(Vec::new());
@@ -4513,7 +4522,7 @@ pub fn save_personalization(paths: &ExtensionPaths, content: &str) -> Result<(),
     write_text_atomic(&paths.personalization_path(), content)
 }
 
-fn active_output_style_id(paths: &ExtensionPaths) -> String {
+pub(crate) fn active_output_style_id(paths: &ExtensionPaths) -> String {
     read_json_value_tolerant(&paths.user_claude_settings_path())
         .and_then(|value| {
             value

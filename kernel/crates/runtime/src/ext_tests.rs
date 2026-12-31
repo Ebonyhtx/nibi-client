@@ -39,7 +39,6 @@ fn plugin_parts_carry_the_plugin_name_and_root() {
         marketplace: "inline".to_owned(),
         dir: KIT.to_owned(),
         manifest: json!({}),
-        paid: false,
         skill_dirs: Vec::new(),
         command_dirs: Vec::new(),
         data_dir: None,

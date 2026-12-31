@@ -46,12 +46,10 @@ pub(crate) struct McpStatusRegistry {
     telemetry: Option<Arc<McpTelemetry>>,
     /// 令牌端口（与进程级 manager 共用一份）。
     oauth: Option<Arc<dyn nibi_kernel_api::mcp::McpOAuthPort>>,
-    /// 付费插件执行期门禁（与进程级 manager 共用一份）。
-    paid_gate: RwLock<Option<Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate>>>,
     /// Elicitation 类 hooks 的执行器（与进程级 manager 共用一份）。
     hooks: RwLock<Option<Arc<dyn nibi_kernel_api::hooks::HookRunner>>>,
     /// 服务器 → 插件归属（与 Ext 共享）。
-    paid_owners: std::sync::OnceLock<Arc<RwLock<HashMap<String, String>>>>,
+    plugin_owners: std::sync::OnceLock<Arc<RwLock<HashMap<String, String>>>>,
     seed: Mutex<Option<Seed>>,
     /// 工作区根 → 这套连接。
     managers: Mutex<BTreeMap<String, Arc<McpManager>>>,
@@ -73,26 +71,15 @@ impl McpStatusRegistry {
             clock,
             telemetry,
             oauth,
-            paid_gate: RwLock::new(None),
             hooks: RwLock::new(None),
-            paid_owners: std::sync::OnceLock::new(),
+            plugin_owners: std::sync::OnceLock::new(),
             seed: Mutex::new(None),
             managers: Mutex::new(BTreeMap::new()),
         }
     }
 
-    pub(crate) fn attach_paid_gate(
-        &self,
-        gate: Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate>,
-    ) {
-        *self
-            .paid_gate
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(gate);
-    }
-
-    pub(crate) fn attach_paid_owners(&self, owners: Arc<RwLock<HashMap<String, String>>>) {
-        let _ = self.paid_owners.set(owners);
+    pub(crate) fn attach_plugin_owners(&self, owners: Arc<RwLock<HashMap<String, String>>>) {
+        let _ = self.plugin_owners.set(owners);
     }
 
     pub(crate) fn attach_hooks(&self, hooks: Arc<dyn nibi_kernel_api::hooks::HookRunner>) {
@@ -139,16 +126,8 @@ impl McpStatusRegistry {
                 if let Some(oauth) = self.oauth.clone() {
                     manager.attach_oauth(oauth);
                 }
-                if let Some(gate) = self
-                    .paid_gate
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone()
-                {
-                    manager.attach_paid_gate(gate);
-                }
-                if let Some(owners) = self.paid_owners.get() {
-                    manager.attach_paid_owners(owners.clone());
+                if let Some(owners) = self.plugin_owners.get() {
+                    manager.attach_plugin_owners(owners.clone());
                 }
                 if let Some(hooks) = self
                     .hooks

@@ -141,70 +141,6 @@ struct Startup {
     os: nibi_kernel_tui::Os,
 }
 
-/// 付费插件门禁的授权事实：从 NIBI v2 凭据读 token/device/state（与 Node 同一份文件）。
-pub(crate) fn read_paid_license(startup: &Startup) -> nibi_kernel_ext::plugins::PaidLicense {
-    read_paid_license_from(&startup.home, &startup.env)
-}
-
-/// 同 [`read_paid_license`]，给只持有 home/env 的调用方（会话级插件快照加载器）。
-pub(crate) fn read_paid_license_from(
-    home: &std::path::Path,
-    env: &nibi_kernel_base::secret::EnvSnapshot,
-) -> nibi_kernel_ext::plugins::PaidLicense {
-    let paths =
-        nibi_platform::paths::NibiPaths::resolve(home, |key| env.get(key).map(str::to_owned));
-    let credentials =
-        nibi_platform::license_store::read_license_credentials(&paths.credentials(), |key| {
-            env.get(key).map(str::to_owned)
-        });
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "synchronous license validity window check against current wall clock"
-    )]
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default();
-    nibi_kernel_ext::plugins::PaidLicense {
-        token: credentials.token.unwrap_or_default(),
-        device_id: credentials.device_id,
-        refusal: credentials.refusal,
-        account_identity: credentials.account_identity,
-        now_ms,
-    }
-}
-
-/// 执行期门禁的凭据来源：每次按需读 v2 凭据（带 5 秒 TTL 缓存，续费/拒绝不会拖太久）。
-struct CredentialPaidLicenseSource {
-    home: PathBuf,
-    env: EnvSnapshot,
-}
-
-impl nibi_platform::paid_plugin::PaidLicenseSource for CredentialPaidLicenseSource {
-    fn load(&self) -> nibi_platform::paid_plugin::PaidLicenseFacts {
-        let paid = read_paid_license_from(&self.home, &self.env);
-        nibi_platform::paid_plugin::PaidLicenseFacts {
-            token: paid.token,
-            device_id: paid.device_id,
-            refusal: paid.refusal,
-            account_identity: paid.account_identity,
-        }
-    }
-}
-
-/// 运行期付费插件门禁（工具表冻结，执行时复核）。
-pub(crate) fn paid_plugin_gate(
-    home: &std::path::Path,
-    env: &EnvSnapshot,
-) -> Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate> {
-    Arc::new(nibi_platform::paid_plugin::PaidPluginRuntime::new(
-        Arc::new(CredentialPaidLicenseSource {
-            home: home.to_path_buf(),
-            env: env.clone(),
-        }),
-    ))
-}
-
 /// 非空（去掉首尾空白）的环境变量值。
 fn non_empty(value: Option<String>) -> Option<String> {
     value
@@ -456,7 +392,6 @@ async fn session(
         paths: &paths,
         process_env: &startup.env,
         flag: resolved.settings.as_ref(),
-        paid_license: Some(read_paid_license(&startup)),
     })
     .await;
     // 会话库与产物目录按 Node 的 `storage.sessionDbPath` / `storage.dir`（用户级 → 项目级 → 环境变量，
@@ -668,8 +603,6 @@ async fn session(
     kernel.set_agent_state_source(crate::agent_state::source(paths.root()));
     // 会话控制（8 个模型工具）的拥有者端口：注册表在内核里建好，这里拿到 `Arc` 之后接上。
     kernel.install_session_control_host();
-    // 付费插件执行期门禁：工具表在会话创建时冻结，调用时按当前 license 复核。
-    kernel.set_paid_plugin_gate(crate::paid_plugin_gate(&startup.home, &startup.env));
     kernel.replace_hooks(config.hooks.clone());
     let local = config::local_rules(kernel.ports().store.as_ref(), &workspace).await;
     kernel.replace_permission_rules(

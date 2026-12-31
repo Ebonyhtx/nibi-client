@@ -9,13 +9,18 @@
 //!
 //! 只读：解密侧永不创建安装密钥文件，密钥缺失/损坏 fail-closed；错误文案不包含密文或明文。
 
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::alphabet;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
-use serde_json::Value;
+use ring::rand::{SecureRandom, SystemRandom};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 const PREFIX_V1: &str = "enc:v1:";
@@ -44,6 +49,228 @@ pub(crate) fn load_credential(key: &str) -> Result<Option<String>, String> {
         return Ok(None);
     };
     load_credential_at(&paths.credentials_file(), key, paths.home())
+}
+
+/// 判断凭据键是否存在且可解密为非空明文。
+pub(crate) fn has_credential(key: &str) -> Result<bool, String> {
+    Ok(load_credential(key)?.is_some())
+}
+
+/// 将单个凭据键以 `enc:v2:`（AES-256-GCM）加密后原子写入 `credentials.json`。
+/// 绝不在日志、错误消息或磁盘中写入任何明文。
+pub(crate) fn save_credential(key: &str, value: &str) -> Result<(), String> {
+    let Some(paths) = crate::paths::ShellPaths::resolve() else {
+        return Err("unable to resolve NIBI credentials path".to_owned());
+    };
+    save_credential_at(&paths.credentials_file(), key, value)
+}
+
+/// 从 `credentials.json` 删除单个凭据键（文件或键不存在时为幂等 no-op）。
+pub(crate) fn delete_credential(key: &str) -> Result<(), String> {
+    let Some(paths) = crate::paths::ShellPaths::resolve() else {
+        return Ok(());
+    };
+    delete_credential_at(&paths.credentials_file(), key)
+}
+
+/// 指定凭据文件路径加密写入（测试与内部复用）。
+pub(crate) fn save_credential_at(
+    credentials_path: &Path,
+    key: &str,
+    value: &str,
+) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("credential key cannot be empty".to_owned());
+    }
+    let secret = std::env::var(ENV_CREDENTIAL_SECRET)
+        .ok()
+        .map(|raw| raw.trim().to_owned())
+        .filter(|raw| !raw.is_empty());
+    save_credential_with_secret(credentials_path, key, value, secret.as_deref())
+}
+
+/// 指定凭据文件路径删除单个键（测试与内部复用）。
+pub(crate) fn delete_credential_at(credentials_path: &Path, key: &str) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Ok(());
+    }
+    let mut map = read_credentials_map_for_write(credentials_path)?;
+    if map.remove(key).is_none() {
+        return Ok(());
+    }
+    write_credentials_map_atomic(credentials_path, &map)
+}
+
+fn save_credential_with_secret(
+    credentials_path: &Path,
+    key: &str,
+    value: &str,
+    explicit_secret: Option<&str>,
+) -> Result<(), String> {
+    let mut map = read_credentials_map_for_write(credentials_path)?;
+    if value.trim().is_empty() {
+        if map.remove(key).is_some() {
+            write_credentials_map_atomic(credentials_path, &map)?;
+        }
+        return Ok(());
+    }
+    let cipher_key = if let Some(secret) = explicit_secret {
+        sha256(secret.as_bytes())
+    } else {
+        load_or_create_install_key(&install_key_path(credentials_path))?
+    };
+    let encrypted = encrypt_v2_value(&cipher_key, value)?;
+    map.insert(key.to_owned(), Value::String(encrypted));
+    write_credentials_map_atomic(credentials_path, &map)
+}
+
+fn read_credentials_map_for_write(credentials_path: &Path) -> Result<Map<String, Value>, String> {
+    let metadata = match std::fs::metadata(credentials_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(error) => return Err(format!("unable to read NIBI credentials: {error}")),
+    };
+    if metadata.len() > MAX_CREDENTIALS_BYTES {
+        return Err("unable to read NIBI credentials: file is too large".to_owned());
+    }
+    let text = std::fs::read_to_string(credentials_path)
+        .map_err(|error| format!("unable to read NIBI credentials: {error}"))?;
+    let Value::Object(map) = serde_json::from_str::<Value>(&text)
+        .map_err(|error| format!("unable to read NIBI credentials: {error}"))?
+    else {
+        return Err("unable to read NIBI credentials: not an object".to_owned());
+    };
+    Ok(map)
+}
+
+fn write_credentials_map_atomic(
+    credentials_path: &Path,
+    map: &Map<String, Value>,
+) -> Result<(), String> {
+    let Some(parent) = credentials_path.parent() else {
+        return Err("unable to write NIBI credentials: missing parent directory".to_owned());
+    };
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("unable to create NIBI credentials directory: {error}"))?;
+    let bytes = serde_json::to_vec_pretty(&Value::Object(map.clone()))
+        .map_err(|error| format!("unable to serialize NIBI credentials: {error}"))?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let temp = parent.join(format!(
+        ".credentials.json.tmp-{}-{stamp}",
+        std::process::id()
+    ));
+    let write_res = (|| -> Result<(), String> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|error| format!("unable to stage NIBI credentials: {error}"))?;
+        restrict_file_permissions(&file);
+        file.write_all(&bytes)
+            .map_err(|error| format!("unable to write NIBI credentials: {error}"))?;
+        file.write_all(b"\n")
+            .map_err(|error| format!("unable to finalize NIBI credentials: {error}"))?;
+        Ok(())
+    })();
+    if let Err(error) = write_res {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    if let Err(rename_err) = std::fs::rename(&temp, credentials_path) {
+        #[cfg(windows)]
+        {
+            if credentials_path.exists() {
+                let _ = std::fs::remove_file(credentials_path);
+                if std::fs::rename(&temp, credentials_path).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("unable to commit NIBI credentials: {rename_err}"));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn restrict_file_permissions(file: &std::fs::File) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn restrict_file_permissions(_file: &std::fs::File) {}
+
+fn load_or_create_install_key(path: &Path) -> Result<[u8; KEY_BYTES], String> {
+    match load_install_key(path) {
+        Ok(key) => return Ok(key),
+        Err(_) if !path.exists() => {}
+        Err(error) => return Err(error),
+    }
+    let Some(parent) = path.parent() else {
+        return Err("credential encrypt failed: install key path has no parent".to_owned());
+    };
+    std::fs::create_dir_all(parent).map_err(|error| format!("credential encrypt failed: {error}"))?;
+    let mut generated = [0u8; KEY_BYTES];
+    SystemRandom::new()
+        .fill(&mut generated)
+        .map_err(|_| "credential encrypt failed: random install key".to_owned())?;
+    let encoded = URL_SAFE_NO_PAD.encode(generated);
+    let mut suffix = [0u8; 8];
+    SystemRandom::new()
+        .fill(&mut suffix)
+        .map_err(|_| "credential encrypt failed: random staging suffix".to_owned())?;
+    let staged = path.with_file_name(format!(
+        ".credential-v2.key.tmp-{}",
+        URL_SAFE_NO_PAD.encode(suffix)
+    ));
+    let stage_res = (|| -> Result<(), String> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)
+            .map_err(|error| format!("credential encrypt failed: {error}"))?;
+        restrict_file_permissions(&file);
+        file.write_all(format!("{encoded}\n").as_bytes())
+            .map_err(|error| format!("credential encrypt failed: {error}"))?;
+        Ok(())
+    })();
+    if let Err(error) = stage_res {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
+    let published = std::fs::hard_link(&staged, path);
+    let _ = std::fs::remove_file(&staged);
+    match published {
+        Ok(()) => load_install_key(path),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => load_install_key(path),
+        Err(error) => Err(format!("credential encrypt failed: {error}")),
+    }
+}
+
+fn encrypt_v2_value(key: &[u8; KEY_BYTES], plaintext: &str) -> Result<String, String> {
+    let mut iv = [0u8; IV_BYTES];
+    SystemRandom::new()
+        .fill(&mut iv)
+        .map_err(|_| "credential encrypt failed: random IV".to_owned())?;
+    let cipher = UnboundKey::new(&AES_256_GCM, key)
+        .map(LessSafeKey::new)
+        .map_err(|_| "credential encrypt failed: AES-256 key length".to_owned())?;
+    let mut in_out = plaintext.as_bytes().to_vec();
+    let tag = cipher
+        .seal_in_place_separate_tag(Nonce::assume_unique_for_key(iv), Aad::empty(), &mut in_out)
+        .map_err(|_| "credential encrypt failed: seal".to_owned())?;
+    Ok(format!(
+        "{PREFIX_V2}{}.{}.{}",
+        URL_SAFE_NO_PAD.encode(iv),
+        URL_SAFE_NO_PAD.encode(tag.as_ref()),
+        URL_SAFE_NO_PAD.encode(&in_out)
+    ))
 }
 
 /// 指定凭据文件路径读取（付费插件门禁可在测试中注入临时文件）。
@@ -444,6 +671,34 @@ mod tests {
         assert_eq!(
             load_credential_from(&credentials, "oauth:nibi:access_token", None, &root, None)
                 .expect("empty"),
+            None
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_encrypts_with_v2_install_key_and_delete_removes_entry() {
+        let root = temp_root("roundtrip");
+        let key_path = root.join(".nibi").join("machine").join("credential-v2.key");
+        let credentials = root.join(".nibi").join("v2").join("credentials.json");
+        let sample = "sk-1234567890abcdefghijklmnopqrstuv";
+
+        save_credential_with_secret(&credentials, "provider:test:apiKey", sample, None)
+            .expect("save encrypted");
+        assert!(key_path.exists(), "install key should be created on save");
+        let raw_on_disk = std::fs::read_to_string(&credentials).expect("read credentials");
+        assert!(raw_on_disk.contains(PREFIX_V2));
+        assert!(!raw_on_disk.contains(sample));
+        assert_eq!(
+            load_credential_from(&credentials, "provider:test:apiKey", None, &root, None)
+                .expect("load roundtrip"),
+            Some(sample.to_owned())
+        );
+
+        delete_credential_at(&credentials, "provider:test:apiKey").expect("delete");
+        assert_eq!(
+            load_credential_from(&credentials, "provider:test:apiKey", None, &root, None)
+                .expect("load after delete"),
             None
         );
         let _ = std::fs::remove_dir_all(root);

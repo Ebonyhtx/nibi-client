@@ -74,8 +74,8 @@ pub mod remote_workspace;
 pub mod resource_monitor;
 pub mod resources;
 pub mod reverse;
+pub mod rpc;
 pub mod rpc_bridge;
-pub mod rpc_dispatch;
 pub mod session_lifecycle;
 pub mod settings;
 pub mod settings_nav;
@@ -104,6 +104,8 @@ pub mod workspace_tabs;
 pub mod worktree;
 pub mod worktree_service;
 pub mod ws_client;
+
+pub use rpc as rpc_dispatch;
 
 pub const INTER_VARIABLE_TTF: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
 pub const NEWSREADER_VARIABLE_TTF: &[u8] =

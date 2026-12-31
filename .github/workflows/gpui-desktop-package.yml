@@ -139,7 +139,7 @@ jobs:
           KERNEL_BIN="$(realpath dist/stage-linux-x64/resources/rust-kernel/nibi-rs)"
           test -x "$KERNEL_BIN"
           NIBI_REAL_KERNEL_BIN="$KERNEL_BIN" NIBI_REQUIRE_REAL_KERNEL=1 \
-            cargo test --locked --test real_kernel_e2e
+            cargo test --locked --test real_kernel_e2e --test rpc_full_wiring_e2e
       - name: Package pure-Rust Source Server (nibi-rs serve) and smoke manifest
         shell: bash
         run: |
@@ -281,7 +281,7 @@ jobs:
           if (-not (Test-Path $kernelBin)) { throw "missing staged kernel exe: $kernelBin" }
           $env:NIBI_REAL_KERNEL_BIN = $kernelBin
           $env:NIBI_REQUIRE_REAL_KERNEL = "1"
-          cargo test --locked --test real_kernel_e2e
+          cargo test --locked --test real_kernel_e2e --test rpc_full_wiring_e2e
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package pure-Rust Source Server (nibi-rs serve) and smoke manifest
         shell: pwsh

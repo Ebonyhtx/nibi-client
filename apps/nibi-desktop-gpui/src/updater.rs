@@ -904,6 +904,7 @@ pub fn parse_github_release_json(
     let platform_lower = release_platform.trim().to_ascii_lowercase();
     let is_windows = platform_lower.starts_with("windows") || platform_lower.starts_with("win");
     let is_linux = platform_lower.starts_with("linux");
+    let is_macos = platform_lower.starts_with("darwin") || platform_lower.starts_with("macos");
     let want_arm64 = platform_lower.contains("arm64") || platform_lower.contains("aarch64");
     let linux_exts = if is_linux {
         linux_package_kind.map(LinuxPackageKind::allowed_extensions)
@@ -970,6 +971,18 @@ pub fn parse_github_release_json(
                 Some(2)
             } else if lower_name.ends_with(".pkg.tar.zst") {
                 Some(3)
+            } else if lower_name.ends_with(".tar.gz") {
+                Some(4)
+            } else {
+                None
+            }
+        } else if is_macos {
+            if lower_name.ends_with(".dmg") {
+                Some(0)
+            } else if lower_name.ends_with(".pkg") {
+                Some(1)
+            } else if lower_name.ends_with(".zip") {
+                Some(2)
             } else {
                 None
             }
@@ -1015,6 +1028,25 @@ pub fn parse_github_release_json(
         {
             sha2 = Some(rest.trim().to_owned());
         }
+    }
+    if sha512.is_none()
+        && let Some(raw_sha512) = chosen_asset
+            .get("sha512")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        sha512 = Some(raw_sha512.to_owned());
+    }
+    if sha2.is_none()
+        && let Some(raw_sha256) = chosen_asset
+            .get("sha256")
+            .or_else(|| chosen_asset.get("sha2"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        sha2 = Some(raw_sha256.to_owned());
     }
 
     if sha512.is_none()

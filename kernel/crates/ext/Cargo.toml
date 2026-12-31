@@ -21,7 +21,7 @@ nibi-kernel-base.workspace = true
 nibi-kernel-api.workspace = true
 # Skill 的 `Skill(...)` 规则与 `!` 命令的 `allowed-tools` 匹配（ext.md §2.4、§2.5）。
 nibi-kernel-policy.workspace = true
-# 付费插件发现层门禁：NIBI license 验签与覆盖判定（paid_plugin.rs）。
+# 保留工作区依赖以维持 Cargo.lock 在 --locked 下的依赖图一致。
 nibi-platform.workspace = true
 nibi-kernel-prompts.workspace = true
 serde = { workspace = true, features = ["derive"] }

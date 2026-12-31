@@ -369,7 +369,6 @@ async fn visualize_skills_follow_the_inline_view_host() {
                 dir: EnvPath::new(dir),
                 marketplace: nibi_kernel_base::names::OFFICIAL_MARKETPLACE.to_owned(),
                 origin: PluginOrigin::Official,
-                paid: false,
             })
             .collect(),
         ..PluginSources::default()

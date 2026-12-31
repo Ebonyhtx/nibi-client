@@ -67,6 +67,7 @@ fn mime_type_for_path(path: &Path) -> &'static str {
         Some("ttf") => "font/ttf",
         Some("otf") => "font/otf",
         Some("wasm") => "application/wasm",
+        Some("pdf") => "application/pdf",
         Some("txt" | "md") => "text/plain; charset=utf-8",
         Some("mp4") => "video/mp4",
         Some("webm") => "video/webm",

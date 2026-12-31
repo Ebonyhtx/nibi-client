@@ -119,8 +119,10 @@ mod windows_webview2_snapshots {
     use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
     use image::RgbaImage;
     use nibi_desktop_gpui::embedded_assets::{
-        HAS_EMBEDDED_RENDERER_BUNDLE, MEDIA_PROTOCOL_SCHEME, NIBI_PROTOCOL_SCHEME, app_entry_url,
-        handle_media_protocol_request, handle_nibi_protocol_request,
+        HAS_EMBEDDED_RENDERER_BUNDLE, HTML_PREVIEW_PROTOCOL_SCHEME, MEDIA_PROTOCOL_SCHEME,
+        NIBI_PROTOCOL_SCHEME, PLUGIN_SANDBOX_PROTOCOL_SCHEME, app_entry_url,
+        handle_html_preview_protocol_request, handle_media_protocol_request,
+        handle_nibi_protocol_request, handle_plugin_sandbox_protocol_request,
     };
     use nibi_desktop_gpui::rpc_bridge::{RpcBridge, RpcBridgeConfig};
     use nibi_desktop_gpui::theme::ThemeKind;
@@ -368,6 +370,7 @@ mod windows_webview2_snapshots {
              }})();",
             bridge.build_initialization_script()
         );
+        let html_preview_key = bridge.preview_key().clone();
         let webview = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_background_color(ThemeKind::Light.background_rgba())
             .with_devtools(true)
@@ -376,6 +379,13 @@ mod windows_webview2_snapshots {
             })
             .with_custom_protocol(MEDIA_PROTOCOL_SCHEME.to_owned(), |_id, req| {
                 handle_media_protocol_request(&req)
+            })
+            .with_custom_protocol(
+                HTML_PREVIEW_PROTOCOL_SCHEME.to_owned(),
+                move |_id, req| handle_html_preview_protocol_request(&html_preview_key, &req),
+            )
+            .with_custom_protocol(PLUGIN_SANDBOX_PROTOCOL_SCHEME.to_owned(), |_id, req| {
+                handle_plugin_sandbox_protocol_request(&req)
             })
             .with_initialization_script(init_script)
             .with_url(app_entry_url())

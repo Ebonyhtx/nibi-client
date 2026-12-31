@@ -176,6 +176,17 @@ enum KernelTransport {
     },
 }
 
+struct NativeCuaBrokerHandle {
+    server: crate::cua::native_broker::NativeCuaBrokerServer,
+    authority: String,
+}
+
+impl NativeCuaBrokerHandle {
+    fn local_addr(&self) -> std::net::SocketAddr {
+        self.server.local_addr()
+    }
+}
+
 pub struct KernelClient {
     transport: KernelTransport,
     next_id: AtomicU64,
@@ -185,11 +196,7 @@ pub struct KernelClient {
     dynamic_workflow_mode: Mutex<String>,
     workspace_identity: Option<String>,
     remote_profile_id: Option<String>,
-    #[allow(
-        dead_code,
-        reason = "保持纯 Rust 原生 CUA 回环 Broker 与内核进程同生命周期"
-    )]
-    _native_cua_broker: Option<crate::cua::native_broker::NativeCuaBrokerServer>,
+    native_cua_broker: Mutex<Option<NativeCuaBrokerHandle>>,
 }
 
 impl KernelClient {
@@ -272,7 +279,7 @@ impl KernelClient {
         router: Arc<ReverseRouter>,
         workspace_identity: Option<String>,
         remote_profile_id: Option<String>,
-        native_cua_broker: Option<crate::cua::native_broker::NativeCuaBrokerServer>,
+        native_cua_broker: Option<NativeCuaBrokerHandle>,
         label: &str,
     ) -> Result<Arc<Self>, String> {
         let is_remote = remote_profile_id.is_some();
@@ -348,7 +355,7 @@ impl KernelClient {
             dynamic_workflow_mode: Mutex::new("alwaysOn".to_owned()),
             workspace_identity,
             remote_profile_id,
-            _native_cua_broker: native_cua_broker,
+            native_cua_broker: Mutex::new(native_cua_broker),
         }))
     }
 
@@ -433,7 +440,7 @@ impl KernelClient {
             dynamic_workflow_mode: Mutex::new("alwaysOn".to_owned()),
             workspace_identity: Some(workspace_identity),
             remote_profile_id: Some(profile.id.clone()),
-            _native_cua_broker: None,
+            native_cua_broker: Mutex::new(None),
         }))
     }
 
@@ -463,7 +470,7 @@ impl KernelClient {
             dynamic_workflow_mode: Mutex::new("alwaysOn".to_owned()),
             workspace_identity,
             remote_profile_id: None,
-            _native_cua_broker: None,
+            native_cua_broker: Mutex::new(None),
         })
     }
 
@@ -475,6 +482,49 @@ impl KernelClient {
     #[allow(dead_code, reason = "诊断与远端连接状态访问器")]
     pub fn remote_profile_id(&self) -> Option<&str> {
         self.remote_profile_id.as_deref()
+    }
+
+    pub fn native_cua_broker_addr(&self) -> Option<std::net::SocketAddr> {
+        let guard = self
+            .native_cua_broker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.as_ref().map(NativeCuaBrokerHandle::local_addr)
+    }
+
+    pub fn native_cua_broker_authority(&self) -> Option<String> {
+        let guard = self
+            .native_cua_broker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.as_ref().map(|handle| handle.authority.clone())
+    }
+
+    pub fn restart_native_cua_broker(&self) -> Result<std::net::SocketAddr, String> {
+        let existing_authority = {
+            let guard = self
+                .native_cua_broker
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.as_ref().map(|handle| handle.authority.clone())
+        };
+        let authority = match existing_authority {
+            Some(existing) if !existing.trim().is_empty() => existing,
+            _ => generate_cua_broker_authority()?,
+        };
+        let config = crate::cua::native_broker::NativeCuaBrokerConfig::new(authority.clone());
+        let server = crate::cua::native_broker::NativeCuaBrokerServer::start_loopback(config)
+            .map_err(|error| format!("启动纯 Rust 原生 CUA Broker 失败：{error}"))?;
+        let addr = server.local_addr();
+        let previous = {
+            let mut guard = self
+                .native_cua_broker
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.replace(NativeCuaBrokerHandle { server, authority })
+        };
+        drop(previous);
+        Ok(addr)
     }
 
     fn scoped_workspace_key(&self, workspace: &Path) -> String {
@@ -3769,11 +3819,25 @@ fn crc32(bytes: &[u8]) -> String {
     format!("{:08x}", crc ^ 0xffff_ffff)
 }
 
+fn generate_cua_broker_authority() -> Result<String, String> {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "生成原生 CUA Broker 令牌失败".to_owned())?;
+    let mut hex = String::with_capacity(32);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
 /// 纯 Rust CUA 模式激活时在回环地址启动 [`crate::cua::native_broker::NativeCuaBrokerServer`]，
 /// 并把子进程 `NIBI_CUA_PERMISSION_BROKER_SOCKET` 改写为实际绑定的 `127.0.0.1:<port>`。
 fn start_native_cua_broker_if_active(
     cua_env: &mut crate::cua::CuaKernelEnv,
-) -> Option<crate::cua::native_broker::NativeCuaBrokerServer> {
+) -> Option<NativeCuaBrokerHandle> {
     let native_active = cua_env
         .vars
         .iter()
@@ -3788,7 +3852,7 @@ fn start_native_cua_broker_if_active(
         .map(|(_, value)| value.trim())
         .filter(|value| !value.is_empty())?
         .to_owned();
-    let config = crate::cua::native_broker::NativeCuaBrokerConfig::new(authority);
+    let config = crate::cua::native_broker::NativeCuaBrokerConfig::new(authority.clone());
     match crate::cua::native_broker::NativeCuaBrokerServer::start_loopback(config) {
         Ok(server) => {
             let bound = server.local_addr().to_string();
@@ -3798,7 +3862,7 @@ fn start_native_cua_broker_if_active(
             cua_env
                 .vars
                 .push((crate::cua::BROKER_SOCKET_ENV.to_owned(), bound));
-            Some(server)
+            Some(NativeCuaBrokerHandle { server, authority })
         }
         Err(error) => {
             crate::logging::warn("cua", &format!("无法启动纯 Rust 原生 CUA Broker：{error}"));
@@ -3823,7 +3887,7 @@ fn start_native_cua_broker_if_active(
 fn apply_desktop_kernel_env(
     command: &mut Command,
     kernel_binary: &Path,
-) -> Option<crate::cua::native_broker::NativeCuaBrokerServer> {
+) -> Option<NativeCuaBrokerHandle> {
     let Some(paths) = crate::paths::ShellPaths::resolve() else {
         command.env(crate::cua::HOST_RUST_MCP_ENV, "1");
         command.env(crate::cua::RUST_MCP_EXEC_PATH_ENV, kernel_binary);

@@ -25,6 +25,8 @@ pub static EMBEDDED_RENDERER_ASSETS: &[(&str, &str, &[u8])] = generated::EMBEDDE
 
 pub const NIBI_PROTOCOL_SCHEME: &str = "nibi";
 pub const MEDIA_PROTOCOL_SCHEME: &str = "nibi-media";
+pub const HTML_PREVIEW_PROTOCOL_SCHEME: &str = "nibi-html";
+pub const PLUGIN_SANDBOX_PROTOCOL_SCHEME: &str = "nibi-plugin-sandbox";
 
 /// 返回当前平台的 WebView 入口 URL。
 pub fn app_entry_url() -> &'static str {
@@ -32,6 +34,21 @@ pub fn app_entry_url() -> &'static str {
         "http://nibi.localhost/index.html"
     } else {
         "nibi://localhost/index.html"
+    }
+}
+
+/// 按当前平台构造主协议内的完整 URL（供主窗口与子窗口共用）。
+pub fn app_url_for_path(path_and_query: &str) -> String {
+    let trimmed = path_and_query.trim();
+    let suffix = if trimmed.starts_with('/') {
+        trimmed.to_owned()
+    } else {
+        format!("/{trimmed}")
+    };
+    if cfg!(target_os = "windows") {
+        format!("http://nibi.localhost{suffix}")
+    } else {
+        format!("nibi://localhost{suffix}")
     }
 }
 
@@ -44,8 +61,8 @@ pub fn app_csp_header() -> &'static str {
      font-src 'self' http://nibi.localhost nibi: data: blob:; \
      media-src 'self' http://nibi.localhost nibi: data: blob: http://127.0.0.1:* nibi-media: http://nibi-media.localhost; \
      worker-src 'self' http://nibi.localhost nibi: blob:; \
-     frame-src 'self' http://nibi.localhost nibi: nibi-html: blob: data: http://127.0.0.1:* https:; \
-     connect-src 'self' http://nibi.localhost nibi: ws://127.0.0.1:* http://127.0.0.1:* ws: wss: https: data: blob: nibi-media: http://nibi-media.localhost; \
+     frame-src 'self' http://nibi.localhost nibi: nibi-html: http://nibi-html.localhost nibi-plugin-sandbox: http://nibi-plugin-sandbox.localhost blob: data: http://127.0.0.1:* https:; \
+     connect-src 'self' http://nibi.localhost nibi: ws://127.0.0.1:* http://127.0.0.1:* ws: wss: https: data: blob: nibi-media: http://nibi-media.localhost nibi-html: http://nibi-html.localhost nibi-plugin-sandbox: http://nibi-plugin-sandbox.localhost; \
      object-src 'none'; base-uri 'self'; form-action 'self'"
 }
 
@@ -72,6 +89,7 @@ pub fn mime_for_path(path: &str) -> &'static str {
         Some("ttf") => "font/ttf",
         Some("otf") => "font/otf",
         Some("wasm") => "application/wasm",
+        Some("pdf") => "application/pdf",
         Some("txt" | "md") => "text/plain; charset=utf-8",
         Some("mp4") => "video/mp4",
         Some("webm") => "video/webm",
@@ -279,6 +297,69 @@ pub fn handle_media_protocol_request(request: &Request<Vec<u8>>) -> Response<Cow
     }
 }
 
+/// 处理 `nibi-html://` 本地 HTML 签名预览自定义协议请求（HMAC 校验失败即 fail-closed）。
+pub fn handle_html_preview_protocol_request(
+    preview_key: &crate::browser_preview::LocalPreviewKey,
+    request: &Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
+    let preview = preview_key.respond(&request.uri().to_string(), request.method().as_str());
+    let status = StatusCode::from_u16(preview.status).unwrap_or(StatusCode::FORBIDDEN);
+    let mut builder = Response::builder().status(status);
+    for (name, value) in preview.headers() {
+        builder = builder.header(name, value);
+    }
+    builder.body(Cow::Owned(preview.body)).unwrap_or_else(|_| {
+        Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Cow::Borrowed(b"Internal Server Error".as_slice()))
+            .expect("static 500 response")
+    })
+}
+
+/// 处理 `nibi-plugin-sandbox://` 插件沙盒文档自定义协议请求。
+pub fn handle_plugin_sandbox_protocol_request(
+    request: &Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
+    let method = request.method().as_str();
+    if method != "GET" && method != "HEAD" {
+        return Response::builder()
+            .status(StatusCode::METHOD_NOT_ALLOWED)
+            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Cow::Borrowed(b"Method Not Allowed".as_slice()))
+            .expect("static 405 response");
+    }
+    let uri = request.uri().to_string();
+    let Some((mime, csp, bytes)) = crate::rpc::plugins_ext::lookup_plugin_sandbox_document(&uri)
+    else {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Cow::Borrowed(b"Not Found".as_slice()))
+            .expect("static 404 response");
+    };
+    let body = if method == "HEAD" {
+        Cow::Borrowed(&[][..])
+    } else {
+        Cow::Owned(bytes)
+    };
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, mime)
+        .header(CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff");
+    if !csp.trim().is_empty() {
+        builder = builder.header(CONTENT_SECURITY_POLICY, csp);
+    }
+    builder.body(body).unwrap_or_else(|_| {
+        Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Cow::Borrowed(b"Internal Server Error".as_slice()))
+            .expect("static 500 response")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,9 +400,34 @@ mod tests {
         assert_eq!(mime_for_path("/fonts/inter.woff2"), "font/woff2");
         assert_eq!(mime_for_path("/icons/file.svg"), "image/svg+xml");
         assert_eq!(mime_for_path("/wasm/shiki.wasm"), "application/wasm");
+        assert_eq!(mime_for_path("/tmp/doc.pdf"), "application/pdf");
         assert!(app_csp_header().contains("ws://127.0.0.1:*"));
         assert!(app_csp_header().contains("http://nibi.localhost"));
         assert!(app_csp_header().contains("nibi:"));
+        assert!(app_csp_header().contains("nibi-plugin-sandbox:"));
+        assert!(app_csp_header().contains("http://nibi-plugin-sandbox.localhost"));
+        assert!(app_csp_header().contains("nibi-html:"));
+        assert!(app_csp_header().contains("http://nibi-html.localhost"));
+    }
+
+    #[test]
+    fn html_preview_protocol_fails_closed_on_tampered_or_post_request() {
+        let key = crate::browser_preview::LocalPreviewKey::from_key_bytes([7u8; 32]);
+        let uri = format!("nibi-html://{}/root/index.html", "0".repeat(64));
+        let tampered = Request::builder()
+            .uri(&uri)
+            .body(Vec::new())
+            .expect("tampered req");
+        let resp = handle_html_preview_protocol_request(&key, &tampered);
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        let post = Request::builder()
+            .method("POST")
+            .uri(&uri)
+            .body(Vec::new())
+            .expect("post req");
+        let resp_405 = handle_html_preview_protocol_request(&key, &post);
+        assert_eq!(resp_405.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[test]

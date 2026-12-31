@@ -47,7 +47,7 @@ pub struct AgentDefinition {
     /// system prompt 的第一部分。
     pub prompt: String,
     pub source: AgentSource,
-    /// 插件 agent 所属插件名（执行期付费门禁用）；内置/用户/项目 agent 为 None。
+    /// 插件 agent 所属插件名；内置/用户/项目 agent 为 None。
     pub plugin: Option<String>,
     /// 定义里的显式选择（`model` + `thoughtLevel`）；None 继承父会话。
     pub model_selection: Option<AgentModelSelection>,

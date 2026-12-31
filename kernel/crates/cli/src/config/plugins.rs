@@ -162,61 +162,44 @@ pub(crate) async fn sources(
     section: PluginSection,
     root: &str,
     storage: &StoragePath,
-    paid_license: Option<nibi_kernel_ext::plugins::PaidLicense>,
     process_env: &[(String, String)],
 ) -> PluginSources {
     let mut candidates = Vec::new();
-    let mut paid_installed_ids = Vec::new();
     let data_root = storage
         .join("data")
         .as_path()
         .to_string_lossy()
         .into_owned();
     if section.enabled {
-        let candidate = |dir: String, marketplace: &str, origin, paid| PluginCandidate {
+        let candidate = |dir: String, marketplace: &str, origin| PluginCandidate {
             dir: EnvPath::new(dir),
             marketplace: marketplace.to_owned(),
             origin,
-            paid,
         };
         for dir in &section.dirs {
             candidates.push(candidate(
                 resolve_dir(root, dir),
                 INLINE,
                 PluginOrigin::ConfigDir,
-                false,
             ));
         }
         for dir in official_plugin_roots(storage).await {
             let dir = dir.to_string_lossy().into_owned();
-            candidates.push(candidate(dir, OFFICIAL, PluginOrigin::Official, false));
+            candidates.push(candidate(dir, OFFICIAL, PluginOrigin::Official));
         }
-        let installed = installed_plugins(storage).await;
-        paid_installed_ids = installed
-            .iter()
-            .filter(|plugin| plugin.paid)
-            .map(|plugin| plugin.id.clone())
-            .collect();
-        for plugin in installed {
+        for plugin in installed_plugins(storage).await {
             // 优先 Node 物化的 view root，两端读同一个根（见 plugin_read_root）。
             let dir = plugin_read_root(storage, &plugin)
                 .await
                 .to_string_lossy()
                 .into_owned();
-            candidates.push(candidate(
-                dir,
-                &plugin.marketplace,
-                PluginOrigin::Installed,
-                plugin.paid,
-            ));
+            candidates.push(candidate(dir, &plugin.marketplace, PluginOrigin::Installed));
         }
     }
     PluginSources {
         candidates,
         enabled_plugins: section.enabled_plugins,
         suppressed_builtins: section.suppressed_builtins,
-        paid_installed_ids,
-        paid_license,
         host_node_repl: host_flag("NIBI_HOST_NODE_REPL", process_env),
         host_rust_mcp: host_flag("NIBI_HOST_RUST_MCP", process_env),
         host_browser_broker: host_flag("NIBI_HOST_BROWSER_BROKER", process_env),

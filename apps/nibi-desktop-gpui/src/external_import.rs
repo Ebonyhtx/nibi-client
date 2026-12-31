@@ -2049,6 +2049,356 @@ fn remove_link_or_dir(path: &Path) -> Result<(), String> {
     }
 }
 
+// ── Claude Code 原生会话扫描与解析 ──────────────────────────────────────────
+
+const MAX_CLAUDE_SESSION_JSONL_BYTES: u64 = 32 * 1024 * 1024;
+const PREVIEW_TITLE_MAX_CHARS: usize = 120;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeImportableSession {
+    pub session_id: String,
+    pub workspace_path: String,
+    pub source_path: PathBuf,
+    pub updated_at: u64,
+    pub created_at: Option<u64>,
+    pub preview_title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeImportedMessage {
+    pub role: String,
+    pub content: String,
+    pub timestamp: Option<u64>,
+}
+
+fn normalize_workspace_match(path: &str) -> String {
+    let trimmed = path.trim().replace('\\', "/");
+    let trimmed = trimmed.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn extract_claude_message_text(value: &Value) -> String {
+    if let Some(text) = value.as_str() {
+        return text.trim().to_owned();
+    }
+    if let Some(items) = value.as_array() {
+        let mut parts = Vec::new();
+        for item in items {
+            if let Some(text) = item.as_str() {
+                let t = text.trim();
+                if !t.is_empty() {
+                    parts.push(t.to_owned());
+                }
+            } else if item.get("type").and_then(Value::as_str) == Some("text")
+                && let Some(text) = item.get("text").and_then(Value::as_str)
+            {
+                let t = text.trim();
+                if !t.is_empty() {
+                    parts.push(t.to_owned());
+                }
+            }
+        }
+        return parts.join("\n");
+    }
+    String::new()
+}
+
+fn parse_timestamp_ms(value: Option<&Value>) -> Option<u64> {
+    let value = value?;
+    if let Some(ms) = value.as_u64() {
+        return Some(ms);
+    }
+    let text = value.as_str()?.trim();
+    if let Ok(ms) = text.parse::<u64>() {
+        return Some(ms);
+    }
+    // 简化解析 RFC3339 `YYYY-MM-DDTHH:MM:SS(.sss)?Z`
+    let core = text.strip_suffix('Z').unwrap_or(text);
+    let (date, time) = core.split_once('T')?;
+    let mut d = date.split('-');
+    let year: i64 = d.next()?.parse().ok()?;
+    let month: i64 = d.next()?.parse().ok()?;
+    let day: i64 = d.next()?.parse().ok()?;
+    let time_main = time.split(['+', '-']).next().unwrap_or(time);
+    let (hms, frac) = match time_main.split_once('.') {
+        Some((hms, f)) => (hms, Some(f)),
+        None => (time_main, None),
+    };
+    let mut t = hms.split(':');
+    let hour: i64 = t.next()?.parse().ok()?;
+    let minute: i64 = t.next()?.parse().ok()?;
+    let second: i64 = t.next()?.parse().ok()?;
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    if secs < 0 {
+        return None;
+    }
+    let ms_part = frac
+        .and_then(|f| {
+            let digits: String = f.chars().take(3).collect();
+            let padded = format!("{digits:0<3}");
+            padded.parse::<u64>().ok()
+        })
+        .unwrap_or(0);
+    Some((secs as u64).saturating_mul(1000).saturating_add(ms_part))
+}
+
+fn collect_jsonl_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_jsonl_files(&path, depth + 1, out);
+        } else if meta.is_file()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+fn inspect_claude_session_file(path: &Path) -> Option<ClaudeImportableSession> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CLAUDE_SESSION_JSONL_BYTES {
+        return None;
+    }
+    let mtime_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let text = fs::read_to_string(path).ok()?;
+    let fallback_id = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut session_id: Option<String> = None;
+    let mut cwd: Option<String> = None;
+    let mut created_at: Option<u64> = None;
+    let mut updated_at: Option<u64> = None;
+    let mut preview_title: Option<String> = None;
+    let mut has_message = false;
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if record
+            .get("isSidechain")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if session_id.is_none()
+            && let Some(id) = record
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            session_id = Some(id.to_owned());
+        }
+        if cwd.is_none()
+            && let Some(dir) = record
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            cwd = Some(dir.to_owned());
+        }
+        if let Some(ts) = parse_timestamp_ms(record.get("timestamp")) {
+            created_at = Some(created_at.map_or(ts, |prev| prev.min(ts)));
+            updated_at = Some(updated_at.map_or(ts, |prev| prev.max(ts)));
+        }
+        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+        if matches!(kind, "user" | "assistant") {
+            let content = record
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .map(extract_claude_message_text)
+                .unwrap_or_default();
+            if !content.is_empty() {
+                has_message = true;
+                if kind == "user" && preview_title.is_none() {
+                    let single_line = content.lines().next().unwrap_or("").trim();
+                    if !single_line.is_empty() {
+                        preview_title =
+                            Some(single_line.chars().take(PREVIEW_TITLE_MAX_CHARS).collect());
+                    }
+                }
+            }
+        }
+    }
+    if !has_message {
+        return None;
+    }
+    let resolved_id = session_id.unwrap_or(fallback_id);
+    if resolved_id.trim().is_empty() {
+        return None;
+    }
+    let workspace_path = cwd.unwrap_or_else(|| {
+        path.parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
+    Some(ClaudeImportableSession {
+        session_id: resolved_id,
+        workspace_path,
+        source_path: path.to_path_buf(),
+        updated_at: updated_at.unwrap_or(mtime_ms),
+        created_at,
+        preview_title,
+    })
+}
+
+/// 扫描 `{HOME}/.claude/projects/**/*.jsonl` 中的可导入 Claude Code 原生会话。
+pub fn scan_importable_claude_sessions(
+    home_dirs: &[PathBuf],
+    workspace_filter: Option<&Path>,
+    modified_since: Option<u64>,
+    limit: Option<usize>,
+) -> Vec<ClaudeImportableSession> {
+    let ws_match = workspace_filter.map(|p| normalize_workspace_match(&p.to_string_lossy()));
+    let mut seen_roots = BTreeSet::new();
+    let mut files = Vec::new();
+    for home in home_dirs {
+        let projects_root = home.join(".claude").join("projects");
+        if !projects_root.is_dir() {
+            continue;
+        }
+        let key = normalize_workspace_match(&projects_root.to_string_lossy());
+        if seen_roots.insert(key) {
+            collect_jsonl_files(&projects_root, 0, &mut files);
+        }
+    }
+    let mut seen_ids = BTreeSet::new();
+    let mut candidates = Vec::new();
+    for file in files {
+        let Some(candidate) = inspect_claude_session_file(&file) else {
+            continue;
+        };
+        if let Some(since) = modified_since
+            && candidate.updated_at < since
+        {
+            continue;
+        }
+        if let Some(expected_ws) = &ws_match
+            && !expected_ws.is_empty()
+            && normalize_workspace_match(&candidate.workspace_path) != *expected_ws
+        {
+            continue;
+        }
+        if seen_ids.insert(candidate.session_id.clone()) {
+            candidates.push(candidate);
+        }
+    }
+    candidates.sort_by(|left, right| {
+        right
+            .updated_at
+            .cmp(&left.updated_at)
+            .then_with(|| left.session_id.cmp(&right.session_id))
+    });
+    if let Some(max) = limit {
+        candidates.truncate(max);
+    }
+    candidates
+}
+
+/// 读取并归一单份 Claude Code 原生 `.jsonl` 会话消息（过滤 sidechain / synthetic 记录）。
+pub fn parse_claude_session_messages(path: &Path) -> Result<Vec<ClaudeImportedMessage>, String> {
+    let meta = fs::metadata(path).map_err(|error| format!("读取会话文件失败：{error}"))?;
+    if meta.len() > MAX_CLAUDE_SESSION_JSONL_BYTES {
+        return Err("会话文件超过体积上限".to_owned());
+    }
+    let text = fs::read_to_string(path).map_err(|error| format!("读取会话文件失败：{error}"))?;
+    let mut messages: Vec<ClaudeImportedMessage> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if record
+            .get("isSidechain")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+        if !matches!(kind, "user" | "assistant") {
+            continue;
+        }
+        if record
+            .get("message")
+            .and_then(|m| m.get("model"))
+            .and_then(Value::as_str)
+            == Some("<synthetic>")
+        {
+            continue;
+        }
+        let content = record
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .map(extract_claude_message_text)
+            .unwrap_or_default();
+        if content.is_empty() {
+            continue;
+        }
+        let ts = parse_timestamp_ms(record.get("timestamp"));
+        if kind == "assistant"
+            && let Some(last) = messages.last_mut()
+            && last.role == "assistant"
+        {
+            last.content.push_str("\n\n");
+            last.content.push_str(&content);
+            if ts.is_some() {
+                last.timestamp = ts;
+            }
+            continue;
+        }
+        messages.push(ClaudeImportedMessage {
+            role: kind.to_owned(),
+            content,
+            timestamp: ts,
+        });
+    }
+    Ok(messages)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

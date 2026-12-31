@@ -159,10 +159,8 @@ pub(crate) struct Inner {
     connection_lost: Mutex<Option<ConnectionLostFn>>,
     /// 令牌端口（Node 的 `AuthProvider`）：入口装上；没有时带 `oauth` 的服务器连上只会得到 401。
     oauth: OnceLock<Arc<dyn nibi_kernel_api::mcp::McpOAuthPort>>,
-    /// 付费插件执行期门禁（工具表冻结，调用时复核）；入口装上。
-    paid_gate: OnceLock<Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate>>,
-    /// 服务器名 → 插件名（插件加载时由 Ext 维护）。付费服务器据此找到要检查的插件。
-    paid_owners: OnceLock<Arc<RwLock<HashMap<String, String>>>>,
+    /// 服务器名 → 插件名（插件加载时由 Ext 维护），供 MCP App 面板展示使用。
+    plugin_owners: OnceLock<Arc<RwLock<HashMap<String, String>>>>,
     /// `elicitation/create` 的宿主端口：工具调用执行期间登记会话，服务器提问时找回它。
     elicitation: Arc<super::elicitation::ElicitationHub>,
     /// Elicitation / ElicitationResult hooks 的执行器（ext.md §3.13.6）：runtime 在建好 hook 引擎之后装上；
@@ -173,24 +171,6 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
-    /// 这个服务器属于付费插件时按当前 license 复核（资源工具用）。
-    pub(crate) fn check_paid_server(&self, server: &str) -> Result<(), String> {
-        let plugin = self.paid_owners.get().and_then(|owners| {
-            owners
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(server)
-                .cloned()
-        });
-        let Some(plugin) = plugin else {
-            return Ok(());
-        };
-        match self.paid_gate.get() {
-            Some(gate) => gate.check(&plugin),
-            None => Ok(()),
-        }
-    }
-
     /// 工具调用执行期间登记会话：服务器此时发起的 `elicitation/create` 归到这次调用。
     pub(crate) async fn enter_elicitation(
         &self,
@@ -473,22 +453,20 @@ impl Inner {
                 let mut visibility: BTreeMap<String, Vec<String>> = BTreeMap::new();
                 let mut all: Vec<Arc<dyn Tool>> = Vec::new();
                 let mut model: Vec<Arc<dyn Tool>> = Vec::new();
-                let paid_plugin = self.paid_owners.get().and_then(|owners| {
+                let plugin = self.plugin_owners.get().and_then(|owners| {
                     owners
                         .read()
                         .unwrap_or_else(PoisonError::into_inner)
                         .get(server)
                         .cloned()
                 });
-                let paid_gate = self.paid_gate.get().cloned();
                 for item in &listed {
                     let Some(tool) = McpTool::from_listed(
                         server,
                         item,
                         options.always_load,
                         Arc::downgrade(self),
-                        paid_plugin.clone(),
-                        paid_gate.clone(),
+                        plugin.clone(),
                     ) else {
                         continue;
                     };
@@ -922,8 +900,7 @@ impl McpManager {
             ui_events: OnceLock::new(),
             connection_lost: Mutex::default(),
             oauth: OnceLock::new(),
-            paid_gate: OnceLock::new(),
-            paid_owners: OnceLock::new(),
+            plugin_owners: OnceLock::new(),
             elicitation: super::elicitation::ElicitationHub::new(),
             hook_runner: RwLock::default(),
             untrusted_project: Mutex::default(),
@@ -962,17 +939,9 @@ impl McpManager {
             .unwrap_or_else(PoisonError::into_inner) = Some(hooks);
     }
 
-    /// 装上付费插件执行期门禁（工具表冻结，调用时复核）。
-    pub(crate) fn attach_paid_gate(
-        &self,
-        gate: Arc<dyn nibi_kernel_api::paid_plugin::PaidPluginGate>,
-    ) {
-        let _ = self.0.paid_gate.set(gate);
-    }
-
     /// 装上服务器 → 插件的归属表（插件加载时由 Ext 维护，可更新）。
-    pub(crate) fn attach_paid_owners(&self, owners: Arc<RwLock<HashMap<String, String>>>) {
-        let _ = self.0.paid_owners.set(owners);
+    pub(crate) fn attach_plugin_owners(&self, owners: Arc<RwLock<HashMap<String, String>>>) {
+        let _ = self.0.plugin_owners.set(owners);
     }
 
     /// 装上 MCP Apps 的事件出口（`pluginUi.*` 增量）：连接开始之前给一次。

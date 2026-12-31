@@ -8,7 +8,6 @@
 //! 标题生成与桌面 Node 一致：首条人类输入后发一次 `session_title` 侧请求（`TitleModel`），
 //! 用户可见的标题、标题来源与这条请求的用量行都按 Node 的口径。
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,9 +37,8 @@ use crate::{
     LOCAL_ENVIRONMENT, VERSION, config, limits, log, mcp, model_io, models, options, setup,
 };
 
-/// 会话级插件快照加载器：每个 `session/create` 重新读配置、已安装清单与 license。
+/// 会话级插件快照加载器：每个 `session/create` 重新读配置与已安装清单。
 struct SessionPluginLoader {
-    home: PathBuf,
     env: EnvSnapshot,
     paths: nibi_kernel_paths::StoragePaths,
     files: Arc<dyn Files>,
@@ -56,7 +54,6 @@ impl SessionPluginLoader {
             paths: &self.paths,
             process_env: &self.env,
             flag: None,
-            paid_license: Some(crate::read_paid_license_from(&self.home, &self.env)),
         }
     }
 }
@@ -404,7 +401,6 @@ where
         paths: &paths,
         process_env: &startup.env,
         flag: None,
-        paid_license: Some(crate::read_paid_license(&startup)),
     })
     .await;
     let paths = setup::storage_paths(&startup, &config.storage.settings());
@@ -535,7 +531,6 @@ where
     // （Node `--stdio` 协议入口传 `includeVisualize: true`；TUI / `-p` 仍按无宿主过滤）。
     extensions.config.host_inline_view = true;
     let session_loader = Arc::new(SessionPluginLoader {
-        home: startup.home.clone(),
         env: startup.env.clone(),
         paths: paths.clone(),
         files: local_machine.files().clone(),
@@ -656,7 +651,6 @@ where
     let archive_reader: Arc<dyn nibi_kernel_api::session_control::SessionArchiveReader> =
         app_control_host.clone();
     kernel.install_session_control_host_with_services(Some(app_control_host), Some(archive_reader));
-    kernel.set_paid_plugin_gate(crate::paid_plugin_gate(&startup.home, &startup.env));
     kernel.start_extensions().await;
     // 常驻会话池：目标 8 / 高水位 16 / 空闲 10 分钟；请求租约释放触发收敛，60 s sampler 兜底。
     kernel.start_resident_pool();

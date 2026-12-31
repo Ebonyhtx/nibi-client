@@ -22,12 +22,102 @@ import {
   InternalChannels,
   ServiceChannels,
   type DatabaseStartupState,
+  type DecideWorkspaceMcpTrustRequest,
   type DesktopWindowChromeState,
   type Locale,
+  type NetworkCaptureBridge,
+  type NetworkCaptureSnapshot,
+  type RemoteTarget,
+  type ResourceUsageSnapshot,
+  type StorageCleanRequest,
+  type StorageCleanResult,
+  type StorageManagementBridge,
+  type StorageUsageSnapshot,
   type UpdateStatePayload,
   type WebRemoteControlStatus,
+  type WorkspaceMcpTrustDecision,
 } from "@nibi/shared";
 import { applyTheme, type Theme } from "@nibi/ui/useTheme";
+
+export interface RustBrowserSurfaceSyncPayload {
+  tabId: string;
+  url?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  visible: boolean;
+}
+
+export type RustBrowserHostRenderProcessGoneReason =
+  | "clean-exit"
+  | "abnormal-exit"
+  | "killed"
+  | "crashed"
+  | "oom"
+  | "launch-failed"
+  | "integrity-failure"
+  | "memory-eviction";
+
+export type RustBrowserHostEvent =
+  | {
+      tabId: string;
+      type: "dom-ready";
+      url?: string;
+      title?: string;
+      canGoBack?: boolean;
+      canGoForward?: boolean;
+    }
+  | { tabId: string; type: "did-start-loading"; url?: string }
+  | {
+      tabId: string;
+      type: "did-stop-loading";
+      url?: string;
+      title?: string;
+      canGoBack?: boolean;
+      canGoForward?: boolean;
+    }
+  | {
+      tabId: string;
+      type: "did-navigate" | "did-navigate-in-page";
+      url: string;
+      isMainFrame?: boolean;
+      canGoBack?: boolean;
+      canGoForward?: boolean;
+    }
+  | { tabId: string; type: "page-title-updated"; title: string; explicitSet?: boolean }
+  | { tabId: string; type: "page-favicon-updated"; favicons: string[] }
+  | {
+      tabId: string;
+      type: "did-fail-load";
+      errorCode: number;
+      errorDescription: string;
+      validatedURL: string;
+      isMainFrame?: boolean;
+    }
+  | {
+      tabId: string;
+      type: "render-process-gone";
+      reason: RustBrowserHostRenderProcessGoneReason;
+      exitCode?: number;
+    }
+  | { tabId: string; type: "ipc-message"; channel: string; args: unknown[] };
+
+export interface RustBrowserHostBridge {
+  syncSurface(payload: RustBrowserSurfaceSyncPayload): void | Promise<void>;
+  navigate(tabId: string, url: string): Promise<void>;
+  reload(tabId: string): void | Promise<void>;
+  goBack(tabId: string): void | Promise<void>;
+  goForward(tabId: string): void | Promise<void>;
+  stop(tabId: string): void | Promise<void>;
+  closeTab(tabId: string): void | Promise<void>;
+  setZoom(tabId: string, scale: number): void | Promise<void>;
+  openDevTools?(tabId: string): void | Promise<void>;
+  executeJavaScript?(tabId: string, code: string, userGesture?: boolean): Promise<unknown>;
+  getWebContentsId?(tabId: string): number;
+  onEvent(listener: (event: RustBrowserHostEvent) => void): () => void;
+}
 
 export interface NibiRustHostBootstrap {
   wsUrl: string;
@@ -51,6 +141,7 @@ declare global {
   interface Window {
     __NIBI_DEVICE_ID__?: string;
     __NIBI_RUST_HOST__?: NibiRustHostBootstrap;
+    __NIBI_RUST_BROWSER_HOST__?: RustBrowserHostBridge;
     __NIBI_CONSOLE_ERRORS__?: string[];
     __NIBI_SNAPSHOT_READY__?: boolean;
     __NIBI_ACTIVE_SNAPSHOT_SCENE__?: string | null;
@@ -58,6 +149,12 @@ declare global {
       scene: string,
       theme?: string,
     ) => Promise<SnapshotSceneResult>;
+    resourceManager?: {
+      getSnapshot: () => Promise<ResourceUsageSnapshot>;
+      setSamplingActive: (active: boolean) => void;
+      storage?: StorageManagementBridge;
+      network?: NetworkCaptureBridge;
+    };
   }
 }
 
@@ -188,6 +285,63 @@ function createRpcError(error: { code?: string; message: string } | undefined): 
     err.code = error.code;
   }
   return err;
+}
+
+function decodeBase64ToUint8Array(base64: string): Uint8Array {
+  const binary = window.atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function encodeBytesToBase64(input: ArrayBuffer | ArrayBufferView): string {
+  const bytes =
+    input instanceof ArrayBuffer
+      ? new Uint8Array(input)
+      : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  let binary = "";
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return window.btoa(binary);
+}
+
+function decodeBinaryResultToUint8Array(raw: unknown): Uint8Array {
+  if (raw instanceof Uint8Array) {
+    return raw;
+  }
+  if (raw instanceof ArrayBuffer) {
+    return new Uint8Array(raw);
+  }
+  if (Array.isArray(raw)) {
+    return Uint8Array.from(raw as number[]);
+  }
+  if (typeof raw === "object" && raw !== null) {
+    const b64 = (raw as { __nibiBytesBase64?: unknown }).__nibiBytesBase64;
+    if (typeof b64 === "string") {
+      return decodeBase64ToUint8Array(b64);
+    }
+  }
+  return new Uint8Array(0);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Uint8Array) &&
+    !(value instanceof ArrayBuffer)
+  );
+}
+
+function extractFileBasename(filePath: string): string {
+  const parts = filePath.split(/[\\/]/).filter(Boolean);
+  return (parts.at(-1) ?? filePath).toLowerCase();
 }
 
 function isInteractiveTarget(el: HTMLElement): boolean {
@@ -716,14 +870,28 @@ function installRustHostBridge(): void {
 
   // Create MessageChannel + @nibi/rpc ChannelServer wrapping all 57 ServiceChannels
   const { port1, port2 } = new MessageChannel();
-  const channelServer = new ChannelServer(
-    new MessagePortProtocol(port2 as unknown as MessagePortLike),
-    "rust-host",
-    5000,
-    true,
-  );
 
-  function createServiceProxyTarget(channelName: string): object {
+  function injectScopeArgs(
+    args: unknown[],
+    scopeMeta?: Record<string, unknown>,
+  ): unknown[] {
+    if (!scopeMeta) {
+      return args;
+    }
+    if (args.length === 0) {
+      return [{ ...scopeMeta }];
+    }
+    const first = args[0];
+    if (isPlainRecord(first)) {
+      return [{ ...scopeMeta, ...first }, ...args.slice(1)];
+    }
+    return args;
+  }
+
+  function createServiceProxyTarget(
+    channelName: string,
+    scopeMeta?: Record<string, unknown>,
+  ): object {
     return new Proxy(
       {},
       {
@@ -738,16 +906,18 @@ function installRustHostBridge(): void {
           ) {
             return (arg: unknown): Event<unknown> => {
               const subId = `sub-${nextSubId++}`;
+              const scopedArg =
+                scopeMeta && isPlainRecord(arg) ? { ...scopeMeta, ...arg } : arg;
               const emitter = new Emitter<unknown>({
                 onWillAddFirstListener: () => {
                   dynamicServiceSubs.set(subId, {
                     subId,
                     service: channelName,
                     eventName: propKey,
-                    arg,
+                    arg: scopedArg,
                     emitter,
                   });
-                  notifyWs("service", channelName, "__listen__", [propKey, arg, subId]);
+                  notifyWs("service", channelName, "__listen__", [propKey, scopedArg, subId]);
                 },
                 onDidRemoveLastListener: () => {
                   dynamicServiceSubs.delete(subId);
@@ -779,19 +949,268 @@ function installRustHostBridge(): void {
             return emitter.event;
           }
 
-          return (...args: unknown[]) => invokeWs("service", channelName, propKey, args);
+          if (channelName === "file" && propKey === "readFileRange") {
+            return (...args: unknown[]) =>
+              invokeWs("service", channelName, propKey, injectScopeArgs(args, scopeMeta)).then(
+                decodeBinaryResultToUint8Array,
+              );
+          }
+
+          return (...args: unknown[]) =>
+            invokeWs("service", channelName, propKey, injectScopeArgs(args, scopeMeta));
         },
       },
     );
   }
 
-  for (const channelName of ALL_SERVICE_CHANNEL_NAMES) {
-    channelServer.registerChannel(
-      channelName,
-      ProxyChannel.fromService(createServiceProxyTarget(channelName)),
+  function createScopedChannelServer(
+    serverPort: MessagePort,
+    label: string,
+    scopeMeta?: Record<string, unknown>,
+  ): ChannelServer {
+    const server = new ChannelServer(
+      new MessagePortProtocol(serverPort as unknown as MessagePortLike),
+      label,
+      5000,
+      true,
+    );
+    for (const channelName of ALL_SERVICE_CHANNEL_NAMES) {
+      server.registerChannel(
+        channelName,
+        ProxyChannel.fromService(createServiceProxyTarget(channelName, scopeMeta)),
+      );
+    }
+    server.ready();
+    return server;
+  }
+
+  createScopedChannelServer(port2, "rust-host");
+
+  const remoteSessionTargets = new Map<string, RemoteTarget>();
+  const scopedSessionServers = new Map<string, { server: ChannelServer; port2: MessagePort }>();
+  const pendingScopedReady = new Map<string, () => void>();
+  let nextScopedAttachmentSeq = 1;
+
+  function disposeScopedSessionPort(sessionId: string): void {
+    const existing = scopedSessionServers.get(sessionId);
+    if (!existing) return;
+    scopedSessionServers.delete(sessionId);
+    try {
+      existing.server.dispose();
+    } catch {
+      // ignore dispose errors
+    }
+    try {
+      existing.port2.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+
+  function attachScopedWorkspaceServicePort(params: {
+    sessionId: string;
+    workspacePath: string;
+    workspaceIdentity: string;
+    target: RemoteTarget;
+    sourceServerId?: string;
+    workspacePurpose?: "project" | "conversation";
+  }): Promise<void> {
+    const sessionId = params.sessionId.trim();
+    const workspacePath = params.workspacePath.trim();
+    const workspaceIdentity = params.workspaceIdentity.trim() || workspacePath;
+    if (!sessionId || !workspacePath) {
+      return Promise.resolve();
+    }
+
+    disposeScopedSessionPort(sessionId);
+
+    const attachmentId = `rust-scoped-${sessionId}-${nextScopedAttachmentSeq++}`;
+    const sourceServerId = params.sourceServerId?.trim() || undefined;
+    const workspacePurpose =
+      params.workspacePurpose === "project" || params.workspacePurpose === "conversation"
+        ? params.workspacePurpose
+        : undefined;
+    const scopeMeta: Record<string, unknown> = {
+      remoteSessionId: sessionId,
+      workspacePath,
+      workspaceIdentity,
+      ...(sourceServerId ? { sourceServerId } : {}),
+    };
+
+    const { port1: scopedPort1, port2: scopedPort2 } = new MessageChannel();
+    const scopedServer = createScopedChannelServer(
+      scopedPort2,
+      `rust-remote-${sessionId}`,
+      scopeMeta,
+    );
+    scopedSessionServers.set(sessionId, { server: scopedServer, port2: scopedPort2 });
+
+    const readyKey = `${sessionId}:${attachmentId}`;
+    const readyPromise = new Promise<void>((resolve) => {
+      const timer = window.setTimeout(() => {
+        pendingScopedReady.delete(readyKey);
+        resolve();
+      }, 250);
+      pendingScopedReady.set(readyKey, () => {
+        window.clearTimeout(timer);
+        resolve();
+      });
+    });
+
+    // Strict Zod schema (packages/shared/src/scoped-service-port/index.ts): no extra keys.
+    window.postMessage(
+      {
+        type: InternalChannels.ScopedServicePort,
+        attachmentId,
+        sessionId,
+        workspacePath,
+        workspaceIdentity,
+        target: params.target,
+        ...(sourceServerId ? { sourceServerId } : {}),
+        ...(workspacePurpose ? { workspacePurpose } : {}),
+      },
+      "*",
+      [scopedPort1],
+    );
+
+    return readyPromise;
+  }
+
+  function attachSourceSettingsServicePort(sourceServerId: string, attachmentId: string): void {
+    const trimmedServerId = sourceServerId.trim();
+    const trimmedAttachmentId = attachmentId.trim();
+    if (!trimmedServerId || !trimmedAttachmentId) {
+      return;
+    }
+    const { port1: settingsPort1, port2: settingsPort2 } = new MessageChannel();
+    const settingsServer = createScopedChannelServer(
+      settingsPort2,
+      `rust-source-settings-${trimmedServerId}`,
+      {
+        sourceServerId: trimmedServerId,
+        attachmentId: trimmedAttachmentId,
+      },
+    );
+    settingsPort2.addEventListener?.(
+      "close",
+      () => {
+        try {
+          settingsServer.dispose();
+        } catch {
+          // ignore dispose errors
+        }
+      },
+      { once: true },
+    );
+    window.postMessage(
+      {
+        type: InternalChannels.SourceSettingsServicePort,
+        sourceServerId: trimmedServerId,
+        attachmentId: trimmedAttachmentId,
+      },
+      "*",
+      [settingsPort1],
     );
   }
-  channelServer.ready();
+
+  // Native file drag-and-drop path cache populated by webview_shell.rs `nativeFileDrop` events.
+  const NATIVE_DROP_CACHE_TTL_MS = 15_000;
+  let lastNativeDropTimestamp = 0;
+  let droppedPathsQueue: string[] = [];
+  const droppedPathsByName = new Map<string, string[]>();
+  const resolvedFilePaths = new WeakMap<File, string>();
+
+  function cacheNativeDropPaths(rawPaths: string[]): void {
+    const cleaned = rawPaths.map((p) => p.trim()).filter((p) => p.length > 0);
+    if (cleaned.length === 0) return;
+    lastNativeDropTimestamp = Date.now();
+    droppedPathsQueue = [...cleaned];
+    droppedPathsByName.clear();
+    for (const filePath of cleaned) {
+      const base = extractFileBasename(filePath);
+      const list = droppedPathsByName.get(base);
+      if (list) list.push(filePath);
+      else droppedPathsByName.set(base, [filePath]);
+    }
+  }
+
+  function resolveDroppedFilePath(file: File): string | null {
+    const directPath = (file as File & { path?: unknown }).path;
+    if (typeof directPath === "string" && directPath.trim().length > 0) {
+      return directPath;
+    }
+    const memoized = resolvedFilePaths.get(file);
+    if (memoized) {
+      return memoized;
+    }
+    if (
+      lastNativeDropTimestamp === 0 ||
+      Date.now() - lastNativeDropTimestamp > NATIVE_DROP_CACHE_TTL_MS
+    ) {
+      droppedPathsQueue = [];
+      droppedPathsByName.clear();
+      return null;
+    }
+    const nameKey = file.name.toLowerCase();
+    const byName = droppedPathsByName.get(nameKey);
+    if (byName && byName.length > 0) {
+      const matched = byName.shift()!;
+      if (byName.length === 0) {
+        droppedPathsByName.delete(nameKey);
+      }
+      const qIdx = droppedPathsQueue.indexOf(matched);
+      if (qIdx >= 0) {
+        droppedPathsQueue.splice(qIdx, 1);
+      }
+      resolvedFilePaths.set(file, matched);
+      return matched;
+    }
+    if (droppedPathsQueue.length > 0) {
+      const next = droppedPathsQueue.shift()!;
+      resolvedFilePaths.set(file, next);
+      return next;
+    }
+    return null;
+  }
+
+  subscribePlatformEvent<unknown>("nativeFileDrop", (payload) => {
+    if (Array.isArray(payload)) {
+      cacheNativeDropPaths(payload.filter((item): item is string => typeof item === "string"));
+      return;
+    }
+    if (isPlainRecord(payload) && Array.isArray(payload.paths)) {
+      const kind = typeof payload.kind === "string" ? payload.kind : "drop";
+      if (kind === "leave") return;
+      cacheNativeDropPaths(
+        payload.paths.filter((item): item is string => typeof item === "string"),
+      );
+    }
+  });
+
+  subscribePlatformEvent<unknown>("taskNotificationSound", (payload) => {
+    const status =
+      typeof payload === "string"
+        ? payload
+        : isPlainRecord(payload) && typeof payload.status === "string"
+          ? payload.status
+          : undefined;
+    if (status && status.length > 0) {
+      window.postMessage(
+        {
+          type: InternalChannels.TaskNotificationSound,
+          status,
+        },
+        "*",
+      );
+    }
+  });
+
+  subscribePlatformEvent<unknown>("remoteSessionClosed", (payload) => {
+    if (isPlainRecord(payload) && typeof payload.sessionId === "string") {
+      remoteSessionTargets.delete(payload.sessionId);
+      disposeScopedSessionPort(payload.sessionId);
+    }
+  });
 
   function postReadyStartupState(): void {
     startupSequence += 1;
@@ -827,6 +1246,21 @@ function installRustHostBridge(): void {
   }
 
   window.addEventListener("message", (event: MessageEvent) => {
+    if (
+      event.source === window &&
+      event.data?.type === InternalChannels.ScopedServicePortReady &&
+      typeof event.data.attachmentId === "string" &&
+      typeof event.data.sessionId === "string"
+    ) {
+      const key = `${event.data.sessionId}:${event.data.attachmentId}`;
+      const resolveReady = pendingScopedReady.get(key);
+      if (resolveReady) {
+        pendingScopedReady.delete(key);
+        resolveReady();
+      }
+      return;
+    }
+
     if (
       event.source === window &&
       event.data?.type === InternalChannels.DatabaseStartupControl &&
@@ -943,14 +1377,63 @@ function installRustHostBridge(): void {
   };
 
   window.nibi = {
-    connectRemote: (options, requestId, context) =>
-      invokePlatform("connectRemote", [options, requestId, context]),
-    requestSourceSettingsAttachment: (sourceServerId) =>
-      invokePlatform("requestSourceSettingsAttachment", [sourceServerId]),
+    connectRemote: async (options, requestId, context) => {
+      const result = await invokePlatform("connectRemote", [options, requestId, context]);
+      if (result?.success && typeof result.sessionId === "string" && result.sessionId.trim()) {
+        const sessionId = result.sessionId.trim();
+        remoteSessionTargets.set(sessionId, options);
+        const workspacePath =
+          context?.workspacePath?.trim() ||
+          (options.kind === "server" ? options.workspacePath?.trim() : "") ||
+          "";
+        if (workspacePath) {
+          const sourceServerId =
+            "sourceServerId" in result &&
+            typeof (result as { sourceServerId?: unknown }).sourceServerId === "string"
+              ? (result as { sourceServerId: string }).sourceServerId
+              : undefined;
+          await attachScopedWorkspaceServicePort({
+            sessionId,
+            workspacePath,
+            workspaceIdentity: context?.workspaceIdentity?.trim() || workspacePath,
+            target: options,
+            ...(sourceServerId ? { sourceServerId } : {}),
+          });
+        }
+      }
+      return result;
+    },
+    requestSourceSettingsAttachment: async (sourceServerId) => {
+      const result = await invokePlatform("requestSourceSettingsAttachment", [sourceServerId]);
+      if (result?.attachmentId) {
+        attachSourceSettingsServicePort(sourceServerId, result.attachmentId);
+      }
+      return result;
+    },
     cancelPendingRemoteConnection: (requestId) =>
       invokePlatformWithFallback("cancelPendingRemoteConnection", [requestId], undefined),
-    bindRemoteWorkspaceSessionContext: (context) =>
-      invokePlatform("bindRemoteWorkspaceSessionContext", [context]),
+    bindRemoteWorkspaceSessionContext: async (context) => {
+      const result = await invokePlatform("bindRemoteWorkspaceSessionContext", [context]);
+      const sessionId = (result.remoteSessionId || context.remoteSessionId).trim();
+      const workspacePath = (result.workspacePath || context.workspacePath).trim();
+      const workspaceIdentity = (
+        result.workspaceIdentity ||
+        context.workspaceIdentity ||
+        workspacePath
+      ).trim();
+      if (sessionId && workspacePath) {
+        const target = remoteSessionTargets.get(sessionId) ?? { kind: "wsl" as const };
+        await attachScopedWorkspaceServicePort({
+          sessionId,
+          workspacePath,
+          workspaceIdentity,
+          target,
+          ...(result.sourceServerId ? { sourceServerId: result.sourceServerId } : {}),
+          ...(result.workspacePurpose ? { workspacePurpose: result.workspacePurpose } : {}),
+        });
+      }
+      return result;
+    },
     startWebRemoteControl: (context) => invokePlatform("startWebRemoteControl", [context]),
     stopWebRemoteControl: () =>
       invokePlatformWithFallback("stopWebRemoteControl", [], undefined),
@@ -958,8 +1441,11 @@ function installRustHostBridge(): void {
       invokePlatformWithFallback("getWebRemoteControlStatus", [], defaultRemoteStatus),
     onWebRemoteControlStatusChanged: (handler) =>
       subscribePlatformEvent("webRemoteControlStatusChanged", handler),
-    disposeRemoteSession: (sessionId) =>
-      invokePlatformWithFallback("disposeRemoteSession", [sessionId], undefined),
+    disposeRemoteSession: (sessionId) => {
+      remoteSessionTargets.delete(sessionId);
+      disposeScopedSessionPort(sessionId);
+      return invokePlatformWithFallback("disposeRemoteSession", [sessionId], undefined);
+    },
     isDockerAvailable: () => invokePlatformWithFallback("isDockerAvailable", [], false),
     listWSLDistros: () => invokePlatformWithFallback("listWSLDistros", [], []),
     listDockerContainers: () => invokePlatformWithFallback("listDockerContainers", [], []),
@@ -971,10 +1457,33 @@ function installRustHostBridge(): void {
     selectDirectories: () => invokePlatformWithFallback("selectDirectories", [], []),
     selectFile: () => invokePlatformWithFallback("selectFile", [], null),
     selectFiles: () => invokePlatformWithFallback("selectFiles", [], []),
-    saveFile: (payload) => invokePlatform("saveFile", [payload]),
-    getPathForFile: (_file: File) => null,
-    materializeWorkflowArtifactFile: (payload) =>
-      invokePlatform("materializeWorkflowArtifactFile", [payload]),
+    saveFile: (payload) => {
+      if ("data" in payload && payload.data instanceof ArrayBuffer) {
+        return invokePlatform("saveFile", [
+          {
+            suggestedName: payload.suggestedName,
+            dataBase64: encodeBytesToBase64(payload.data),
+          },
+        ]);
+      }
+      return invokePlatform("saveFile", [payload]);
+    },
+    browserViewExportPage: (payload) => invokePlatform("browserViewExportPage", [payload]),
+    captureBrowserGuestPage: (payload) => invokePlatform("captureBrowserGuestPage", [payload]),
+    getPathForFile: (file: File) => resolveDroppedFilePath(file),
+    materializeWorkflowArtifactFile: (payload) => {
+      const encoded =
+        payload.bytes instanceof Uint8Array
+          ? {
+              runId: payload.runId,
+              artifactId: payload.artifactId,
+              version: payload.version,
+              fileName: payload.fileName,
+              bytesBase64: encodeBytesToBase64(payload.bytes),
+            }
+          : payload;
+      return invokePlatform("materializeWorkflowArtifactFile", [encoded]);
+    },
     onRemoteConnectionLog: (handler) => subscribePlatformEvent("remoteConnectionLog", handler),
     onRemoteSessionClosed: (handler) => subscribePlatformEvent("remoteSessionClosed", handler),
     onRemoteSessionReconnected: (handler) =>
@@ -1058,11 +1567,19 @@ function installRustHostBridge(): void {
       subscribePlatformEvent("desktopZoomLevelChanged", handler),
     onTaskNotificationClick: (handler) => subscribePlatformEvent("taskNotificationClick", handler),
     openExternal: (url) => notifyWs("platform", "platform", "openExternal", [url]),
-    canOpenCommunity: (_locale: Locale) => Promise.resolve(false),
+    canOpenCommunity: (locale: Locale) =>
+      invokePlatformWithFallback("canOpenCommunity", [locale], true),
     openInFileManager: (targetPath) => invokePlatform("openInFileManager", [targetPath]),
     openExternalFile: (targetPath) => invokePlatform("openExternalFile", [targetPath]),
     resolveBrowserLocalPreviewUrl: (url) =>
       invokePlatform("resolveBrowserLocalPreviewUrl", [url]),
+    openCuaPermissionOnboarding: (options) =>
+      invokePlatform("openCuaPermissionOnboarding", [options]),
+    cancelCuaPermissionOnboarding: (operationId) =>
+      notifyWs("platform", "platform", "cancelCuaPermissionOnboarding", [operationId]),
+    prepareCuaHelperPermissionDrag: () => invokePlatform("prepareCuaHelperPermissionDrag", []),
+    startCuaHelperPermissionDrag: () =>
+      notifyWs("platform", "platform", "startCuaHelperPermissionDrag", []),
     registerOAuthState: () => {},
     completeOAuthFromWebview: () => Promise.resolve(false),
     setAuthWebviewTicket: () => {},
@@ -1162,6 +1679,109 @@ function installRustHostBridge(): void {
     onShareImport: (cb) => subscribePlatformEvent("shareImport", cb),
     getNibiStdioTapDevState: () =>
       Promise.resolve({ enabled: false, visible: false, logDir: "", statePath: "" }),
+  };
+
+  (
+    window.nibi as typeof window.nibi & {
+      decideWorkspaceMcpTrust?: (
+        payload: DecideWorkspaceMcpTrustRequest,
+      ) => Promise<WorkspaceMcpTrustDecision>;
+    }
+  ).decideWorkspaceMcpTrust = (payload) =>
+    invokeWs<WorkspaceMcpTrustDecision>("platform", "platform", "decideWorkspaceMcpTrust", [
+      payload,
+    ]);
+
+  window.nibiPluginSandbox = {
+    supportsRetainedMove: true,
+    getOwnerWebContentsId: () =>
+      invokeWs<number>("platform", "platform", "pluginSandboxOwnerWebContentsId", []).catch(
+        () => 1,
+      ),
+    disposeSandbox: (sandboxId: string, initId?: number) =>
+      invokeWs<void>("platform", "platform", "pluginSandboxDispose", [sandboxId, initId])
+        .catch(() => undefined)
+        .then(() => undefined),
+    consumeUserGesture: (sandboxId: string) =>
+      invokeWs<boolean>("platform", "platform", "pluginSandboxConsumeUserGesture", [
+        sandboxId,
+      ]).catch(() => true),
+    setExecutionActive: (sandboxId: string, initId: number, active: boolean) =>
+      invokeWs<void>("platform", "platform", "pluginSandboxExecutionActive", [
+        sandboxId,
+        initId,
+        active,
+      ])
+        .catch(() => undefined)
+        .then(() => undefined),
+    copyImage: (input) =>
+      invokeWs<void>("platform", "platform", "pluginSandboxCopyImage", [input]).then(
+        () => undefined,
+      ),
+  };
+
+  window.resourceManager = {
+    getSnapshot: () =>
+      invokeWs<ResourceUsageSnapshot>("platform", "platform", "getResourceUsageSnapshot", []),
+    setSamplingActive: (active: boolean) => {
+      notifyWs("platform", "platform", "setResourceUsageSamplingActive", [active]);
+    },
+    storage: {
+      startScan: () => invokeWs<{ jobId: string }>("platform", "platform", "storageStartScan", []),
+      cancelScan: (jobId: string) =>
+        invokeWs<void>("platform", "platform", "storageCancelScan", [jobId]).then(() => undefined),
+      getSnapshot: () =>
+        invokeWs<StorageUsageSnapshot | null>("platform", "platform", "storageGetSnapshot", []),
+      clean: (request: StorageCleanRequest) =>
+        invokeWs<StorageCleanResult>("platform", "platform", "storageClean", [request]),
+      revealPath: (absolutePath: string) =>
+        invokeWs<void>("platform", "platform", "storageRevealPath", [absolutePath]).then(
+          () => undefined,
+        ),
+      subscribeScanProgress: (listener: (snapshot: StorageUsageSnapshot) => void) =>
+        subscribePlatformEvent<StorageUsageSnapshot>("storageScanProgress", listener),
+    },
+    network: {
+      getSnapshot: () =>
+        invokeWs<NetworkCaptureSnapshot>("platform", "platform", "getNetworkCaptureSnapshot", []),
+      clear: () =>
+        invokeWs<void>("platform", "platform", "clearNetworkCapture", []).then(() => undefined),
+    },
+  };
+
+  window.__NIBI_RUST_BROWSER_HOST__ = {
+    syncSurface: (payload: RustBrowserSurfaceSyncPayload) =>
+      invokeWs<void>("platform", "platform", "browserHostSyncSurface", [payload]).then(
+        () => undefined,
+      ),
+    navigate: (tabId: string, url: string) =>
+      invokeWs<void>("platform", "platform", "browserHostNavigate", [{ tabId, url }]).then(
+        () => undefined,
+      ),
+    reload: (tabId: string) =>
+      invokeWs<void>("platform", "platform", "browserHostReload", [{ tabId }]).then(
+        () => undefined,
+      ),
+    goBack: (tabId: string) =>
+      invokeWs<void>("platform", "platform", "browserHostGoBack", [{ tabId }]).then(
+        () => undefined,
+      ),
+    goForward: (tabId: string) =>
+      invokeWs<void>("platform", "platform", "browserHostGoForward", [{ tabId }]).then(
+        () => undefined,
+      ),
+    stop: (tabId: string) =>
+      invokeWs<void>("platform", "platform", "browserHostStop", [{ tabId }]).then(() => undefined),
+    closeTab: (tabId: string) =>
+      invokeWs<void>("platform", "platform", "browserHostCloseTab", [{ tabId }]).then(
+        () => undefined,
+      ),
+    setZoom: (tabId: string, scale: number) =>
+      invokeWs<void>("platform", "platform", "browserHostSetZoom", [{ tabId, scale }]).then(
+        () => undefined,
+      ),
+    onEvent: (listener: (event: RustBrowserHostEvent) => void) =>
+      subscribePlatformEvent<RustBrowserHostEvent>("browserHostEvent", listener),
   };
 
   connectWebSocket();

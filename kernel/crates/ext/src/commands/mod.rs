@@ -17,7 +17,6 @@ use nibi_kernel_api::env_files::{FileKind, ListDir, PathStyle, StatFile};
 use nibi_kernel_api::env_git::has_git_marker;
 use nibi_kernel_api::ids::SessionId;
 use nibi_kernel_api::machine::{EnvInfo, Files};
-use nibi_kernel_api::paid_plugin::PaidPluginGate;
 
 use crate::skills::frontmatter::{self, Value as FrontmatterValue};
 
@@ -136,7 +135,6 @@ pub struct CustomCommands {
     session_plugins: Mutex<HashMap<SessionId, Vec<PluginCommandRoot>>>,
     /// `command` 配置里 `enable: false` 的 `.md` 路径（Node `collectDisabledPaths`）。
     disabled: RwLock<std::collections::HashSet<String>>,
-    paid_gate: RwLock<Option<Arc<dyn PaidPluginGate>>>,
 }
 
 impl CustomCommands {
@@ -148,7 +146,6 @@ impl CustomCommands {
             plugins: Mutex::default(),
             session_plugins: Mutex::default(),
             disabled: RwLock::default(),
-            paid_gate: RwLock::default(),
         }
     }
 
@@ -191,13 +188,6 @@ impl CustomCommands {
         }
     }
 
-    pub(crate) fn set_paid_gate(&self, gate: Arc<dyn PaidPluginGate>) {
-        *self
-            .paid_gate
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(gate);
-    }
-
     fn plugin_roots(&self, session: Option<&SessionId>) -> Vec<PluginCommandRoot> {
         let Some(session) = session else {
             return self
@@ -217,22 +207,6 @@ impl CustomCommands {
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone()
             })
-    }
-
-    /// 检查插件命令的付费门（与 skill 命令同一套执行期门禁）。
-    pub(crate) fn check_license(&self, command: &CustomCommand) -> Result<(), String> {
-        let Some(plugin) = command.plugin.as_ref().map(|plugin| plugin.plugin.as_str()) else {
-            return Ok(());
-        };
-        let gate = self
-            .paid_gate
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        match gate {
-            Some(gate) => gate.check(plugin),
-            None => Ok(()),
-        }
     }
 
     /// 这一步能看到的命令，按名字排序；同名时按根顺序先到先得。

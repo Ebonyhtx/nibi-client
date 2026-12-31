@@ -112,10 +112,12 @@ fn string_list(value: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+pub(crate) fn builtin_provider_config_json() -> Value {
+    serde_json::from_str::<Value>(BUILTIN_PROVIDER_CONFIG).unwrap_or_else(|_| Value::Null)
+}
+
 pub fn load_provider_templates() -> Vec<ProviderTemplate> {
-    serde_json::from_str::<Value>(BUILTIN_PROVIDER_CONFIG)
-        .map(|value| parse_templates(&value))
-        .unwrap_or_default()
+    parse_templates(&builtin_provider_config_json())
 }
 
 pub fn parse_templates(value: &Value) -> Vec<ProviderTemplate> {

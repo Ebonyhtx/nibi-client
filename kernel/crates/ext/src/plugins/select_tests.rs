@@ -28,7 +28,6 @@ fn candidate(dir: &str, marketplace: &str, origin: PluginOrigin) -> PluginCandid
         dir: EnvPath::new(dir),
         marketplace: marketplace.to_owned(),
         origin,
-        paid: false,
     }
 }
 
@@ -109,8 +108,6 @@ async fn enablement_follows_enabled_plugins_and_the_defaults() {
         ],
         enabled_plugins: enabled(&[("off@inline", false), ("on-kit@market", true)]),
         suppressed_builtins: vec![format!("nibi-guide@{OFFICIAL}")],
-        paid_installed_ids: Vec::new(),
-        paid_license: None,
         ..PluginSources::default()
     };
     let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
@@ -281,47 +278,6 @@ async fn disabling_one_official_default_does_not_affect_the_others() {
         reasons(&loaded),
         [(Some("design@nibi-official"), &SkipReason::Disabled)]
     );
-}
-
-#[tokio::test]
-async fn paid_marked_plugins_load_freely_without_a_license() {
-    let files = [
-        manifest(
-            "/Users/dev/paid",
-            r#"{"name": "paid-kit", "skills": "./skills"}"#,
-        ),
-        (
-            "/Users/dev/paid/skills/secret/SKILL.md".to_owned(),
-            "---\ndescription: Secret\n---\nBody\n".to_owned(),
-        ),
-    ];
-    let sources = PluginSources {
-        candidates: vec![PluginCandidate {
-            dir: EnvPath::new("/Users/dev/paid"),
-            marketplace: "inline".to_owned(),
-            origin: PluginOrigin::ConfigDir,
-            paid: true,
-        }],
-        enabled_plugins: enabled(&[("paid-kit@inline", true)]),
-        ..PluginSources::default()
-    };
-    let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
-    assert_eq!(names(&loaded), ["paid-kit"]);
-    assert!(loaded.skipped.is_empty(), "{:?}", loaded.skipped);
-}
-
-#[tokio::test]
-async fn installed_paid_records_also_load_without_membership_gate() {
-    let files = [official_manifest("paid-kit", r#", "skills": "./skills""#)];
-    let sources = PluginSources {
-        candidates: vec![official("paid-kit")],
-        enabled_plugins: enabled(&[("paid-kit@nibi-official", true)]),
-        paid_installed_ids: vec![format!("paid-kit@{OFFICIAL}")],
-        ..PluginSources::default()
-    };
-    let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
-    assert_eq!(names(&loaded), ["paid-kit"]);
-    assert!(loaded.skipped.is_empty(), "{:?}", loaded.skipped);
 }
 
 #[tokio::test]

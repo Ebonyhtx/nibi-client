@@ -358,7 +358,6 @@ async fn visualize_skill_roots_require_an_inline_view_host() {
                 dir: EnvPath::new(dir),
                 marketplace: nibi_kernel_base::names::OFFICIAL_MARKETPLACE.to_owned(),
                 origin: PluginOrigin::Official,
-                paid: false,
             })
             .collect(),
         ..PluginSources::default()

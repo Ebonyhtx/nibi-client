@@ -8,12 +8,10 @@
 //! - [`credentials`]：`enc:v2:` 信封、每安装随机钥匙、v1 读取与惰性迁移、丢钥匙 fail-closed；
 //! - [`device_flow`]：可选自托管 OIDC Device Authorization Grant 的协议层与轮询（无内置官方默认域名）；
 //! - [`mcp_oauth`]：MCP 服务器的 OAuth（RFC 9728/8414 发现、`client_credentials`、`refresh_token`
-//!   换新、共享凭据里的记录形状），HTTP 同样由调用方注入；
-//! - [`paid_plugin`]：开源版无付费插件锁，提供兼容的直通门禁接口。
+//!   换新、共享凭据里的记录形状），HTTP 同样由调用方注入。
 
 pub mod credentials;
 pub mod device_flow;
 pub mod license_store;
 pub mod mcp_oauth;
-pub mod paid_plugin;
 pub mod paths;

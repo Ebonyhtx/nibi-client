@@ -43,7 +43,6 @@ use nibi_kernel_api::message::Message;
 use nibi_kernel_api::orchestration::{
     ContextRequest, OrchestrationError, ToolRegistry, ToolSnapshot,
 };
-use nibi_kernel_api::paid_plugin::PaidPluginGate;
 use nibi_kernel_api::tool::Tool;
 use nibi_kernel_policy::PolicyGate;
 
@@ -128,7 +127,7 @@ pub struct ExtConfig {
 
 pub struct Ext {
     skills: Arc<SkillCatalog>,
-    /// 模型侧 Skill 工具（需要保留具体类型，执行期门禁与动态工作流工具面探针要装到它上面）。
+    /// 模型侧 Skill 工具（需要保留具体类型，动态工作流工具面探针要装到它上面）。
     skill_tool: Arc<skills::SkillTool>,
     commands: Arc<CommandSet>,
     mcp: Arc<McpManager>,
@@ -150,12 +149,8 @@ pub struct Ext {
     /// Composer `@` 插件面板的数据：进程级快照 + 每会话冻结的一份（NIBI `plugins/referenceCatalog`
     /// 的 session authority）。快照只活在这个进程里，不落库。
     plugin_catalog: std::sync::RwLock<PluginCatalogState>,
-    /// 付费插件执行期门禁（工具表冻结，调用时复核）；入口装上，None 时不检查。
-    paid_gate: RwLock<Option<Arc<dyn PaidPluginGate>>>,
-    /// 服务器名 → 插件名（插件加载时更新，各 MCP manager 共享）。
-    paid_owners: Arc<RwLock<HashMap<String, String>>>,
-    /// 已加载过的付费插件名：门禁晚于 `start()` 装上时用它补登记。
-    loaded_paid: RwLock<std::collections::BTreeSet<String>>,
+    /// 服务器名 → 插件名（插件加载时更新，各 MCP manager 共享，供 MCP App 面板展示使用）。
+    plugin_owners: Arc<RwLock<HashMap<String, String>>>,
 }
 
 /// 插件引用目录的进程级与会话级快照。会话关闭时删掉它那份；子代理继承父会话（Node 子代理 app 继承父 app）。
@@ -292,11 +287,11 @@ impl Ext {
                 instances.close_server(None, server);
             }));
         }
-        // 付费插件的服务器归属表：进程级、会话级与状态页的 manager 共用一份；插件快照变化时更新。
-        let paid_owners = Arc::new(RwLock::new(HashMap::new()));
-        mcp.attach_paid_owners(paid_owners.clone());
-        session_mcp.attach_paid_owners(paid_owners.clone());
-        status_mcp.attach_paid_owners(paid_owners.clone());
+        // 插件 MCP 服务器归属表：进程级、会话级与状态页的 manager 共用一份；插件快照变化时更新。
+        let plugin_owners = Arc::new(RwLock::new(HashMap::new()));
+        mcp.attach_plugin_owners(plugin_owners.clone());
+        session_mcp.attach_plugin_owners(plugin_owners.clone());
+        status_mcp.attach_plugin_owners(plugin_owners.clone());
         Self {
             skills,
             skill_tool,
@@ -312,9 +307,7 @@ impl Ext {
             files: ports.files,
             config,
             plugin_catalog: std::sync::RwLock::new(PluginCatalogState::default()),
-            paid_gate: RwLock::new(None),
-            paid_owners,
-            loaded_paid: RwLock::new(std::collections::BTreeSet::new()),
+            plugin_owners,
         }
     }
 
@@ -407,34 +400,10 @@ impl Ext {
     /// 首次签发要在服务器还在 `initialize` 时等它（Node `waitForAppConnection` 等 `connecting`
     /// 同一条）：桌面会在会话刚建、MCP 尚未 ready 时打开页面，立即回“不可用”会把等待态变成错误页。
     /// 已有凭证的校验路径仍然是同步拒绝（`mcp_ui_validate`）。
-    /// MCP 服务器属于付费插件时，按当前 license 复核（资源、面板、App 工具共用）。
-    fn check_paid_server(&self, server: &str) -> Result<(), String> {
-        let plugin = self
-            .paid_owners
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(server)
-            .cloned();
-        let Some(plugin) = plugin else {
-            return Ok(());
-        };
-        let gate = self
-            .paid_gate
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        match gate {
-            Some(gate) => gate.check(&plugin),
-            None => Ok(()),
-        }
-    }
-
     pub async fn mcp_ui_open(
         &self,
         request: nibi_kernel_api::mcp_ui::McpUiOpenRequest,
     ) -> Result<nibi_kernel_api::mcp_ui::McpAppInstance, nibi_kernel_api::mcp_ui::McpUiError> {
-        self.check_paid_server(&request.scope.server_name)
-            .map_err(nibi_kernel_api::mcp_ui::McpUiError::failed)?;
         let manager = self.mcp_for_session(&request.scope.session);
         let server = request.scope.server_name.clone();
         // 三段顺序（上游 openMcpUiInstance 同一条，顺序不可变）：
@@ -526,8 +495,6 @@ impl Ext {
         &self,
         request: McpUiReadRequest,
     ) -> Result<Vec<McpResourceContent>, McpUiError> {
-        self.check_paid_server(&request.instance.scope.server_name)
-            .map_err(McpUiError::failed)?;
         let manager = self.mcp_for_session(&request.instance.scope.session);
         let bound = self.check_instance(&request.instance).await?;
         if bound != request.uri {
@@ -543,8 +510,6 @@ impl Ext {
         &self,
         request: McpUiReadRequest,
     ) -> Result<Vec<McpResourceContent>, McpUiError> {
-        self.check_paid_server(&request.instance.scope.server_name)
-            .map_err(McpUiError::failed)?;
         let manager = self.mcp_for_session(&request.instance.scope.session);
         self.check_instance(&request.instance).await?;
         manager
@@ -557,8 +522,6 @@ impl Ext {
         &self,
         request: McpUiListRequest,
     ) -> Result<McpResourcePage, McpUiError> {
-        self.check_paid_server(&request.instance.scope.server_name)
-            .map_err(McpUiError::failed)?;
         let manager = self.mcp_for_session(&request.instance.scope.session);
         self.check_instance(&request.instance).await?;
         manager
@@ -574,8 +537,6 @@ impl Ext {
         &self,
         request: McpUiListRequest,
     ) -> Result<McpResourceTemplatePage, McpUiError> {
-        self.check_paid_server(&request.instance.scope.server_name)
-            .map_err(McpUiError::failed)?;
         let manager = self.mcp_for_session(&request.instance.scope.session);
         self.check_instance(&request.instance).await?;
         manager
@@ -591,8 +552,6 @@ impl Ext {
         &self,
         request: McpUiSubscriptionRequest,
     ) -> Result<(), McpUiError> {
-        self.check_paid_server(&request.instance.scope.server_name)
-            .map_err(McpUiError::failed)?;
         let key = subscription_key(&request)?;
         self.check_instance(&request.instance).await?;
         self.mcp_for_session(&request.instance.scope.session)
@@ -658,8 +617,6 @@ impl Ext {
         input: Value,
         cancel: &CancellationToken,
     ) -> Result<Value, McpUiError> {
-        self.check_paid_server(&request.instance.scope.server_name)
-            .map_err(McpUiError::failed)?;
         self.mcp_for_session(&request.instance.scope.session)
             .call_tool_for_ui(
                 &request.instance.scope.server_name,
@@ -757,8 +714,6 @@ impl Ext {
         request: nibi_kernel_api::mcp_ui::McpUiSamplingRequest,
         selection: Option<nibi_kernel_api::model::ModelSelection>,
     ) -> Result<nibi_kernel_api::mcp_ui::McpUiSamplingResult, McpUiError> {
-        self.check_paid_server(&request.instance.scope.server_name)
-            .map_err(McpUiError::failed)?;
         self.check_instance(&request.instance).await?;
         let Some(port) = self.sampling.clone() else {
             return Err(McpUiError::unsupported(
@@ -911,28 +866,6 @@ impl Ext {
         loaded
     }
 
-    /// 装上付费插件执行期门禁：工具表不增删，MCP/Skill/命令在真正执行时按当前 license 复核。
-    /// 可以在 `start()` 之前或之后调用；之后调用时用已加载的插件名补登记。
-    pub fn set_paid_gate(&self, gate: Arc<dyn PaidPluginGate>) {
-        *self
-            .paid_gate
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(gate.clone());
-        self.mcp.attach_paid_gate(gate.clone());
-        self.session_mcp.attach_paid_gate(gate.clone());
-        self.status_mcp.attach_paid_gate(gate.clone());
-        self.skill_tool.set_paid_gate(gate.clone());
-        self.commands.set_paid_gate(gate.clone());
-        for plugin in self
-            .loaded_paid
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-        {
-            gate.register(plugin);
-        }
-    }
-
     /// 装上动态工作流工具面探针：`onDemand` 会话在激活前加载 `dynamic-workflows` 技能时，
     /// Skill 工具在正文前附「发 `/workflow` 启用」的提示（Node `getDynamicWorkflowToolSurfaceDeferral`
     /// 的内核一半）。入口装上；测试/嵌入可以不装。
@@ -943,35 +876,15 @@ impl Ext {
         self.skill_tool.set_workflow_surface_probe(probe);
     }
 
-    /// 会话级插件快照应用前调用：把付费插件名与服务器归属登记到执行期门禁。
+    /// 会话级插件快照应用前调用：把服务器 → 插件归属登记到共享表。
     pub fn note_plugin_snapshot(&self, plugins: &Plugins) {
         self.register_plugins(plugins);
     }
 
-    /// 插件快照加载后：登记付费插件名，合并服务器 → 插件归属。
+    /// 插件快照加载后：合并服务器 → 插件归属（供 MCP App 面板展示使用）。
     fn register_plugins(&self, plugins: &Plugins) {
-        let paid = plugins.paid_names();
-        {
-            let mut known = self
-                .loaded_paid
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for plugin in &paid {
-                known.insert(plugin.clone());
-            }
-        }
-        if let Some(gate) = self
-            .paid_gate
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            for plugin in &paid {
-                gate.register(plugin);
-            }
-        }
         let mut owners = self
-            .paid_owners
+            .plugin_owners
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (server, plugin) in plugins.mcp_owners() {
@@ -999,7 +912,7 @@ impl Ext {
             &self.config.plugins,
         )
         .await;
-        // 会话级快照也要登记付费插件名与 MCP 服务器归属；工具表仍由这份快照冻结。
+        // 会话级快照也要登记 MCP 服务器归属；工具表仍由这份快照冻结。
         self.register_plugins(&loaded.plugins);
         loaded
     }

@@ -141,7 +141,6 @@ async fn execute(command: Command, startup: &Startup) -> Result<String, String> 
         paths: &paths,
         process_env: &startup.env,
         flag: None,
-        paid_license: Some(crate::read_paid_license(startup)),
     })
     .await;
     let roots = crate::setup::extension_roots(env.as_ref(), &workspace, startup, &config).await;

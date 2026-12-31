@@ -1437,6 +1437,7 @@ export function UnifiedBrowserView({
         formatMessage={intl.formatMessage}
         isEmptyBrowserState={isEmptyBrowserState}
         isComposed={isVisible || shouldComposeSurface}
+        isTabVisible={isVisible}
         isResponsiveMode={effectiveIsResponsiveMode}
         isViewportEmulated={
           effectiveIsResponsiveMode && screenshotSurfaceRequest?.viewportMode !== "natural"
@@ -1450,6 +1451,7 @@ export function UnifiedBrowserView({
         onWebviewRef={handleWebviewRef}
         shouldMountWebview={shouldMountWebview}
         showResizeWarning={showResizeWarning}
+        tabId={browserKey}
         webviewGeneration={webviewGeneration}
         viewportSize={effectiveViewportSize}
         viewportZoom={effectiveViewportZoom}
