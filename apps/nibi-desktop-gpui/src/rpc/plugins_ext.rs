@@ -7685,11 +7685,16 @@ mod tests {
 
     #[test]
     fn validates_gen_ui_html_paths() {
-        assert!(is_valid_gen_ui_html_path("/tmp/my-widget-1.html"));
+        let base = std::env::temp_dir();
+        let valid = base.join("my-widget-1.html");
+        let traversal = format!("{}/../escape.html", base.display());
+        let upper = base.join("UpperCase.html");
+        let non_html = base.join("not-html.txt");
+        assert!(is_valid_gen_ui_html_path(&valid.to_string_lossy()));
         assert!(!is_valid_gen_ui_html_path("relative/my-widget.html"));
-        assert!(!is_valid_gen_ui_html_path("/tmp/../escape.html"));
-        assert!(!is_valid_gen_ui_html_path("/tmp/UpperCase.html"));
-        assert!(!is_valid_gen_ui_html_path("/tmp/not-html.txt"));
+        assert!(!is_valid_gen_ui_html_path(&traversal));
+        assert!(!is_valid_gen_ui_html_path(&upper.to_string_lossy()));
+        assert!(!is_valid_gen_ui_html_path(&non_html.to_string_lossy()));
     }
 
     #[test]

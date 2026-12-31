@@ -5348,15 +5348,11 @@ mod tests {
             "totalChunks": 1,
             "checksum": checksum,
         })];
-        let begin_res = dispatch_service(
-            &RpcContext {
-                bridge: &bridge,
-                args: &begin_args,
-            },
-            "nibi-agent",
-            "attachmentBeginV4",
-        )
-        .expect("begin");
+        let begin_ctx = RpcContext {
+            bridge: &bridge,
+            args: &begin_args,
+        };
+        let begin_res = handle_attachment_begin_v4(&begin_ctx, None).expect("begin");
         assert_eq!(begin_res["state"], json!("staging"));
 
         let chunk_args = vec![json!({
@@ -5366,15 +5362,11 @@ mod tests {
             "chunkIndex": 0,
             "dataBase64": BASE64_STANDARD.encode(payload),
         })];
-        let chunk_res = dispatch_service(
-            &RpcContext {
-                bridge: &bridge,
-                args: &chunk_args,
-            },
-            "nibi-agent",
-            "attachmentChunkV4",
-        )
-        .expect("chunk");
+        let chunk_ctx = RpcContext {
+            bridge: &bridge,
+            args: &chunk_args,
+        };
+        let chunk_res = handle_attachment_chunk_v4(&chunk_ctx, None).expect("chunk");
         assert_eq!(chunk_res["nextChunkIndex"], json!(1));
 
         let commit_args = vec![json!({
@@ -5382,15 +5374,11 @@ mod tests {
             "uploadId": "up-test-1",
             "sessionId": "sess-test-1",
         })];
-        let commit_res = dispatch_service(
-            &RpcContext {
-                bridge: &bridge,
-                args: &commit_args,
-            },
-            "nibi-agent",
-            "attachmentCommitV4",
-        )
-        .expect("commit");
+        let commit_ctx = RpcContext {
+            bridge: &bridge,
+            args: &commit_args,
+        };
+        let commit_res = handle_attachment_commit_v4(&commit_ctx, None).expect("commit");
         let att_ref = commit_res["ref"].as_str().expect("ref").to_owned();
 
         let read_args = vec![json!({
@@ -5399,15 +5387,11 @@ mod tests {
             "offset": 0,
             "limit": 1024,
         })];
-        let read_res = dispatch_service(
-            &RpcContext {
-                bridge: &bridge,
-                args: &read_args,
-            },
-            "nibi-agent",
-            "attachmentReadV4",
-        )
-        .expect("read");
+        let read_ctx = RpcContext {
+            bridge: &bridge,
+            args: &read_args,
+        };
+        let read_res = handle_attachment_read_v4(&read_ctx, None, false).expect("read");
         let decoded = BASE64_STANDARD
             .decode(read_res["dataBase64"].as_str().expect("dataBase64"))
             .expect("decode");

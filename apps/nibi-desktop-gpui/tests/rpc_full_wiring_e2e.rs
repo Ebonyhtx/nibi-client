@@ -2125,7 +2125,7 @@ fn e2e_j_plugin_sandbox_protocols_extensions_navigation_monitor_and_kernel_v4() 
         "save",
         vec![json!({
             "title": "E2E Group",
-            "color": "#4f46e5",
+            "color": "purple",
         })],
     );
     let group_id = saved_group["id"].as_str().expect("group id").to_owned();
