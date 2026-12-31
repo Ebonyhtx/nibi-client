@@ -82,7 +82,7 @@ As an independent open-source project, NIBI has **cancelled the commercial Windo
 | `apps/nibi-desktop-gpui/` | Pure-Rust `tao` + `wry` (WebView2 / webkit2gtk-4.1) desktop host embedding `packages/desktop/out/renderer/` at compile time (pure-Rust CUA broker, embedded browser, zero-Node plugin host, local RPC bridge) | Rust `1.100.0` |
 | `kernel/` | Pure-Rust `nibi-rs` kernel (CLI / TUI / `app-server` / `serve` zero-Node gateway & embedded Web UI / `__internal-host-mcp` built-in MCP bridge / `RustWorkflowEngine`) | Rust `1.95.0` |
 | `tools/nibi-xtask/` | Zero-dependency pure-`std` CLI for policy checks, desktop packaging (NSIS / zero-FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst`), Source Server packaging, CycloneDX SBOM, compliance, and installer E2E | Rust `1.100.0` |
-| `VERSION` | Single product version source (`4.3.0`) | — |
+| `VERSION` | Single product version source (`5.0.0`) | — |
 | `scripts/rust-cli/npm/` | `@nibi-studio/cli` npm OIDC launcher templates and packager (`linux-x64` / `linux-arm64` / `win32-x64`) | npm distribution only |
 
 > Legacy Electron and Node.js desktop backend code has been removed and is permanently blocked by `nibi-xtask check-policy`; shipped desktop binaries contain zero Electron or Node.js runtime.

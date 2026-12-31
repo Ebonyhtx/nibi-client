@@ -1,4 +1,4 @@
-NIBI Desktop (GPUI) v4.3.0 - Third-Party Notices
+NIBI Desktop (GPUI) v5.0.0 - Third-Party Notices
 ================================================================
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 Rust dependency license allowlist (apps/nibi-desktop-gpui/deny.toml):

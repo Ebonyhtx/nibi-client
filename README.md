@@ -82,7 +82,7 @@ NIBI 是一个独立开源的通用桌面 AI 工作台与智能体客户端。�
 | `apps/nibi-desktop-gpui/` | 纯 Rust `tao` + `wry`（WebView2 / webkit2gtk-4.1）桌面宿主，编译期内嵌 `packages/desktop/out/renderer/` 静态资源，承载纯 Rust CUA Broker、内嵌浏览器、零 Node 插件宿主与本地 RPC 桥 | Rust `1.100.0` |
 | `kernel/` | 纯 Rust `nibi-rs` 内核（CLI / TUI / `app-server` / `serve` 零 Node 网关与 Web UI / `__internal-host-mcp` 内置 MCP 桥 / `RustWorkflowEngine`） | Rust `1.95.0` |
 | `tools/nibi-xtask/` | 零外部依赖纯 `std` 构建、打包（NSIS / `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` / Source Server）、CycloneDX SBOM、合规、安装 E2E 与策略门禁 CLI | Rust `1.100.0` |
-| `VERSION` | 仓库唯一产品版本号来源（当前 `4.3.0`） | — |
+| `VERSION` | 仓库唯一产品版本号来源（当前 `5.0.0`） | — |
 | `scripts/rust-cli/npm/` | `@nibi-studio/cli` npm OIDC 分发启动器模板与打包脚本（`linux-x64` / `linux-arm64` / `win32-x64`） | npm 发布专用 |
 
 > 历史 Electron 与 Node.js 桌面后端代码已彻底移除并由 `nibi-xtask check-policy` 持续阻断；分发二进制中不包含任何 Electron 或 Node.js 运行时。

@@ -9,7 +9,7 @@ use crate::json::{JsonValue, parse_json};
 
 pub const SBOM_FILENAME: &str = "gpui-desktop-sbom.cdx.json";
 pub const MIN_SBOM_COMPONENTS: usize = 100;
-const RELEASE_CADENCE_BASELINE: (u64, u64, u64) = (4, 3, 0);
+const RELEASE_CADENCE_BASELINE: (u64, u64, u64) = (5, 0, 0);
 const MIN_NEW_FEATURES: usize = 8;
 const MIN_BUG_FIXES: usize = 8;
 const MIN_INTERVAL_DAYS: i64 = 14;
@@ -790,7 +790,7 @@ pub fn validate_changelog(text: &str, current_version: Option<&str>) -> Vec<Stri
         ));
     }
 
-    // Cadence gate for versions strictly newer than 4.3.0.
+    // Cadence gate for versions strictly newer than 5.0.0.
     for (idx, entry) in entries.iter().enumerate() {
         let Some(triple) = parse_semver_triple(&entry.version) else {
             continue;
@@ -871,10 +871,10 @@ mod tests {
         assert_eq!(date, "2026-12-19T00:00:00.000Z");
         assert!(md.contains("新建任务后侧栏自动定位"));
 
-        let bad_440 = "\
+        let bad_510 = "\
 # 更新日志
 
-## [4.4.0] - 2026-12-25
+## [5.1.0] - 2027-01-05
 
 小改动。
 
@@ -886,7 +886,7 @@ mod tests {
 
 - 只有一条修复说明。
 
-## [4.3.0] - 2026-12-19
+## [5.0.0] - 2026-12-31
 
 上一版。
 
@@ -894,7 +894,7 @@ mod tests {
 
 - 上一版新功能说明。
 ";
-        let errs = validate_changelog(bad_440, Some("4.4.0"));
+        let errs = validate_changelog(bad_510, Some("5.1.0"));
         assert!(errs.iter().any(|e| e.contains("release cadence gate")));
         assert!(errs.iter().any(|e| e.contains("release interval")));
     }

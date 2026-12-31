@@ -4,7 +4,7 @@ NIBI 的目标是打造一个 **纯 Rust 宿主、零 Electron / 零 Node 运行
 
 ---
 
-## 已完成里程碑（v4.3.0 · Route B 纯 Rust 宿主与开源去中心化基座）
+## 已完成里程碑（v5.0.0 · Route B 纯 Rust 宿主与开源去中心化基座）
 
 - **纯 Rust 宿主 + 编译期静态前端架构落地**：`apps/nibi-desktop-gpui` 基于 `tao` + `wry`（Windows WebView2 / Linux `webkit2gtk-4.1`）编译期内嵌白名单化的 Vite Folio Desk 纯前端产物，搭配 `nibi-rs` 内核（`kernel/`）与零外部依赖 `tools/nibi-xtask` 构建、打包（NSIS / 零 FUSE `.AppImage` / `.deb` / `.rpm` / `.pkg.tar.zst` / Source Server）及策略门禁工具链，分发二进制彻底零 Electron、零 Node.js 运行时。
 - **彻底去中心化与零付费锁**：
