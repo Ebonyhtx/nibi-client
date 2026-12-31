@@ -94,7 +94,9 @@ impl<'a> RpcContext<'a> {
     }
 
     pub(crate) fn param_bool(&self, key: &str) -> Option<bool> {
-        self.arg(0).and_then(|v| v.get(key)).and_then(Value::as_bool)
+        self.arg(0)
+            .and_then(|v| v.get(key))
+            .and_then(Value::as_bool)
     }
 
     pub(crate) fn param_u64(&self, key: &str) -> Option<u64> {
@@ -106,7 +108,11 @@ impl<'a> RpcContext<'a> {
             .param_str("workspacePath")
             .or_else(|| self.param_str("rootPath"))
             .or_else(|| self.param_str("cwd"))
-            .or_else(|| self.param_str("path"))
+        {
+            return PathBuf::from(raw);
+        }
+        if let Some(raw) = self.param_str("path")
+            && Path::new(raw).is_dir()
         {
             return PathBuf::from(raw);
         }
@@ -1357,8 +1363,7 @@ fn dispatch_git_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                         );
                     }
                 } else {
-                    crate::git::discard(&repo_root, &change, staged)
-                        .map_err(RpcError::internal)?;
+                    crate::git::discard(&repo_root, &change, staged).map_err(RpcError::internal)?;
                 }
             }
             Ok(Value::Null)
@@ -1464,12 +1469,9 @@ fn handle_git_generate_commit_message(ctx: &RpcContext<'_>, ws: &Path) -> RpcRes
     let status = crate::git::load_status(ws).unwrap_or_default();
     let mut diff = crate::git::staged_diff_for_prompt(ws).unwrap_or_default();
     if diff.trim().is_empty() && include_unstaged {
-        let unstaged_diff = crate::git::run_git_with_env(
-            ws,
-            &["diff", "--no-color", "--no-ext-diff"],
-            &[],
-        )
-        .unwrap_or_default();
+        let unstaged_diff =
+            crate::git::run_git_with_env(ws, &["diff", "--no-color", "--no-ext-diff"], &[])
+                .unwrap_or_default();
         diff = unstaged_diff.chars().take(12_000).collect();
     }
 
@@ -2374,9 +2376,7 @@ fn dispatch_task_groups_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult
                 group_id,
                 anchor,
             };
-            index
-                .move_group_node(&input)
-                .map_err(RpcError::internal)?;
+            index.move_group_node(&input).map_err(RpcError::internal)?;
             Ok(Value::Null)
         }
         _ => Ok(Value::Null),
@@ -3534,8 +3534,8 @@ fn dispatch_task_controller_service(ctx: &RpcContext<'_>, method: &str) -> RpcRe
             let mut seen = BTreeSet::new();
             let mut ids = Vec::new();
             for s in &sessions {
-                let is_running = matches!(s.phase.as_str(), "running" | "prewarming")
-                    || s.has_background_work;
+                let is_running =
+                    matches!(s.phase.as_str(), "running" | "prewarming") || s.has_background_work;
                 if !index.is_archived(&s.id) && is_running && seen.insert(s.id.clone()) {
                     ids.push(s.id.clone());
                 }
@@ -4572,7 +4572,8 @@ fn handle_attachment_commit_v4(
     for (_, chunk) in staged.chunks {
         assembled.extend_from_slice(&chunk);
     }
-    crate::attachment_upload::validate_upload_bytes(&assembled).map_err(RpcError::invalid_params)?;
+    crate::attachment_upload::validate_upload_bytes(&assembled)
+        .map_err(RpcError::invalid_params)?;
 
     if let Some(expected) = staged
         .checksum
@@ -4582,7 +4583,9 @@ fn handle_attachment_commit_v4(
         let digest = Sha256::digest(&assembled);
         let actual: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         if !actual.eq_ignore_ascii_case(expected) {
-            return Err(RpcError::invalid_params("attachment sha256 checksum mismatch"));
+            return Err(RpcError::invalid_params(
+                "attachment sha256 checksum mismatch",
+            ));
         }
     }
 
@@ -4753,11 +4756,7 @@ fn handle_attachment_read_v4(
     let total = bytes.len();
     let start = (offset as usize).min(total);
     let end = start.saturating_add(limit as usize).min(total);
-    let next_offset = if end < total {
-        json!(end)
-    } else {
-        Value::Null
-    };
+    let next_offset = if end < total { json!(end) } else { Value::Null };
     Ok(json!({
         "dataBase64": BASE64_STANDARD.encode(&bytes[start..end]),
         "mediaType": mime,
@@ -5012,14 +5011,7 @@ fn handle_goal_session(
                 .or_else(|_| k.resume_goal(session_id, expected_revision)),
             "set" | "replace" => k.request("session/goal", req_params).or_else(|_| {
                 k.send_goal_command(
-                    session_id,
-                    objective,
-                    objective,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
+                    session_id, objective, objective, None, None, None, None, None,
                 )
             }),
             _ => k.request("session/goal", req_params),
@@ -5132,9 +5124,15 @@ fn model_trajectory_to_json(trajectory: &crate::trajectory::ModelTrajectory) -> 
             }
 
             let mut record_obj = Map::new();
-            record_obj.insert("requestId".to_owned(), Value::String(rec.request_id.clone()));
+            record_obj.insert(
+                "requestId".to_owned(),
+                Value::String(rec.request_id.clone()),
+            );
             record_obj.insert("attempt".to_owned(), json!(rec.attempt));
-            record_obj.insert("startedAt".to_owned(), Value::String(rec.started_at.clone()));
+            record_obj.insert(
+                "startedAt".to_owned(),
+                Value::String(rec.started_at.clone()),
+            );
             if let Some(v) = &rec.completed_at {
                 record_obj.insert("completedAt".to_owned(), Value::String(v.clone()));
             }
@@ -5158,8 +5156,11 @@ fn model_trajectory_to_json(trajectory: &crate::trajectory::ModelTrajectory) -> 
             );
 
             if let Some(resp) = &rec.response {
-                let tool_calls: Vec<Value> =
-                    resp.tool_calls.iter().map(trajectory_part_to_json).collect();
+                let tool_calls: Vec<Value> = resp
+                    .tool_calls
+                    .iter()
+                    .map(trajectory_part_to_json)
+                    .collect();
                 let mut resp_obj = Map::new();
                 if let Some(v) = &resp.finish_reason {
                     resp_obj.insert("finishReason".to_owned(), Value::String(v.clone()));

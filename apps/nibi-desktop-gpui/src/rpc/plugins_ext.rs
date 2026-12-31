@@ -433,8 +433,19 @@ fn raw_param_str<'a>(ctx: &'a RpcContext<'_>, key: &str) -> Option<&'a str> {
     ctx.arg(0).and_then(|v| v.get(key)).and_then(Value::as_str)
 }
 
+fn resolve_workspace_dir(ctx: &RpcContext<'_>) -> PathBuf {
+    if let Some(raw) = ctx
+        .param_str("workspacePath")
+        .or_else(|| ctx.param_str("rootPath"))
+        .or_else(|| ctx.param_str("cwd"))
+    {
+        return PathBuf::from(raw);
+    }
+    ctx.bridge.current_workspace()
+}
+
 fn resolve_ext_paths(ctx: &RpcContext<'_>) -> Result<ExtensionPaths, RpcError> {
-    let ws = ctx.workspace_path();
+    let ws = resolve_workspace_dir(ctx);
     ExtensionPaths::resolve(&ws)
         .ok_or_else(|| RpcError::internal("extension directory unavailable"))
 }
@@ -443,15 +454,13 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let Some(parent) = path.parent() else {
         return Err("target path has no parent directory".to_owned());
     };
-    fs::create_dir_all(parent).map_err(|error| format!("create parent directory failed: {error}"))?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("create parent directory failed: {error}"))?;
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_owned());
-    let temp = parent.join(format!(
-        ".{file_name}.tmp-{}",
-        extensions::unique_stamp()
-    ));
+    let temp = parent.join(format!(".{file_name}.tmp-{}", extensions::unique_stamp()));
     if let Err(error) = fs::write(&temp, bytes) {
         let _ = fs::remove_file(&temp);
         return Err(format!("write temporary file failed: {error}"));
@@ -502,10 +511,7 @@ fn scope_str(scope: ExtensionScope) -> &'static str {
 }
 
 fn is_safe_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && segment != "."
-        && segment != ".."
-        && !segment.contains(['/', '\\', '\0'])
+    !segment.is_empty() && segment != "." && segment != ".." && !segment.contains(['/', '\\', '\0'])
 }
 
 fn file_mtime_ms(path: &Path) -> u64 {
@@ -688,7 +694,12 @@ fn build_plugins_list_payload(
     let fallback_root = PathBuf::new();
     let root = plugin_root.unwrap_or(&fallback_root);
     let plugins: Vec<Value> = snap
-        .map(|s| s.plugins.iter().map(|p| plugin_info_json(p, root)).collect())
+        .map(|s| {
+            s.plugins
+                .iter()
+                .map(|p| plugin_info_json(p, root))
+                .collect()
+        })
         .unwrap_or_default();
     json!({
         "plugins": plugins,
@@ -788,7 +799,10 @@ fn find_plugin_record<'a>(
             return Some(found);
         }
     }
-    if let Some(name) = ctx.param_str("pluginName").or_else(|| ctx.param_str("name")) {
+    if let Some(name) = ctx
+        .param_str("pluginName")
+        .or_else(|| ctx.param_str("name"))
+    {
         let market = ctx.param_str("marketplace");
         if let Some(market) = market {
             let full = format!("{name}@{market}");
@@ -868,7 +882,7 @@ fn emit_plugin_progress(ctx: &RpcContext<'_>, op_id: Option<&str>, stage: &str, 
 }
 
 fn dispatch_plugins_service(ctx: &RpcContext<'_>, service: &str, method: &str) -> RpcResult {
-    let ws = ctx.workspace_path();
+    let ws = resolve_workspace_dir(ctx);
     let ext_paths = ExtensionPaths::resolve(&ws);
     let snap = ext_paths
         .as_ref()
@@ -1549,7 +1563,10 @@ fn dispatch_skills_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             }))
         }
         "createSkill" | "updateSkill" => {
-            let cfg = ctx.arg(0).and_then(|v| v.get("config")).or_else(|| ctx.arg(0));
+            let cfg = ctx
+                .arg(0)
+                .and_then(|v| v.get("config"))
+                .or_else(|| ctx.arg(0));
             let name = cfg
                 .and_then(|v| v.get("name"))
                 .and_then(Value::as_str)
@@ -1564,9 +1581,10 @@ fn dispatch_skills_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .and_then(|v| v.get("body").or_else(|| v.get("content")))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let scope = parse_scope(ctx.param_str("scope").or_else(|| {
-                cfg.and_then(|v| v.get("scope")).and_then(Value::as_str)
-            }));
+            let scope = parse_scope(
+                ctx.param_str("scope")
+                    .or_else(|| cfg.and_then(|v| v.get("scope")).and_then(Value::as_str)),
+            );
             let existing_path = if method == "updateSkill" {
                 ctx.param_str("oldFilePath")
                     .or_else(|| ctx.param_str("path"))
@@ -1732,7 +1750,7 @@ fn dispatch_commands_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         return dispatch_data_sync_mixin(ctx, SyncCategory::Commands, method);
     }
     let paths = resolve_ext_paths(ctx)?;
-    let ws = ctx.workspace_path();
+    let ws = resolve_workspace_dir(ctx);
     let snap = extensions::load_snapshot(&paths, &[]).map_err(RpcError::internal)?;
 
     match method {
@@ -1750,7 +1768,10 @@ fn dispatch_commands_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             }))
         }
         "writeCommandFile" | "createCommandFile" | "updateCommandFile" => {
-            let cfg = ctx.arg(0).and_then(|v| v.get("config")).or_else(|| ctx.arg(0));
+            let cfg = ctx
+                .arg(0)
+                .and_then(|v| v.get("config"))
+                .or_else(|| ctx.arg(0));
             let name = cfg
                 .and_then(|v| v.get("name"))
                 .and_then(Value::as_str)
@@ -1887,7 +1908,7 @@ fn dispatch_subagents_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         return dispatch_data_sync_mixin(ctx, SyncCategory::Subagents, method);
     }
     let paths = resolve_ext_paths(ctx)?;
-    let ws = ctx.workspace_path();
+    let ws = resolve_workspace_dir(ctx);
     let snap = extensions::load_snapshot(&paths, &[]).map_err(RpcError::internal)?;
 
     match method {
@@ -1900,10 +1921,9 @@ fn dispatch_subagents_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             let plugin_overrides = state
                 .get("pluginAgentModelSelectionOverrides")
                 .and_then(Value::as_object);
-            let disabled_ids: BTreeSet<String> =
-                extract_string_list(state.get("disabledAgentIds"))
-                    .into_iter()
-                    .collect();
+            let disabled_ids: BTreeSet<String> = extract_string_list(state.get("disabledAgentIds"))
+                .into_iter()
+                .collect();
 
             let user_agents: Vec<Value> = snap
                 .subagents
@@ -2016,10 +2036,9 @@ fn dispatch_subagents_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 return Ok(Value::Null);
             }
             let mut state = extensions::subagent_state(&paths).map_err(RpcError::internal)?;
-            let mut disabled: BTreeSet<String> =
-                extract_string_list(state.get("disabledAgentIds"))
-                    .into_iter()
-                    .collect();
+            let mut disabled: BTreeSet<String> = extract_string_list(state.get("disabledAgentIds"))
+                .into_iter()
+                .collect();
             if enabled {
                 disabled.remove(agent_id);
             } else {
@@ -2100,7 +2119,10 @@ fn dispatch_subagents_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 )));
             }
             let mut state = extensions::subagent_state(&paths).map_err(RpcError::internal)?;
-            state.insert("selectionFallback".to_owned(), Value::String(mode.to_owned()));
+            state.insert(
+                "selectionFallback".to_owned(),
+                Value::String(mode.to_owned()),
+            );
             extensions::write_subagent_state(&paths, &state).map_err(RpcError::internal)?;
             Ok(json!({ "mode": mode }))
         }
@@ -2110,7 +2132,10 @@ fn dispatch_subagents_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             Ok(json!({ "path": dir.to_string_lossy() }))
         }
         "createAgent" | "updateAgent" => {
-            let cfg = ctx.arg(0).and_then(|v| v.get("config")).or_else(|| ctx.arg(0));
+            let cfg = ctx
+                .arg(0)
+                .and_then(|v| v.get("config"))
+                .or_else(|| ctx.arg(0));
             let name = cfg
                 .and_then(|v| v.get("name"))
                 .and_then(Value::as_str)
@@ -2127,15 +2152,13 @@ fn dispatch_subagents_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .unwrap_or_default();
             let scope = parse_scope(ctx.param_str("scope"));
             let old_path = if method == "updateAgent" {
-                ctx.param_str("oldFilePath")
-                    .map(PathBuf::from)
-                    .or_else(|| {
-                        let id = ctx.param_str("agentId")?;
-                        snap.subagents
-                            .iter()
-                            .find(|a| a.id == id || a.name == id)
-                            .map(|a| a.path.clone())
-                    })
+                ctx.param_str("oldFilePath").map(PathBuf::from).or_else(|| {
+                    let id = ctx.param_str("agentId")?;
+                    snap.subagents
+                        .iter()
+                        .find(|a| a.id == id || a.name == id)
+                        .map(|a| a.path.clone())
+                })
             } else {
                 None
             };
@@ -2153,7 +2176,12 @@ fn dispatch_subagents_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 .subagents
                 .iter()
                 .find(|a| a.name.eq_ignore_ascii_case(name) && a.scope == scope)
-                .or_else(|| updated.subagents.iter().find(|a| a.name.eq_ignore_ascii_case(name)))
+                .or_else(|| {
+                    updated
+                        .subagents
+                        .iter()
+                        .find(|a| a.name.eq_ignore_ascii_case(name))
+                })
                 .map(|a| subagent_summary_json(a, &ws))
                 .unwrap_or_else(|| json!({ "name": name, "scope": scope_str(scope) }));
             Ok(json!({ "agent": agent }))
@@ -2290,7 +2318,7 @@ fn dispatch_hooks_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         return dispatch_data_sync_mixin(ctx, SyncCategory::Hooks, method);
     }
     let paths = resolve_ext_paths(ctx)?;
-    let ws = ctx.workspace_path();
+    let ws = resolve_workspace_dir(ctx);
 
     match method {
         "loadHooks" => {
@@ -2341,9 +2369,9 @@ fn dispatch_hooks_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                     user_hooks.push(hook.clone());
                 }
             }
-            write_hooks_group(&paths.user_config_path(), &user_hooks).map_err(RpcError::internal)?;
-            if scope != "user"
-                && (!ws_hooks.is_empty() || paths.workspace_config_path().is_file())
+            write_hooks_group(&paths.user_config_path(), &user_hooks)
+                .map_err(RpcError::internal)?;
+            if scope != "user" && (!ws_hooks.is_empty() || paths.workspace_config_path().is_file())
             {
                 write_hooks_group(&paths.workspace_config_path(), &ws_hooks)
                     .map_err(RpcError::internal)?;
@@ -2483,7 +2511,10 @@ fn dispatch_memory_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         }
         "saveMemory" => {
             let agent_id = ctx.param_str("agentId");
-            let cfg = ctx.arg(0).and_then(|v| v.get("config")).or_else(|| ctx.arg(0));
+            let cfg = ctx
+                .arg(0)
+                .and_then(|v| v.get("config"))
+                .or_else(|| ctx.arg(0));
             let content = cfg
                 .and_then(|v| v.get("content"))
                 .and_then(Value::as_str)
@@ -2670,7 +2701,10 @@ fn dispatch_output_style_service(ctx: &RpcContext<'_>, method: &str) -> RpcResul
             Ok(json!({ "styles": items }))
         }
         "addStyle" | "updateStyle" => {
-            let cfg = ctx.arg(0).and_then(|v| v.get("config")).or_else(|| ctx.arg(0));
+            let cfg = ctx
+                .arg(0)
+                .and_then(|v| v.get("config"))
+                .or_else(|| ctx.arg(0));
             let name = cfg
                 .and_then(|v| v.get("name"))
                 .and_then(Value::as_str)
@@ -2975,7 +3009,9 @@ fn extract_html_and_meta_from_resource(
             .map_err(|error| format!("invalid ui resource base64 blob: {error}"))?;
         String::from_utf8(bytes).map_err(|error| format!("ui resource not valid UTF-8: {error}"))?
     } else {
-        return Err(format!("ui resource has neither text nor blob: {resource_uri}"));
+        return Err(format!(
+            "ui resource has neither text nor blob: {resource_uri}"
+        ));
     };
     if html.len() > MCP_APPS_HTML_MAX_BYTES {
         return Err(format!(
@@ -3055,7 +3091,9 @@ fn register_sandbox_document(
         } else {
             guard.next_sandbox_seq = guard.next_sandbox_seq.saturating_add(1);
             let id = format!("sbx-{}-{}", bridge_id, guard.next_sandbox_seq);
-            guard.idempotency.insert(idempotency_key.to_owned(), id.clone());
+            guard
+                .idempotency
+                .insert(idempotency_key.to_owned(), id.clone());
             id
         };
         guard.documents.insert(
@@ -3116,7 +3154,10 @@ fn handle_plugin_sandbox_dispose(ctx: &RpcContext<'_>) -> RpcResult {
         .arg_str(0)
         .or_else(|| ctx.param_str("sandboxId"))
         .ok_or_else(|| RpcError::invalid_params("missing sandboxId"))?;
-    let init_id = ctx.arg(1).and_then(Value::as_u64).or_else(|| ctx.param_u64("initId"));
+    let init_id = ctx
+        .arg(1)
+        .and_then(Value::as_u64)
+        .or_else(|| ctx.param_u64("initId"));
     let _ = dispose_sandbox_entry(sandbox_id, init_id);
     Ok(Value::Null)
 }
@@ -3140,7 +3181,10 @@ fn handle_plugin_sandbox_execution_active(ctx: &RpcContext<'_>) -> RpcResult {
         .arg_str(0)
         .or_else(|| ctx.param_str("sandboxId"))
         .unwrap_or_default();
-    let init_id = ctx.arg(1).and_then(Value::as_u64).or_else(|| ctx.param_u64("initId"));
+    let init_id = ctx
+        .arg(1)
+        .and_then(Value::as_u64)
+        .or_else(|| ctx.param_u64("initId"));
     let active = ctx
         .arg(2)
         .and_then(Value::as_bool)
@@ -3162,7 +3206,9 @@ fn handle_plugin_sandbox_copy_image(ctx: &RpcContext<'_>) -> RpcResult {
         .param_str("sandboxId")
         .or_else(|| ctx.arg_str(0))
         .ok_or_else(|| RpcError::invalid_params("missing sandboxId"))?;
-    let init_id = ctx.param_u64("initId").or_else(|| ctx.arg(1).and_then(Value::as_u64));
+    let init_id = ctx
+        .param_u64("initId")
+        .or_else(|| ctx.arg(1).and_then(Value::as_u64));
     let valid = {
         let guard = sandbox_registry()
             .lock()
@@ -3173,7 +3219,9 @@ fn handle_plugin_sandbox_copy_image(ctx: &RpcContext<'_>) -> RpcResult {
         })
     };
     if !valid {
-        return Err(RpcError::invalid_params("sandbox not found or stale initId"));
+        return Err(RpcError::invalid_params(
+            "sandbox not found or stale initId",
+        ));
     }
     Ok(Value::Null)
 }
@@ -3274,10 +3322,7 @@ fn dispatch_plugin_ui_bridge_service(ctx: &RpcContext<'_>, method: &str) -> RpcR
                 (inst, fallback_html, None)
             };
 
-            let ui_meta = meta
-                .as_ref()
-                .and_then(|m| m.get("ui"))
-                .or(meta.as_ref());
+            let ui_meta = meta.as_ref().and_then(|m| m.get("ui")).or(meta.as_ref());
             let effective_csp = ui_meta.and_then(|m| m.get("csp")).or(tool_csp);
             let csp_relaxations = meta.as_ref().and_then(|m| m.get("nibi/csp"));
             let csp_header = build_plugin_sandbox_csp(effective_csp, csp_relaxations, false);
@@ -3696,10 +3741,7 @@ fn dispatch_plugin_ui_app_tools_service(ctx: &RpcContext<'_>, method: &str) -> R
         "registerAppTools" | "registerTools" => {
             let scope = parse_plugin_ui_scope(ctx)?;
             let instance = parse_plugin_ui_instance(ctx)?;
-            let scope_id = ctx
-                .param_str("scopeId")
-                .unwrap_or("default")
-                .to_owned();
+            let scope_id = ctx.param_str("scopeId").unwrap_or("default").to_owned();
             let generation = ctx.param_u64("generation").unwrap_or(1);
             let tools = ctx
                 .arg(0)
@@ -3928,15 +3970,13 @@ fn resolve_project_sync_origin() -> String {
             return trimmed.trim_end_matches('/').to_owned();
         }
     }
-    if let Some(origin) = crate::settings::raw_json()
-        .and_then(|v| {
-            v.get("projectSyncOrigin")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        })
-    {
+    if let Some(origin) = crate::settings::raw_json().and_then(|v| {
+        v.get("projectSyncOrigin")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    }) {
         return origin.trim_end_matches('/').to_owned();
     }
     project_sync::default_origin().to_owned()
@@ -4779,8 +4819,8 @@ fn dispatch_skill_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult 
     let paths = resolve_ext_paths(ctx)?;
     match method {
         "listLocalUserSkillCandidates" => {
-            let items =
-                data_sync::export_items(&paths, SyncCategory::Skills).map_err(RpcError::internal)?;
+            let items = data_sync::export_items(&paths, SyncCategory::Skills)
+                .map_err(RpcError::internal)?;
             let candidates: Vec<Value> = items
                 .into_iter()
                 .map(|item| {
@@ -4804,8 +4844,8 @@ fn dispatch_skill_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult 
             }))
         }
         "listRemoteUserSkillStatuses" => {
-            let existing =
-                data_sync::export_items(&paths, SyncCategory::Skills).map_err(RpcError::internal)?;
+            let existing = data_sync::export_items(&paths, SyncCategory::Skills)
+                .map_err(RpcError::internal)?;
             let dir_names = extract_string_list(ctx.arg(0).and_then(|v| v.get("directoryNames")));
             let statuses: Vec<Value> = dir_names
                 .into_iter()
@@ -4908,7 +4948,7 @@ fn dispatch_mcp_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         return dispatch_data_sync_mixin(ctx, SyncCategory::Mcp, method);
     }
     let paths = resolve_ext_paths(ctx)?;
-    let ws = ctx.workspace_path();
+    let ws = resolve_workspace_dir(ctx);
 
     match method {
         "loadMcpFromUserDirectory" => {
@@ -5117,7 +5157,10 @@ fn dispatch_mcp_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 let item = SyncItem {
                     key,
                     name: name.to_owned(),
-                    enabled: server.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                    enabled: server
+                        .get("enabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
                     hash: data_sync::item_hash(&meta, &files),
                     meta,
                     files,
@@ -5144,8 +5187,8 @@ fn dispatch_plugin_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult
     let paths = resolve_ext_paths(ctx)?;
     match method {
         "listLocalUserPluginCandidates" => {
-            let items =
-                data_sync::export_items(&paths, SyncCategory::Plugins).map_err(RpcError::internal)?;
+            let items = data_sync::export_items(&paths, SyncCategory::Plugins)
+                .map_err(RpcError::internal)?;
             let candidates: Vec<Value> = items
                 .into_iter()
                 .map(|item| {
@@ -5173,8 +5216,8 @@ fn dispatch_plugin_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult
             }))
         }
         "listRemoteUserPluginStatuses" => {
-            let existing =
-                data_sync::export_items(&paths, SyncCategory::Plugins).map_err(RpcError::internal)?;
+            let existing = data_sync::export_items(&paths, SyncCategory::Plugins)
+                .map_err(RpcError::internal)?;
             let requested = ctx
                 .arg(0)
                 .and_then(|v| v.get("plugins"))
@@ -5487,7 +5530,8 @@ fn dispatch_settings_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResu
             };
             let mut by_agent: BTreeMap<ExternalAgent, Vec<Value>> = BTreeMap::new();
             for category in requested_cats {
-                let res = external_import::discover(&paths, category).map_err(RpcError::internal)?;
+                let res =
+                    external_import::discover(&paths, category).map_err(RpcError::internal)?;
                 for agent_disc in res.agents {
                     let mut discovered_count = 0usize;
                     let mut importable_count = 0usize;
@@ -5612,10 +5656,7 @@ fn dispatch_settings_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResu
                             let mut obj = Map::new();
                             obj.insert("name".to_owned(), json!(item.name));
                             obj.insert("path".to_owned(), json!(item.path));
-                            obj.insert(
-                                "sourceScope".to_owned(),
-                                json!(item.source_scope.as_str()),
-                            );
+                            obj.insert("sourceScope".to_owned(), json!(item.source_scope.as_str()));
                             obj.insert("status".to_owned(), json!(item.status));
                             if let Some(reason) = item.skip_reason {
                                 obj.insert("skipReason".to_owned(), json!(reason));
@@ -5729,8 +5770,8 @@ fn dispatch_settings_sync_service(ctx: &RpcContext<'_>, method: &str) -> RpcResu
         "readUserAgentsFile" => {
             let target = user_agents_file_path()?;
             if target.is_file() {
-                let content = fs::read_to_string(&target)
-                    .map_err(|e| RpcError::internal(e.to_string()))?;
+                let content =
+                    fs::read_to_string(&target).map_err(|e| RpcError::internal(e.to_string()))?;
                 Ok(json!({
                     "path": target.to_string_lossy(),
                     "content": content,
@@ -5987,7 +6028,14 @@ fn scan_local_workflows(ws: &Path, scope: &str) -> Value {
     };
     let mut workflows_out = Vec::new();
     let mut invalid = Vec::new();
-    let primary_dir = workflow_root_dir(ws, if scope == "global" { "global" } else { "project" });
+    let primary_dir = workflow_root_dir(
+        ws,
+        if scope == "global" {
+            "global"
+        } else {
+            "project"
+        },
+    );
 
     for sc in scopes {
         let dir = workflow_root_dir(ws, sc);
@@ -6253,15 +6301,19 @@ fn dispatch_workflows_method(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 return Ok(res);
             }
             let list = workflows::parse_workflow_list(&scan_local_workflows(&ws, "all"));
-            let entry = list.workflows.into_iter().find(|w| w.name == run_id).map(|w| {
-                json!({
-                    "name": w.name,
-                    "description": w.description,
-                    "whenToUse": w.when_to_use,
-                    "scope": w.scope,
-                    "path": w.path,
-                })
-            });
+            let entry = list
+                .workflows
+                .into_iter()
+                .find(|w| w.name == run_id)
+                .map(|w| {
+                    json!({
+                        "name": w.name,
+                        "description": w.description,
+                        "whenToUse": w.when_to_use,
+                        "scope": w.scope,
+                        "path": w.path,
+                    })
+                });
             Ok(match entry {
                 Some(entry) => json!({ "entry": entry }),
                 None => json!({}),
@@ -6686,12 +6738,9 @@ fn handle_storage_clean(ctx: &RpcContext<'_>) -> RpcResult {
         .iter()
         .find(|r| r.id == root_id)
         .ok_or_else(|| RpcError::invalid_params("requested storage root is not configured"))?;
-    let result = storage_catalog::clean_storage_category(
-        root_spec,
-        cat_id,
-        resource_monitor::now_ms(),
-    )
-    .map_err(RpcError::internal)?;
+    let result =
+        storage_catalog::clean_storage_category(root_spec, cat_id, resource_monitor::now_ms())
+            .map_err(RpcError::internal)?;
     let failures: Vec<Value> = result
         .failures
         .into_iter()
@@ -6960,14 +7009,17 @@ fn dispatch_gen_ui_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                     "invalid gen-ui html path (expected absolute lowercase-hyphenated .html)",
                 ));
             }
-            let canonical = fs::canonicalize(path_str)
-                .map_err(|error| RpcError::invalid_params(format!("document not found: {error}")))?;
+            let canonical = fs::canonicalize(path_str).map_err(|error| {
+                RpcError::invalid_params(format!("document not found: {error}"))
+            })?;
             let meta = fs::metadata(&canonical).map_err(|e| RpcError::internal(e.to_string()))?;
             if !meta.is_file() {
                 return Err(RpcError::invalid_params("gen-ui path is not a file"));
             }
             if meta.len() as usize > GEN_UI_HTML_MAX_BYTES {
-                return Err(RpcError::invalid_params("gen-ui document exceeds 5 MB limit"));
+                return Err(RpcError::invalid_params(
+                    "gen-ui document exceeds 5 MB limit",
+                ));
             }
             let html =
                 fs::read_to_string(&canonical).map_err(|e| RpcError::internal(e.to_string()))?;
@@ -6977,7 +7029,7 @@ fn dispatch_gen_ui_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             }))
         }
         "prepareSandbox" => {
-            let ws = ctx.workspace_path();
+            let ws = resolve_workspace_dir(ctx);
             let session_id = ctx
                 .param_str("sessionId")
                 .ok_or_else(|| RpcError::invalid_params("missing sessionId"))?;
@@ -7054,10 +7106,12 @@ fn dispatch_gen_ui_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                 "modelContent": state.get("modelContent").cloned().unwrap_or(Value::Null),
                 "privateContent": state.get("privateContent").cloned().unwrap_or(Value::Null),
             });
-            let serialized =
-                serde_json::to_string(&normalized).map_err(|e| RpcError::internal(e.to_string()))?;
+            let serialized = serde_json::to_string(&normalized)
+                .map_err(|e| RpcError::internal(e.to_string()))?;
             if serialized.len() > GEN_UI_STATE_MAX_BYTES {
-                return Err(RpcError::invalid_params("gen-ui widget state exceeds 16 KiB"));
+                return Err(RpcError::invalid_params(
+                    "gen-ui widget state exceeds 16 KiB",
+                ));
             }
             {
                 let mut store = gen_ui_store()
@@ -7292,7 +7346,9 @@ fn dispatch_provider_provisioning_target_service(ctx: &RpcContext<'_>, method: &
         .cloned()
         .unwrap_or_default();
     if credentials_arr.len() > 256 {
-        return Err(RpcError::invalid_params("credentials exceeds maximum 256 entries"));
+        return Err(RpcError::invalid_params(
+            "credentials exceeds maximum 256 entries",
+        ));
     }
     if schema_version == 2
         && credentials_arr
@@ -7372,10 +7428,7 @@ fn dispatch_provider_provisioning_target_service(ctx: &RpcContext<'_>, method: &
         }
         if let Some(config_obj) = config_val.as_object_mut() {
             if let Some(mut rules) = personal_config.get("providerConfigRules").cloned() {
-                if let Some(arr) = rules
-                    .get_mut("providerRules")
-                    .and_then(Value::as_array_mut)
-                {
+                if let Some(arr) = rules.get_mut("providerRules").and_then(Value::as_array_mut) {
                     for rule in arr {
                         if let Some(access) = rule
                             .get_mut("config")
@@ -7613,11 +7666,8 @@ mod tests {
         let encrypted =
             encrypt_credential_v2(&cred_path, "sample-oauth-value-123").expect("encrypt");
         assert!(encrypted.starts_with(CREDENTIAL_PREFIX_V2));
-        write_json_atomic(
-            &cred_path,
-            &json!({ "oauth:nibi:access_token": encrypted }),
-        )
-        .expect("write");
+        write_json_atomic(&cred_path, &json!({ "oauth:nibi:access_token": encrypted }))
+            .expect("write");
 
         let decrypted =
             crate::credentials::load_credential_at(&cred_path, "oauth:nibi:access_token", &dir)

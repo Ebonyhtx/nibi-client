@@ -495,9 +495,7 @@ fn run_update_check(bridge: &RpcBridge, trigger: CheckTrigger) -> RpcResult {
 
     let fetch = effects.into_iter().find_map(|effect| match effect {
         UpdateEffect::FetchManifest {
-            check_id,
-            channel,
-            ..
+            check_id, channel, ..
         } => Some((check_id, channel)),
         _ => None,
     });
@@ -707,9 +705,7 @@ fn execute_download_effect(
     // 结算状态机产生的 PostDownloadRecheck，避免 check_in_flight 悬空阻止后续检查。
     for effect in effects {
         if let UpdateEffect::FetchManifest {
-            check_id,
-            channel,
-            ..
+            check_id, channel, ..
         } = effect
         {
             settle_post_download_recheck(bridge, rt, check_id, channel);
@@ -1519,7 +1515,8 @@ fn normalize_raw_v4_rows(raw_rows: &[Value]) -> Vec<Value> {
                 .filter(|value| !value.is_empty())
                 .unwrap_or("turn-1")
                 .to_owned();
-            obj.entry("rowId".to_owned()).or_insert_with(|| json!(row_id));
+            obj.entry("rowId".to_owned())
+                .or_insert_with(|| json!(row_id));
             obj.entry("turnId".to_owned())
                 .or_insert_with(|| json!(turn_id));
             obj.entry("entityId".to_owned())
@@ -1898,9 +1895,13 @@ fn handle_share_local_export(ctx: &RpcContext<'_>, format: LocalExportFormat) ->
         .to_owned();
     let selected = select_product_turns(&rows, ctx.arg(0).and_then(|v| v.get("selection")));
     let mut reader = ShareArtifactReader::new(workspace, session_id, kernel);
-    let projection =
-        build_public_projection(&rows, &selected, &mut reader, &SharePublishLimits::default())
-            .map_err(|error| RpcError::invalid_params(error.message))?;
+    let projection = build_public_projection(
+        &rows,
+        &selected,
+        &mut reader,
+        &SharePublishLimits::default(),
+    )
+    .map_err(|error| RpcError::invalid_params(error.message))?;
 
     let content = match format {
         LocalExportFormat::Html => export_projection_html(&title, &projection),
@@ -2168,7 +2169,10 @@ fn handle_share_publish(ctx: &RpcContext<'_>) -> RpcResult {
         let localized_url = if locale.is_empty() {
             record.share_url
         } else {
-            localize_share_url(&record.share_url, locale.to_ascii_lowercase().starts_with("zh"))
+            localize_share_url(
+                &record.share_url,
+                locale.to_ascii_lowercase().starts_with("zh"),
+            )
         };
         return Ok(json!({
             "share_code": record.share_code,
@@ -2425,10 +2429,7 @@ fn handle_share_import(ctx: &RpcContext<'_>) -> RpcResult {
     }
 
     let doc = load_local_share_doc(share_code)?;
-    let share_id = doc["share_id"]
-        .as_str()
-        .unwrap_or("local-share")
-        .to_owned();
+    let share_id = doc["share_id"].as_str().unwrap_or("local-share").to_owned();
     let title = doc["title"].as_str().unwrap_or("共享会话").to_owned();
     let share_url = doc["share_url"].as_str().unwrap_or_default().to_owned();
     let rows = doc["rows"].as_array().cloned().unwrap_or_default();
@@ -2720,7 +2721,11 @@ fn build_feedback_client<'a>(
 
 fn resolve_effective_feedback_api_base() -> String {
     let settings = load_settings_json();
-    for key in ["feedbackApiBaseUrl", "feedbackApiBase", "customFeedbackEndpoint"] {
+    for key in [
+        "feedbackApiBaseUrl",
+        "feedbackApiBase",
+        "customFeedbackEndpoint",
+    ] {
         if let Some(raw) = settings.get(key).and_then(Value::as_str) {
             let trimmed = raw.trim().trim_end_matches('/');
             if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
@@ -2909,7 +2914,13 @@ fn feedback_ticket_detail_to_json(detail: &FeedbackTicketDetail) -> Value {
         );
         obj.insert(
             "comments".to_owned(),
-            Value::Array(detail.comments.iter().map(feedback_comment_to_json).collect()),
+            Value::Array(
+                detail
+                    .comments
+                    .iter()
+                    .map(feedback_comment_to_json)
+                    .collect(),
+            ),
         );
         obj.insert(
             "events".to_owned(),
@@ -3285,9 +3296,7 @@ fn create_local_feedback_ticket(
             now_ms_i64(),
             None,
         ) {
-            let sha = fs::read(&archive.path)
-                .ok()
-                .map(|bytes| sha256_hex(&bytes));
+            let sha = fs::read(&archive.path).ok().map(|bytes| sha256_hex(&bytes));
             let filename = archive
                 .path
                 .file_name()
@@ -3641,13 +3650,9 @@ fn handle_feedback_upload_attachment(ctx: &RpcContext<'_>, with_progress: bool) 
             total,
             total,
         ),
-        Err(_) if cancel_flag.load(Ordering::Acquire) => emit_feedback_upload_progress(
-            ctx.bridge,
-            progress_id.as_deref(),
-            "canceled",
-            0,
-            total,
-        ),
+        Err(_) if cancel_flag.load(Ordering::Acquire) => {
+            emit_feedback_upload_progress(ctx.bridge, progress_id.as_deref(), "canceled", 0, total)
+        }
         Err(_) => {}
     }
     res

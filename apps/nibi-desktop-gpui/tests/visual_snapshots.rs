@@ -380,10 +380,9 @@ mod windows_webview2_snapshots {
             .with_custom_protocol(MEDIA_PROTOCOL_SCHEME.to_owned(), |_id, req| {
                 handle_media_protocol_request(&req)
             })
-            .with_custom_protocol(
-                HTML_PREVIEW_PROTOCOL_SCHEME.to_owned(),
-                move |_id, req| handle_html_preview_protocol_request(&html_preview_key, &req),
-            )
+            .with_custom_protocol(HTML_PREVIEW_PROTOCOL_SCHEME.to_owned(), move |_id, req| {
+                handle_html_preview_protocol_request(&html_preview_key, &req)
+            })
             .with_custom_protocol(PLUGIN_SANDBOX_PROTOCOL_SCHEME.to_owned(), |_id, req| {
                 handle_plugin_sandbox_protocol_request(&req)
             })

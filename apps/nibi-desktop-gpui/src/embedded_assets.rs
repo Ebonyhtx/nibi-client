@@ -68,7 +68,8 @@ pub fn app_csp_header() -> &'static str {
 
 /// 按文件扩展名推断准确 MIME 类型。
 pub fn mime_for_path(path: &str) -> &'static str {
-    let clean = path.split(['?', '#']).next().unwrap_or(path);
+    let stripped = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let clean = stripped.split(['?', '#']).next().unwrap_or(stripped);
     let ext = Path::new(clean)
         .extension()
         .and_then(|e| e.to_str())
@@ -401,6 +402,7 @@ mod tests {
         assert_eq!(mime_for_path("/icons/file.svg"), "image/svg+xml");
         assert_eq!(mime_for_path("/wasm/shiki.wasm"), "application/wasm");
         assert_eq!(mime_for_path("/tmp/doc.pdf"), "application/pdf");
+        assert_eq!(mime_for_path(r"\\?\C:\tmp\doc.pdf"), "application/pdf");
         assert!(app_csp_header().contains("ws://127.0.0.1:*"));
         assert!(app_csp_header().contains("http://nibi.localhost"));
         assert!(app_csp_header().contains("nibi:"));

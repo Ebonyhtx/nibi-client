@@ -178,8 +178,7 @@ fn check_executable_in_dir(dir: &Path, binary: &str) -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        let pathext =
-            std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".to_owned());
+        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".to_owned());
         for ext in pathext.split(';').filter(|item| !item.trim().is_empty()) {
             let candidate = dir.join(format!("{binary}{}", ext.trim().to_ascii_lowercase()));
             if candidate.is_file() {
@@ -396,7 +395,13 @@ fn lookup_linux_system_icon(identifier: &str) -> Option<String> {
 pub fn detect_installed_editors(file_path: Option<&str>) -> Vec<InstalledEditorInfo> {
     let specs: &[(&str, &str, &[&str], &str, &str)] = &[
         ("vscode", "VS Code", &["code", "code.cmd"], "VS", "#007ACC"),
-        ("cursor", "Cursor", &["cursor", "cursor.cmd"], "CU", "#18181B"),
+        (
+            "cursor",
+            "Cursor",
+            &["cursor", "cursor.cmd"],
+            "CU",
+            "#18181B",
+        ),
         (
             "windsurf",
             "Windsurf",
@@ -412,7 +417,13 @@ pub fn detect_installed_editors(file_path: Option<&str>) -> Vec<InstalledEditorI
             "ST",
             "#D97706",
         ),
-        ("idea", "IntelliJ IDEA", &["idea", "idea64"], "IJ", "#4F46E5"),
+        (
+            "idea",
+            "IntelliJ IDEA",
+            &["idea", "idea64"],
+            "IJ",
+            "#4F46E5",
+        ),
         ("neovim", "Neovim", &["nvim"], "NV", "#15803D"),
     ];
     let mut editors = Vec::new();

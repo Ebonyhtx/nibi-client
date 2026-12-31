@@ -67,7 +67,9 @@ fn bridge_states() -> &'static Mutex<BTreeMap<u64, BridgeProviderState>> {
 
 fn ensure_bridge_cleanup_hook(ctx: &RpcContext<'_>) {
     let instance_id = ctx.bridge.instance_id();
-    let mut states = bridge_states().lock().unwrap_or_else(PoisonError::into_inner);
+    let mut states = bridge_states()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if states.contains_key(&instance_id) {
         return;
     }
@@ -269,7 +271,10 @@ fn normalize_provider_config_doc(doc: &mut Value) {
     if !config.get("providerOrder").is_some_and(Value::is_array) {
         config.insert("providerOrder".to_owned(), json!([]));
     }
-    if !config.get("providerConfigRules").is_some_and(Value::is_object) {
+    if !config
+        .get("providerConfigRules")
+        .is_some_and(Value::is_object)
+    {
         config.insert(
             "providerConfigRules".to_owned(),
             json!({ "providerRules": [] }),
@@ -291,11 +296,17 @@ fn normalize_provider_config_doc(doc: &mut Value) {
             }),
         );
     }
-    if let Some(mcr) = config.get_mut("modelConfigRules").and_then(Value::as_object_mut) {
+    if let Some(mcr) = config
+        .get_mut("modelConfigRules")
+        .and_then(Value::as_object_mut)
+    {
         if !mcr.get("providerModelRules").is_some_and(Value::is_array) {
             mcr.insert("providerModelRules".to_owned(), json!([]));
         }
-        if !mcr.get("manualProviderModelRules").is_some_and(Value::is_array) {
+        if !mcr
+            .get("manualProviderModelRules")
+            .is_some_and(Value::is_array)
+        {
             mcr.insert("manualProviderModelRules".to_owned(), json!([]));
         }
     }
@@ -327,8 +338,8 @@ fn write_json_file_atomic(path: &Path, value: &Value) -> Result<(), String> {
         return Err("missing parent directory".to_owned());
     };
     fs::create_dir_all(parent).map_err(|e| format!("failed to create directory: {e}"))?;
-    let bytes = serde_json::to_vec_pretty(value)
-        .map_err(|e| format!("failed to serialize json: {e}"))?;
+    let bytes =
+        serde_json::to_vec_pretty(value).map_err(|e| format!("failed to serialize json: {e}"))?;
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -388,8 +399,14 @@ fn notify_connected_kernel_provider_refresh(ctx: &RpcContext<'_>) {
 fn broadcast_provider_and_model_views(ctx: &RpcContext<'_>) -> (Value, Value) {
     let provider_view = build_provider_settings_view(ctx);
     let model_view = build_model_selection_view(ctx, None);
-    ctx.bridge.push_service_event("provider-settings", "onDidChange", provider_view.clone(), None);
-    ctx.bridge.push_service_event("model-selection", "onDidChange", model_view.clone(), None);
+    ctx.bridge.push_service_event(
+        "provider-settings",
+        "onDidChange",
+        provider_view.clone(),
+        None,
+    );
+    ctx.bridge
+        .push_service_event("model-selection", "onDidChange", model_view.clone(), None);
     (provider_view, model_view)
 }
 
@@ -578,16 +595,30 @@ fn ensure_complete_model_config(config: &mut Value) {
         complete["optionSpecs"]["reasoningLevel"]["values"] =
             json!(["off", "low", "medium", "high"]);
     }
-    if complete["optionSpecs"]["reasoningLevel"]["map"].as_str().is_none() {
+    if complete["optionSpecs"]["reasoningLevel"]["map"]
+        .as_str()
+        .is_none()
+    {
         complete["optionSpecs"]["reasoningLevel"]["map"] = json!("{}");
     }
-    if complete["optionSpecs"]["maxOutputTokens"]["max"].as_u64().unwrap_or(0) == 0 {
+    if complete["optionSpecs"]["maxOutputTokens"]["max"]
+        .as_u64()
+        .unwrap_or(0)
+        == 0
+    {
         complete["optionSpecs"]["maxOutputTokens"]["max"] = json!(64_000);
     }
-    if complete["optionSpecs"]["maxOutputTokens"]["map"].as_str().is_none() {
+    if complete["optionSpecs"]["maxOutputTokens"]["map"]
+        .as_str()
+        .is_none()
+    {
         complete["optionSpecs"]["maxOutputTokens"]["map"] = json!("{}");
     }
-    if complete["properties"]["contextWindow"].as_u64().unwrap_or(0) == 0 {
+    if complete["properties"]["contextWindow"]
+        .as_u64()
+        .unwrap_or(0)
+        == 0
+    {
         complete["properties"]["contextWindow"] = json!(200_000);
     }
     *config = complete;
@@ -674,7 +705,8 @@ fn synthesize_starter_provider_rules() -> (Vec<String>, Vec<Value>) {
                 .unwrap_or(wanted);
             let mut config = tpl["config"].clone();
             if let Some(obj) = config.as_object_mut() {
-                obj.entry("group").or_insert_with(|| json!("standard-personal"));
+                obj.entry("group")
+                    .or_insert_with(|| json!("standard-personal"));
                 obj.entry("visibility").or_insert_with(|| json!("visible"));
             }
             order.push(wanted.to_owned());
@@ -790,7 +822,10 @@ fn json_string_vec(value: &Value) -> Vec<String> {
 
 fn hydrate_provider_api_key(provider_id: &str, effective_config: &mut Value) -> String {
     let cred_key = provider_api_key_credential_key(provider_id);
-    let from_cred = load_credential(&cred_key).ok().flatten().unwrap_or_default();
+    let from_cred = load_credential(&cred_key)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     let legacy = effective_config["access"]["apiKey"]
         .as_str()
         .map(str::trim)
@@ -801,8 +836,14 @@ fn hydrate_provider_api_key(provider_id: &str, effective_config: &mut Value) -> 
     } else {
         legacy
     };
-    if let Some(access) = effective_config.get_mut("access").and_then(Value::as_object_mut) {
-        let access_type = access.get("type").and_then(Value::as_str).unwrap_or("api-key");
+    if let Some(access) = effective_config
+        .get_mut("access")
+        .and_then(Value::as_object_mut)
+    {
+        let access_type = access
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("api-key");
         if matches!(access_type, "api-key" | "zhipu-coding-plan-api-key") {
             access.insert("apiKey".to_owned(), Value::String(resolved.clone()));
         }
@@ -880,7 +921,8 @@ fn build_provider_settings_view(ctx: &RpcContext<'_>) -> Value {
         });
         deep_merge_overlay(&mut effective_config, &personal_config);
         if let Some(obj) = effective_config.as_object_mut() {
-            obj.entry("group").or_insert_with(|| json!("standard-personal"));
+            obj.entry("group")
+                .or_insert_with(|| json!("standard-personal"));
             if !obj.get("access").is_some_and(Value::is_object) {
                 obj.insert(
                     "access".to_owned(),
@@ -916,7 +958,9 @@ fn build_provider_settings_view(ctx: &RpcContext<'_>) -> Value {
             });
 
         let api_type = effective_config["api"]["type"].as_str().unwrap_or_default();
-        let base_url = effective_config["api"]["baseUrl"].as_str().unwrap_or_default();
+        let base_url = effective_config["api"]["baseUrl"]
+            .as_str()
+            .unwrap_or_default();
         let mut provider_issues = Vec::new();
         if !is_valid_api_type(api_type) {
             provider_issues.push(json!({
@@ -1035,7 +1079,10 @@ fn build_provider_settings_view(ctx: &RpcContext<'_>) -> Value {
 }
 
 fn read_configured_default_selection(doc: &Value) -> Option<Value> {
-    if let Some(sel) = doc["config"].get("defaultModelSelection").filter(|v| v.is_object()) {
+    if let Some(sel) = doc["config"]
+        .get("defaultModelSelection")
+        .filter(|v| v.is_object())
+    {
         return Some(sel.clone());
     }
     settings::raw_json().and_then(|s| {
@@ -1214,23 +1261,19 @@ fn build_model_selection_view(ctx: &RpcContext<'_>, input: Option<&Value>) -> Va
         })
         .or_else(|| first_fallback_selection(&selectable_providers));
 
-    let (effective_selection, selection_issue) =
-        if let Some(obj) = input.and_then(Value::as_object)
-            && obj.contains_key("selection")
-        {
-            resolve_selection_against_providers(&selectable_providers, obj.get("selection"))
-        } else if let Some(ref pref) = preferred {
-            (pref.clone(), None)
-        } else {
-            (Value::Null, Some("selection-missing"))
-        };
+    let (effective_selection, selection_issue) = if let Some(obj) = input.and_then(Value::as_object)
+        && obj.contains_key("selection")
+    {
+        resolve_selection_against_providers(&selectable_providers, obj.get("selection"))
+    } else if let Some(ref pref) = preferred {
+        (pref.clone(), None)
+    } else {
+        (Value::Null, Some("selection-missing"))
+    };
 
     let mut out = Map::new();
     out.insert("revision".to_owned(), json!(revision));
-    out.insert(
-        "providers".to_owned(),
-        Value::Array(selectable_providers),
-    );
+    out.insert("providers".to_owned(), Value::Array(selectable_providers));
     if let Some(pref) = preferred {
         out.insert("preferredSelection".to_owned(), pref);
     }
@@ -1386,7 +1429,8 @@ fn handle_create_personal_provider(ctx: &RpcContext<'_>) -> RpcResult {
         .unwrap_or_else(|| json!({}));
     extract_and_store_api_key(&provider_id, &mut initial_config)?;
     if let Some(obj) = initial_config.as_object_mut() {
-        obj.entry("group").or_insert_with(|| json!("standard-personal"));
+        obj.entry("group")
+            .or_insert_with(|| json!("standard-personal"));
     }
 
     let mut rule = Map::new();
@@ -1505,7 +1549,9 @@ fn handle_save_personal_provider_overlay(ctx: &RpcContext<'_>) -> RpcResult {
         rule.insert("config".to_owned(), overlay_config);
         rules.push(Value::Object(rule));
         if let Some(order) = doc["config"]["providerOrder"].as_array_mut()
-            && !order.iter().any(|v| v.as_str() == Some(provider_id.as_str()))
+            && !order
+                .iter()
+                .any(|v| v.as_str() == Some(provider_id.as_str()))
         {
             order.push(json!(provider_id));
         }
@@ -2033,9 +2079,10 @@ fn handle_resolve_model_config(ctx: &RpcContext<'_>) -> RpcResult {
         .ok_or_else(|| RpcError::invalid_params("missing modelId"))?;
 
     let settings_view = build_provider_settings_view(ctx);
-    let provider = settings_view["providers"]
-        .as_array()
-        .and_then(|list| list.iter().find(|p| p["providerId"].as_str() == Some(provider_id)));
+    let provider = settings_view["providers"].as_array().and_then(|list| {
+        list.iter()
+            .find(|p| p["providerId"].as_str() == Some(provider_id))
+    });
     let template_id = provider.and_then(|p| p["templateId"].as_str());
     let api_type = provider.and_then(|p| p["effectiveConfig"]["api"]["type"].as_str());
     let base_url = provider.and_then(|p| p["effectiveConfig"]["api"]["baseUrl"].as_str());
@@ -2081,10 +2128,10 @@ fn handle_test_model_connectivity(ctx: &RpcContext<'_>) -> RpcResult {
         .ok_or_else(|| RpcError::invalid_params("missing modelId"))?;
 
     let view = build_provider_settings_view(ctx);
-    let Some(provider) = view["providers"]
-        .as_array()
-        .and_then(|list| list.iter().find(|p| p["providerId"].as_str() == Some(provider_id)))
-    else {
+    let Some(provider) = view["providers"].as_array().and_then(|list| {
+        list.iter()
+            .find(|p| p["providerId"].as_str() == Some(provider_id))
+    }) else {
         return Ok(json!({
             "success": false,
             "error": {
@@ -2093,8 +2140,7 @@ fn handle_test_model_connectivity(ctx: &RpcContext<'_>) -> RpcResult {
             },
         }));
     };
-    if provider["enabled"].as_bool() != Some(true)
-        || provider["executable"].as_bool() != Some(true)
+    if provider["enabled"].as_bool() != Some(true) || provider["executable"].as_bool() != Some(true)
     {
         return Ok(json!({
             "success": false,
@@ -2104,10 +2150,10 @@ fn handle_test_model_connectivity(ctx: &RpcContext<'_>) -> RpcResult {
             },
         }));
     }
-    let Some(model) = provider["models"]
-        .as_array()
-        .and_then(|list| list.iter().find(|m| m["modelId"].as_str() == Some(model_id)))
-    else {
+    let Some(model) = provider["models"].as_array().and_then(|list| {
+        list.iter()
+            .find(|m| m["modelId"].as_str() == Some(model_id))
+    }) else {
         return Ok(json!({
             "success": false,
             "error": {
@@ -2751,7 +2797,10 @@ fn handle_stage_prompt_attachment(ctx: &RpcContext<'_>) -> RpcResult {
         .filter(|s| !s.is_empty())
         .or_else(|| local_path.file_name().and_then(|n| n.to_str()))
         .unwrap_or("attachment.bin");
-    let raw_mime = params.get("mime").and_then(Value::as_str).unwrap_or_default();
+    let raw_mime = params
+        .get("mime")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let normalized_mime = normalize_mime_type(raw_mime, file_name);
     let effective_mime = PreviewImageFormat::from_mime_type(&normalized_mime)
         .map(PreviewImageFormat::mime_type)
@@ -2764,7 +2813,8 @@ fn handle_stage_prompt_attachment(ctx: &RpcContext<'_>) -> RpcResult {
         return Err(RpcError::invalid_params("attachment path is not a file"));
     }
     let size = metadata.len();
-    validate_path_attachment(local_path, &effective_mime, size).map_err(RpcError::invalid_params)?;
+    validate_path_attachment(local_path, &effective_mime, size)
+        .map_err(RpcError::invalid_params)?;
 
     let bytes = fs::read(local_path)
         .map_err(|e| RpcError::internal(format!("failed to read attachment: {e}")))?;
@@ -2847,7 +2897,10 @@ fn decode_data_url(url: &str) -> Result<Vec<u8>, String> {
     let (meta, payload) = rest
         .split_once(',')
         .ok_or_else(|| "malformed data URL".to_owned())?;
-    if meta.split(';').any(|part| part.eq_ignore_ascii_case("base64")) {
+    if meta
+        .split(';')
+        .any(|part| part.eq_ignore_ascii_case("base64"))
+    {
         BASE64_STANDARD
             .decode(payload.trim())
             .map_err(|e| format!("invalid base64 data URL: {e}"))
@@ -2968,7 +3021,10 @@ fn handle_materialize_artifact_file(ctx: &RpcContext<'_>) -> RpcResult {
         .and_then(Value::as_object)
         .ok_or_else(|| RpcError::invalid_params("missing materializeWorkflowArtifactFile input"))?;
     let run_id = sanitize_single_segment(
-        payload.get("runId").and_then(Value::as_str).unwrap_or("run"),
+        payload
+            .get("runId")
+            .and_then(Value::as_str)
+            .unwrap_or("run"),
         "run",
     );
     let artifact_id = sanitize_single_segment(
@@ -3155,7 +3211,8 @@ fn dispatch_onboarding_record_service(ctx: &RpcContext<'_>, method: &str) -> Rpc
                 ("memoryEnabled", Some(json!(patch.memory_enabled))),
             ];
             let _ = settings::update_fields(&fields);
-            ctx.bridge.push_platform_event("settingsChanged", load_settings_json());
+            ctx.bridge
+                .push_platform_event("settingsChanged", load_settings_json());
             Ok(json!({
                 "onboardingOccupation": patch.onboarding_occupation,
                 "proactiveSuggestionsEnabled": patch.proactive_suggestions_enabled,
@@ -3235,8 +3292,14 @@ fn handle_show_task_notification(ctx: &RpcContext<'_>) -> RpcResult {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let title = payload.get("title").and_then(Value::as_str).unwrap_or("NIBI");
-    let body = payload.get("body").and_then(Value::as_str).unwrap_or_default();
+    let title = payload
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("NIBI");
+    let body = payload
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
 
     let suppressed = {
         let mut states = bridge_states()
@@ -3266,7 +3329,8 @@ fn handle_show_task_notification(ctx: &RpcContext<'_>) -> RpcResult {
     let headless = is_headless_notifications_mode(ctx);
 
     if let Some(sound) = dispatch.play_sound {
-        ctx.bridge.push_platform_event("taskNotificationSound", json!(status.as_str()));
+        ctx.bridge
+            .push_platform_event("taskNotificationSound", json!(status.as_str()));
         if !headless {
             play_notification_sound(sound);
         }
@@ -3310,10 +3374,22 @@ mod tests {
     #[test]
     fn sanitize_single_segment_blocks_traversal_and_separators() {
         assert_eq!(sanitize_single_segment("../../etc/passwd", "x"), "passwd");
-        assert_eq!(sanitize_single_segment("..\\..\\secret.txt", "x"), "secret.txt");
-        assert_eq!(sanitize_single_segment("...", "fallback.bin"), "fallback.bin");
-        assert_eq!(sanitize_single_segment("a..b.txt", "fallback.bin"), "fallback.bin");
-        assert_eq!(sanitize_single_segment("report_v1.pdf", "x"), "report_v1.pdf");
+        assert_eq!(
+            sanitize_single_segment("..\\..\\secret.txt", "x"),
+            "secret.txt"
+        );
+        assert_eq!(
+            sanitize_single_segment("...", "fallback.bin"),
+            "fallback.bin"
+        );
+        assert_eq!(
+            sanitize_single_segment("a..b.txt", "fallback.bin"),
+            "fallback.bin"
+        );
+        assert_eq!(
+            sanitize_single_segment("report_v1.pdf", "x"),
+            "report_v1.pdf"
+        );
     }
 
     #[test]

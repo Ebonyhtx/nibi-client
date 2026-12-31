@@ -1111,11 +1111,7 @@ fn e2e_d_git_identity_discard_worktrees_checkpoints_and_file_watcher() {
     );
 
     // 5. Real `notify::RecommendedWatcher` file-watcher event push.
-    let watched = ws.call_service(
-        "file-watcher",
-        "watch",
-        vec![json!({ "path": ws_str })],
-    );
+    let watched = ws.call_service("file-watcher", "watch", vec![json!({ "path": ws_str })]);
     let watch_id = watched["id"].as_str().expect("watch id").to_owned();
     ws.subscribe_service(
         "file-watcher",
@@ -2021,7 +2017,7 @@ fn e2e_j_plugin_sandbox_protocols_extensions_navigation_monitor_and_kernel_v4() 
             json!("dev-e2e-mid"),
             json!({
                 "occupation": "engineer",
-                "interfaceMode": "standard",
+                "interfaceMode": "coding",
                 "memoryEnabled": true,
                 "proactiveSuggestionsEnabled": false,
             }),

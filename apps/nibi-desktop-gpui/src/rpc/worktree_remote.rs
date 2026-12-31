@@ -270,9 +270,7 @@ fn sync_worktree_kernel_slot(ctx: &RpcContext<'_>, slot: &KernelSlot, ensure_spa
         slot.set(Some(wt_kernel));
         return;
     }
-    if ensure_spawn
-        && let Ok(Some(kernel)) = ctx.bridge.ensure_kernel()
-    {
+    if ensure_spawn && let Ok(Some(kernel)) = ctx.bridge.ensure_kernel() {
         let wt_kernel: Arc<dyn WorktreeKernel> = kernel;
         slot.set(Some(wt_kernel));
     }
@@ -363,7 +361,11 @@ fn serialize_worktree_task_ref(task: &ManagedWorktreeTaskRef) -> Value {
 }
 
 fn serialize_worktree_entry(entry: &ManagedWorktreeEntry) -> Value {
-    let tasks: Vec<Value> = entry.tasks.iter().map(serialize_worktree_task_ref).collect();
+    let tasks: Vec<Value> = entry
+        .tasks
+        .iter()
+        .map(serialize_worktree_task_ref)
+        .collect();
     json!({
         "path": entry.info.path,
         "bucket": entry.info.bucket,
@@ -500,9 +502,9 @@ fn handle_git_create_managed_worktree(ctx: &RpcContext<'_>) -> RpcResult {
             broadcast_worktree_creations(ctx, &runtime.service);
             Ok(serialize_git_managed_worktree(&worktree, &ws, Some(&cwd)))
         }
-        CreateManagedWorktreeResult::Err(err) => Err(RpcError::internal(
-            err.detail.unwrap_or(err.code),
-        )),
+        CreateManagedWorktreeResult::Err(err) => {
+            Err(RpcError::internal(err.detail.unwrap_or(err.code)))
+        }
     }
 }
 
@@ -761,15 +763,15 @@ fn dispatch_managed_worktrees_service(ctx: &RpcContext<'_>, method: &str) -> Rpc
                 }));
             };
             let dirty = git.is_dirty(&managed.worktree_root);
-            let info = git
-                .list(&managed.source_root)
-                .ok()
-                .and_then(|listed| {
-                    listed.worktrees.into_iter().find(|wt| {
-                        same_path_resolved(Path::new(&wt.path), &managed.worktree_root)
+            let info =
+                git.list(&managed.source_root)
+                    .ok()
+                    .and_then(|listed| {
+                        listed.worktrees.into_iter().find(|wt| {
+                            same_path_resolved(Path::new(&wt.path), &managed.worktree_root)
+                        })
                     })
-                })
-                .map(|wt| serialize_worktree_info(&wt));
+                    .map(|wt| serialize_worktree_info(&wt));
             Ok(json!({
                 "available": true,
                 "managed": true,
@@ -861,10 +863,7 @@ fn dispatch_managed_worktrees_service(ctx: &RpcContext<'_>, method: &str) -> Rpc
         }
         "listStartRefs" => {
             let refs = if let Some(project_id) = ctx.param_str("projectId") {
-                runtime
-                    .service
-                    .list_start_refs(project_id)
-                    .unwrap_or(None)
+                runtime.service.list_start_refs(project_id).unwrap_or(None)
             } else {
                 git.list_start_refs(&ctx.workspace_path())
             };
@@ -879,7 +878,9 @@ fn dispatch_managed_worktrees_service(ctx: &RpcContext<'_>, method: &str) -> Rpc
             if root.is_empty() {
                 return Ok(json!(false));
             }
-            Ok(json!(runtime.service.is_worktree_available(Path::new(root))))
+            Ok(json!(
+                runtime.service.is_worktree_available(Path::new(root))
+            ))
         }
         "supportsWorktreeCwd" => {
             let workspace_identity = ctx.param_str("workspaceIdentity");
@@ -1294,11 +1295,7 @@ fn dispatch_file_watcher_service(ctx: &RpcContext<'_>, method: &str) -> RpcResul
             Ok(Value::Null)
         }
         "disposeAll" => {
-            let ids: Vec<String> = ctx
-                .bridge
-                .watchers_snapshot()
-                .into_keys()
-                .collect();
+            let ids: Vec<String> = ctx.bridge.watchers_snapshot().into_keys().collect();
             for id in ids {
                 ctx.bridge.unregister_watcher(&id);
             }
@@ -1662,10 +1659,7 @@ fn serialize_ssh_alias(alias: &SshConfigAlias) -> Value {
         obj.insert("username".to_owned(), Value::String(username.clone()));
     }
     if let Some(key_path) = &alias.private_key_path {
-        obj.insert(
-            "privateKeyPath".to_owned(),
-            Value::String(key_path.clone()),
-        );
+        obj.insert("privateKeyPath".to_owned(), Value::String(key_path.clone()));
     }
     if let Some(source) = &alias.source {
         obj.insert("source".to_owned(), Value::String(source.clone()));
@@ -2895,33 +2889,30 @@ fn connect_remote_inner(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
-            let bearer_token = explicit_token
-                .or_else(|| resolve_profile_bearer_token(profile).ok().flatten());
-            let probe = match probe_source_server(
-                &ReqwestTransport,
-                profile,
-                bearer_token.as_deref(),
-            ) {
-                Ok(summary) => summary,
-                Err(err) => {
-                    push_remote_connection_log(
-                        ctx,
-                        &label,
-                        Some(request_id),
-                        None,
-                        "error",
-                        "probe",
-                        &err,
-                    );
-                    return json!({
-                        "success": false,
-                        "error": redact_remote_text(&err),
-                        "reasonCode": "source_server_probe_failed",
-                        "retryable": true,
-                        "profileId": profile.id,
-                    });
-                }
-            };
+            let bearer_token =
+                explicit_token.or_else(|| resolve_profile_bearer_token(profile).ok().flatten());
+            let probe =
+                match probe_source_server(&ReqwestTransport, profile, bearer_token.as_deref()) {
+                    Ok(summary) => summary,
+                    Err(err) => {
+                        push_remote_connection_log(
+                            ctx,
+                            &label,
+                            Some(request_id),
+                            None,
+                            "error",
+                            "probe",
+                            &err,
+                        );
+                        return json!({
+                            "success": false,
+                            "error": redact_remote_text(&err),
+                            "reasonCode": "source_server_probe_failed",
+                            "retryable": true,
+                            "profileId": profile.id,
+                        });
+                    }
+                };
             if cancel_flag.load(Ordering::Acquire) {
                 return json!({
                     "success": false,
@@ -3251,14 +3242,17 @@ fn handle_bind_remote_workspace_session_context(ctx: &RpcContext<'_>) -> RpcResu
         store.data.workspace_history.retain(|entry| {
             !(entry.profile_id == profile_id && entry.workspace_path == normalized_path)
         });
-        store.data.workspace_history.push(PersistedWorkspaceHistory {
-            workspace_path: normalized_path.clone(),
-            workspace_identity: Some(workspace_identity.clone()),
-            legacy_workspace_identity: previous_identity.clone(),
-            profile_id,
-            source_server_id: source_server_id.clone(),
-            last_opened_at: now,
-        });
+        store
+            .data
+            .workspace_history
+            .push(PersistedWorkspaceHistory {
+                workspace_path: normalized_path.clone(),
+                workspace_identity: Some(workspace_identity.clone()),
+                legacy_workspace_identity: previous_identity.clone(),
+                profile_id,
+                source_server_id: source_server_id.clone(),
+                last_opened_at: now,
+            });
         persist_remote_store(&mut store);
     }
 
@@ -3699,8 +3693,7 @@ fn dispatch_source_server_management(ctx: &RpcContext<'_>, method: &str) -> RpcR
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             ensure_remote_store_loaded(&mut store);
-            serde_json::to_value(&store.data.servers)
-                .map_err(|e| RpcError::internal(e.to_string()))
+            serde_json::to_value(&store.data.servers).map_err(|e| RpcError::internal(e.to_string()))
         }
         "readDirectory" => dispatch_remote_projects_service(ctx, "readDirectory"),
         "getRecentOperationLogs" => {
@@ -4469,10 +4462,7 @@ fn handle_get_source_running_tasks(ctx: &RpcContext<'_>) -> RpcResult {
             obj.insert("sessionId".to_owned(), Value::String(s.id));
             obj.insert("workspacePath".to_owned(), Value::String(ws_path.clone()));
             if let Some(ref ident) = ws_identity {
-                obj.insert(
-                    "workspaceIdentity".to_owned(),
-                    Value::String(ident.clone()),
-                );
+                obj.insert("workspaceIdentity".to_owned(), Value::String(ident.clone()));
             }
             Value::Object(obj)
         })
@@ -4555,8 +4545,8 @@ fn mutate_migration_status(
     ensure_remote_store_loaded(&mut store);
     let now = now_millis();
     for row in &mut store.data.migrations {
-        let server_matches = source_server_id
-            .is_none_or(|id| row.source_server_id.as_deref() == Some(id));
+        let server_matches =
+            source_server_id.is_none_or(|id| row.source_server_id.as_deref() == Some(id));
         let path_matches = row.workspace_path == workspace_path;
         let id_matches = migration_id.is_none_or(|id| row.migration_id == id);
         if server_matches && path_matches && id_matches {
@@ -4585,8 +4575,8 @@ fn dispatch_source_server_workspace(ctx: &RpcContext<'_>, method: &str) -> RpcRe
             let raw_path = ctx
                 .param_str("workspacePath")
                 .ok_or_else(|| RpcError::invalid_params("missing workspacePath"))?;
-            let normalized = validate_remote_posix_path(raw_path)
-                .unwrap_or_else(|_| raw_path.trim().to_owned());
+            let normalized =
+                validate_remote_posix_path(raw_path).unwrap_or_else(|_| raw_path.trim().to_owned());
             let legacy_hint = ctx.param_str("legacyRouteHint");
             let canonical_key = workspace_identity_key(legacy_hint, &normalized);
             let mut merged_keys = Vec::new();
@@ -4708,10 +4698,7 @@ fn ensure_byo_relay_shutdown_hook(ctx: &RpcContext<'_>) {
 fn build_relay_rpc_handler(ctx: &RpcContext<'_>, bridge_id: u64) -> RelayRpcHandler {
     let host = Arc::clone(ctx.bridge.host());
     Arc::new(move |method: &str, params: Value| {
-        if matches!(
-            method,
-            "workspace/list" | "webRemoteControl/listWorkspaces"
-        ) {
+        if matches!(method, "workspace/list" | "webRemoteControl/listWorkspaces") {
             let workspaces = byo_relay_runtimes()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -4757,15 +4744,12 @@ fn handle_start_byo_relay(ctx: &RpcContext<'_>) -> RpcResult {
         })
         .unwrap_or_else(|| DEFAULT_BYO_RELAY_URL.to_owned());
 
-    let explicit_relay_token = ctx
-        .param_str("relayToken")
-        .map(str::to_owned)
-        .or_else(|| {
-            std::env::var(RELAY_BYO_TOKEN_ENV)
-                .ok()
-                .map(|v| v.trim().to_owned())
-                .filter(|v| !v.is_empty())
-        });
+    let explicit_relay_token = ctx.param_str("relayToken").map(str::to_owned).or_else(|| {
+        std::env::var(RELAY_BYO_TOKEN_ENV)
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    });
 
     let normalized_relay = normalize_byo_relay_url(&raw_relay_url)
         .map_err(|e| RpcError::invalid_params(e.to_string()))?;
@@ -5078,10 +5062,7 @@ fn serialize_relay_status(bridge_id: u64, state: &ByoRelayRuntimeState) -> Value
         }),
     );
     obj.insert("sessionId".to_owned(), json!(state.session_id));
-    obj.insert(
-        "windowControlSessionId".to_owned(),
-        json!(state.session_id),
-    );
+    obj.insert("windowControlSessionId".to_owned(), json!(state.session_id));
     obj.insert("relayUrl".to_owned(), json!(state.relay_url));
     obj.insert("qrUrl".to_owned(), json!(state.qr_url));
     obj.insert("pairingQrUrl".to_owned(), json!(state.qr_url));
@@ -5213,11 +5194,15 @@ mod tests {
     #[test]
     fn file_watcher_noise_filter_keeps_git_head_and_index_but_skips_objects() {
         assert!(is_noisy_watch_path(Path::new("/repo/.git/objects/ab/1234")));
-        assert!(is_noisy_watch_path(Path::new("/repo/node_modules/pkg/a.js")));
+        assert!(is_noisy_watch_path(Path::new(
+            "/repo/node_modules/pkg/a.js"
+        )));
         assert!(is_noisy_watch_path(Path::new("/repo/target/debug/bin")));
         assert!(!is_noisy_watch_path(Path::new("/repo/.git/HEAD")));
         assert!(!is_noisy_watch_path(Path::new("/repo/.git/index")));
-        assert!(!is_noisy_watch_path(Path::new("/repo/.git/refs/heads/main")));
+        assert!(!is_noisy_watch_path(Path::new(
+            "/repo/.git/refs/heads/main"
+        )));
         assert!(!is_noisy_watch_path(Path::new("/repo/src/main.rs")));
     }
 
@@ -5276,7 +5261,11 @@ mod tests {
         };
         let started = handle_start_byo_relay(&start_ctx).expect("start relay");
         assert_eq!(started["status"], json!("running"));
-        assert!(started["qrUrl"].as_str().is_some_and(|u| u.contains("/remote/v4?")));
+        assert!(
+            started["qrUrl"]
+                .as_str()
+                .is_some_and(|u| u.contains("/remote/v4?"))
+        );
         assert_eq!(started["pairingQrUrl"], started["qrUrl"]);
         assert_eq!(started["relayUrl"], json!("wss://devbox.tailnet.ts.net"));
 

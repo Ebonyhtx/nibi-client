@@ -1269,10 +1269,8 @@ pub fn run_desktop_shell(launch: ShellLaunch) -> Result<(), String> {
                             if pb.is_dir() {
                                 bridge.set_current_workspace(pb.clone());
                                 let _ = crate::workspace::record_workspace_opened(&pb);
-                                bridge.push_platform_event(
-                                    "openWorkspacePath",
-                                    Value::String(path),
-                                );
+                                bridge
+                                    .push_platform_event("openWorkspacePath", Value::String(path));
                             }
                         }
                         LaunchRoute::DeepLink(DeepLinkRoute::ShareImport {
@@ -1292,10 +1290,8 @@ pub fn run_desktop_shell(launch: ShellLaunch) -> Result<(), String> {
                             if pb.is_dir() {
                                 bridge.set_current_workspace(pb.clone());
                                 let _ = crate::workspace::record_workspace_opened(&pb);
-                                bridge.push_platform_event(
-                                    "openWorkspacePath",
-                                    Value::String(path),
-                                );
+                                bridge
+                                    .push_platform_event("openWorkspacePath", Value::String(path));
                             }
                         }
                         LaunchRoute::DeepLink(_) => {}

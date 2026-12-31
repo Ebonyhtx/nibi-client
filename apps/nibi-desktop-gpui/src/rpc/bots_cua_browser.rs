@@ -571,7 +571,10 @@ fn bot_channel_to_bot_config_json(channel: &BotChannelConfig) -> Value {
         out.insert("providerUserId".to_owned(), Value::String(chat_id.clone()));
     }
     out.insert("allowedWorkspaces".to_owned(), Value::Array(Vec::new()));
-    out.insert("allowedCommands".to_owned(), default_allowed_commands_json());
+    out.insert(
+        "allowedCommands".to_owned(),
+        default_allowed_commands_json(),
+    );
     out.insert("currentOptions".to_owned(), json!({}));
     out.insert(
         "replyMode".to_owned(),
@@ -726,15 +729,15 @@ fn file_sha256_prefix(path: &Path) -> String {
     hex
 }
 
-fn resolve_ref_secret(
-    cred_ref: Option<&str>,
-    resolver: &BotCredentialResolver,
-) -> Option<String> {
+fn resolve_ref_secret(cred_ref: Option<&str>, resolver: &BotCredentialResolver) -> Option<String> {
     let key = cred_ref?.trim();
     if key.is_empty() {
         return None;
     }
-    load_credential(key).ok().flatten().or_else(|| resolver(key))
+    load_credential(key)
+        .ok()
+        .flatten()
+        .or_else(|| resolver(key))
 }
 
 fn resolve_bot_secret_for_channel(channel: &BotChannelConfig) -> Option<String> {
@@ -932,8 +935,7 @@ fn dispatch_bots_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
                     .unwrap_or_else(|| build_bot_signing_secret_ref(&bot_id));
-                save_credential_at(&creds_path, &secret_ref, secret)
-                    .map_err(RpcError::internal)?;
+                save_credential_at(&creds_path, &secret_ref, secret).map_err(RpcError::internal)?;
                 if let Some(obj) = bot.as_object_mut() {
                     obj.insert("webhookSecretRef".to_owned(), Value::String(secret_ref));
                 }
@@ -1321,8 +1323,7 @@ fn dispatch_bots_service(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
         }
         "getGroupMemberNames" => Ok(json!({})),
         "setGroupEnabled" => {
-            if let (Some(bot_id), Some(chat_id)) =
-                (ctx.param_str("botId"), ctx.param_str("chatId"))
+            if let (Some(bot_id), Some(chat_id)) = (ctx.param_str("botId"), ctx.param_str("chatId"))
             {
                 let enabled = ctx.param_bool("enabled").unwrap_or(true);
                 state
@@ -1422,7 +1423,12 @@ fn handle_bot_inbound_message(ctx: &RpcContext<'_>, state: &BotsCuaBrowserState)
                 .allowed_workspaces
                 .first()
                 .cloned()
-                .unwrap_or_else(|| ctx.bridge.current_workspace().to_string_lossy().into_owned());
+                .unwrap_or_else(|| {
+                    ctx.bridge
+                        .current_workspace()
+                        .to_string_lossy()
+                        .into_owned()
+                });
             state
                 .bot_states
                 .lock()
@@ -1456,7 +1462,12 @@ fn handle_bot_inbound_message(ctx: &RpcContext<'_>, state: &BotsCuaBrowserState)
         .get("workspacePath")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .unwrap_or_else(|| ctx.bridge.current_workspace().to_string_lossy().into_owned());
+        .unwrap_or_else(|| {
+            ctx.bridge
+                .current_workspace()
+                .to_string_lossy()
+                .into_owned()
+        });
     let mut states = state
         .bot_states
         .lock()
@@ -1720,7 +1731,11 @@ fn dispatch_automation_method(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             let Some(obj) = ctx.arg(0).and_then(Value::as_object) else {
                 return Err(RpcError::invalid_params("missing automation payload"));
             };
-            let default_ws = ctx.bridge.current_workspace().to_string_lossy().into_owned();
+            let default_ws = ctx
+                .bridge
+                .current_workspace()
+                .to_string_lossy()
+                .into_owned();
             let workspace_path = obj
                 .get("workspacePath")
                 .and_then(Value::as_str)
@@ -1855,10 +1870,11 @@ fn dispatch_automation_method(ctx: &RpcContext<'_>, method: &str) -> RpcResult {
             let end_at = match obj.get("endAt") {
                 None => None,
                 Some(Value::Null) => Some(None),
-                Some(val) => Some(Some(
-                    val.as_i64()
-                        .ok_or_else(|| RpcError::invalid_params("endAt must be an integer"))?,
-                )),
+                Some(val) => {
+                    Some(Some(val.as_i64().ok_or_else(|| {
+                        RpcError::invalid_params("endAt must be an integer")
+                    })?))
+                }
             };
             let schedule_rule = match obj.get("scheduleRule") {
                 None => None,
@@ -2206,8 +2222,12 @@ fn dispatch_cua_permission_service(ctx: &RpcContext<'_>, method: &str) -> RpcRes
                 .and_then(|(addr, authority)| probe_cua_broker(addr, &authority, probe_seq))
             {
                 Ok(status) => {
-                    ctx.bridge
-                        .push_service_event("cua-permission", "onDidChange", status.clone(), None);
+                    ctx.bridge.push_service_event(
+                        "cua-permission",
+                        "onDidChange",
+                        status.clone(),
+                        None,
+                    );
                     ctx.bridge.push_service_event(
                         "cua-permission",
                         "onStatusChanged",
@@ -2282,7 +2302,9 @@ fn handle_open_cua_permission_onboarding(ctx: &RpcContext<'_>) -> RpcResult {
                 required_opt,
             );
         return match step {
-            CuaOnboardingStep::OpenSettings { session_id, url, .. } => {
+            CuaOnboardingStep::OpenSettings {
+                session_id, url, ..
+            } => {
                 open_macos_settings_url_best_effort(url);
                 Ok(json!({
                     "success": true,
@@ -2343,7 +2365,13 @@ fn handle_prepare_cua_helper_permission_drag() -> RpcResult {
 
 fn parse_window_numeric_id(source_window_id: Option<&str>, fallback: u64) -> u64 {
     source_window_id
-        .and_then(|raw| raw.trim().strip_prefix("window-").unwrap_or(raw).parse().ok())
+        .and_then(|raw| {
+            raw.trim()
+                .strip_prefix("window-")
+                .unwrap_or(raw)
+                .parse()
+                .ok()
+        })
         .unwrap_or(fallback)
 }
 
@@ -2372,10 +2400,7 @@ fn dispatch_cua_pip_session_service(ctx: &RpcContext<'_>, method: &str) -> RpcRe
                 out.extend(router.update_active_session(window_id, session_id));
                 out
             };
-            let broadcast_payload = events
-                .last()
-                .map(|(_, ev)| ev.to_json())
-                .unwrap_or(payload);
+            let broadcast_payload = events.last().map(|(_, ev)| ev.to_json()).unwrap_or(payload);
             ctx.bridge.push_service_event(
                 "cua-pip-session",
                 "onDidChange",
@@ -2528,10 +2553,7 @@ fn handle_browser_host_sync_surface(ctx: &RpcContext<'_>) -> RpcResult {
         .and_then(Value::as_f64)
         .filter(|value| value.is_finite() && *value > 0.0)
         .unwrap_or(1.0);
-    let visible = root
-        .get("visible")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+    let visible = root.get("visible").and_then(Value::as_bool).unwrap_or(true);
     let url = root
         .get("url")
         .and_then(Value::as_str)
@@ -2577,10 +2599,11 @@ fn handle_browser_host_navigate(ctx: &RpcContext<'_>) -> RpcResult {
         }
     }
 
-    ctx.bridge.send_shell_command(ShellCommand::BrowserNavigate {
-        tab_id,
-        url: resolved,
-    });
+    ctx.bridge
+        .send_shell_command(ShellCommand::BrowserNavigate {
+            tab_id,
+            url: resolved,
+        });
     Ok(Value::Null)
 }
 
@@ -2769,9 +2792,10 @@ fn handle_browser_view_close_tab(ctx: &RpcContext<'_>) -> RpcResult {
         .unwrap_or_else(PoisonError::into_inner)
         .remove(tab_id);
 
-    ctx.bridge.send_shell_command(ShellCommand::BrowserCloseTab {
-        tab_id: tab_id.to_owned(),
-    });
+    ctx.bridge
+        .send_shell_command(ShellCommand::BrowserCloseTab {
+            tab_id: tab_id.to_owned(),
+        });
     let mut event = json!({ "tabId": tab_id });
     if let Some(ws) = workspace_key {
         event["workspaceKey"] = Value::String(ws);
@@ -2800,7 +2824,11 @@ fn handle_browser_view_report_residency(ctx: &RpcContext<'_>) -> RpcResult {
     else {
         return Ok(Value::Null);
     };
-    let default_ws = ctx.bridge.current_workspace().to_string_lossy().into_owned();
+    let default_ws = ctx
+        .bridge
+        .current_workspace()
+        .to_string_lossy()
+        .into_owned();
     let workspace_key = obj
         .get("workspaceKey")
         .and_then(Value::as_str)
@@ -2819,7 +2847,10 @@ fn handle_browser_view_report_residency(ctx: &RpcContext<'_>) -> RpcResult {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let selected = obj.get("selected").and_then(Value::as_bool).unwrap_or(false);
+    let selected = obj
+        .get("selected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let restore_url = obj
         .get("restoreUrl")
         .and_then(Value::as_str)
@@ -2925,7 +2956,8 @@ fn handle_browser_view_ensure_resident(ctx: &RpcContext<'_>) -> RpcResult {
         if let Some(rsid) = shell.remote_session_id {
             payload["remoteSessionId"] = Value::String(rsid);
         }
-        ctx.bridge.push_platform_event("browserViewRestore", payload);
+        ctx.bridge
+            .push_platform_event("browserViewRestore", payload);
     }
     Ok(Value::Null)
 }
@@ -3081,7 +3113,11 @@ fn handle_capture_browser_guest_page(ctx: &RpcContext<'_>) -> RpcResult {
     if let Err(code) = verify_guest_ownership(&state, key, web_contents_id) {
         return Ok(json!({ "success": false, "error": code }));
     }
-    if let Some(clip) = ctx.arg(0).and_then(|v| v.get("clip")).and_then(Value::as_object) {
+    if let Some(clip) = ctx
+        .arg(0)
+        .and_then(|v| v.get("clip"))
+        .and_then(Value::as_object)
+    {
         let x = clip.get("x").and_then(Value::as_f64).unwrap_or(-1.0);
         let y = clip.get("y").and_then(Value::as_f64).unwrap_or(-1.0);
         let width = clip.get("width").and_then(Value::as_f64).unwrap_or(0.0);

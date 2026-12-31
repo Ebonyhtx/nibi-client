@@ -215,7 +215,8 @@ fn load_or_create_install_key(path: &Path) -> Result<[u8; KEY_BYTES], String> {
     let Some(parent) = path.parent() else {
         return Err("credential encrypt failed: install key path has no parent".to_owned());
     };
-    std::fs::create_dir_all(parent).map_err(|error| format!("credential encrypt failed: {error}"))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("credential encrypt failed: {error}"))?;
     let mut generated = [0u8; KEY_BYTES];
     SystemRandom::new()
         .fill(&mut generated)
