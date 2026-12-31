@@ -442,7 +442,8 @@ impl RpcBridge {
             host.set_automation_service(Arc::clone(service));
         }
         let (app_control_bridge, app_control_rx) = AppControlBridge::channel(APP_CONTROL_TIMEOUT);
-        let dispatcher: Arc<dyn AppControlDispatcher> = Arc::clone(&app_control_bridge);
+        let dispatcher: Arc<AppControlBridge> = Arc::clone(&app_control_bridge);
+        let dispatcher: Arc<dyn AppControlDispatcher> = dispatcher;
         host.set_app_control_dispatcher(dispatcher);
         let host_events = host.subscribe_events();
         let instance_id = NEXT_BRIDGE_INSTANCE_ID.fetch_add(1, Ordering::Relaxed);
