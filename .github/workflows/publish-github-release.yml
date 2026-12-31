@@ -119,24 +119,24 @@ jobs:
             exit 1
           fi
 
-          cat <<'EOF' >> "$NOTES"
-
----
-
-### 完整性校验（`SHA256SUMS.txt`）与 Windows SmartScreen 说明
-
-本版本为开源未签名安装包，所有二进制均由 GitHub Actions 公开工作流构建并随本页发布 `SHA256SUMS.txt` 与 CycloneDX SBOM（`gpui-desktop-sbom.cdx.json`）。
-
-- **Windows（PowerShell）校验**：
-  ```powershell
-  Get-FileHash .\NIBI-*-windows-x64-setup.exe -Algorithm SHA256
-  ```
-  核对与 `SHA256SUMS.txt` 完全一致后，若 Windows Defender SmartScreen 提示未知发布者，点击 **「更多信息 / More info」→「仍要运行 / Run anyway」** 即可安装。
-- **Linux 校验**：
-  ```bash
-  sha256sum -c SHA256SUMS.txt --ignore-missing
-  ```
-EOF
+          {
+            echo ""
+            echo "---"
+            echo ""
+            echo "### 完整性校验（\`SHA256SUMS.txt\`）与 Windows SmartScreen 说明"
+            echo ""
+            echo "本版本为开源未签名安装包，所有二进制均由 GitHub Actions 公开工作流构建并随本页发布 \`SHA256SUMS.txt\` 与 CycloneDX SBOM（\`gpui-desktop-sbom.cdx.json\`）。"
+            echo ""
+            echo "- **Windows（PowerShell）校验**："
+            echo '  ```powershell'
+            echo '  Get-FileHash .\NIBI-*-windows-x64-setup.exe -Algorithm SHA256'
+            echo '  ```'
+            echo "  核对与 \`SHA256SUMS.txt\` 完全一致后，若 Windows Defender SmartScreen 提示未知发布者，点击 **「更多信息 / More info」→「仍要运行 / Run anyway」** 即可安装。"
+            echo "- **Linux 校验**："
+            echo '  ```bash'
+            echo '  sha256sum -c SHA256SUMS.txt --ignore-missing'
+            echo '  ```'
+          } >> "$NOTES"
           cat "$NOTES"
 
       - name: Create or update GitHub Release
