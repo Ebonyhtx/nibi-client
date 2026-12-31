@@ -722,7 +722,7 @@ fn open_or_focus_child_window(
         .with_custom_protocol(PLUGIN_SANDBOX_PROTOCOL_SCHEME.to_owned(), |_id, request| {
             handle_plugin_sandbox_protocol_request(&request)
         })
-        .with_navigation_handler(handle_navigation_url)
+        .with_navigation_handler(|url| handle_navigation_url(&url))
         .with_new_window_req_handler(|url, _features| {
             if url.starts_with("https://") || url.starts_with("http://") {
                 let _ = open_external_best_effort(&url);
@@ -964,7 +964,7 @@ pub fn run_desktop_shell(launch: ShellLaunch) -> Result<(), String> {
             PLUGIN_SANDBOX_PROTOCOL_SCHEME.to_owned(),
             |_webview_id, request| handle_plugin_sandbox_protocol_request(&request),
         )
-        .with_navigation_handler(handle_navigation_url)
+        .with_navigation_handler(|url| handle_navigation_url(&url))
         .with_drag_drop_handler(move |event| {
             if let Some(payload) = drag_drop_event_payload(event) {
                 dnd_bridge.push_platform_event("nativeFileDrop", payload);

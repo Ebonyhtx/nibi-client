@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -3895,10 +3894,10 @@ fn dispatch_source_server_management(ctx: &RpcContext<'_>, method: &str) -> RpcR
             ensure_remote_store_loaded(&mut store);
             store.data.profiles.retain(|p| p.profile_id != profile_id);
             store.data.states.retain(|s| s.profile_id != profile_id);
-            for srv in &mut store.data.servers {
+            let data = &mut store.data;
+            for srv in &mut data.servers {
                 if srv.preferred_profile_id.as_deref() == Some(profile_id) {
-                    srv.preferred_profile_id = store
-                        .data
+                    srv.preferred_profile_id = data
                         .profiles
                         .iter()
                         .find(|p| {

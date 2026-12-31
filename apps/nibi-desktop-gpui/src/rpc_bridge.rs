@@ -23,9 +23,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc as tokio_mpsc;
 
 use crate::app_control::{
-    APP_CONTROL_TIMEOUT, AppControlAction, AppControlBridge, AppControlCall, AppControlReceipts,
-    OpenSessionCheck, UI_TARGET, list_projects_response, ok_result, open_session_check,
-    session_archived_response, set_session_archived_response, set_session_pinned_response,
+    APP_CONTROL_TIMEOUT, AppControlAction, AppControlBridge, AppControlCall, AppControlDispatcher,
+    AppControlReceipts, OpenSessionCheck, UI_TARGET, list_projects_response, ok_result,
+    open_session_check, session_archived_response, set_session_archived_response,
+    set_session_pinned_response,
 };
 use crate::automation::AutomationService;
 use crate::browser_preview::LocalPreviewKey;
@@ -441,7 +442,8 @@ impl RpcBridge {
             host.set_automation_service(Arc::clone(service));
         }
         let (app_control_bridge, app_control_rx) = AppControlBridge::channel(APP_CONTROL_TIMEOUT);
-        host.set_app_control_dispatcher(Arc::clone(&app_control_bridge));
+        let dispatcher: Arc<dyn AppControlDispatcher> = Arc::clone(&app_control_bridge);
+        host.set_app_control_dispatcher(dispatcher);
         let host_events = host.subscribe_events();
         let instance_id = NEXT_BRIDGE_INSTANCE_ID.fetch_add(1, Ordering::Relaxed);
 
